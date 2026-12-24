@@ -1226,8 +1226,8 @@ def file_cards(project, module, drafts: list, requirement, *, by: str, requester
             if there := delivered.get(as_titled(draft.title)):
                 made = WriteResult(ok=True, ref=there, existed=True)
             elif of_it:
-                made = module._file_one(draft, requirement, tracker, board, vet=None,
-                                        filing=_Filing(requester, None, "", base,
+                made = module._file_one(draft, requirement, tracker, board,
+                                        filing=_Filing(requester, "", base,
                                                        waits_by=PRODUCT_OWNER, earlier=earlier,
                                                        conversation=conversation,
                                                        requester=requester))

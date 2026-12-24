@@ -49,7 +49,7 @@ from beeverforge.adapters.knowledge_source.base import (
 
 log = logging.getLogger("beeverforge.product")
 
-#: The pack's name for the file, under `facts.FOUND_DIR`.
+#: The name the passages are rendered under.
 FILE = "found/knowledge.md"
 #: How many passages the role is handed — as many as the engine's own search hands it.
 HANDED = 8

@@ -139,7 +139,6 @@ def measure(mode: str, sources: list[tuple[str, str]] | None, turns: int) -> lis
     project, context, urls = _product(work, sources)
     module_type = product_module.ProductModule
     module_type._clone_url = lambda self, repo: urls[repo]
-    product_module._the_read_model = lambda module, root: {}   # the read model is not the mount
     if mode == "whole":
         def whole(self, repo, spelling="", *, own=False):
             path = RepoCache().sync(self._source_key(repo), urls[repo], "")

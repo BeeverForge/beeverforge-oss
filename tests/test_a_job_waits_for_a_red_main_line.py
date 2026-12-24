@@ -551,7 +551,6 @@ def test_the_box_is_dispatched_on_it_before_any_pass_that_writes():
 
 def test_no_surface_says_that_it_merges_itself_or_that_somebody_is_needed():
     """A card that waits for the main line is not waiting on its own checks, and not on a person."""
-    from beeverforge.product import model
     from beeverforge.techlead.comments import held_reply
     from tests.test_the_floor_is_a_platform_capability import floor, world
 
@@ -565,5 +564,3 @@ def test_no_surface_says_that_it_merges_itself_or_that_somebody_is_needed():
     assert got.word == "Waiting on a clock" and "main line, which is red" in got.line
     assert held_reply("7", {"state": "merging", "action": action}) == (
         f"#7 (https://forge/pr/1): {note}.")
-    said = "\n".join(model._render_job("acme", job, live=True))
-    assert "goes on by itself once the line is green" in said and "its checks — it" not in said

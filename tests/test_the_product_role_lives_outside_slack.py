@@ -1271,7 +1271,7 @@ def test_no_row_spends_an_agent_pass_in_the_CALLERS_process():
     So: a verb that reaches an agent may only be called from an ACTIVITY, never from a row. The
     row dispatches a workflow and waits."""
     verbs = _agent_spending_verbs((ROOT / "beeverforge/product/module.py").read_text())
-    assert {"review_needs_action", "baseline", "file_issues"} <= verbs, (
+    assert {"review_needs_action", "baseline"} <= verbs, (
         f"the derivation stopped finding known agent verbs ({sorted(verbs)}) — it has broken, and "
         f"a broken derivation reports an empty set, which reads as compliance")
 
@@ -1944,7 +1944,7 @@ def test_the_spend_scan_sees_the_TO_THREAD_shape_this_file_uses_three_lines_away
     for planted in (
         "async def _x():\n    r, e = await asyncio.to_thread(module.review_needs_action)\n",
         "async def _x():\n    r = await asyncio.to_thread(lambda: module.baseline(areas=None))\n",
-        "async def _x():\n    r = loop.run_in_executor(None, module.file_issues)\n",
+        "async def _x():\n    r = loop.run_in_executor(None, module.review_needs_action)\n",
     ):
         assert _spent_in_process(planted, verbs), f"the scan is blind to:\n{planted}"
 

@@ -224,7 +224,7 @@ class WriteResult:
     refusal: str = NOT_REFUSED
 
     #: A BREAKDOWN'S FRONT, SAID IN ONE SUMMARY (#487). `front` is the front's whole title, set on
-    #: every result `file_issues` answers; `because`, for a front not filed, is the short cause in
+    #: every result a breakdown answers; `because`, for a front not filed, is the short cause in
     #: the person's language; `waiting_on`, for a front filed in the Backlog, is the whole title
     #: of the front not filed that it builds on; `question` and `proposed` are the open question a
     #: refusal asks, and the answer the review proposes for it. All `""` elsewhere, so a row an

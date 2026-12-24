@@ -181,17 +181,6 @@ _BUSINESS = re.compile(
 
 BUSINESS_REVIEW, TECH_INTERVENTION = "business_review", "tech_intervention"
 
-#: The names Needs Business Review had before, as a person still writes them.
-_OLD_BUSINESS_NAME = re.compile(r"needs?[- ]action|(?:precisa|precisam)\s+de\s+a[çc][ãa]o",
-                                re.IGNORECASE)
-
-
-def uses_the_old_name_of_the_business_list(text: str) -> bool:
-    """Whether a message that asks for the Needs Business Review list calls it by a name it had
-    before ("needs action"), so the facts can say that it is the same list."""
-    return asks_what_needs(text) == BUSINESS_REVIEW and bool(_OLD_BUSINESS_NAME.search(str(text)))
-
-
 def asks_what_needs(text: str) -> str:
     """WHICH OF THE TWO LISTS A MESSAGE ASKS ABOUT, in the form of a question: `BUSINESS_REVIEW`
     (Needs Business Review, the product owner's list, and what it was called before: "needs
@@ -278,7 +267,7 @@ def match_intent(text: str) -> tuple[str, dict] | None:
         if not m:
             continue
         if name == "needs_action" and asks_what_needs(body):
-            # A QUESTION ABOUT THE TWO LISTS IS ANSWERED FROM THE LIST ITSELF (`blockers_told`),
+            # A QUESTION ABOUT THE TWO LISTS IS ANSWERED FROM THE LIST ITSELF,
             # not by the sweep that classifies the column's cards one by one
             continue
         if name == "queue" and _NAMES_A_CARD.search(body):

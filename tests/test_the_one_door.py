@@ -42,7 +42,7 @@ from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project
-from beeverforge.product import cap, door, engine, voice
+from beeverforge.product import cap, door, engine
 from beeverforge.product.engine import Message, Reply
 from beeverforge.product.key import product_key
 from beeverforge.runtime.temporal import TASK_QUEUE
@@ -241,18 +241,6 @@ async def test_the_second_sender_is_acknowledged_within_two_seconds_and_NOBODY_i
         assert ALICE not in ack.model_dump_json(), "the acknowledgement names the other person"
         released.set()
         await _answer(env, ack)
-
-
-def test_the_busy_acknowledgement_has_no_place_for_a_name_in_ANY_language():
-    """The anonymity is structural: every catalogue the busy acknowledgement is composed from has
-    no placeholder but the count, in every language it is written in — there is nowhere a name
-    could go, whoever calls it."""
-    import string
-
-    for catalogue in (voice._YOU_ARE_NEXT, voice._IN_ORDER, voice._HEARD, voice._HANDED_OFF):
-        for sentence in catalogue.values():
-            fields = {f for _, f, _, _ in string.Formatter().parse(sentence) if f}
-            assert fields <= {"ahead"}, (sentence, fields)
 
 
 # ── nothing a person said is lost with the process ──────────────────────────────────────────────

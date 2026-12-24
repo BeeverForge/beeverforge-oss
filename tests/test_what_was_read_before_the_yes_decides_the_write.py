@@ -22,11 +22,13 @@ from beeverforge.orchestrator.machine import spec_verdict
 from beeverforge.product import authoring, new_text, staging, voice
 from beeverforge.product.module import ProductModule
 from beeverforge.product.role import IssueDraft, ProductAnswer, RequirementDraft
+from beeverforge.roles import product_tools
 from tests.a_product_session import ADMIN, OUTSIDER, ROOM, Session, a_session, git_bed  # noqa: F401
 
 OTHER = "rui"
 HERS, HIS = "room-ana", "room-rui"
 FIRST, SECOND = "one pack for everybody", "one pack per client"
+_FRONTS: list = []
 
 
 @pytest.fixture
@@ -36,8 +38,7 @@ def session(tmp_path, monkeypatch, git_bed):
     monkeypatch.setattr(authoring, "_MERGE_DELAY", 0)
     staging._PENDING.clear()
     made = a_session(tmp_path, monkeypatch, git_bed, admins=(ADMIN, OTHER))
-    monkeypatch.setattr(ProductModule, "_vetter", lambda self, *a, **k: (lambda d: (d, "")))
-    _writes(monkeypatch, _front(FIRST))
+    _writes(_front(FIRST))
     yield made
     staging._PENDING.clear()
     forget_board()
@@ -49,18 +50,19 @@ def _front(criterion: str, title: str = "Write the pack", **more) -> IssueDraft:
                          "depends_on": [], **more})
 
 
-def _writes(monkeypatch, *fronts, seen: list | None = None, fails: str = "") -> None:
-    """What the writer of the cards answers from here on."""
-    def issues_for(*, requirement=None, carrying=None, earlier=None, **_):
-        if seen is not None:
-            seen.append(([t.number for t in carrying or ()], [t.number for t in earlier or ()]))
-        if fails:
-            return ProductAnswer(ok=False, error=fails)
-        return ProductAnswer(ok=True, issues=[
-            f.model_copy(update={"cites": requirement.number}) for f in fronts])
+def _writes(*fronts) -> None:
+    """The cards the session writes from here on."""
+    _FRONTS[:] = fronts
 
-    monkeypatch.setattr(ProductModule, "_role",
-                        lambda self, **_: SimpleNamespace(issues_for=issues_for))
+
+def _files(session: Session, number: int, module: ProductModule | None = None) -> list:
+    """The cards written for a requirement, through the pen the session's tool files them with."""
+    module = module or _module(session)
+    requirement = module.context(refresh=True).corpus.by_number(number)
+    drafts = [(f.model_copy(update={"cites": number}), "") for f in _FRONTS]
+    filed = product_tools.file_cards(session.project, module, drafts, requirement, by=ADMIN,
+                                     requester=ADMIN, conversation=HERS)
+    return [card.made for card in filed.cards]
 
 
 def _draft(must: str, title: str = "Close pack", **more) -> RequirementDraft:
@@ -96,7 +98,7 @@ def _numbers(session: Session) -> list[int]:
 def _with_its_card(session: Session, **more) -> tuple[int, str]:
     """Ana's requirement as her first yes left it, and the card that yes opened from its text."""
     number = _proposed(session, **more)
-    [card] = _module(session).open_cards_for(number, actor=ADMIN)
+    [card] = _files(session, number)
     assert card.ok and not card.existed, card
     return number, card.ref.lstrip("#")
 
@@ -157,7 +159,6 @@ def _by_hand(session: Session, number: int, was: str, now: str) -> None:
 
 def test_it_is_not_offered_for_the_queue_and_the_role_reads_why(session, monkeypatch):
     number, ref = _with_its_card(session)
-    _writes(monkeypatch, fails="no answer")
     module = _module(session)
     assert module._readiness(session.board()).ready == [ref]
     _proposed(session, SECOND, supersedes=[number])
@@ -178,49 +179,34 @@ def test_it_is_not_offered_for_the_queue_and_the_role_reads_why(session, monkeyp
 def test_a_front_under_the_title_of_the_card_is_written_over_it_and_a_new_one_is_a_new_card(
         session, monkeypatch):
     number, ref = _with_its_card(session)
-    seen: list = []
-    _writes(monkeypatch, _front(SECOND), _front("the pack is sent", "Send the pack"), seen=seen)
+    _writes(_front(SECOND), _front("the pack is sent", "Send the pack"))
     _proposed(session, SECOND, supersedes=[number])
 
-    first, new = _module(session).open_cards_for(number, actor=ADMIN)
+    first, new = _files(session, number)
 
-    assert seen == [([], [ref])], "told apart from the cards that carry the requirement"
     assert (first.ref.lstrip("#"), first.rewritten, first.existed) == (ref, True, False)
     assert new.ok and not new.rewritten and new.ref.lstrip("#") != ref
     assert _criteria(session, ref) == [SECOND]
-    again = _module(session).open_cards_for(number, actor=ADMIN)
+    again = _files(session, number)
     assert all(r.existed and not r.rewritten for r in again), "once"
-
-
-def test_two_fronts_that_name_one_card_are_two_cards(session, monkeypatch):
-    """The second would have been said to be carried by a card that asks nothing of it."""
-    number, ref = _with_its_card(session)
-    _writes(monkeypatch, _front(SECOND, "Write it", already_on_board=ref),
-            _front("the pack is sent", "Send it", already_on_board=ref))
-    _proposed(session, SECOND, supersedes=[number])
-
-    one, two = _module(session).open_cards_for(number, actor=ADMIN)
-
-    assert one.rewritten and not two.rewritten and not two.existed and two.ref != one.ref
 
 
 @pytest.mark.parametrize("read", [True, False], ids=["the board says so", "the board is unread"])
 def test_a_card_is_not_written_again_to_wait_for_one_that_waits_for_it(
         session, monkeypatch, read):
     number, ref = _with_its_card(session)
-    _writes(monkeypatch, _front("the pack is sent", "Send the pack", depends_on=[f"#{ref}"]))
-    [later] = _module(session).open_cards_for(number, actor=ADMIN)
+    _writes(_front("the pack is sent", "Send the pack", depends_on=[f"#{ref}"]))
+    [later] = _files(session, number)
     assert later.ok, later
     _proposed(session, SECOND, supersedes=[number])
-    _writes(monkeypatch, _front(SECOND, already_on_board=ref, depends_on=[later.ref]))
+    _writes(_front(SECOND, already_on_board=ref, depends_on=[later.ref]))
     module, whole = _module(session), ProductModule._read_board
     if not read:
         reads = iter([whole(module, whole=True)])
         monkeypatch.setattr(ProductModule, "_read_board",
                             lambda self, **k: next(reads, ([], "the board is down")))
-        monkeypatch.setattr("beeverforge.product.module._Fence.before", lambda self, draft: None)
 
-    [done] = module.open_cards_for(number, actor=ADMIN)
+    [done] = _files(session, number, module)
 
     assert not done.ok and done.refusal == ("not_valid" if read else ""), done
     assert done.because and _criteria(session, ref) == [FIRST] and _card(session, ref).earlier_text
@@ -229,10 +215,10 @@ def test_a_card_is_not_written_again_to_wait_for_one_that_waits_for_it(
 def test_a_card_a_person_checks_is_asked_about_again_when_it_is_written_again(
         session, monkeypatch):
     number, ref = _with_its_card(session)
-    _writes(monkeypatch, _front(SECOND, proves_with=["manual-verify"]))
+    _writes(_front(SECOND, proves_with=["manual-verify"]))
     _proposed(session, SECOND, supersedes=[number])
 
-    [again] = _module(session).open_cards_for(number, actor=ADMIN)
+    [again] = _files(session, number)
 
     assert again.rewritten and again.manual_verify == [SECOND]
 
@@ -470,22 +456,6 @@ def test_one_that_can_no_longer_be_marked_is_refused_with_nothing_left_to_ask(
 # ── 6. what was read decides whether it revises or replaces ─────────────────────────────────────
 
 
-def test_a_draft_staged_by_the_version_before_does_what_it_was_shown_to_do(session):
-    """It was shown as a new requirement, so it is one."""
-    number = _proposed(session)
-    theirs = _draft(SECOND, "Close pack, by client", supersedes=[number])
-    key = staging.key_for(HERS, ADMIN)
-    staging.remember(key, {"answer": ProductAnswer(ok=True, draft=theirs), "asked_by": ADMIN,
-                           "date": "", "source": "", "kind": "draft", "channel": HERS,
-                           "seq": None, "number": number + 1}, lang="en",
-                     project=session.project, person=ADMIN)
-
-    _confirms(session, key)
-
-    assert _one(session, number).superseded_by == number + 1
-    assert FIRST in _one(session, number).body and SECOND in _one(session, number + 1).body
-
-
 def test_a_card_let_go_meanwhile_is_not_written_over(session, monkeypatch):
     """Somebody corrected it after the board was read: their words stay."""
     number, ref = _stopped(session, monkeypatch)
@@ -494,7 +464,7 @@ def test_a_card_let_go_meanwhile_is_not_written_over(session, monkeypatch):
         "criteria": [{"must": "their own words", "proof": "test"}]}).ok
     monkeypatch.setattr(new_text, "earlier_of", lambda cards: held)
 
-    [found] = _module(session).open_cards_for(number, actor=ADMIN)
+    [found] = _files(session, number)
 
     assert found.existed and not found.rewritten and _criteria(session, ref) == ["their own words"]
 
@@ -529,7 +499,7 @@ def test_no_word_of_it_is_jargon():
         every += [voice.it_replaces(number=2, title="t", agreed=a, asked_by=w, language=language)
                   for a in (True, False) for w in ("", "rui")]
         every += [voice.asked_by_another(number=2, who="rui", language=language),
-                  voice.show_it_again(language), voice.now_it_does(language=language)]
+                  voice.show_it_again(language)]
         assert [s for s in every if voice.jargon_in(s) or "{" in s] == []
     assert voice.earlier_cards("left", ["3", "4"], language="pt-BR").startswith(
         "Os cartões #3 e #4 ainda pedem o que o texto de antes pedia, então nenhum deles começa.")

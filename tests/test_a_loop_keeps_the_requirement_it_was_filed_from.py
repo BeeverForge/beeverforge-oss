@@ -157,22 +157,6 @@ def test_an_acceptance_loop_is_still_waiting_on_the_card_it_was_filed_for():
     assert (asked.kind, asked.subject, asked.context["issues"]) == (ACCEPTANCE, "1", "5")
 
 
-def test_a_breakdown_is_not_handed_the_cards_of_a_removed_requirement_under_its_number(breakdown):
-    """The breakdown of REQ-0066 (`0066.md`) is handed the cards that execute it — not one filed
-    from another file that carried the number before, which delivered nothing of this one."""
-    def filed_from(ref: str, path: str):
-        card = breakdowns._card(ref, executes=None, state="closed")
-        card.body += (f"## Source\n\nExecutes **REQ-0066** in `a/docs` — `requirements/{path}` @ "
-                      f"`{FILED_AT}`.\n")
-        return card
-
-    breakdown([breakdowns._front(breakdowns.STORAGE)],
-              before=[filed_from("41", "0066-old.md"), filed_from("42", "0066.md"),
-                      breakdowns._card("43")])
-
-    assert [c.number for c in breakdown.seen.carrying] == ["42", "43"]
-
-
 def _filed_from(ref: str, path: str, *, state: str = "closed"):
     """A card of REQ-0066 as the breakdown files one: its `## Source` names the file it came from."""
     card = breakdowns._card(ref, executes=None, state=state)
@@ -183,8 +167,8 @@ def _filed_from(ref: str, path: str, *, state: str = "closed"):
 
 def test_a_breakdown_files_its_front_beside_a_removed_requirements_card(breakdown):
     """The card the old `0066-old.md` filed is no stranger that appeared meanwhile: the re-read
-    before each card (`_Fence`) reads the board by the requirement's file too, so the front of the
-    new REQ-0066 is filed, not held on the old one's card."""
+    reads the board by the requirement's file too, so the front of the new REQ-0066 is filed, not
+    held on the old one's card."""
     got = breakdown([breakdowns._front(breakdowns.STORAGE)],
                     before=[_filed_from("41", "0066-old.md")])
 
@@ -192,14 +176,12 @@ def test_a_breakdown_files_its_front_beside_a_removed_requirements_card(breakdow
 
 
 def test_a_removed_requirements_card_is_not_reused_as_one_executing_the_new_one(breakdown):
-    """THE REUSE CHECK (`_reused_card`): a front the breakdown says the old file's open card #41
-    carries is not taken as a card that already executes the new REQ-0066 — #41 is told it also
-    serves REQ-0066, as any card of another requirement is, so the link is on the card."""
-    got = breakdown([breakdowns._front(breakdowns.STORAGE, carried_by="41")],
-                    before=[_filed_from("41", "0066-old.md", state="open")])
+    """THE REUSE CHECK (`_reused_card`): the old file's open card #41 said to carry a part of the
+    new REQ-0066 is not taken as a card that already executes it — #41 is told it also serves
+    REQ-0066, as any card of another requirement is, so the link is on the card."""
+    tracker = breakdown.covered("41", before=[_filed_from("41", "0066-old.md", state="open")])
 
-    assert got.results[0].ok and got.results[0].ref == "#41", got.results[0].detail
-    assert got.tracker.commented == ["#41"]
+    assert tracker.commented == ["#41"]
 
 
 @pytest.fixture

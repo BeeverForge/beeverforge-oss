@@ -126,8 +126,6 @@ def bed(tmp_path, monkeypatch, git_bed) -> Bed:
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "null")
     monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
-    # the read model is #267's, and reads the engine; the tests that walk the chain hand one in
-    monkeypatch.setattr("beeverforge.product.module._the_read_model", lambda module, root: {})
     made = tmp_path / "repositories"
     repos = {name: a_served_tree(git_bed, FIXTURE / "sources" / name, made / name)
              for name in REPOS}
@@ -260,101 +258,6 @@ def test_a_request_about_a_file_described_since_is_not_recorded(tmp_path):
 
 
 # ── 4. the chain ────────────────────────────────────────────────────────────────────────────────
-
-def _model(*, job: dict | None, tag: str | None = "req-12", card_state: str = "closed",
-           cites: int = 1):
-    """A read model of the product holding REQ-0001, the card that executes it and its job."""
-    from beeverforge.product.model import ProductModel
-
-    member = "quayside-orders"
-    card = {"ref": "12", "title": "Invoice the order when it is placed", "state": card_state,
-            "state_reason": "completed" if card_state == "closed" else "",
-            "body": f"## Objective\n\nInvoice it.\n\n## Source\n\nREQ-{cites:04d} — the promise.\n"}
-    return ProductModel(
-        key="repo:quayside-context", members=[member],
-        now={member: {"jobs": [], "pulls": {}, "loops": []}},
-        history={member: {"board": {"cards": [card]},
-                          "finished": [job] if job else [],
-                          "release": None if tag is None else {"latest_tag": tag}}},
-        meaning={member: {"cards": {"12": card}}},
-        requirements=[{"number": 1, "title": "An order is invoiced the moment it is placed",
-                       "status": "accepted", "superseded_by": None,
-                       "affects": ["quayside-orders`, `quayside-billing`, `quayside-freight"],
-                       "path": "requirements/0001-an-order-is-invoiced-when-placed.md",
-                       "asked_by": "ines"}])
-
-
-_DONE = {"issue": "12", "state": "done", "status": "closed", "close_time": "2026-09-20T10:00",
-         "action": {"pr_url": "https://forge.example/quayside-orders/pull/31"}}
-
-
-def _chain(model, sight=None):
-    from beeverforge.product import chain
-
-    return chain.Chain(model=model, sight=sight, declared=list(REPOS))
-
-
-def test_is_requirement_n_in_production_is_answered_from_the_chain():
-    """THE ACCEPTANCE: REQ-0001 → card 12, whose `## Source` cites it → its job, `done` — released
-    to production and verified — → the release tag the client-approved release of card 12 is
-    tagged with. In production, in `req-12`, and each link said."""
-    from beeverforge.product.chain import IN_PRODUCTION
-
-    trace = _chain(_model(job=_DONE)).requirement(1)
-    assert trace.verdict == IN_PRODUCTION and trace.version == "req-12"
-    assert "quayside-orders#12's job ended `done` at 2026-09-20T10:00" in trace.because
-    assert [(s.member, s.ref) for s in trace.steps] == [("quayside-orders", "12")]
-
-
-@pytest.mark.parametrize("job, tag, verdict, version, said", [
-    (_DONE, "v1.4.0", "in production", "",
-     "the newest release tag of quayside-orders is `v1.4.0` (the tag of this release is not on "
-     "record)"),
-    ({**_DONE, "state": "merged", "deploy": "deployed"}, "v1.4.0", "in production", "",
-     "the deploy watch saw it deployed"),
-    ({**_DONE, "state": "merged", "deploy": "deploy_failed"}, "v1.4.0",
-     "merged, not seen in production", "", "the deploy watch says deploy_failed"),
-    (None, "v1.4.0", "on the board, not built", "", "closed as completed — the board's word, not "
-                                                    "a release"),
-])
-def test_each_verdict_names_the_link_it_rests_on_and_a_version_only_when_recorded(
-        job, tag, verdict, version, said):
-    trace = _chain(_model(job=job, tag=tag)).requirement(1)
-    assert (trace.verdict, trace.version) == (verdict, version)
-    assert said in trace.because
-
-
-def test_a_requirement_no_card_executes_is_said_and_an_unread_model_is_unknown():
-    from beeverforge.product.chain import NO_CARD, UNREAD
-
-    assert _chain(_model(job=_DONE, cites=7)).requirement(1).verdict == NO_CARD
-    assert _chain(None).requirement(1) is None
-    text = _chain(None).render()
-    assert "The product's read model could not be built for this message" in text
-    assert UNREAD == "unknown — the board or the jobs could not be read"
-
-
-def test_what_code_serves_a_capability_and_what_a_change_touches(bed):
-    """The other two questions: the code that serves the flow of REQ-0001 is in all three
-    services; a change to the freight calculation touches the freight service and the orders
-    service that calls it, and REQ-0001."""
-    module = bed.module(agent=_Recording())
-    module._workspace()
-    serving = _chain(_model(job=_DONE), module.sight()).serving(FLOW)
-
-    assert serving["confirmed"] is False
-    assert serving["components"] == ["billing — code in `quayside-billing` `.`",
-                                     "freight — code in `quayside-freight` `.`",
-                                     "orders — code in `quayside-orders` `.`"]
-    assert {c.split("`")[1] for c in serving["code"]} == set(THREE)
-    touched = _chain(_model(job=_DONE), module.sight()).touched_by("The freight calculation")
-    assert touched["components"] == ["freight"]
-    assert touched["called_by"] == ["orders (grpc, env FREIGHT_ADDR)"]
-    assert touched["requirements"] == [1]
-    billing = _chain(_model(job=_DONE), module.sight()).touched_by("billing")
-    assert (billing["called_by"], billing["hears_from"]) == (
-        [], ["orders (event, channel order.placed)"])
-
 
 # ── 5. a capability is curated only once a person confirms it ──────────────────────────────────
 

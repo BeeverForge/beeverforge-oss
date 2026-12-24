@@ -1215,7 +1215,7 @@ def test_the_workers_record_round_trips_from_real_searches_and_syncs(tmp_path, n
     assert one.value["without_vector_percent"] == 100.0
 
     for _ in range(2):
-        retrieval.run(project, asked, by=retrieval.ROLE, conversation="")
+        retrieval.run(project, asked, by=retrieval.ENGINE, conversation="")
     every = now_check()
     assert every.status == fh.FAIL and every.value["degraded"] == 3, every
     assert every.since is not None

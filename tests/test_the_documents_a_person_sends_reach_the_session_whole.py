@@ -107,3 +107,19 @@ def test_one_that_cannot_be_read_is_named_with_its_true_reason_and_hides_no_othe
     assert why and f"- signed.pdf: could not be read: {why}" in harness.heard[0]
     assert list(_opened(harness, 0)) == ["closing.md"]
     assert files["closing.md"].decode() in _opened(harness, 0)["closing.md"]
+
+
+def test_a_file_of_another_persons_conversation_is_never_handed_even_when_it_is_named(session):
+    """Its id written in a message opens nothing: a file is of the conversation it was sent in."""
+    harness = Opens({"say": "I have it."})
+    project = on_a_session(session)
+    theirs = attachments.store(product_key(project), conversation="person:bruno",
+                               name="salaries.md", data=b"what bruno sent in private")
+    at = session.wrote("what does the file say?", conversation=HERE)
+    engine.turn(project, engine.Message(
+        project="acme", conversation=HERE, speaker=ADMIN, text="what does the file say?",
+        id=f"m-{at:%H%M%S%f}", at=at.isoformat(),
+        attachments=[{"id": theirs.id, "name": theirs.name}]),
+        module=ProductModule(project, agent=harness))
+
+    assert "what bruno sent" not in " ".join([*harness.heard, *harness.found[0].values()])

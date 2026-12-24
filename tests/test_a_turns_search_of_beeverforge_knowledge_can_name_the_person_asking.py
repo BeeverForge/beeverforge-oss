@@ -197,18 +197,15 @@ def test_a_turn_with_no_person_hands_none():
 # ── the module: the binding asks, the identity's subject is the person ──────────────────────────
 
 def _the_turn(tmp_path, monkeypatch, *, binding: dict, speaker: str, question: str = ""):
-    """What a row is handed when the module's turn is searched."""
-    from beeverforge.product.module import _the_knowledge_search
+    """What a row is handed when a session searches for the person of its turn."""
+    from beeverforge.product.module import found_by_the_source
 
     row = _Takes()
     project = a_project(tmp_path, knowledge=binding)
     monkeypatch.setitem(registry.SOURCES, "fake-row", lambda project=None, **_: row)
     monkeypatch.setenv(registry.KIND_ENV, "fake-row")
-    module = a_module(tmp_path, built(tmp_path, project), _facts_for=speaker,
-                      **({"_question": question} if question else {}))
-    asked = _the_knowledge_search(module)
-    assert asked is not None
-    asked.found()
+    module = a_module(tmp_path, built(tmp_path, project))
+    found_by_the_source(module, question or "invoice numbering", person=speaker)
     return row.calls
 
 

@@ -1865,7 +1865,7 @@
     "/api/v1/metrics": {
       "get": {
         "summary": "Cost Metrics",
-        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it, and this route is already withheld from the product role whole\n(`product/model.py`, `EXCLUDED`).",
+        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it.",
         "operationId": "cost_metrics_api_v1_metrics_get",
         "parameters": [
           {
@@ -1912,7 +1912,7 @@
     "/api/metrics": {
       "get": {
         "summary": "Cost Metrics",
-        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it, and this route is already withheld from the product role whole\n(`product/model.py`, `EXCLUDED`).",
+        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it.",
         "operationId": "cost_metrics_api_metrics_get",
         "deprecated": true,
         "parameters": [

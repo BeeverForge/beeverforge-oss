@@ -924,36 +924,6 @@ def _lane_of_one_on_a_floor_of_three() -> dict:
     return lanes.told("acme", 1, jobs, {"68": ["66"], "69": ["66"]}, slots=3)
 
 
-def test_the_role_is_told_the_lane_its_holder_since_when_what_waits_and_what_frees_it():
-    """Until ADR-0065 it was told the parked card held the place, and that an answer to it freed
-    the lane."""
-    from beeverforge.product import model
-
-    text = "\n".join(model._render_job("acme", _parked_job(), live=True,
-                                       lane=_lane_of_one_on_a_floor_of_three()))
-
-    assert ("acme's lane: it builds one card at a time, and 1 of its cards are at work now — the "
-            "lane is full") in text
-    assert ("#67 (this card) waits for a person and holds no place in the lane, since "
-            "2026-12-10T09:30:00+00:00: other cards start meanwhile") in text
-    assert "#66 holds a place in the lane since 2026-12-10T10:00:00+00:00" in text
-    assert "waiting behind it: #68, #69" in text
-    assert ("what frees the lane: the card at work merging, stopping or waiting for a person — "
-            "never an answer to a card that waits") in text
-    assert ("the floor is the deployment's ceiling — 3 jobs at once over every project, 2 at work "
-            "now; it is not acme's limit") in text
-    assert not _FREE_SLOTS.search(text), _FREE_SLOTS.search(text)
-
-
-def test_a_lane_that_could_not_be_read_is_said_and_no_slot_is_counted_for_it():
-    from beeverforge.product import model
-
-    text = "\n".join(model._render_job("acme", _parked_job(), live=True, lane=None))
-
-    assert "its project's lane could not be read" in text
-    assert not _FREE_SLOTS.search(text)
-
-
 def test_the_tech_lead_sees_the_same_lane_and_the_cards_awaiting_refinement():
     from beeverforge.techlead import sight
 
@@ -987,30 +957,6 @@ def test_a_card_awaiting_refinement_is_said_as_that_on_the_board_never_as_a_lane
         f"awaiting refinement with the product owner since 2026-12-08: “{FINDING}”")
     assert shown["session"] == "action-67"
     assert "lane" not in shown["awaiting_refinement"]["said"]
-
-
-def test_the_roles_card_file_says_it_awaits_refinement_and_holds_no_lane():
-    from beeverforge.product import model
-
-    text = model._render_card("acme", {"ref": "67", "title": "Write the analysis",
-                                       "awaiting_refinement": "awaiting refinement with the "
-                                                              "product owner since 2026-12-08"},
-                              [], [], model.Names(set()))
-
-    assert ("- awaiting refinement with the product owner since 2026-12-08 — it holds no lane"
-            in text)
-
-
-def test_the_role_is_told_to_name_the_whole_chain_and_never_the_floors_free_slots():
-    from pathlib import Path
-
-    import beeverforge
-
-    prompt = (Path(beeverforge.__file__).parent / "org_defaults" / "roles"
-              / "product_dialogue.md").read_text()
-
-    assert ("Why a card does not start: its wait, its project's lane and what holds it, or its "
-            "refinement with you; never the floor's free slots.") in prompt
 
 
 # ── who may force it: through the product's own admin check, no stand-in ───────────────────────

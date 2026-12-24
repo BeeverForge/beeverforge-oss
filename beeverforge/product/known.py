@@ -74,65 +74,6 @@ def open_lines(corpus) -> list[str]:
     return lines
 
 
-#: How much of the open questions of the requirements a turn is about the role reads whole: the list
-#: a person asked for, never a reminder — generous, and where it is cut, said.
-WHOLE_MAX = 6000
-
-
-def in_focus(corpus, question: str, conversation: str = "") -> list:
-    """The requirements a turn is about whose agreement waits for an answer: the ones its message
-    names, else the ones the conversation named last — `[]` when none of those has a question
-    open."""
-    from beeverforge.product.followup import requirements_named
-
-    named = requirements_named(question)
-    for line in () if named else reversed(str(conversation or "").splitlines()):
-        named = requirements_named(line)
-        if named:
-            break
-    found = (corpus.by_number(int(number)) for number in sorted(named, key=int))
-    return [req for req in found if req is not None and open_before_agreeing(req)]
-
-
-def every_open_line(corpus, question: str, conversation: str = "") -> list[str]:
-    """What the role reads of the requirements a turn is about (`in_focus`): EVERY question each
-    leaves open, whole and numbered, as its document records it — `[]` for a turn about none.
-
-    SEEN ON A DEPLOYMENT: asked what a requirement with several questions open still lacked, the
-    role listed all but the last and said that one was cut in what it could see. The reminder
-    (`open_lines`) names the first by design, and the requirement's text reached it as a search
-    hit, the first 700 characters of the item. This is the document's own list. A list past
-    `WHOLE_MAX` is cut between two questions, and the line says which are left and the file that
-    holds them."""
-    held = in_focus(corpus, question, conversation)
-    if not held:
-        return []
-    lines = ["EVERY QUESTION OPEN of the requirement this message is about, whole, as its document "
-             "records it. When the person asks what is open or what is missing, say every one of "
-             "them — not only the first — in the person's language:"]
-    left = WHOLE_MAX
-    for at, req in enumerate(held):
-        questions = [" ".join(q.split()) for q in open_before_agreeing(req)]
-        lines.append(f"- REQ-{req.number:04d} “{req.title or req.slug}” — "
-                     f"{_count(len(questions))}:")
-        for n, said in enumerate(questions, start=1):
-            if len(said) > left:
-                return [*lines, _cut_at(req, n, len(questions), held[at + 1:])]
-            lines.append(f"  {n}. {said}")
-            left -= len(said)
-    return lines
-
-
-def _cut_at(req, n: int, total: int, rest: list) -> str:
-    """Where the list of open questions was cut: the ones left of `req`, its file, and the
-    requirements after it that were not listed at all."""
-    left = (f"question {n} of REQ-{req.number:04d} is" if n == total
-            else f"questions {n} to {total} of REQ-{req.number:04d} are")
-    others = "".join(f", and every question of REQ-{r.number:04d} in `{r.path}`" for r in rest)
-    return (f"  [cut here, past {WHOLE_MAX} characters: {left} in `{req.path}`{others} — open "
-            f"it before you say them]")
-
-
 # ── the facts nobody is asked for ──────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)

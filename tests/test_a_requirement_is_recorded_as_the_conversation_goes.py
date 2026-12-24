@@ -120,14 +120,6 @@ def _say(po, text, *, user=ADMIN):
 
 # ── 2. a vague request ──────────────────────────────────────────────────────────────────────────
 
-def test_the_roles_instructions_propose_early_and_ask_one_question_at_most():
-    from beeverforge.product.role import REQUEST_WHEN
-
-    assert "as soon as" in REQUEST_WHEN
-    assert "ONE question" in REQUEST_WHEN and "when they answer, propose" in REQUEST_WHEN
-    assert "interrogat" in REQUEST_WHEN.lower() or "discovery" in REQUEST_WHEN.lower()
-
-
 # ── 4. a request by someone who cannot confirm ──────────────────────────────────────────────────
 
 

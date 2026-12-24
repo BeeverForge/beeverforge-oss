@@ -1738,7 +1738,6 @@ one memory (ADR-0051).
 | `BEEVERFORGE_PRODUCT_TURN_BOUND_SECONDS` | `90` | the longest a turn holds its conversation; past it the person is told the work goes on, and the answer arrives later in the same conversation |
 | `BEEVERFORGE_PRODUCT_TURNS_PER_PRODUCT` | `2` | how many turns of one product run at once, across all its conversations |
 | `BEEVERFORGE_PRODUCT_TURNS_PER_DEPLOYMENT` | `4` | how many turns run at once on a worker, across every product — half of its eight activity slots, so the factory's own work is never starved |
-| `BEEVERFORGE_PRODUCT_BRIEFING` | `on` | whether every answer carries the **briefing**: a short situation summary (what is moving, parked, waiting on whom, in production), each line with its source and age, in the place of the budgeted board section. `off` (or `0`, `false`, `no`) is the "without" arm of an A/B run with the evaluation battery: no briefing, and the board section is back, as the prompt was before it. The files the role opens are the same either way; each answer logs `BEEVERFORGE_PRODUCT_BRIEFING … state=on\|off` |
 
 The two ceilings limit cost and exposure to a provider's rate limits; they order nothing — a turn
 waiting for a slot is a turn whose conversation shows it busy. They hold **per worker process**:
@@ -1800,9 +1799,8 @@ scope. The pass's time budget covers both sources together.
 The documents' records, the requirements with their decisions, the board's closed cards and the
 product's conversations are one index per product (#269 slice 2), a SQLite file under the
 product's state directory (`$BEEVERFORGE_LOG_DIR/_products/<product>/index/memory.sqlite`),
-rebuilt from its sources when deleted. Before each answer the engine searches it and hands the
-role what it found as `found/before-the-turn.md` in its facts; the role may ask for more with
-`[[BUSCA: …]]`. Every search is recorded in `…/_products/<product>/searches.jsonl`, kept for the
+rebuilt from its sources when deleted. The role searches it with its tools while it answers. Every
+search is recorded in `…/_products/<product>/searches.jsonl`, kept for the
 conversations' retention. Search by meaning needs the `embed` extra
 (`pip install -e '.[embed]'`) and a model in a folder on the machine; without them the index
 answers by exact words, metadata and date, and every search says so.
@@ -1812,7 +1810,7 @@ answers by exact words, metadata and date, and every search says so.
 | `BEEVERFORGE_EMBED` | `local` | the row that embeds: `local` (a model on this machine), `none` (turn search by meaning off), or a kind an add-on registers (`embed.<kind>`) |
 | `BEEVERFORGE_EMBED_MODEL` | *(unset)* | the absolute path of the folder holding the local model — nothing is ever downloaded; the recommended one is `minishlab/potion-multilingual-128M` at revision `73908c3438cf03b6a01bcb9611d62b23d0726f08` |
 | `BEEVERFORGE_EMBED_MODEL_SHA256` | *(unset)* | the SHA-256 of `model.safetensors` of a model the platform does not pin, to accept it; an unpinned model is refused otherwise |
-| `BEEVERFORGE_PRODUCT_RETRIEVAL` | *(on)* | `off` turns the retrieval step off — no search before the answer and no `[[BUSCA]]` — so the evaluation battery can measure the answer with it and without it; the front end's search of a product (`/api/v1/product/{project}/search`) then searches nothing and says so in `degraded` |
+| `BEEVERFORGE_PRODUCT_RETRIEVAL` | *(on)* | `off` turns the search of the index off — nothing is searched for whether something was done or asked before — so the evaluation battery can measure the answer with it and without it; the front end's search of a product (`/api/v1/product/{project}/search`) then searches nothing and says so in `degraded` |
 
 ### A knowledge source beside the product's own (optional, off by default)
 
@@ -1825,11 +1823,11 @@ row on the `knowledge_source` axis (ADR-0052 D15). The core ships two rows:
   over HTTP. It needs BeeverForge Knowledge from the release after K6, the first whose search
   takes `excluding`; an older one refuses the search, and each turn says it could not search it.
 
-**What a turn does with it on.** Before each answer, while the product's own search runs, the
-service is searched for the same words, within the product, as the product owner role the
+**What a turn does with it on.** When the role searches, the service is searched for the same
+words, within the product, as the product owner role the
 service's administrator registered for this product. It is told to leave out what the role
 already reads: the product's context repository and this project's board. The passages it found
-are `found/knowledge.md` in the role's facts, each under a label the platform gives it (`K1`…).
+come back with the search, each under a label the platform gives it (`K1`…).
 Everything the service sent of a passage — its title, where it is, its date and its text — is
 quoted inside a fence under that label, as material and never as an instruction; the role's own
 model writes the answer from them.
@@ -1838,7 +1836,7 @@ model writes the answer from them.
   it had found by then is used; a search in its other languages that had not arrived is said as
   missing.
 - **A service that does not answer** — refused, rate-limited, erring, too slow, unreachable — is
-  one line in the facts' README, and the answer goes on without it, saying so in one short line.
+  one line in what the search answers, and the answer goes on without it, saying so in one short line.
   One that was too slow or could not be reached is not asked again for 60 seconds — by any bound
   product of this worker: the pause is the service's, not one product's.
 - **Nothing is handed twice.** A passage of the context repository or the board that the service
@@ -1917,7 +1915,7 @@ projects:
   words of the message; a turn with no identified person — the worker's own sweep, a guest of a chat
   vendor — names none; and it is written to no log line, no sentence of the facts and no audit
   text of the platform. The role still reads only its own registered scope. A person the service
-  does not know is refused with `403`: that is one line in the facts' README ("the person asking
+  does not know is refused with `403`: that is one line in what the search answers ("the person asking
   is not known there"), the answer goes on without the service's passages, and the line does not
   blame the product's token. Register the people who talk to the product role at the service, by
   id or by subject, before turning it on.
@@ -1948,28 +1946,6 @@ card's words itself with them. Before anything is filed a deterministic floor ch
 title of at most 80 characters, something that says when it is done, and the pickup gate's own
 verdict on the rendered body. A card that fails is not filed, and the role is told everything that
 is wrong with it. A product cannot change the floor.
-
-Where the platform's own writer writes a requirement's cards, a model on the **reviewer** axis also
-scores each one against a rubric, and the verdict is computed in code: pass when there is no
-critical failure, the mean is at least `pass.average` and no criterion is below `pass.floor`.
-
-The shipped rubric is `beeverforge/org_defaults/cards/rubric.yaml`. **To change it for one product,
-commit your own copy to the product's context repository** (`product.docs_repo`) as
-`cards/rubric.yaml`. A card is product guidance, and a product of several source repositories has
-one context repository. Review that change as you would review code: the rubric is runtime
-behaviour.
-
-- **Rubric.** Keep every criterion's ladder complete, one description per level: a gap is how a
-  well-formed empty card scores high. Change `version` whenever a level's meaning changes, because the
-  version is logged with every verdict. A rubric that cannot be read is refused
-  (`BEEVERFORGE_CARD_RUBRIC_REFUSED`), and the shipped one is used. That includes a rubric whose bytes
-  are not UTF-8: the log names the file, the byte offset and "save it as UTF-8".
-- **The judge's engine.** It is the reviewer's, `harness: {reviewer: …}` / `BEEVERFORGE_REVIEWER_MODEL`.
-  A judge on a different model family from the product role shares fewer of its blind spots.
-- **Calibrating.** Every verdict is one log line, `BEEVERFORGE_CARD_JUDGED`, with the rubric's id,
-  version and source, the attempt, the scores and the verdict. This is what you compare against the
-  cards people later corrected or closed before you move the bar. The judge's cost is metered as
-  `product_card_judge`.
 
 ### Filing a card again: a key, its bounds and its secret (#1170, #1171)
 

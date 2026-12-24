@@ -5,26 +5,24 @@ before is held. The loose reading stays for what was mended by hand in the docum
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from beeverforge.product import authoring, new_text
-from beeverforge.product.module import ProductModule
 from beeverforge.product.role import IssueDraft, ProductAnswer, RequirementDraft
+from beeverforge.roles import product_tools
 from tests.a_product_session import ADMIN, git_bed, session  # noqa: F401
 
 
-def _cards_say(monkeypatch, criterion: str) -> None:
-    """What the writer of the cards answers."""
-    def issues_for(*, requirement=None, **_):
-        return ProductAnswer(ok=True, issues=[IssueDraft(
-            title="Write the pack", objective=f"The pack: {criterion}.",
-            acceptance_criteria=[criterion], proves_with=["test"], depends_on=[],
-            cites=requirement.number)])
-
-    monkeypatch.setattr(ProductModule, "_role",
-                        lambda self, **_: SimpleNamespace(issues_for=issues_for))
+def _files(session, number: int, criterion: str) -> list:
+    """The card written for the requirement, through the pen the session's tool files it with."""
+    module = session.desk().module(fresh=True)
+    requirement = module.context(refresh=True).corpus.by_number(number)
+    draft = IssueDraft(title="Write the pack", objective=f"The pack: {criterion}.",
+                       acceptance_criteria=[criterion], proves_with=["test"], depends_on=[],
+                       cites=number)
+    filed = product_tools.file_cards(session.project, module, [(draft, "")], requirement,
+                                     by=ADMIN, requester=ADMIN, conversation="room-ana")
+    return [card.made for card in filed.cards]
 
 
 @pytest.mark.parametrize("was, now", [
@@ -32,8 +30,6 @@ def _cards_say(monkeypatch, criterion: str) -> None:
     ("o relatório sai para cada pais", "o relatório sai para cada país")])
 def test_one_accent_written_by_a_yes_is_another_text_for_the_cards(session, monkeypatch, was, now):
     monkeypatch.setattr(authoring, "_MERGE_DELAY", 0)
-    monkeypatch.setattr(ProductModule, "_vetter", lambda self, *a, **k: (lambda d: (d, "")))
-    _cards_say(monkeypatch, was)
 
     def module():
         return session.desk().module(fresh=True)
@@ -42,7 +38,7 @@ def test_one_accent_written_by_a_yes_is_another_text_for_the_cards(session, monk
         ProductAnswer(ok=True, draft=RequirementDraft(
             title="Close pack", why="finance closes the month", must_be_true=[was])),
         actor=ADMIN, asked_by=ADMIN, date="2026-12-18", on_own_behalf=True).number
-    [card] = module().open_cards_for(number, actor=ADMIN)
+    [card] = _files(session, number, was)
     ref = card.ref.lstrip("#")
     session.wrote("that is not what I said, write it right")
 

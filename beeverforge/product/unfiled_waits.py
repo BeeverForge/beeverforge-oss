@@ -7,7 +7,7 @@ number yet — and nothing ever wrote the number: the part was filed by the next
 breakdown, often under a shorter title, and the cards behind it waited for the old one for ever.
 
 ONE WAY A TITLE BECOMES A CARD (`settle`), for a breakdown that files the missing part
-(`ProductModule.file_issues`) and for the cards already on a board (`beeverforge waits repair`):
+(`product_tools.file_cards`) and for the cards already on a board (`beeverforge waits repair`):
 the number is written in the card's `depends_on` through the card's own door, with one comment, and
 the section naming the title goes. ONLY A VERIFIED MATCH IS WRITTEN: a card that carries the title
 whole, the front the breakdown itself said completes it, or the card an operator named. What has no

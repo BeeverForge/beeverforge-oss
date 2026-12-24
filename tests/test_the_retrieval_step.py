@@ -16,20 +16,14 @@ is a gap and never "nothing was found", and the switch turns the whole step off.
 
 from __future__ import annotations
 
-import logging
-import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from beeverforge.contracts import AgentRunResult
-from beeverforge.product import role as product_role
 from beeverforge.product.index import retrieval
-from beeverforge.product.index.items import conversation_digest
 from beeverforge.product.module import ProductModule
-from beeverforge.product.role import ProductRole
 from tests import index_bed as bed
 
 
@@ -57,238 +51,11 @@ def _recall(project, lines) -> None:
     held.save(Path(project_memory_dir(project)) / INDEX_FILE)
 
 
-def _module(tmp_path, project, *, question: str, conversation: str = "person:U1",
-            audience: str = "internal", own: bool = True):
-    """What `ProductModule._write_facts` and the role's search read of a module answering
-    `question` — its checkout, its board, the turn's view and scope — and nothing else."""
-    root = tmp_path / "ws"
-    root.mkdir(exist_ok=True)
-    ctx = SimpleNamespace(available=True, corpus=bed.corpus(tmp_path / "context"),
-                          requirements_dir="requirements", domain=None)
-    fake = SimpleNamespace(
-        project=project, _combined=str(root), _turn_view=str(root) if own else str(tmp_path),
-        _workspace=lambda: None, _board_cards=lambda: bed.cards(), context=lambda: ctx,
-        _facts_for="U1", _question=question, _said_before="", _conversation=conversation,
-        _documents_audience=audience, _product_model=None)
-    fake._search_for_the_role = types.MethodType(ProductModule._search_for_the_role, fake)
-    return fake, root
-
-
-def _written(fake) -> Path:
-    into = ProductModule._write_facts(fake)
-    assert into is not None
-    fake._facts_dir = into
-    return into
-
-
-class _Harness:
-    """A harness that answers from a script, one answer per ask, and records every prompt."""
-
-    name = "stub"
-
-    def __init__(self, *answers: str) -> None:
-        self.answers = list(answers)
-        self.prompts: list[str] = []
-
-    def ask(self, *, sandbox, workspace, prompt, phase="ask"):
-        self.prompts.append(prompt)
-        said = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
-        return AgentRunResult(ok=True, summary=said)
-
-
 # ── acceptance: before the turn, a file ─────────────────────────────────────────────────────────
-
-def test_before_the_turn_the_hits_are_a_file_in_the_facts_pack(tmp_path):
-    project, _index = bed.build(tmp_path)
-    fake, _root = _module(tmp_path, project,
-                          question="What holds today about invoice numbering?")
-
-    into = _written(fake)
-
-    found = (into / retrieval.FOUND_DIR / retrieval.BEFORE).read_text()
-    assert "What holds today: REQ-0009." in found and "SUPERSEDED · REQ-0004" in found
-    readme = (into / "README.md").read_text()
-    assert f"`{into.name}/found/before-the-turn.md`" in readme
-    assert retrieval.recorded(bed.KEY)[-1]["by"] == retrieval.ENGINE
-
-
-def test_the_pre_turn_search_never_includes_an_unaddressed_line(tmp_path):
-    """D12: what a group said to somebody else is searchable and never prompted — the engine's
-    own search leaves it out, and only a search somebody asked for finds it, marked."""
-    project, _index = bed.build(tmp_path)
-    _recall(project, [
-        bed.said("tidewater", "the zeppelin tariff is agreed for next year", ts=_ts(3)),
-        bed.said("tidewater", "between us, the zeppelin tariff is a bluff", ts=_ts(2),
-                 addressed=False)])
-    fake, _root = _module(tmp_path, project, question="What about the zeppelin tariff?")
-
-    into = _written(fake)
-
-    before = (into / "found" / "before-the-turn.md").read_text()
-    assert "zeppelin tariff is agreed" in before
-    assert "bluff" not in before, "a line not said to the role was put in front of it"
-
-    fake._search_for_the_role(["zeppelin tariff"], 1)
-
-    asked = (into / "found" / "search-1.md").read_text()
-    assert "bluff" in asked and "said in a group to somebody else" in asked
-
 
 # ── the conversations' own rules ────────────────────────────────────────────────────────────────
 
-def test_a_private_conversation_s_lines_reach_only_that_conversation(tmp_path):
-    project, _index = bed.build(tmp_path)
-    _recall(project, [bed.said("person:ana", "my zeppelin quote is private", ts=_ts(1))])
-
-    bruno, _r = _module(tmp_path, project, question="the zeppelin quote",
-                        conversation="person:bruno")
-    into = _written(bruno)
-    bruno._search_for_the_role(["zeppelin quote"], 1)
-    assert "zeppelin quote is private" not in (into / "found" / "before-the-turn.md").read_text()
-    assert "zeppelin quote is private" not in (into / "found" / "search-1.md").read_text()
-
-    ana, _r = _module(tmp_path, project, question="the zeppelin quote", conversation="person:ana")
-    into = _written(ana)
-    ana._search_for_the_role(["zeppelin quote"], 1)
-    assert "zeppelin quote is private" in (into / "found" / "search-1.md").read_text()
-    assert "zeppelin quote is private" not in (into / "found" / "before-the-turn.md").read_text(), \
-        "the conversation in front of the role is not searched before its own turn"
-
-
-def test_a_pack_another_conversation_may_read_keeps_every_document_and_no_private_line(tmp_path):
-    """The shared view's degrade: an engineer in private, whose pack another turn may read, still
-    finds every document — the product's, everybody's (the product owner's decision of
-    2026-09-25) — and no private line, even their own."""
-    project, _index = bed.build(tmp_path)
-    _recall(project, [bed.said("person:edu", "my zeppelin note", ts=_ts(1))])
-    question = "Nordwind margin discount renewed zeppelin note"
-
-    own, _r = _module(tmp_path, project, question=question, conversation="person:edu",
-                      audience="internal")
-    into = _written(own)
-    own._search_for_the_role([question], 1)
-    assert "margin-review" in (into / "found" / "search-1.md").read_text()
-
-    shared, _r = _module(tmp_path, project, question=question, conversation="person:edu",
-                         audience="internal", own=False)
-    into = _written(shared)
-    shared._search_for_the_role([question], 1)
-    for name in ("before-the-turn.md", "search-1.md"):
-        text = (into / "found" / name).read_text()
-        assert "margin-review" in text, name
-        assert "my zeppelin note" not in text, name
-
-
-def test_a_client_s_own_turn_finds_every_document(tmp_path):
-    """The module's scope, on the path every turn takes: a client in a conversation of their own
-    finds the internal document too — whoever talks to the role reads everything the product
-    exposes (the product owner's decision of 2026-09-25)."""
-    from beeverforge.product.documents.record import turn_audience
-    from beeverforge.product.speaker import CLIENT as CLIENT_ROLE
-    from beeverforge.product.speaker import Person
-
-    project, _index = bed.build(tmp_path)
-    question = "Nordwind margin discount renewed"
-
-    client, _r = _module(tmp_path, project, question=question, conversation="person:cai",
-                         audience=turn_audience(Person(id="cai", role=CLIENT_ROLE),
-                                                private=True))
-    into = _written(client)
-    client._search_for_the_role([question], 1)
-
-    for name in ("before-the-turn.md", "search-1.md"):
-        text = (into / "found" / name).read_text()
-        assert "margin-review" in text, name
-
-
-def test_the_scope_of_a_pack_others_may_read_keeps_every_document_and_no_private_line(tmp_path):
-    """The module's own rule, beside the step's: a shared pack is searched for every document —
-    whoever talks to the role reads everything the product exposes (the product owner's decision
-    of 2026-09-25) — and never for a private conversation's lines."""
-    from beeverforge.contracts.document import INTERNAL
-    from beeverforge.product.module import _the_search_scope
-
-    project, _index = bed.build(tmp_path)
-    own, root = _module(tmp_path, project, question="x", conversation="person:edu",
-                        audience=INTERNAL)
-    shared, _r = _module(tmp_path, project, question="x", conversation="person:edu",
-                         audience=INTERNAL, own=False)
-
-    assert _the_search_scope(own, str(root)) == (INTERNAL, "person:edu", True)
-    assert _the_search_scope(shared, str(root)) == (INTERNAL, "person:edu", False)
-
-
-def test_a_search_for_a_pack_others_may_read_holds_no_private_line_whatever_it_is_handed(
-        tmp_path):
-    """The step's own belt: handed a private conversation for a pack that is not the turn's
-    alone, neither search holds that conversation's lines — and both hold every document."""
-    project, _index = bed.build(tmp_path)
-    _recall(project, [bed.said("person:edu", "my zeppelin note", ts=_ts(1))])
-    question = "Nordwind margin discount renewed zeppelin note"
-
-    _found, before = retrieval.before_the_turn(project, question=question, audience="internal",
-                                               conversation="person:edu", own=False)
-    _founds, asked = retrieval.for_the_role(project, [question], round_=1, audience="internal",
-                                            conversation="person:edu", own=False)
-
-    for text in (before, asked):
-        assert "margin-review" in text and "my zeppelin note" not in text
-
-
-def test_the_search_before_the_turn_runs_once_per_turn(tmp_path):
-    """The role is built again for a draft or a judgement after the answer: the pack it gets
-    carries the same file, and the search is not run — nor recorded — twice."""
-    project, _index = bed.build(tmp_path)
-    fake, _root = _module(tmp_path, project, question="invoice numbering")
-
-    first = _written(fake)
-    second = _written(fake)
-
-    assert (second / "found" / "before-the-turn.md").read_text().startswith("# Found")
-    assert first == second     # one name for the pack, whatever the pass
-    assert [r["by"] for r in retrieval.recorded(bed.KEY)] == [retrieval.ENGINE]
-
-
-def test_the_search_before_the_turn_never_runs_under_the_semaphore(tmp_path):
-    from beeverforge.product import semaphore
-    from beeverforge.product.module import _the_search_before_the_turn
-
-    project, _index = bed.build(tmp_path)
-    fake, root = _module(tmp_path, project, question="invoice numbering")
-
-    with semaphore.held(project):
-        assert _the_search_before_the_turn(fake, str(root)) == ({}, [])
-    assert retrieval.recorded(bed.KEY) == []
-
-
 # ── acceptance: every search is recorded ────────────────────────────────────────────────────────
-
-def test_every_search_is_recorded_with_who_asked_the_query_the_hits_and_the_conversation(
-        tmp_path, caplog):
-    project, _index = bed.build(tmp_path)
-
-    with caplog.at_level(logging.INFO, logger="beeverforge.product.index"):
-        retrieval.before_the_turn(project, question="What holds today about invoice numbering?",
-                                  conversation="person:ana")
-        retrieval.for_the_role(project, ["fuel surcharge"], round_=1,
-                               conversation="person:ana")
-
-    engine, role = retrieval.recorded(bed.KEY)[-2:]
-    assert (engine["by"], role["by"]) == (retrieval.ENGINE, retrieval.ROLE)
-    assert engine["query"] == "What holds today about invoice numbering?"
-    assert role["query"] == "fuel surcharge" and role["round"] == 1 and role["overheard"]
-    assert engine["conversation"] == conversation_digest("person:ana")
-    assert "req:0009" in {h["id"].split("!")[0] for h in engine["hits"]}
-    assert any(shown.split("!")[0] == "req:0004" for h in engine["hits"]
-               for shown in h["history"]), "the record says what was shown under what"
-    raw = retrieval.searches_path(bed.KEY).read_text()
-    assert "person:ana" not in raw, "the conversation is kept as a digest, never read back"
-    assert "invoice numbering" not in caplog.text, "the log carries the counts, never the words"
-    assert "BEEVERFORGE_PRODUCT_SEARCH product=" in caplog.text
-    assert "BEEVERFORGE_PRODUCT_FOUND project=tidewater by=engine searches=1 hits=" in caplog.text
-    assert "BEEVERFORGE_PRODUCT_FOUND project=tidewater by=role searches=1" in caplog.text, \
-        "what retrieval costs a turn is measured: a line per file, with its size"
-
 
 def test_the_record_forgets_what_the_transcript_forgets(tmp_path, monkeypatch):
     from beeverforge.product.index.search import Found, Query
@@ -340,35 +107,6 @@ def test_a_deletion_request_forgets_what_was_derived_from_the_conversations(tmp_
 
 # ── the step's edges ────────────────────────────────────────────────────────────────────────────
 
-def test_the_switch_turns_the_step_off(tmp_path, monkeypatch):
-    from beeverforge.product.module import _may_search, _the_search_before_the_turn
-
-    project, _index = bed.build(tmp_path)
-    fake, root = _module(tmp_path, project, question="invoice numbering")
-    fake._facts_dir = tmp_path
-    monkeypatch.setenv(retrieval.SWITCH_ENV, "off")
-
-    assert _the_search_before_the_turn(fake, str(root)) == ({}, [])
-    assert not _may_search(fake)
-
-
-def test_a_memory_that_could_not_be_searched_is_a_gap_never_nothing(tmp_path, monkeypatch):
-    project, _index = bed.build(tmp_path)
-    fake, _root = _module(tmp_path, project, question="invoice numbering")
-
-    def broken(*_a, **_k):
-        raise RuntimeError("database disk image is malformed")
-
-    monkeypatch.setattr(retrieval, "before_the_turn", broken)
-    into = _written(fake)
-
-    assert not (into / "found").exists()
-    readme = (into / "README.md").read_text()
-    assert "could not be searched" in readme and "unknown, not absent" in readme
-    assert "database disk image is malformed" not in readme, \
-        "what failed, in its own words, is the operator's — never in what the role reads"
-
-
 def test_a_short_message_is_searched_with_the_lines_before_it():
     said = ("## Conversa até aqui (mais antigo primeiro)\n"
             "pessoa: what did we decide about invoice numbering?\n"
@@ -378,15 +116,6 @@ def test_a_short_message_is_searched_with_the_lines_before_it():
         "e o segundo?\nwhat did we decide about invoice numbering?\nREQ-0009 holds.")
     assert retrieval.query_of("what holds about invoice numbering?", said) == (
         "what holds about invoice numbering?")
-
-
-def test_the_facts_section_names_what_the_engine_found():
-    role = ProductRole(_Harness("x"), mounted={"facts": ".beeverforge-facts-ab12"})
-
-    section = "\n".join(role._facts_section())
-
-    assert ".beeverforge-facts-ab12/found/before-the-turn.md" in section
-    assert product_role._FOUND_BEFORE == retrieval.BEFORE
 
 
 def test_the_scheduled_pass_brings_the_index_up_to_the_documents(tmp_path, monkeypatch):
