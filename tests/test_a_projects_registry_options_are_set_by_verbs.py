@@ -634,11 +634,8 @@ def test_a_box_is_given_a_volume_or_a_network_by_name_only(registered, asked):
     {"cache_volume": "acme_temporal_db"},
     {"cache_volume": "beeverforge_beeverforge_repos"},
     {"network": "beeverforge_default"},
-    {"network": "acme-factory_default"},
 ])
-def test_a_box_is_never_given_the_deployments_own_volume_or_network(
-        registered, monkeypatch, asked):
-    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "acme-factory")
+def test_a_box_is_never_given_the_deployments_own_volume_or_network(registered, asked):
     before = registered.read_bytes()
 
     out = _act("project_set_box_options", project="api", options=asked)

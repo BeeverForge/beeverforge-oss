@@ -15397,12 +15397,10 @@ _THE_DEPLOYMENTS_VOLUME = re.compile(
 def _is_the_deployments(key: str, name: str) -> bool:
     """Whether the docker volume or network `name` is the deployment's own. On its network a box
     reaches the engine and its database, which ask nobody who they are."""
-    import os
-
     if key == "cache_volume":
         return bool(_THE_DEPLOYMENTS_VOLUME.fullmatch(name))
-    stacks = {"beeverforge", "openfactory", os.environ.get("COMPOSE_PROJECT_NAME", "").strip()}
-    return name.lower() in {f"{stack.lower()}_default" for stack in stacks if stack}
+    # by the names the compose files declare: a stack started under another one is not known here
+    return name.lower() in ("beeverforge_default", "openfactory_default")
 
 
 def _not_the_boxs(name: str, tokens: set[str]) -> bool:
