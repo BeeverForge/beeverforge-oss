@@ -14,7 +14,9 @@ handover.
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections import deque
 from pathlib import Path
 
 import pytest
@@ -537,3 +539,64 @@ async def test_the_stream_ends_when_the_token_that_opened_it_is_rotated(open_pan
 
     assert any(isinstance(c, str) and c.startswith("event: ended") for c in rest), rest
     assert rest[-1] is Stream.END
+
+
+async def test_a_status_line_that_comes_back_or_is_cleared_again_reaches_the_stream(open_panel):
+    from beeverforge.api import product_chat
+
+    hub = product_chat.ProductChat()
+    ana, bruno = _sub("ana", "acme"), _sub("bruno", "acme")
+    for sub in (ana, bruno):
+        sub.held, sub.frames = None, asyncio.Queue()
+        hub._subs.add(sub)
+    watch = product_chat._Watch(hub, "project:acme", "acme")
+
+    for turn, stage in (("t1", "reading"), ("t1", "board"), ("t1", "reading"), ("t1", ""),
+                        ("t1", "board"), ("t1", "")):
+        watch._stream({"turn": turn, "stage": stage})
+    for sub in (ana, bruno):
+        while not sub.frames.empty():
+            product_chat.publish(sub, product_chat.in_conversation(sub.frames.get_nowait()[1],
+                                                                   sub.conversation))
+
+    said = [record["envelope"]["data"]["text"] for record in open_panel.after(0)[0]]
+    assert said == ["reading", "board", "reading", "", "board", ""]
+
+
+async def test_a_second_expiry_on_one_connection_is_said_too(open_panel, monkeypatch):
+    from beeverforge.api.app import app
+
+    monkeypatch.setattr(open_panel, "_history", deque(maxlen=1))
+
+    def lose_some(name):
+        for n in range(3):
+            open_panel.publish_floor({"kind": "update", "project": "acme",
+                                      "projects": [{"name": f"{name}{n}"}]})
+
+    async with Stream(app, EVENTS) as stream:
+        await stream.read(1)
+        lose_some("first")
+        first = await _until(stream, count=1)
+        lose_some("second")
+        second = await _until(stream, count=1)
+
+    assert [frame["kind"] for _id, frame in first + second] == ["resync", "resync"]
+
+
+def test_the_floors_goodbye_publishes_no_exception_text(open_panel, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api import app as panel
+
+    def broken(_project):
+        raise RuntimeError("/srv/secret/path token=abc123")
+
+    monkeypatch.setattr(panel, "_stream_snapshot", broken)
+    with TestClient(panel.app).websocket_connect("/api/stream") as ws:
+        while ws.receive_json()["kind"] != "bye":
+            pass
+
+    [bye] = [r["envelope"] for r in open_panel.after(0)[0]
+             if "abc123" in json.dumps(r) or r["envelope"]["kind"] == "ended"
+             or r["envelope"]["kind"] == "bye"]
+    assert "abc123" not in json.dumps(bye) and "secret" not in json.dumps(bye)
