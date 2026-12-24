@@ -2462,8 +2462,8 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
          (`rehearsal.verify`) and a verified plan is recorded with the verdict, for the builder.
 
     NOTHING HERE PARKS A CARD: no Needs Action before a job exists. What cannot run degrades with
-    its reason — and a door reads a degraded answer as "could not check": the card is not started,
-    and is checked again.
+    its reason — and a door reads a degraded answer as "could not check": the card is checked again
+    at the next door, and after `ready.TRIES` in a row starts without its check.
 
     IN SHADOW (`ready.mode_of`, the default) THE NEW JUDGEMENT HOLDS NOTHING: what the contract's
     references and the rehearsal find is recorded as the verdict the door WOULD have given
@@ -2554,7 +2554,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         _pf_emit(events, inp.project, inp.issue,
                  "note" if reason in _INTENTIONAL else "warning",
                  f"pre-flight did not run ({reason})"
-                 + ("" if reason in _INTENTIONAL else " — the card is NOT started"))
+                 + ("" if reason in _INTENTIONAL else " — the card is not checked"))
         if reason not in _INTENTIONAL:
             logs.announce(activity.logger, f"BEEVERFORGE_PREFLIGHT: DEGRADED for "
                                            f"{inp.project}#{inp.issue} — {reason}",

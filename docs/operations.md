@@ -1206,9 +1206,11 @@ command line): recorded as `BEEVERFORGE_NOT_READY_FORCED`, and counted as a **fa
 delivered.
 
 **When the check cannot run** (the checkout failed, the model is down, its answer unreadable) the
-card is **not started** at a gate, is tried again at the next door, and after three doors in a row
-the channel is told (`BEEVERFORGE_REHEARSAL_COULD_NOT_RUN`); in shadow it starts unjudged, said in
-the log by the same name. `preflight.enabled: false` admits cards without a rehearsal, recorded as
+card is not started at a gate and is tried again at the next door; at the third door in a row it
+**starts without its check**: recorded as `not-rehearsed` with the reason, one note on the card, and
+the channel told (`BEEVERFORGE_REHEARSAL_COULD_NOT_RUN`). Two things still start nothing: a proof
+plan that cannot be written, and a wait whose state cannot be read; after three doors the channel is
+told. In shadow the card starts unjudged at the first door, said in the log by the same name. `preflight.enabled: false` admits cards without a rehearsal, recorded as
 `not-rehearsed`; `preflight.code_check: false` keeps the rehearsal from exploring the checkout,
 and the platform still verifies every file against it.
 

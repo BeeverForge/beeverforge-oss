@@ -199,6 +199,7 @@ def test_the_calls_outside_the_tracker_and_the_forge_are_counted_too(gh, clock, 
         "api rest": 3, "api graphql": 1, "issue edit": 1}
 
 
+@pytest.mark.whole_tree
 def test_every_place_the_adapters_run_gh_counts_the_call():
     """A run that is not counted would be said to be somebody else's spend."""
     import beeverforge.adapters as adapters

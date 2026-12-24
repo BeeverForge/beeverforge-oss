@@ -353,6 +353,19 @@ def test_a_requirements_own_open_question_carries_its_answer_in_the_products_num
         ("Does REQ-0001 round up?", "as REQ-0001 says")]
 
 
+def test_an_open_question_written_over_several_lines_is_read_whole_and_meets_its_answer(tmp_path):
+    root = _tree(tmp_path / "product", {_file(1, "Totals"): _requirement(1, "Totals").replace(
+        "## Why", "## Open questions\n\nStill to settle:\n- Does the total\n  round up, or\n"
+                  "  down?\n- Who reads it?\n\nA note.\n\n## Why")})
+    record = {"requirements": [{"kind": importing.NEW, "number": 1}],
+              "answers": [{"question": "Does the total round up, or down?", "answer": "up"}]}
+
+    review = importing.review(record, load_corpus(root / "requirements"))
+
+    assert [(o.text, o.answer) for o in review.open] == [
+        ("Does the total round up, or down?", "up"), ("Who reads it?", "")]
+
+
 def test_a_decision_and_a_change_are_never_answered(tmp_path):
     root = _tree(tmp_path / "product", {
         _file(1, "Totals"): _requirement(1, "Totals", status="accepted"),

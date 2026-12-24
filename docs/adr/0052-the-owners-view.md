@@ -544,6 +544,16 @@ protocol*, below). At 3.3 ms and 2.2 ms per source, the cost reaches a second pe
 180 sources (1000 / 5.5). The design it needs (the maps of all N, the code of the few, within
 "facts are files") is left for when a product that size exists to measure it on.
 
+**Amended (2026-12-24, #74): measured at 200 sources, and the deferral is kept.** With nothing
+moved and inside the window, a turn at 200 sources waits 2.3 seconds before the model starts
+(`docs/measurements/74-many-sources/`). The map check now reads only what moved (0.59 to 0.13
+seconds there); composing the view still grows with N and is most of what is left, with the
+session's copy of it. The view and the map check together are 1.36 seconds there, 6.8 ms per
+source, so on the fixture they pass the second the paragraph above put near 180 sources. (Its
+2.2 ms for the map check may be low: the fixture's maps were then refused before a file was read.)
+The deferral stands because no product of that size exists: the wait is accepted until one does,
+and a source with more files than the fixture's handful will cost more.
+
 ### D17 — The system layer, derived without a model
 
 Components, and how they talk to each other — the APIs, the events, the databases, the queues —
@@ -682,8 +692,9 @@ section (`role.py::_board_section`) stays beside the briefing or is folded into 
 demand is the mitigation, and it is measured on a real multi-repo product before #268's first slice
 is called done — not on a fixture alone. The deferral of a relevance filter (D16, amended for #369)
 is wrong if a measurement on a real product shows the view and the map check costing a second or
-more per turn. That is near 180 sources at the 5.5 ms per source measured on the fixture, or fewer
-on a product whose sources hold many more files than the fixture's.
+more per turn. The fixture passes that second before 200 sources (1.36 seconds there, #74), which
+does not settle it: a real product of that size does, and one whose sources hold many more files
+than the fixture's gets there with fewer.
 
 **A topology derived without a model (Part II).** It can be incomplete where a system hides its
 interfaces — reflection, runtime configuration. The map says what it could not derive rather than
@@ -809,7 +820,7 @@ is thin.
 - **N sources mounted.** Disk, and the time of keeping N caches current; sparse checkout bounds
   it, and the measurement above says by how much. The round trips are bounded by the window and
   the parallelism, and what is still per source on every turn is the view and the map check:
-  5.5 ms per source on the fixture (D16, amended for #369).
+  6.8 ms per source on the fixture at 200 sources (D16, amended for #74).
 - **A reader per interface format.** OpenAPI, AsyncAPI, proto, migrations, compose, Kubernetes and
   Terraform each need a deterministic reader the platform keeps. A format it does not read is a
   gap the map names (D17), never a component silently missing.

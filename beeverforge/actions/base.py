@@ -523,7 +523,7 @@ class ActionSpec:
     #: forgetful case is the closed one.
     scope: str = FLOOR
     #: THE LEAST ROLE THAT MAY RUN THIS ROW (ADR-0057 D3). Declared on every row; empty means
-    #: nobody wrote one, and the guard in `test_the_roles_are_the_six_of_the_decision_record.py`
+    #: nobody wrote one, and the guard in `test_the_roles_are_those_of_the_decision_record.py`
     #: fails the suite until it is declared.
     role: str = ""
     #: WHETHER THIS ROW NEEDS THE PROJECT'S CODE (#992). A product may start before its code — a
