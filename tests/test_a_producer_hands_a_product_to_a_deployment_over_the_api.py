@@ -284,6 +284,26 @@ def test_a_product_that_does_not_exist_yet_is_answered_with_who_starts_it(door):
     assert not handoff_door.uploads().exists() or not list(handoff_door.uploads().iterdir())
 
 
+def test_a_product_started_before_its_code_takes_a_submission(door):
+    import asyncio
+
+    admin = actions.Actor(id="root", via="cli", admin=True)
+    started = asyncio.run(actions.perform("product_start", by=admin, project="newco",
+                                          docs_repo="newco-context"))
+    assert started.ok, started.message
+
+    said = _submit(door, _zip(), project="newco")
+
+    assert said.status_code == 200 and said.json()["data"]["state"] == "waiting", said.text
+    assert (importing.inbox(_registered("newco")) / said.json()["data"]["reference"]).is_dir()
+
+
+def _registered(name: str):
+    from beeverforge.registry import ProjectRegistry
+
+    return ProjectRegistry().get(name)
+
+
 # ── the archive is hostile input ─────────────────────────────────────────────────────────────────
 
 def _unpack(tmp_path: Path, data: bytes) -> Path:
