@@ -306,12 +306,15 @@ def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
 class _Watch:
     """The one reader of one open conversation."""
 
-    def __init__(self, hub: ProductChat, product: str, conversation: str) -> None:
+    def __init__(self, hub: ProductChat, product: str, conversation: str,
+                 since: int | None = None) -> None:
         from beeverforge.product import door
 
         self.hub, self.product, self.conversation = hub, product, conversation
         self.wid = door.workflow_id(product, conversation)
-        self.cursor = 0
+        #: `since` resumes a reader that stopped: what came after it is told, not history
+        self.since = since
+        self.cursor = since or 0
         self.raw: dict | None = {"running": False, "fast": 0, "waiting": []}
         self.primed = asyncio.Event()
         self.poke = asyncio.Event()
@@ -357,7 +360,7 @@ class _Watch:
         # THE FIRST READ ONLY SETS THE CURSOR: what came before it is history, and a subscriber is
         # handed history from the transcript. A conversation started again from nothing (its
         # count below the cursor) is read from its beginning.
-        if self.primed.is_set() or seq < self.cursor:
+        if self.primed.is_set() or self.since is not None or seq < self.cursor:
             self._deliver(entries)
             if entries:
                 # SOMETHING WAS SAID OR ANSWERED: what waits may have changed — a proposal staged,
@@ -435,7 +438,7 @@ class ProductChat:
 
         return await door._engine()
 
-    async def subscribe(self, sub: Subscriber) -> None:
+    async def subscribe(self, sub: Subscriber, *, since: int | None = None) -> None:
         """Attach `sub`, starting its conversation's reader if nobody was reading it, and return
         once that reader has read the conversation once — so its live frames start after a cursor
         that was set before its history is read. What arrives meanwhile is HELD (`release`)."""
@@ -443,7 +446,7 @@ class ProductChat:
         key = (sub.product, sub.conversation)
         watch = self._watches.get(key)
         if watch is None or watch.task is None or watch.task.done():
-            watch = _Watch(self, sub.product, sub.conversation)
+            watch = _Watch(self, sub.product, sub.conversation, since)
             self._watches[key] = watch
             watch.task = asyncio.create_task(watch.run())
         with contextlib.suppress(TimeoutError):
@@ -496,6 +499,11 @@ class ProductChat:
             if now != sub.staged:
                 sub.staged = now
                 self._put(sub, {"kind": "staged", "staged": now})
+
+    def cursor(self, product: str, conversation: str) -> int | None:
+        """Where this conversation's reader is, once it has read it."""
+        watch = self._watches.get((product, conversation))
+        return watch.cursor if watch is not None and watch.primed.is_set() else None
 
     def poke(self, product: str, conversation: str) -> None:
         """Something was just sent into this conversation: read it now, not at the next tick."""
@@ -795,8 +803,14 @@ def publish(sub: Subscriber | None, frame: dict, *, alone: bool = False) -> None
         only = ""
     else:
         only = (owner_of(sub.own) if sub is not None and sub.own else "") or _NOBODY
-    if (sub is not None and shared_words and not sub.restricted
-            and not feed.said_once(frame, conversation=sub.conversation, product=sub.product)):
+    # ONCE PER AUDIENCE: a room's words are one for everybody, the words of a conversation not
+    # everybody opens one per person, however many sockets and followers are handed them
+    if (sub is not None and shared_words
+            and not feed.said_once(frame, conversation=f"{sub.conversation} {only}",
+                                   product=sub.product)):
+        return
+    if (sub is not None and kind in ("presence", "staged") and feed.said_already(
+            dict(frame), about=(sub.product, sub.conversation, only, kind))):
         return
     if kind == "said":
         frame = {**frame, "mine": False}
