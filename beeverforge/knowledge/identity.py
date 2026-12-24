@@ -236,12 +236,6 @@ def _current(concepts, verdicts, where, modules, rewritten) -> dict[str, datetim
     return current
 
 
-def written_after(concept: Concept, stamp: str) -> bool:
-    """Whether a pass wrote `concept` after `stamp`, the `generated_at` of another text."""
-    return ((concept.generated_by or "").startswith(MACHINE)
-            and _when(concept.generated_at) > _when(stamp))
-
-
 def _newer(current: Mapping[str, datetime], module: str, concept: Concept) -> bool:
     """Whether `module` has a current description written after `concept`."""
     return module in current and _when(concept.generated_at) < current[module]

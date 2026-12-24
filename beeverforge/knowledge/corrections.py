@@ -32,7 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Container, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -201,19 +201,12 @@ def standing(project, source: Path, *, at: str,
     return ([r for r in rows if not r.get("changed")], [r for r in rows if r.get("changed")])
 
 
-def targets(row: dict, concept: Concept, files: Container[str]) -> bool:
-    """Whether `concept` is what `row` is about, in a bundle that holds `files`. A record is of the
-    concept it names. When a pass gave that one a new title its file is gone, and the record is of
-    the description a pass wrote after it: never of another text about the same module, a person's
-    or one that was there already. A confirmation is of one text, and of no other."""
-    same_file = concept._file == row.get("concept")
-    if not row.get("statement"):
-        return same_file and concept.generated_at == row.get("generated_at", "")
-    if same_file or row.get("concept") in files:
-        return same_file
-    module = row.get("module") or ""
-    return (bool(module) and concept.module == module
-            and identity.written_after(concept, row.get("generated_at", "")))
+def targets(row: dict, concept: Concept) -> bool:
+    """Whether `concept` is what `row` is about: the concept it names, and no other text of the same
+    module. When a pass gives that one a new title, the new text needs no search: it is written told
+    of the record and carries its id (`stamp`). A confirmation is of one text, as it was written."""
+    return concept._file == row.get("concept") and (
+        bool(row.get("statement")) or concept.generated_at == row.get("generated_at", ""))
 
 
 def of_module(rows: Iterable[dict], module: str, modules: Sequence[str]) -> list[dict]:
@@ -285,7 +278,6 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
 
     holding, again = standing(project, source, at=at)
     by_id = {r["id"]: r for r in holding}
-    files = {c._file for c in concepts}
     bound: dict[str, dict] = {}
     for row in holding:
         if not row.get("module"):
@@ -295,7 +287,7 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
                     row["module"] = found
                     bound[row["id"]] = {"module": found}
     gone = [r for r in holding if not r.get("statement")
-            and not any(targets(r, c, files) for c in concepts)]
+            and not any(targets(r, c) for c in concepts)]
     for row in gone:                                  # the text confirmed was rewritten
         bound[row["id"]] = {"changed": at}
         again.append({**row, "changed": at})
@@ -307,7 +299,7 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
     owed: list[str] = []
     for concept in concepts:
         path = Path(bundle_dir) / concept._file
-        mine = [r for r in by_id.values() if targets(r, concept, files)]
+        mine = [r for r in by_id.values() if targets(r, concept)]
         status, ids, notes = concept.status, list(concept.corrections), []
         lost = any(i not in by_id for i in ids)
         if status != "draft" and ids and (lost or verdicts.get(concept._file)
@@ -336,6 +328,13 @@ def apply(project, bundle_dir: Path, source: Path, concepts: Sequence[Concept],
                                 or any(n not in text for n in notes)):
             path.write_text(new, encoding="utf-8")
             changed += 1
+    # A TEXT CORRECTED AND GONE, with no other that carries the record (a newer one of the module
+    # took its place, written by a pass that was not told): the module is described again, told
+    there = {c._file for c in concepts}
+    carried = {i for c in concepts for i in c.corrections}
+    owed += [r["module"] for r in by_id.values() if r.get("corrected")
+             and r.get("concept") not in there and r["id"] not in carried
+             and r.get("module") in modules]
     gaps = tuple(
         Gap(kind=LOOK_AGAIN, path=r.get("concept", ""),
             detail=(f"'{r.get('title')}': " + (f"«{r['statement']}» was recorded as wrong"

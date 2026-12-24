@@ -371,18 +371,20 @@ def test_a_concept_of_another_repository_is_not_confirmed_since_nothing_would_ma
     assert kept == ["", "owner/repo"]
 
 
-@pytest.mark.parametrize("who", ["human:rui", "machine:backfill"])
-def test_another_text_about_the_same_module_is_not_what_was_corrected(tmp_path, monkeypatch, who):
+@pytest.mark.parametrize(("who", "written"), [("human:rui", AT), ("machine:backfill", AT),
+                                              ("machine:backfill", "2026-11-21T10:00:00+00:00")])
+def test_another_text_about_the_same_module_is_not_what_was_corrected(tmp_path, monkeypatch, who,
+                                                                      written):
     from beeverforge.onboarding import onboard
 
     code, bundle = _world(tmp_path, monkeypatch, [])
     other = Concept(type="policy", title="Who drains the queue", module="queue",
-                    status="stable", generated_by=who, generated_at=AT,
+                    status="stable", generated_by=who, generated_at=written,
                     what_it_does="Rui drains it.", sources=read_concepts(bundle)[0].sources)
     write_okf(bundle, manifest=read_manifest(bundle), concepts=[other])
     [mine] = [c for c in read_concepts(bundle) if c.title == "The queue"]
-    corrections.record(corrections.inbox_for(_project()), repo="owner/repo", concept=mine,
-                       statement=WRONG, corrected=RIGHT, who="ana", at=AT)
+    row = corrections.record(corrections.inbox_for(_project()), repo="owner/repo", concept=mine,
+                             statement=WRONG, corrected=RIGHT, who="ana", at=AT)
 
     def theirs() -> Concept:
         return next(c for c in read_concepts(bundle) if c.title == "Who drains the queue")
@@ -394,4 +396,6 @@ def test_another_text_about_the_same_module_is_not_what_was_corrected(tmp_path, 
         monkeypatch.setattr(onboard, "semantic_pass_for", reads)
         _renew(code, bundle)
         assert (bundle / theirs()._file).read_text(encoding="utf-8") == as_written
-    assert "The queue worker" in {c.title for c in read_concepts(bundle)}
+    [new] = [c for c in read_concepts(bundle) if c.title == "The queue worker"]
+    assert (new.status, new.corrections) == ("stable", [row["id"]])
+    assert RIGHT in (bundle / new._file).read_text(encoding="utf-8")
