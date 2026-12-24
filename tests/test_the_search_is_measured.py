@@ -2,7 +2,7 @@
 
 No model: the stand-in below makes the same vector of every text. It is enough to say that the
 product's own indexing and search read the whole set; the counts of the real models are CI's
-(`python -m beeverforge.product.index.measure`)."""
+(`scripts/search_measure.py`)."""
 
 from __future__ import annotations
 

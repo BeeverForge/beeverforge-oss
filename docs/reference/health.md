@@ -379,7 +379,7 @@ counts how many find their source among the first 3 results and the first 8. A q
 heading counts only when the result opens at that heading. No model writes anything and nothing
 judges an answer.
 
-It runs on every pull request (`python -m beeverforge.product.index.measure`, with the model the
+It runs on every pull request (`python scripts/search_measure.py`, with the model the
 worker image carries) and in `beeverforge doctor`, where the line is `search_measure`. It loads the
 model, so the doctor takes a few seconds longer and, with the multilingual model, about 1.5 GB of
 memory while it does.

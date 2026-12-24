@@ -161,7 +161,7 @@ jobs:
             curl -fsSL --retry 3 -o ".embed-model/$f" \
               "https://huggingface.co/minishlab/potion-multilingual-128M/resolve/$EMBED_REVISION/$f"
           done
-      - run: python -m beeverforge.product.index.measure
+      - run: python scripts/search_measure.py
 
   test:
     needs: [lint, unit, integration, search-measure]

@@ -12,13 +12,12 @@ exact words for days and answered all the while; that is what this is for.
 The deployment's own index, records and search record are never touched: the run has a folder of
 its own, removed with it.
 
-    python -m beeverforge.product.index.measure
+`beeverforge doctor` runs it on a deployment; CI runs it through `scripts/search_measure.py`.
 """
 
 from __future__ import annotations
 
 import shutil
-import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -155,26 +154,3 @@ def measure(embedder=None, degraded: str = "", *, set_dir: Path = SET_DIR) -> Me
                     top8=len(asked) - len(missed8), missed3=tuple(missed3),
                     missed8=tuple(missed8), degraded=why,
                     embedder=getattr(embedder, "id", ""), seconds=time.monotonic() - started)
-
-
-def main() -> int:
-    """What CI runs: measure with the configured model, print, and fail by name. A model with no
-    floor fails here — a run that judges nothing is not a pass."""
-    from beeverforge.adapters.embed.registry import for_the_index
-
-    embedder, why = for_the_index()
-    measured = measure(embedder, why)
-    print(f"search measure ({measured.embedder or 'no model'}, {measured.seconds:.1f} s): "
-          f"{measured.numbers()}")
-    print(f"not in the first 3: {', '.join(measured.missed3) or 'none'}")
-    print(f"not in the first 8: {', '.join(measured.missed8) or 'none'}")
-    wrong = measured.failures()
-    if not wrong and measured.floors is None:
-        wrong = [f"no floor is written for the model {measured.embedder}"]
-    for line in wrong:
-        print(f"FAIL: {line}", file=sys.stderr)
-    return 1 if wrong else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
