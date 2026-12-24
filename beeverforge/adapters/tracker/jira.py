@@ -430,6 +430,15 @@ def unbalanced_at(scope: str) -> tuple[str, int] | None:
 _A_SAFE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
 
+def _blockers(fields: dict) -> list[str]:
+    """The issues that block this one. `inwardIssue` on a link means this issue reads the type's
+    inward words, "is blocked by"."""
+    keys = (str((link.get("inwardIssue") or {}).get("key") or "")
+            for link in (fields.get("issuelinks") or [])
+            if str((link.get("type") or {}).get("name") or "").casefold() == "blocks")
+    return list(dict.fromkeys(k for k in keys if k))
+
+
 def _address_refused(address: str) -> str:
     """Why the credential may not be sent to `address`, or `""` — a scheme other than https, or
     user-info. Never repeats the address, which may hold the user-info it refuses."""
@@ -442,6 +451,7 @@ def _address_refused(address: str) -> str:
     if "@" in parts.netloc:
         return "carries user-info in its address"
     return ""
+
 
 class JiraTracker:
     """Jira Cloud REST v3. Satisfies `TrackerAdapter`."""
@@ -1102,7 +1112,7 @@ class JiraTracker:
     #: `resolution` is here for `_closed_reason` and for nothing else: a field that is not asked
     #: for is not answered, and a withdrawn card would read as delivered for want of one word.
     _LIST_FIELDS = ["summary", "description", "status", "resolution", "labels", "assignee",
-                    "updated", "parent", "subtasks", "issuelinks"]
+                    "updated", "parent"]
 
     def list_tickets(self, *, state: str = "all", updated_since: str = "",
                      limit: int = 0) -> list[TicketSummary] | None:
@@ -1299,11 +1309,6 @@ class JiraTracker:
         body = self._text(fields.get("description"))
         ref = str(issue.get("key") or "")
         parent = ((fields.get("parent") or {}).get("key")) or ""
-        # `inwardIssue` on a link means this issue reads the type's inward words, "is blocked by"
-        blockers = [str((link.get("inwardIssue") or {}).get("key") or "")
-                    for link in (fields.get("issuelinks") or [])
-                    if str((link.get("type") or {}).get("name") or "").casefold() == "blocks"]
-        written = depends_on_fields(body, ref)["depends_on"]
         return TicketSummary(
             ref=ref,
             title=str(fields.get("summary") or ""),
@@ -1314,14 +1319,15 @@ class JiraTracker:
             assignees=[str(assignee)] if assignee else [],
             updated_at=str(fields.get("updated") or ""),
             parent=str(parent),
-            children=[str(s["key"]) for s in (fields.get("subtasks") or []) if s.get("key")],
-            depends_on=list(dict.fromkeys([*written, *(k for k in blockers if k)])),
+            depends_on=depends_on_fields(body, ref)["depends_on"],
         )
 
     def relations_of(self, refs: list[str]) -> dict[str, CardRelations] | None:
-        """The children of `refs` (`ReadsRelations`, #510): one `parent in (…)` search per
-        `_PAGE` cards. The list already carries each card's parent, sub-tasks and links, but an
-        epic's children are not among its sub-tasks, and the older closed ones are on no list.
+        """The children and the blocking issues of `refs` (`ReadsRelations`, #510): one search per
+        `_PAGE` cards, answered with the cards themselves, for their links, and what they parent.
+
+        NOT ON THE LIST (`_summary`): what waits there orders the product role's queue, which has
+        to be the pickup's own order, and the pickup reads the waits a card's text holds.
 
         Unscoped by `scope_jql`, as `children_of` is: a child outside the slice is still one."""
         keys = list(dict.fromkeys(str(r) for r in refs))
@@ -1330,8 +1336,10 @@ class JiraTracker:
             chunk = keys[start:start + _PAGE]
             named = ", ".join(f'"{key}"' for key in chunk)
 
-            def page(token: str | None, jql: str = f"parent in ({named}) ORDER BY key") -> dict:
-                payload: dict = {"jql": jql, "fields": ["parent"], "maxResults": _PAGE}
+            def page(token: str | None, jql: str = f"parent in ({named}) OR key in ({named}) "
+                                                   f"ORDER BY key") -> dict:
+                payload: dict = {"jql": jql, "fields": ["parent", "issuelinks"],
+                                 "maxResults": _PAGE}
                 if token:
                     payload["nextPageToken"] = token
                 return self._call("POST", "search/jql", payload)
@@ -1339,10 +1347,15 @@ class JiraTracker:
             try:
                 rows, why = every_page(page)
             except Exception as exc:  # noqa: BLE001 — unread children are unknown, never none
-                log.warning("could not read the children of %s cards of %s (%s)", len(chunk),
+                log.warning("could not read the relations of %s cards of %s (%s)", len(chunk),
                             self.project_key, str(exc)[:200])
                 return None
-            out.update({key: CardRelations(children_more=bool(why)) for key in chunk})
+            # A CARD WHOSE OWN ROW DID NOT COME IS LEFT OUT: its links are unknown, not none
+            own = {str(row.get("key")): row for row in rows}
+            for key in chunk:
+                if key in own:
+                    out[key] = CardRelations(children_more=bool(why),
+                                             depends_on=_blockers(own[key].get("fields") or {}))
             for row in rows:
                 parent = str((((row.get("fields") or {}).get("parent")) or {}).get("key") or "")
                 if parent in out and row.get("key"):

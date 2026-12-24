@@ -1,8 +1,8 @@
 """The board read carries parents, children and dependencies from every hosted tracker (#510).
 
 Each tracker answers for the whole board in one bulk relation read, paged as its service pages it,
-never a request per card: GitHub an aliased GraphQL query, Jira a `parent in (…)` search beside the
-fields its list already carries, Azure DevOps the batch read of work items with their relations.
+never a request per card: GitHub an aliased GraphQL query, Jira a search for the cards and what
+they parent, Azure DevOps the batch read of work items with their relations.
 A tracker that cannot answer leaves the board readable and says the relations are unknown.
 
 The shapes are the vendors' documented ones: GitHub's GraphQL schema (`Issue.parent`, `subIssues`,
@@ -73,7 +73,6 @@ def _jira_row(n: int) -> dict:
     fields = {"summary": f"card {n}", "status": {"statusCategory": {"key": "new"}}}
     if n == 1:
         fields["parent"] = {"key": "SHOP-10"}
-        fields["subtasks"] = [{"key": "SHOP-2"}]
         blocks = {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"}
         fields["issuelinks"] = [{"type": blocks, "inwardIssue": {"key": "OTH-4"}},
                                 # the other direction: SHOP-1 blocks it, and does not wait for it
@@ -93,10 +92,11 @@ class Jira(_Jira):
             if self.refused:
                 raise RuntimeError("POST search/jql → 400")
             keys = re.findall(r'"([^"]+)"', jql)
-            # SHOP-3 is an epic child of SHOP-1: no sub-task, so only this search names it
-            children = [{"key": k, "fields": {"parent": {"key": "SHOP-1"}}}
-                        for k in ("SHOP-2", "SHOP-3")] if "SHOP-1" in keys else []
-            return {"isLast": True, "issues": children}
+            rows = {k: _jira_row(int(k.rsplit("-", 1)[1])) for k in dict.fromkeys(keys)}
+            if "SHOP-1" in keys:
+                for k in ("SHOP-2", "SHOP-3"):
+                    rows[k] = {"key": k, "fields": {"parent": {"key": "SHOP-1"}}}
+            return {"isLast": True, "issues": list(rows.values())}
         rows = [] if "statusCategory = Done" in jql else [
             _jira_row(n) for n in range(1, self.cards + 1)]
         return {"isLast": True, "issues": rows}
@@ -114,9 +114,10 @@ def _link(kind: str, number: int) -> dict:
 
 def _ado(cards: int = 3, *, refused: bool = False):
     def item(n: int) -> dict:
-        area = "factory\\api" if n == 4 else "factory"
+        area = "factory\\api" if n in (4, 10) else "factory"
         return {"id": n, "fields": {"System.Id": n, "System.State": "Doing",
-                                    "System.WorkItemType": "Issue", "System.AreaPath": area}}
+                                    "System.WorkItemType": "Issue", "System.AreaPath": area,
+                                    **({"System.Parent": 10} if n == 1 else {})}}
 
     def batch(_body, params):
         rows = [item(int(n)) for n in params["ids"].split(",")]
@@ -150,7 +151,7 @@ def _ado(cards: int = 3, *, refused: bool = False):
 TRACKERS = {
     "github": (GitHub, "1", "10", ["2", "3"], ["acme/api#4"]),
     "jira": (Jira, "SHOP-1", "SHOP-10", ["SHOP-2", "SHOP-3"], ["OTH-4"]),
-    "azure_devops": (_ado, "1", "10", ["2", "3"], ["factory/api#4"]),
+    "azure_devops": (_ado, "1", "factory/api#10", ["2", "3"], ["factory/api#4"]),
 }
 
 
@@ -173,6 +174,13 @@ def test_a_card_carries_its_parent_two_children_and_a_dependency_elsewhere(deplo
     other = cards[f"{ref[:-1]}2"]
     assert (other["parent"], other["children"], other["depends_on"]) == (None, [], [])
     assert other["relations_read"] is True
+
+
+def test_a_jira_link_orders_nothing_the_pickup_does_not_know_of():
+    """The product role's queue is ordered by what the list says a card waits for, and the pickup
+    by the card's text: a link on the list alone would make the two orders differ."""
+    first = Jira().list_tickets(state="open")[0]
+    assert (first.ref, first.depends_on, first.children) == ("SHOP-1", [], [])
 
 
 @pytest.mark.parametrize("kind", TRACKERS)
@@ -223,7 +231,7 @@ def test_what_the_list_carried_is_kept_when_the_relation_read_fails(deployment):
 
     assert card["relations_read"] is False
     assert (card["parent"], card["children"], card["depends_on"]) == (
-        "SHOP-10", ["SHOP-2"], ["OTH-4"])
+        "SHOP-10", None, None)
 
 
 def test_one_issue_github_does_not_answer_is_unknown_and_the_others_are_read(deployment):

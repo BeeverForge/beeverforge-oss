@@ -3118,7 +3118,8 @@ def _with_relations(cards: list[dict], tracker) -> None:
         more = (found or {}).get(card["ref"])
         card["relations_read"] = not callable(ask) or more is not None
         if more is not None:
-            card["parent"] = card["parent"] or canonical_ref(more.parent) or None
+            # the relation read names the repository, the list may give a bare number
+            card["parent"] = canonical_ref(more.parent) or card["parent"] or None
             for name in ("children", "depends_on"):
                 card[name] = list(dict.fromkeys(
                     [*card[name], *filter(None, map(canonical_ref, getattr(more, name)))]))
