@@ -4500,7 +4500,8 @@ def _apart(project, issue: str, key: str) -> dict[str, str]:
 
 
 def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = True,
-               repo_key: str = "", branch_id: str = ""):
+               repo_key: str = "", branch_id: str = "",
+               queue_position: int | None = None):
     """One attended job — AND the record of what it spent.
 
     THE ATTENDED DRIVER IS A SPENDER TOO, and it was the one that recorded nothing. A ticket run
@@ -4587,7 +4588,10 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
                ts=datetime.now(UTC).isoformat(), state=state,
                wall_s=round(time.monotonic() - started, 1),
                total_cost_usd=result.total_cost_usd, pr_url=result.pr_url or "",
-               knowledge=result.knowledge, agent_runs=result.agent_runs)
+               knowledge=result.knowledge, agent_runs=result.agent_runs,
+               spent_turns=getattr(result, "spent_turns", None),
+               effort_budget_turns=getattr(result, "effort_budget_turns", None),
+               queue_position=queue_position)
     record_conflicts(project=view.name, issue=str(issue), conflicts=result.conflicts,
                      event_id=datetime.now(UTC).isoformat())
     # AND ITS ENDING ROW IN THE METRICS (#609), the one the workflow's `record_outcome` writes too
@@ -4801,7 +4805,9 @@ def poll(
         # THE CARD'S OWN REPOSITORY, as `run` drives it (C-18): handed the registry entry, a card of
         # another one was built in the project's
         view, key = _runner_view(project, str(num))
+        # its place in the column it waited in (#507); a resumed card that is not there has none
         result = _drive_one(view, str(num), sandbox=box, image=resolved,
+                            queue_position=todo.index(str(num)) + 1 if str(num) in todo else None,
                             **_apart(project, str(num), key))
         typer.echo(f"  {result.state.value}")
         if result.state is JobState.PAUSED:

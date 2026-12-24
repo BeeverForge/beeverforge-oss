@@ -157,19 +157,21 @@ def test_every_place_that_builds_an_actor_is_enumerated_and_carries_its_roles_or
             found.setdefault(rel, []).append(
                 {kw.arg for kw in node.keywords if kw.arg})
     explicit = {
+        "beeverforge/actions/catalog.py",
         "beeverforge/api/app.py",
         "beeverforge/cli.py",
         "beeverforge/product/blockers_told.py",
         "beeverforge/product/queueing.py",
         "beeverforge/product/shared_files.py",
-        "beeverforge/techlead/comments.py",
-    }
-    expected = explicit | {
-        "beeverforge/actions/base.py",
-        "beeverforge/actions/catalog.py",
+        "beeverforge/roles/door_acts.py",
+        "beeverforge/roles/product_tools.py",
+        "beeverforge/roles/techlead_tools.py",
         "beeverforge/runtime/later_deploy.py",
         "beeverforge/runtime/temporal/activities.py",
+        "beeverforge/techlead/comments.py",
+        "beeverforge/techlead/loop.py",
     }
+    expected = explicit | {"beeverforge/actions/base.py"}
     assert set(found) == expected, sorted(set(found) ^ expected)
     for rel in sorted(explicit):
         for kwargs in found[rel]:
@@ -214,3 +216,68 @@ def test_the_front_end_contract_names_the_role_refusal_and_the_role_fields():
                 "the-front-end-api.md").read_text(encoding="utf-8")
     assert "`not_role`" in contract and "`not_admin`" not in contract
     assert "`roles`" in contract and "`role`" in contract
+
+
+def test_a_caller_on_an_open_deployment_holds_admin_and_never_approves_or_owns_the_product(
+        monkeypatch):
+    from beeverforge.api.app import _actor, whoami
+    from beeverforge.login_names import CLOSING_ENVS
+
+    for name in (*CLOSING_ENVS, "BEEVERFORGE_PROD_APPROVERS", "BEEVERFORGE_APPROVERS",
+                 "BEEVERFORGE_IDENTITY"):
+        monkeypatch.delenv(name, raising=False)
+
+    by = _actor(_request(""))
+
+    assert by.roles == frozenset({"admin"}), by.roles
+    assert not by.has_role("approver") and not by.has_role("product-owner")
+    assert whoami(_request(""))["roles"] == ["admin"]
+
+
+@pytest.mark.parametrize("group", ["approver", "admin", "product-owner"])
+def test_a_directory_group_named_like_a_role_grants_nothing_without_the_map(group):
+    from beeverforge.identity import oidc
+    from beeverforge.policy import authz
+    from tests.test_the_roles_are_the_six_of_the_decision_record import Issuer, provider
+
+    oidc.reset_cache()  # module-wide: another test's issuer must not answer this one's
+    issuer = Issuer()
+    who = provider(issuer).identify(credential=issuer.token(groups=[group, "product"]))
+
+    assert authz.roles_of(who) == frozenset({"requester"}), authz.roles_of(who)
+    assert group in who.groups, "the name still matches a project's allowlist"
+
+    mapped = provider(issuer, **{oidc.GROUPS_ENV: f"{group}={group}"})
+    assert mapped.identify(credential=issuer.token(groups=[group])).roles == (group,)
+    oidc.reset_cache()
+
+
+async def test_the_old_way_does_not_open_the_gate_to_an_actor_that_never_reached_it(monkeypatch):
+    ran = []
+
+    async def spy(**_kw):
+        ran.append("approve_prod")
+        return actions.done("approved")
+
+    monkeypatch.setattr(catalog, "CATALOG", {
+        "approve_prod": dataclasses.replace(catalog.CATALOG["approve_prod"], run=spy)})
+    by = actions.Actor(id="U9", via="slack")
+
+    out = await actions.perform("approve_prod", by=by, project="demo", issue="1",
+                                version="1.0.0", approver="ana", password="pw")
+
+    assert out.code == actions.DENIED and ran == [], out.message
+
+
+@pytest.mark.parametrize("builder, approves", [
+    ("beeverforge.techlead.loop:tech_lead_actor", False),
+    ("beeverforge.roles.techlead_tools:_actor", False),
+])
+def test_the_tech_leads_own_name_never_holds_approver_or_product_owner(builder, approves):
+    import importlib
+
+    module, name = builder.split(":")
+    by = getattr(importlib.import_module(module), name)()
+
+    assert by.has_role("operator")
+    assert by.has_role("approver") is approves and not by.has_role("product-owner")

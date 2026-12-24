@@ -148,8 +148,12 @@ def roles_and_problem(subject: Subject | None, project=None,
     if subject is None:
         return frozenset(), ""
     roles: set[str] = set(getattr(subject, "roles", ()) or ())
+    # A GROUP'S NAME GRANTS ONLY THE TWO AREA WORDS. A directory chooses its own group names, so one
+    # called `approver` or `admin` is nobody's grant: a role arrives in `subject.roles`, set by the
+    # provider from host configuration or its group map (ADR-0057 D3)
     for group in tuple(getattr(subject, "groups", ()) or ()):
-        roles.update(roles_from_group(group))
+        if str(group).strip() in SCOPES:
+            roles.update(roles_from_group(group))
     try:
         if project is not None:
             roles.update(_project_roles(project, subject))

@@ -295,6 +295,14 @@ _azure_devops.settable_options = {  # type: ignore[attr-defined]
     "identity": "identity", "identity_client_id": "text", "token_env": "credential",
 }
 
+#: WHAT THIS ROW SAYS WHEN IT CANNOT WRITE A FORECAST DATE (#511): the GitHub row is the one that
+#: owns a board with typed date fields, so the words naming that board live here and are asked
+#: through `plugins.sentence`; a row that declares nothing gets the generic sentence, which names
+#: no vendor.
+_github.when_unwritable = (  # type: ignore[attr-defined]
+    "tracker cannot write a date field: a GitHub Projects board with a date field is the one "
+    "supported today")
+
 
 #: kind → builder. Adding a tracker is ONE entry here plus its module; a test asserts that no call
 #: site anywhere goes back to naming a concrete class.

@@ -360,6 +360,10 @@ def _old_way_approval(found, by: Actor, params: dict[str, object]) -> bool:
     own roles — the shared panel token is `admin`, and `admin` never approves in its own name."""
     if getattr(found, "role", "") != "approver" or not params.get("password"):
         return False
+    # …from a credential that could act on the floor before roles existed: a transport's own actor
+    # that was neither an admin nor an operator was refused then, and is refused now
+    if not (by.admin or by.has_role("operator")):
+        return False
     if params.get("approver"):
         return True
     subject = getattr(by, "subject", None)

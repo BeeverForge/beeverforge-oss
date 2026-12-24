@@ -84,6 +84,7 @@ def test_each_identity_provider_maps_its_groups_onto_the_roles():
     assert sessions.identify(credential="s-product").roles == ("requester",)
     assert sessions.identify(credential="s-plain").roles == ("admin",)
 
+    oidc.reset_cache()
     issuer = Issuer()
     mapped = provider(issuer, **{oidc.GROUPS_ENV:
                                  "eng-leads=operator,release-board=approver,BF-BA=product"})
@@ -258,3 +259,13 @@ def test_whoami_lists_the_roles_of_the_credential_asking(tmp_path, monkeypatch):
                               ("ba-secret", ["requester"])):
         said = client.get("/api/whoami", headers={"authorization": f"Bearer {credential}"})
         assert said.status_code == 200 and said.json()["roles"] == roles, (credential, said.text)
+
+
+def test_a_viewer_asks_the_tech_lead_for_nothing_and_an_unlisted_product_row_has_no_role():
+    for name in ("product_ask_queue", "product_ask_reorder"):
+        assert catalog.CATALOG[name].role == "requester", name
+    # the proposed order writes nothing: `product_promote` is where the work is started
+    assert catalog.CATALOG["product_queue"].role == "viewer"
+    new = actions.ActionSpec(name="product_something_new", summary="x", run=lambda **_: None,
+                             scope=vocabulary.PRODUCT)
+    assert catalog._role_of(new) == ""
