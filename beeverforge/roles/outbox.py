@@ -150,7 +150,7 @@ def start(project, row: dict) -> str:
 
 def pump(project, *, now: float | None = None) -> list[str]:
     """A ROW `begun` WHOSE WORKER WAS LOST is started again, ONCE, under its own id; one held behind
-    a breakdown that runs waits. A second start that fails is let go and told to the operators."""
+    a breakdown that runs waits. A second start that fails is let go, and whoever asked is told."""
     from beeverforge.product.breaking import holds, with_its_build
 
     now, began = time.time() if now is None else now, []
@@ -165,9 +165,5 @@ def pump(project, *, now: float | None = None) -> list[str]:
             let_go(project, row["id"], "the engine did not answer twice")
             from beeverforge.roles import prepared
 
-            prepared.tell_the_operators(
-                project, what=f"what the product role asked of the Tech Lead ({row['kind']}) "
-                              f"never started: the second try failed",
-                conversation=row.get("conversation", ""), language=row.get("language") or None,
-                who=row.get("actor", ""))
+            prepared.never_began(project, row)
     return began

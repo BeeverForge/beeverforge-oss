@@ -128,6 +128,32 @@ def test_the_hourly_round_starts_a_late_change_with_the_requirements_word(runnin
     assert [o["build"] for o in running.orders] == [True]
 
 
+def test_whoever_asked_hears_that_the_work_could_not_be_started_twice(running, monkeypatch):
+    """It was let go and said to the factory's operators alone: whoever asked heard nothing, and
+    only their word starts it again."""
+    from beeverforge.product import door
+    from beeverforge.roles import prepared
+
+    told, lead = [], []
+
+    async def announce(project, **k):
+        told.append(k)
+
+    monkeypatch.setattr(door, "announce", announce)
+    monkeypatch.setattr(prepared, "tell_the_tech_lead",
+                        lambda project, **k: lead.append(k["what"]) or True)
+    breakdown(running, build=True)
+    running.now["on"] = False
+    monkeypatch.setattr(outbox, "start", lambda project, row: "failed")
+    late = time.time() + outbox.OWED_AFTER + 1
+    assert outbox.pump(running.project, now=late) == []
+    [one] = told
+    assert one["conversation"] == ROOM and "REQ-0001" in one["text"]
+    assert "ask me to prepare it again" in one["text"] and "operators" not in one["text"]
+    assert len(lead) == 1
+    assert outbox.pump(running.project, now=late) == [] and len(told) == 1
+
+
 def test_the_note_of_a_change_from_another_conversation_does_not_say_here(running):
     running.session.project.product.admins.append("bruno")
     breakdown(running, build=True)

@@ -468,34 +468,41 @@ def test_a_part_left_out_stays_listed_and_the_person_is_told_it_is_one_word_away
     assert "1 part(s) of it could not be written now" in world.product.runs[0].message
 
 
-def test_when_the_turn_ends_with_no_card_and_no_reason_the_person_is_told_who_has_it(
+def test_when_the_turn_ends_with_no_card_and_no_reason_the_tech_lead_is_told_and_the_person_hears_it(
         world, monkeypatch):
     told = []
-    monkeypatch.setattr(prepared, "tell_the_operators", lambda project, **k: (
+    monkeypatch.setattr(prepared, "tell_the_tech_lead", lambda project, **k: (
         told.append(k["what"]), True)[1])
     world.run("I had a look.")
     [(_, said)] = world.told
-    assert "did not finish" in said and "The people who run the factory were told" in said
+    assert "did not finish" in said and "The tech lead is looking at why" in said
     assert "If you want, ask me to prepare it again" in said and told
 
 
-def test_when_the_operators_cannot_be_reached_the_person_is_told_to_tell_them(world, monkeypatch):
-    monkeypatch.setattr(prepared, "tell_the_operators", lambda project, **k: False)
+def test_where_no_session_looks_nobody_is_sent_anything_and_the_person_hears_what_starts_it(
+        world, monkeypatch):
+    from beeverforge.ops import notice
+
+    sent = []
+    monkeypatch.setattr(notice, "a_session_looks", lambda project: False)
+    monkeypatch.setattr(notice, "notify", lambda project, **k: sent.append(k))
     world.run("I had a look.")
-    assert "nobody has it yet, so tell them" in world.told[0][1]
+    said = world.told[0][1]
+    assert sent == [] and "ask me to prepare it again" in said
+    assert "tech lead" not in said and "run the factory" not in said and "stays. If" in said
 
 
-def test_a_workflow_that_ended_in_failure_tells_the_operators_and_the_conversation(
+def test_a_workflow_that_ended_in_failure_tells_the_tech_lead_and_the_conversation(
         world, monkeypatch):
     told = []
-    monkeypatch.setattr(prepared, "tell_the_operators", lambda project, **k: (
+    monkeypatch.setattr(prepared, "tell_the_tech_lead", lambda project, **k: (
         told.append(k), True)[1])
     asyncio.run(_its_activity().run(
         activities.product_breakdown_did_not_finish,
         ProductBreakdownInput(project="acme", number=1, actor=ADMIN, conversation=ROOM,
                               room=ROOM, language="en")))
     [(_, said)] = world.told
-    assert "did not finish" in said and "have it" in said and "REQ-0001" in told[0]["what"]
+    assert "did not finish" in said and "tech lead" in said and "REQ-0001" in told[0]["what"]
 
 
 def test_nothing_is_promised_a_refusal_keeps_the_breakdowns_own_words(world):
@@ -854,14 +861,14 @@ def test_a_hand_over_run_again_after_a_lost_worker_writes_and_queues_nothing_twi
     assert _run_order(world, order={**ORDER, "build": True}) == [] and len(world.told) == 1
 
 
-def test_a_hand_over_that_did_not_finish_is_told_with_who_has_it(world, monkeypatch):
-    monkeypatch.setattr(prepared, "tell_the_operators", lambda project, **k: True)
+def test_a_hand_over_that_did_not_finish_is_told_with_what_starts_it_again(world, monkeypatch):
+    monkeypatch.setattr(prepared, "tell_the_tech_lead", lambda project, **k: True)
     asyncio.run(_its_activity().run(
         activities.techlead_cards_did_not_finish,
         TechLeadCardsInput(project="acme", order={**ORDER, "id": "o9"}, conversation=ROOM,
                            room=ROOM, actor=ADMIN, language="en")))
     [(_, said)] = world.told
-    assert "did not finish" in said and "have it" in said and "ask me again" in said
+    assert "did not finish" in said and "tech lead" in said and "ask me again" in said
 
 
 # ── 9. the guard ────────────────────────────────────────────────────────────────────────────────

@@ -118,12 +118,10 @@ _SAID = {
                           "the new text.",
         "stands.taken": " (what was already written was taken out)",
         "prepared.failed": "Preparing the work for “{title}” did not finish. What was written "
-                           "stays. {who} If you want, ask me to prepare it again.",
-        "prepared.told": "The people who run the factory were told, and have it.",
-        "prepared.untold": "I could not reach the people who run the factory: nobody has it yet, "
-                           "so tell them.",
+                           "stays.{who} If you want, ask me to prepare it again.",
+        "prepared.told": "The tech lead is looking at why.",
         "handed.failed": "Writing the work for what you asked did not finish. What was written "
-                         "stays. {who} If you want, ask me again.",
+                         "stays.{who} If you want, ask me again.",
     },
     "pt-BR": {
         "all": "Um sim faz as {n}, por esta ordem; um não deixa cair todas.",
@@ -227,12 +225,10 @@ _SAID = {
                           "trabalho do texto novo.",
         "stands.taken": " (o que já estava escrito foi tirado)",
         "prepared.failed": "Preparar o trabalho de “{title}” não terminou. O que foi escrito "
-                           "continua lá. {who} Se quiser, peça-me para preparar de novo.",
-        "prepared.told": "As pessoas que cuidam da fábrica foram avisadas, e estão com isso.",
-        "prepared.untold": "Não consegui avisar as pessoas que cuidam da fábrica: ninguém está "
-                           "com isso ainda, então avise-as.",
+                           "continua lá.{who} Se quiser, peça-me para preparar de novo.",
+        "prepared.told": "O tech lead está vendo o motivo.",
         "handed.failed": "Escrever o trabalho do que você pediu não terminou. O que foi escrito "
-                         "continua lá. {who} Se quiser, peça-me de novo.",
+                         "continua lá.{who} Se quiser, peça-me de novo.",
     },
 }
 
@@ -275,11 +271,10 @@ DID = {
            "file": "{on} was filed in the product's documents.",
            "cite": "The documents were listed on {on}.", "tests": "The checks of {on} are running.",
            "reopen": "The question whether {on} works is open again.",
-           "report": "The operators were told.",
            "outside": "What somebody outside has to do is on the list.",
            "outside_done": "What somebody outside had to do was closed as done.",
            "question": "The question is kept until you answer it.",
-           "cards": "{on} was written.", "notice": "The operators were told.",
+           "cards": "{on} was written.",
            "handed": "The work was handed over: it is being prepared.",
            "handed_kept": "The work is kept, and is handed over again within the hour.",
            "handed_let_go": "The work was not handed over.",
@@ -320,11 +315,10 @@ DID = {
               "cite": "Os documentos ficaram listados em {on}.",
               "tests": "As verificações de {on} começaram.",
               "reopen": "A pergunta sobre se {on} funciona está aberta outra vez.",
-              "report": "Os operadores foram avisados.",
               "outside": "O que alguém de fora tem de fazer está na lista.",
               "outside_done": "O que alguém de fora tinha de fazer foi fechado como feito.",
               "question": "A pergunta fica guardada até você responder.",
-              "cards": "{on} foi escrito.", "notice": "Os operadores foram avisados.",
+              "cards": "{on} foi escrito.",
               "handed": "O trabalho foi entregue: está sendo preparado.",
               "handed_kept": "O trabalho está guardado e é entregue de novo dentro de uma hora.",
               "handed_let_go": "O trabalho não foi entregue.",

@@ -1,6 +1,6 @@
 """The rest of what the classic role does, through the same verbs: the order of the cards, a check a
 person does by hand, a change tried and right, a delivery reopened, a card's checks run, and what only
-the operators or somebody outside can do (#1276, ADR-0061).
+somebody outside can do (#1276, ADR-0061).
 """
 # ruff: noqa: F811 — `session` and `git_bed` are fixtures, imported by name
 
@@ -195,24 +195,32 @@ def _closed_as_working(session) -> None:
     assert loop_store.write(session.project.name, [row, *closed])
 
 
-
-
-def test_the_operators_are_told_and_what_is_outside_is_written_down(session, monkeypatch):
+def test_what_is_outside_is_written_down_and_nothing_goes_to_who_runs_the_factory(
+        session, monkeypatch):
+    """The product role has no road to the factory's operators: it answers with what its tools give
+    it, hands a fault to the tech lead, or says it could not find out. A person told that somebody
+    has their question waits for nothing (seen in use: five questions nobody had answered)."""
     from beeverforge.ops import notice
 
-    told = []
-    monkeypatch.setattr(notice, "notify", lambda project, **k: told.append(k) or SimpleNamespace(
-        id="N-1", added=None, said="I told the people who run the factory."))
-    [ref] = _cards(session, "One")
-    session.wrote("the card shows the old wait, and the rates service does not answer")
-    text, refused = session.call(session.desk(), "ask_others", who="operators", card=ref,
-                                 what="the card shows a wait the engine does not follow")
-    assert not refused and "N-1" in text and told[0]["card"] == ref
-    text, refused = session.call(session.desk(turn="o"), "ask_others", who="outside",
+    sent = []
+    monkeypatch.setattr(notice, "notify", lambda project, **k: sent.append(k))
+    monkeypatch.setattr(notice, "add_to", lambda *a, **k: sent.append(k))
+    session.wrote("the rates service does not answer, and nobody can tell me why")
+    text, refused = session.call(session.desk(turn="o"), "ask_others",
                                  what="Open the firewall to the rates service", where="network")
     assert not refused and "Written down" in text
-    text, refused = session.call(session.desk(turn="x"), "ask_others", who="nobody", what="x")
-    assert refused and "operators or outside" in text
+    _, refused = session.call(session.desk(turn="x"), "ask_others", who="operators", what="x")
+    assert refused
+    text, refused = session.call(session.desk(turn="y"), "ask_others", what="  ")
+    assert refused and "Nothing was written down" in text
+    assert sent == []
+
+
+def test_no_tool_of_the_product_role_names_the_operators_as_somebody_it_can_tell():
+    from beeverforge.roles import tools
+
+    [one] = [t for t in tools.PARTS if t.name == "ask_others"]
+    assert set(one.takes["properties"]) == {"what", "card", "where", "text"}
 
 
 # ── a card's checks ─────────────────────────────────────────────────────────────────────────────

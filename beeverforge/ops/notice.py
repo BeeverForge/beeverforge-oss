@@ -487,28 +487,6 @@ def _heard(theirs: str) -> str:
     return blake2b(theirs.encode(), digest_size=8).hexdigest() if theirs else ""
 
 
-def raised_in(project, conversation: str, *, by: str = PRODUCT) -> list[tuple[str, str]]:
-    """`(its id, what it says)` of every notice `by` raised in `conversation` that nobody answered,
-    oldest first, whoever has it. RAISES when the messages could not be read, like `add_to`."""
-    from beeverforge.memory import messages
-
-    found, name = [], getattr(project, "name", "") or ""
-    kept = ([held for held, closed in messages.held(name) if closed is None]
-            if is_a_session(project) else [])
-    for one in [*messages.pending(name), *kept]:
-        if not one.token.startswith(TOKEN):
-            continue
-        try:
-            record = json.loads(one.payload or "{}")
-        except ValueError:
-            record = {}
-        record = record if isinstance(record, dict) else {}
-        if str(record.get("by") or PRODUCT) == by and conversation and str(
-                record.get("conversation") or "") == conversation:
-            found.append((id_of(one.token), _clean(str(record.get("seen") or one.text), 160)))
-    return found
-
-
 # ── the Tech Lead's loop decides where a notice goes (#1294) ─────────────────────────────────────
 
 #: The routes that do not reach the project's people at all: the Tech Lead owns the stop, or it is

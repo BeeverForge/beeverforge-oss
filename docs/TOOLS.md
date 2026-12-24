@@ -83,7 +83,7 @@ Questions to the person.
 
 ## `ask_others` (`roles/tools/ask_others.py`)
 
-- `ask_others` (writes): What neither you nor the person can do: tell the people who run the factory what only they can mend (`operators`), or write down what somebody outside must do before work goes on (`outside`), which stays listed until it is done
+- `ask_others` (writes): Write down what somebody outside the product must do before work goes on (an access, a server, a supplier's answer)
 
 ## Only in a turn that the factory begins (`roles/tools/tell_nothing.py`)
 

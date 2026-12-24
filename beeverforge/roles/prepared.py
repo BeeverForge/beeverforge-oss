@@ -425,24 +425,56 @@ def _pickup_fact(project) -> str:
 
 def failed_sentence(project, *, title: str, language, who_has_it: bool,
                     handed: bool = False) -> str:
-    """What the person is told when the work did not finish: what stays, who has it, and the one
-    word that starts it again."""
-    who = say("prepared.told" if who_has_it else "prepared.untold", language)
+    """What the person is told when the work did not finish: what stays, that the tech lead looks at
+    why when it does, and the one word that starts it again. NEVER THAT SOMEBODY ELSE HAS IT: their
+    word is what starts it."""
+    who = " " + say("prepared.told", language) if who_has_it else ""
     return say("handed.failed" if handed else "prepared.failed", language, title=title, who=who)
 
 
-def tell_the_operators(project, *, what: str, conversation: str, language, who: str) -> bool:
-    """The people who run the factory, told that work did not finish; whether they were."""
+def tell_the_tech_lead(project, *, what: str, conversation: str, language, who: str) -> bool:
+    """The Tech Lead's session, told that work did not finish; whether it was. WHERE NO SESSION
+    LOOKS, THE LOG HOLDS IT AND NOBODY IS SENT ANYTHING (#1275): the product role has no road to the
+    people who run the factory, and the person hears what starts the work again."""
     from beeverforge.ops import notice
 
+    log.error("BEEVERFORGE_ROLE_WORK_DID_NOT_FINISH project=%s conversation=%s: %s",
+              getattr(project, "name", "?"), conversation or "-", what)
+    if not notice.a_session_looks(project):
+        return False
     try:
         notice.notify(project, seen=what, conversation=conversation, by=notice.PRODUCT,
                       language=language, who=who, kind="technical")
-    except Exception:  # noqa: BLE001 — said to the person, who then tells them
+    except Exception:  # noqa: BLE001 — the log holds it, and the person hears it failed
         log.error("BEEVERFORGE_ROLE_WORK_NOT_REPORTED project=%s", getattr(project, "name", "?"),
                   exc_info=True)
         return False
     return True
+
+
+def never_began(project, row: dict) -> None:
+    """The work of a row (`outbox`) that could not be started twice: the tech lead looks at why, and
+    THE PERSON WHO ASKED HEARS IT, for only their word starts it again. NEVER RAISES."""
+    from beeverforge.product.door import announce
+    from beeverforge.runtime.temporal.standing import from_a_thread
+
+    where, language = row.get("conversation", ""), row.get("language") or None
+    told = tell_the_tech_lead(
+        project, what=f"what the product role asked of the Tech Lead ({row['kind']}) never "
+                      f"started: the second try failed",
+        conversation=where, language=language, who=row.get("actor", ""))
+    if not where:
+        return
+    number = int(row.get("number") or 0)
+    text = failed_sentence(project, title=f"REQ-{number:04d}", language=language, who_has_it=told,
+                           handed=not number)
+    try:
+        from_a_thread(lambda: announce(
+            project, id=f"never-began-{getattr(project, 'name', '')}-{row['id']}",
+            conversation=where, room=row.get("room", ""), text=text))
+    except Exception:  # noqa: BLE001 — the log holds that it never began
+        log.error("BEEVERFORGE_ROLE_WORK_NOT_TOLD project=%s id=%s",
+                  getattr(project, "name", "?"), row.get("id"), exc_info=True)
 
 
 def written_of_requirement(project, row: dict) -> list[str]:

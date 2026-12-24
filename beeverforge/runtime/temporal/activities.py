@@ -10377,7 +10377,7 @@ async def _tell_the_hand_over(project, inp: TechLeadCardsInput, order: dict, res
 @activity.defn
 async def techlead_cards_did_not_finish(inp: TechLeadCardsInput) -> bool:
     """The conversation that handed work to the Tech Lead, told that it did not finish: what stays,
-    and who has it (the people who run the factory, told here). NEVER RAISES."""
+    and that the tech lead looks at why when it does. NEVER RAISES."""
     from beeverforge.product.door import announce
     from beeverforge.roles import handing, outbox, prepared
 
@@ -10389,7 +10389,7 @@ async def techlead_cards_did_not_finish(inp: TechLeadCardsInput) -> bool:
     await asyncio.to_thread(outbox.let_go, project, order_id, "the Tech Lead's writing failed")
     await _the_next_change_of_it(project, {**inp.order, "id": order_id})
     told = await asyncio.to_thread(
-        prepared.tell_the_operators, project,
+        prepared.tell_the_tech_lead, project,
         # WHAT IS NEEDED TO ACT, never a private conversation's words: the card or requirement
         what="work the product role handed to the Tech Lead did not finish: " + (
             f"about card {ref_label(inp.order['card'])}" if inp.order.get("card") else
@@ -10403,7 +10403,7 @@ async def techlead_cards_did_not_finish(inp: TechLeadCardsInput) -> bool:
                 conversation=inp.conversation, room=inp.room,
                 text=prepared.failed_sentence(project, title="", language=inp.language or None,
                                               who_has_it=told, handed=True))
-        except Exception:  # noqa: BLE001 — the operators were told; the person is told next time
+        except Exception:  # noqa: BLE001 — the log holds it; the person is told next time
             activity.logger.exception("BEEVERFORGE_TECHLEAD_CARDS_UNTOLD project=%s", inp.project)
     return True
 
@@ -10536,16 +10536,15 @@ async def product_breakdown_did_not_finish(inp: ProductBreakdownInput) -> bool:
     if outbox.stopped(project, row_id):
         return True
     await asyncio.to_thread(outbox.let_go, project, row_id, "the work did not finish")
-    # WHERE THE TECH LEAD WRITES THE CARDS, WHO HAS IT IS SAID, AND TRUE: the people who run the
-    # factory are told, with or without a conversation to tell
-    operators = None
+    # WHERE THE TECH LEAD WRITES THE CARDS, IT IS TOLD, with or without a conversation to tell
+    lead = None
     if who_writes_cards.the_tech_lead(project):
-        operators = await asyncio.to_thread(
-            prepared.tell_the_operators, project, what=(
+        lead = await asyncio.to_thread(
+            prepared.tell_the_tech_lead, project, what=(
                 f"the work of REQ-{int(inp.number):04d} did not finish: the Tech Lead's session "
                 f"ended before it was done, or could not be started"),
             conversation=inp.conversation, language=inp.language or None, who=inp.actor)
-    await _tell_the_breakdown(project, inp, None, operators_told=operators)
+    await _tell_the_breakdown(project, inp, None, lead_told=lead)
     return True
 
 
@@ -10566,7 +10565,7 @@ async def _spoken_where_it_was_asked(project, inp: ProductBreakdownInput):
 
 
 async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results, *, queued=None,
-                              operators_told: bool | None = None) -> None:
+                              lead_told: bool | None = None) -> None:
     """What a breakdown filed, said in the conversation that started it (#563 slice 18b, ADR-0051
     D18 item 3) — the sentence the turn used to answer with, now that the turn only starts it.
     `results` None is a breakdown that raised. NEVER RAISES: the cards are on the board whether or
@@ -10581,7 +10580,7 @@ async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results, *, q
         if who_writes_cards.the_tech_lead(project):
             # THE PRODUCT ROLE SAYS THE WORK IS READY, in business words, and not a list of cards
             text = await asyncio.to_thread(_the_work_is_told, project, inp, results, queued,
-                                           operators_told)
+                                           lead_told)
         else:
             text = await asyncio.to_thread(breakdown_told, project, inp.number, results,
                                            asked_for=inp.asked_for, language=inp.language or None)
@@ -10603,7 +10602,7 @@ async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results, *, q
 
 
 def _the_work_is_told(project, inp: ProductBreakdownInput, results, queued,
-                      operators_told) -> str:
+                      lead_told) -> str:
     """What a person is told when the Tech Lead's work on their requirement ends (`prepared.py`):
     the product role's one message when there is work to say, the platform's own sentence when the
     role cannot write it in time, and nothing when no card came of it. When it did not finish: what
@@ -10618,14 +10617,14 @@ def _the_work_is_told(project, inp: ProductBreakdownInput, results, queued,
     title = str(getattr(one, "title", "") or f"REQ-{int(inp.number):04d}")
     if results is None:
         return prepared.failed_sentence(project, title=title, language=lang,
-                                        who_has_it=bool(operators_told))
+                                        who_has_it=bool(lead_told))
     if not prepared.steps_of(results) and not prepared.questions_of(results):
         if not prepared.did_not_finish(results):
             # NOTHING CAME OF IT, AND THE PLATFORM SAYS NOTHING (record 0068): "nothing to build"
             # is what they asked for, and a wait or a refusal is the product role's to tell when
             # it changes something for them
             return ""
-        told = prepared.tell_the_operators(
+        told = prepared.tell_the_tech_lead(
             project, what=f"the work of {title} (REQ-{int(inp.number):04d}) was not written: "
                           f"the Tech Lead's turn ended with no card and no reason",
             conversation=inp.conversation, language=lang, who=inp.actor)
