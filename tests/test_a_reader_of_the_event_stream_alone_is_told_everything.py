@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -369,7 +370,7 @@ async def test_the_followed_conversations_are_the_room_ones_own_and_the_latest_u
                                    {"session": "k3f9a2", "last_ts": "3"},
                                    {"session": "zzzz11", "last_ts": "1"}])
 
-    monkeypatch.setattr(event_follow.actions, "perform", listed)
+    monkeypatch.setattr(event_follow.actions, "read_unrecorded", listed)
     monkeypatch.setattr(event_follow, "CHATS_PER_PRODUCT", 4)
     ana = actions.Actor(id="ana", display="Ana", via="panel", conversation="person:ana",
                         projects=frozenset({"books"}))
@@ -379,6 +380,40 @@ async def test_the_followed_conversations_are_the_room_ones_own_and_the_latest_u
     assert [key for _project, _product, key in got] == [
         "books", "person:ana", "person:ana~k3f9a2", "room:aaaa"]
     assert {project for project, _product, _key in got} == {"books"}
+
+
+async def test_listing_what_a_reader_follows_leaves_no_audit_record(floor, monkeypatch):
+    """The follower lists every half minute: the trail says what a person asked for."""
+    recorded = []
+    monkeypatch.setattr(actions, "_record", lambda key, **kw: recorded.append(key))
+    ana = actions.Actor(id="ana", display="Ana", via="panel", conversation="person:ana")
+
+    assert ("books", "person:ana") in {(p, key) for p, _product, key
+                                       in await event_follow.conversations_of(ana)}
+    assert recorded == []
+    refused = await actions.read_unrecorded(
+        "product_sessions", by=replace(ana, scopes=frozenset({"floor"})), project="books")
+    assert not refused.ok and refused.data["reason"] == actions.OUT_OF_SCOPE
+    with pytest.raises(ValueError):
+        await actions.read_unrecorded("product_say", by=ana, project="books")
+
+
+async def test_a_reader_that_loses_the_product_area_is_told_no_more_of_it(floor, monkeypatch):
+    from beeverforge.api import app as api
+
+    clock = [1000.0]
+    monkeypatch.setattr(api, "_stream_clock", lambda: clock[0])
+    async with _stream(ANA) as ana:
+        await _until(ana, lambda got: got)
+        await _say("antes")
+        await _until(ana, _replies)
+        monkeypatch.setattr(api, "_scopes_of", lambda _subject: frozenset({"floor"}))
+        clock[0] += api._STREAM_RECHECK_S + 1
+        await _quiet(ana, 3)
+        await _say("depois")
+        after = await _quiet(ana, 20)
+
+    assert "depois" not in json.dumps(after)
 
 
 async def test_a_reader_without_the_product_area_has_no_conversation_followed(floor, monkeypatch):

@@ -161,7 +161,8 @@ async def conversations_of(actor) -> list[tuple[str, str, str]]:
         if cfg is None or not getattr(cfg, "enabled", True) or not actor.may_touch(project.name):
             continue
         keys = [project.name, *([own] if is_private(own) else [])]
-        outcome = await actions.perform("product_sessions", by=actor, project=project.name)
+        outcome = await actions.read_unrecorded("product_sessions", by=actor,
+                                                project=project.name)
         if outcome.ok:
             others = [(row["last_ts"], row["thread"]) for row in outcome.data.get("shared", [])]
             others += [(row["last_ts"], session_key(own, row["session"]))

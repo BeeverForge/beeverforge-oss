@@ -4634,6 +4634,15 @@ async def events_stream(request: Request, product: str = "", card: str = "",
         card_ref = clean
     actor = await asyncio.to_thread(_actor, request)
     can_product = actor.scopes is None or actions.PRODUCT in actor.scopes
+    watch = _CredentialWatch(request.url.path, _credential_of(request), request.url.query)
+    watch.projects = getattr(request.state, "confined_to", None)
+    watch.subject = getattr(request.state, "subject", None)
+
+    def _reads_product() -> bool:
+        """As the credential stands at its last check, not as it stood when the stream opened."""
+        scopes = _scopes_of(watch.subject) if watch.subject is not None else None
+        return can_product and (scopes is None or actions.PRODUCT in scopes)
+
     conversation = getattr(actor, "conversation", "") or ""
     person = owner_of(conversation) if is_private(conversation) else ""
 
@@ -4648,7 +4657,7 @@ async def events_stream(request: Request, product: str = "", card: str = "",
             return None
         if record.get("only_person") and record["only_person"] != person:
             return None
-        if record["source"] == "/api/product/stream" and not can_product:
+        if record["source"] == "/api/product/stream" and not _reads_product():
             return None
         envelope = record["envelope"]
         if product:
@@ -4710,7 +4719,7 @@ async def events_stream(request: Request, product: str = "", card: str = "",
                 yield ": hb\n\n"
             await asyncio.sleep(EVENT_STREAM_TICK)
 
-    return _event_stream(request, gen())
+    return _event_stream(request, gen(), watch)
 
 
 @app.post("/api/temporal/jobs", dependencies=_AUTH)
