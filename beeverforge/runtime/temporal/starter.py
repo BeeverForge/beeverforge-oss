@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 from beeverforge import former_names, plugins
 from beeverforge.adapters.sandbox.registry import AXIS as BOX_AXIS
 from beeverforge.adapters.sandbox.registry import BOXES
-from beeverforge.contracts.tech_lead import is_a_session
+from beeverforge.contracts.tech_lead import deadline_skips, is_a_session
 from beeverforge.factory import resolve_box_image
 from beeverforge.namespace import operator_path
 from beeverforge.registry import ProjectRegistry
@@ -166,6 +166,7 @@ async def main() -> None:
                 adjust_passes=ProjectRegistry().get(args.project).adjust_passes,  # #448
                 shared_board=shared_board(ProjectRegistry().get(args.project)),  # #749
                 lead_is_a_session=is_a_session(ProjectRegistry().get(args.project)),
+                deadline_skips=deadline_skips(project),
                 stops_have_codes=True,
                 impediment_deadline_days=stopped_days(project),
                 branch_id=branch_id_of_a_job(ProjectRegistry().get(args.project), args.issue),

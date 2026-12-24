@@ -98,6 +98,17 @@ def test_a_job_on_an_addons_box_carries_its_traits_and_the_language(
     assert params.language or door == "button"      # its project declares none
 
 
+@pytest.mark.parametrize("skips", [True, False])
+@pytest.mark.parametrize("door", _DOORS)
+def test_every_door_says_whether_the_deadline_ends_a_stopped_job(door, skips, started, monkeypatch):
+    from beeverforge.contracts import tech_lead
+
+    for where in (tech_lead, starter):
+        monkeypatch.setattr(where, "deadline_skips", lambda project: skips)
+
+    assert started(door, "container")[0].deadline_skips is skips
+
+
 @pytest.mark.parametrize("door", _DOORS)
 def test_every_door_runs_its_first_pass_in_the_workers_image(door, started, monkeypatch):
     """The panel and the command line are not told the image; the worker is."""
