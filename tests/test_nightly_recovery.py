@@ -80,6 +80,8 @@ def test_workflow_records_the_recovery_marker_only_before_merge():
     assert "--retry" in next(s["run"] for s in jobs["plan"]["steps"] if s.get("id") == "ci")
     alert = yaml.safe_load((workflows / "nightly-alert.yml").read_text())
     assert alert["permissions"] == {"contents": "read"}
+    # the lines the script tells summer from winter by (YAML reads the key `on` as true)
+    assert [one["cron"] for one in alert[True]["schedule"]] == ["7 5 * * *", "7 6 * * *"]
     steps = alert["jobs"]["alert"]["steps"]
     assert "NIGHTLY_TEAMS_WEBHOOK" not in str(steps[:-1])
     assert steps[-1]["if"] == "steps.check.outputs.alert == 'true'"
@@ -88,7 +90,7 @@ def test_workflow_records_the_recovery_marker_only_before_merge():
 @pytest.mark.parametrize("month,hour", [(1, 6), (7, 5)])
 def test_deadline_is_in_lisbon_even_if_the_runner_is_late(monkeypatch, month, hour):
     now = datetime(2027, month, 5, 10, tzinfo=UTC)
-    event = {"schedule": f"0 {hour} * * *"}
+    event = {"schedule": f"7 {hour} * * *"}
     release = dict(draft=False, prerelease=False, tag_name="v1.2.3",
                    published_at=now.replace(hour=hour).isoformat())
     monkeypatch.setattr(alerts.subprocess, "check_output", lambda *a, **k: json.dumps([release]))
@@ -97,7 +99,7 @@ def test_deadline_is_in_lisbon_even_if_the_runner_is_late(monkeypatch, month, ho
     assert "06:00" in alerts.alert(event, now, "")
     release.update(draft=False, published_at=now.isoformat())
     assert "06:00" in alerts.alert(event, now, "")
-    assert alerts.alert({"schedule": f"0 {11-hour} * * *"}, now, "") is None
+    assert alerts.alert({"schedule": f"7 {11-hour} * * *"}, now, "") is None
 
 
 def test_failure_alert_only_for_automatic_runs():

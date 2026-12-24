@@ -5,9 +5,10 @@ on:
     types: [completed]
     branches: [main]
   schedule:
-    # Select the one matching 06:00 Lisbon by its cron line, even on a delayed runner.
-    - cron: "0 5 * * *"
-    - cron: "0 6 * * *"
+    # Select the one matching 06:00 Lisbon by its cron line, even on a delayed runner. Not at
+    # minute 0, where GitHub drops the most scheduled runs.
+    - cron: "7 5 * * *"
+    - cron: "7 6 * * *"
 
 permissions:
   contents: read

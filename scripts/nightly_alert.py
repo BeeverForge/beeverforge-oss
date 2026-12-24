@@ -36,7 +36,7 @@ def alert(event: dict, now: datetime, trigger: str) -> str | None:
                 f"[Ver a execução]({ACTIONS}/runs/{int(run['id'])})")
     local = now.astimezone(ZONE)
     deadline = local.replace(hour=6, minute=0, second=0, microsecond=0).astimezone(UTC)
-    if event["schedule"] != f"0 {deadline.hour} * * *" or now < deadline:
+    if event["schedule"] != f"7 {deadline.hour} * * *" or now < deadline:
         return None
     if published(night_of(deadline), deadline):
         return None
