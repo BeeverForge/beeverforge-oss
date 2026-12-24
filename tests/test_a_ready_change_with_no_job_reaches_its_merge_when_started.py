@@ -61,7 +61,8 @@ def _left_open(project, stop: str = stops.AGENT_STOPPED) -> str:
     return ref
 
 
-@pytest.mark.parametrize("stop", [stops.AGENT_STOPPED, stops.SET_ASIDE, stops.CONFLICT])
+@pytest.mark.parametrize("stop", [stops.AGENT_STOPPED, stops.SET_ASIDE, stops.CONFLICT,
+                                  stops.WORKSPACE_UNPREPARED])
 def test_a_start_by_name_admits_it_with_no_rehearsal_and_its_job_finds_it_verified(
         deployment, engine, forge, stop):  # noqa: F811
     ref = _left_open(deployment, stop)
@@ -89,7 +90,10 @@ def test_the_pickup_takes_it_and_holds_it_while_it_is_not_ready(deployment, forg
     stops.SCOPE_TOO_WIDE, stops.DOCUMENTS_UNPROVEN, stops.REVIEW_UNFINISHED, "a-stop-added-later"])
 def test_what_was_found_in_the_change_is_not_gone_because_the_forge_is_green(
         deployment, forge, stop):  # noqa: F811
-    assert _admitted(deployment, [_left_open(deployment, stop)]) == []
+    ref = _left_open(deployment, stop)
+
+    assert _admitted(deployment, [ref]) == []
+    assert "unless what stopped it was found in the change" in _start(ref, by=actions.SYSTEM).message
 
 
 def test_the_job_it_starts_builds_nothing_and_stands_at_the_merge_of_the_open_change(
@@ -150,3 +154,4 @@ def test_merge_on_a_card_with_no_job_says_that_starting_it_takes_the_change_to_i
 
     assert out.code == actions.CONFLICT
     assert ("start the card again" in out.message) is said, out.message
+    assert ("conflicts with nothing and no check of it is failing" in out.message) is said

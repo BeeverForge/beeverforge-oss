@@ -90,10 +90,11 @@ _NOT_OF_THE_CHANGE = _A_CONFLICT | _A_RED_CHECK | frozenset({
     "", stops.SET_ASIDE, stops.USAGE_LIMIT, stops.LIMIT_OUTLASTED, stops.AGENT_REFUSED,
     stops.AGENT_STOPPED, stops.AGENT_STILL_RUNNING, stops.EFFORT_SPENT, stops.COST_CEILING,
     stops.PASS_OVER_TIME, stops.JOB_FAILED, stops.BOX_FAILED, stops.BOX_HOST_SILENT,
-    stops.WORKER_LOST, stops.OPEN_CHANGE_UNREAD, stops.CHECKS_UNREAD, stops.BRANCH_MOVED,
-    stops.MERGE_SET_BY_SOMEBODY, stops.PUSH_HELD_BACK, stops.REBASE_FAILED, stops.MERGE_REFUSED,
-    stops.BEHIND_ITS_BASE, stops.NOT_MERGED_IN_TIME, stops.MERGE_UNANSWERED,
-    stops.NO_PLACE_IN_TIME})
+    stops.WORKER_LOST, stops.WORKSPACE_UNPREPARED, stops.WORKSPACE_UNREAD, stops.BRANCH_HELD,
+    stops.DELIVERY_UNDECIDED, stops.PLANNER_OVER_TIME, stops.OPEN_CHANGE_UNREAD,
+    stops.CHECKS_UNREAD, stops.BRANCH_MOVED, stops.MERGE_SET_BY_SOMEBODY, stops.PUSH_HELD_BACK,
+    stops.REBASE_FAILED, stops.MERGE_REFUSED, stops.BEHIND_ITS_BASE, stops.NOT_MERGED_IN_TIME,
+    stops.MERGE_UNANSWERED, stops.NO_PLACE_IN_TIME})
 #: The forge's words for a pull request that conflicts with nothing (`behind` is not one: a forge
 #: may say it before it looked for a conflict).
 _NO_CONFLICT = frozenset({"clean", "unstable", "has_hooks", "blocked"})
@@ -1667,7 +1668,8 @@ _SAID = {
                        "a person says on it what the next run should do. If it stopped on a "
                        "conflict or a red check, it also starts once its pull request no longer "
                        "conflicts or that check is green. One whose pull request is open, with no "
-                       "conflict and no check failing or running, starts and goes to its merge. "
+                       "conflict and no check failing or running, starts and goes to its merge, "
+                       "unless what stopped it was found in the change itself. "
                        "A product admin can start it as it is with force=yes.",
         "refinement_lets_it_run": "The product owner takes it up with its requester. It starts "
                                   "again once the card is corrected, its branch has a commit made "
@@ -1730,7 +1732,8 @@ _SAID = {
                        "fazer. Se ele parou por um conflito ou um check vermelho, também "
                        "começa quando o pull request já não tiver conflito ou esse check ficar "
                        "verde. Se o pull request dele está aberto, sem conflito e sem check "
-                       "falhando ou rodando, ele começa e vai para o merge. "
+                       "falhando ou rodando, ele começa e vai para o merge, a não ser que o que "
+                       "o parou tenha sido encontrado na própria mudança. "
                        "Um administrador do produto pode iniciá-lo como está com "
                        "force=yes.",
         "refinement_lets_it_run": "O PO leva isso ao solicitante. Ele começa de novo quando o "
