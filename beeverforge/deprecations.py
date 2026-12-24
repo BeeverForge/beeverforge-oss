@@ -90,6 +90,13 @@ REMOVALS: tuple[Removal, ...] = (
                  "task queue and under its `openfactory-` workflow ids",
             paths=("beeverforge/runtime/temporal/__init__.py",
                    "beeverforge/runtime/temporal/schedule.py")),
+    Removal("approver-store", "1.1",
+            "the approver store: `beeverforge/approvals.py`, the `beeverforge approver` commands, "
+            "and the name and password `approve_prod` and `promote` still read "
+            "(`_the_old_way` in `beeverforge/actions/catalog.py`, ADR-0057 D5)",
+            said="the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, "
+                 "`BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` "
+                 "role granted in the registry's `roles:` or by the identity provider's groups"),
 )
 
 
