@@ -38,6 +38,8 @@ Change where a card stands.
 - `do: unqueue` (writes): take cards out of the queue, back to the backlog
 - `do: order` (writes): put cards in an order, starting nothing
 - `do: send_on` (writes): say what a card's next run must do, and have it go again
+- `do: choose` (writes): give a stopped card the option they chose
+- `do: set_aside` (writes): end the work on a stopped card without delivering it
 - `do: tests` (writes): run the checks of a card nobody holds results for
 
 ## `take_out` (`roles/tools/take_out.py`)
@@ -89,5 +91,5 @@ Questions to the person.
 
 ## What is done at once, and what is shown first (`roles/door.py`)
 
-- **at once**: `queue`, `tests`, `adjust`, `instruct`, `accept_change`, `drop`, `supersede`, `align`, `release`, `resume`, `outside`, `tl_answer`, `decision`, `reopen`, `handed`, `agree`, `manual_verify`, `hold_release`, `waits`, `reorder`, `close`, `acceptance`, `fact`, `correct`, `file`
+- **at once**: `queue`, `tests`, `adjust`, `instruct`, `accept_change`, `drop`, `supersede`, `align`, `release`, `resume`, `choose`, `set_aside`, `outside`, `tl_answer`, `decision`, `reopen`, `handed`, `agree`, `manual_verify`, `hold_release`, `waits`, `reorder`, `close`, `acceptance`, `fact`, `correct`, `file`
 - **shown**: `proposal`
