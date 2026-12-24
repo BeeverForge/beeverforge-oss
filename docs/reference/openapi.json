@@ -2454,7 +2454,7 @@
     "/api/v1/events": {
       "get": {
         "summary": "Events Stream",
-        "description": "What the four streams push, on one typed, resumable stream.\n\nEach frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,\n`project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client\nthat reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in\norder, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`\nnarrows to one product's events and `?card=<project>/<ref>` to one card's run. The existing\nfour streams keep working.",
+        "description": "What the four streams push, on one typed, resumable stream.\n\nEach frame is the envelope of `docs/reference/events.schema.json` (`kind`, `id`, `at`,\n`project`, `product`, `data`), sent as an unnamed server-sent event with `id: <n>`; a client\nthat reconnects with `Last-Event-ID: <n>` (or `?cursor=<n>`) gets every event after it, in\norder, none lost and none repeated. Without an id it starts at the next event. `?product=<key>`\nnarrows to one product's events, its projects' floor, jobs and logs among them, and\n`?card=<project>/<ref>` to one card's run. No other stream has to be open. The existing four\nstreams keep working.",
         "operationId": "events_stream_api_v1_events_get",
         "parameters": [
           {
