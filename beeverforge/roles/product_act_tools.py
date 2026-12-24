@@ -254,8 +254,8 @@ def _accept_the_change(desk: Desk, one: Open, answer: Answer) -> Done:
     if not answer.yes:
         return Done(f"Nothing was recorded on {on}. What is wrong with it goes back with "
                     f"`card` `do: send_on`.")
-    # THE HEAD THEY TRIED IS FIXED WHEN THEY ARE ASKED: a preview rebuilt since is a change their
-    # yes never saw, and the module refuses it
+    # THE HEAD IS THE ONE THAT RUNS IN THE PREVIEW AS THEY SAY SO, and the module refuses a change
+    # that moved past it
     prepared = desk.module(fresh=True).prepare_acceptance(ref, actor=desk.person, language="en")
     if not prepared.ok:
         raise Refused(f"Nothing was recorded on {on}: {prepared.said}")

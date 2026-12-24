@@ -5,10 +5,10 @@ person's card and nothing read it back; a session is one per conversation and kn
 person's other conversations. The owner's requirement is that the product role is the project's
 memory, across people and across conversations, and that it stays coherent.
 
-NO SECOND MEMORY, NO SECOND RULE. The three blocks are the ones `confidence.of_the_turn` builds for
-the classic path (the person's own card, the product's memory, what is held in confidence) and the
-check on a reply is `confidence.check`. This module only decides WHAT OF THEM A SESSION IS TOLD AT
-THIS MESSAGE, because a session keeps what it was told and the classic path starts every turn cold:
+NO SECOND MEMORY. The three blocks are the ones `confidence.of_the_turn` builds (the person's own
+card, the product's memory, what is held in confidence). This module only decides WHAT OF THEM A
+SESSION IS TOLD AT THIS MESSAGE, because a session keeps what it was told. What is held in
+confidence is protected here, by what is handed: no check reads a session's reply.
 
   opening          the blocks whole, then the person's recent conversations and what was said in
                    their others since they last spoke here
@@ -22,8 +22,8 @@ THIS MESSAGE, because a session keeps what it was told and the classic path star
 WHO IS IN FRONT DECIDES, NOT WHO SPOKE FIRST. A person's private conversation gets the card and the
 person's other conversations. Anything else (the project's room, a shared one, a needs-action one)
 is read by several people: no card, no line of any person's private conversation, no held block (a
-session in a room is told what a turn's speaker held, then another's, and keeps all of it), and the
-check keeps out the private words of EVERYONE in it, the speaker's included (`of_a_room`).
+session in a room is told what a turn's speaker held, then another's, and keeps all of it): the
+private words of EVERYONE in it are kept out, the speaker's included (`of_a_room`).
 """
 
 from __future__ import annotations

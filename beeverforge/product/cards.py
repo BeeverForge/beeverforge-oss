@@ -1,43 +1,20 @@
-"""A card the product role opens is DRAFTED, CHECKED and JUDGED before a person is asked to
-confirm it (#383).
+"""The checks a card the platform writes passes before it is filed (#383).
 
-THE CARD IS THE ONLY THING THE CODING AGENT READS. The ticket gesture used to write the message that
-asked for the card — "pode criar um card novo e siga para a correção" — as the card's whole body,
-with the title cut at 80 characters, after a conversation in which the role had read a screenshot,
-found the earlier card about the same screen and restated the defect precisely. None of that reached
-the board, the person had said yes to a title, and triage then flagged the card as having nothing
-that says when it is done. A product owner who files that card is failing at the one job the role
-exists for.
+THE CARD IS THE ONLY THING THE CODING AGENT READS. The role is a session with tools (ADR-0061) and
+writes the card's words itself; what is here decides whether they are filed.
 
-So the gesture no longer writes what was said last. It runs one bounded loop, the one the other
-judged artefacts of this platform already run (ADR-0006's review → repair):
-
-1. **Draft** — the product role's engine writes the card as JSON from the conversation, the
-   role's own reply and the triggering message, in a room with nothing to open (`in_a_room`): the
-   prompt carries everything a card is written from.
-2. **Floor** — deterministic checks that no rubric can switch off: a title within `TITLE_LIMIT`, a
-   description that is not the request to open a card, something that says when it is done, a quote
-   that was really said, and the pickup gate's own verdict on the rendered body (`spec_verdict`). A
-   draft that fails the floor is redrafted without spending the judge.
-3. **Judge** — a model that did not write the card scores it against the rubric: one level per
-   criterion, with evidence, and any critical failure. It runs on the REVIEWER axis
-   (`build_asker(role="reviewer")`), so a deployment can put it on a different engine from the
-   product role — a judge sharing its author's model shares its blind spots.
-4. **Verdict in code** — the average, the floor and the critical failures are computed here, never
+1. **Floor** (`floor`) — deterministic checks that no rubric can switch off: a title within
+   `TITLE_LIMIT`, something that says when it is done, and the pickup gate's own verdict on the
+   rendered body (`spec_verdict`).
+2. **Judge** (`vet_issue`) — where the platform's own writer writes a requirement's cards, a model
+   that did not write the card scores it against the rubric: one level per criterion, with
+   evidence, and any critical failure. It runs on the REVIEWER axis (`build_judge`).
+3. **Verdict in code** — the average, the floor and the critical failures are computed here, never
    by the model, so a verdict is one a person can recompute from the scores in the log.
-5. **One redraft** with the floor's problems or the judge's findings (a title that is only too
-   long gets up to `TITLE_REDRAFTS` rewrites, every other problem one). A last failure files
-   nothing: the role asks the person the question the judge said is missing.
 
-A card that clears is shown WHOLE in the confirmation, so the yes approves the body that will be
-written — the trust contract the defect path already keeps with its restatement.
-
-THE BAR IS THE PRODUCT'S. The template and the rubric ship in `org_defaults/cards/`; a product
-replaces either by committing `cards/template.md` or `cards/rubric.yaml` to its context repository
-(`product.docs_repo`) — or `cards/template.<language>.md`, one per language it speaks (#429).
-A card is product guidance — a product of N source repositories has one
-context repository, which is where the role already reads and writes requirements. A file that
-cannot be used is refused by name in the log and the shipped one is used instead.
+THE BAR IS THE PRODUCT'S. The rubric ships in `org_defaults/cards/`; a product replaces it by
+committing `cards/rubric.yaml` to its context repository (`product.docs_repo`). A file that cannot
+be used is refused by name in the log and the shipped one is used instead.
 """
 
 from __future__ import annotations
@@ -587,15 +564,12 @@ class Ruling:
 
 def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
                  source_note: str = "", reply: str = "", answer: str = "",
-                 language: str | None = None, names_a_check: bool = True,
+                 language: str | None = None,
                  known: str = "") -> str:
     """The judge's whole prompt: the rubric, the conversation, the card, and the answer's shape.
     SELF-CONTAINED — the judge stands in an empty directory and has nothing else to open.
 
-    `names_a_check` is False for a card drafted from a conversation (a ticket, a defect): it names
-    the proof of a criterion only where the person asked for one, and the start check decides the
-    others, so `names_its_check` is not held against it. `known` is what the platform knows
-    (`known.Known.rule`), which the author was given too."""
+    `known` is what the platform knows (`known.Known.rule`), which the author was given too."""
     criteria = []
     for c in rubric.criteria:
         ladder = "\n".join(f"    {n}: {text}" for n, text in sorted(c.levels.items()))
@@ -624,12 +598,6 @@ def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
         "words; at most three `findings`, one line each. Nothing outside the JSON.\n"
         "- Describing a screen, a control or a message by what it shows is as good as its name: "
         "never mark a card down for a name the conversation did not give.\n"
-        + ("" if names_a_check else
-           "- `names_its_check`: this card was drafted from a conversation and names a check "
-           "(`(proof: …)`) only where the person asked for one. Score it 5 when each statement is "
-           "something a check could execute, or that reading the change settles, whether or not "
-           "the card says which.\n")
-        +
         "- `proposed`: ONLY with an `ask`, when the card decides something the requirement leaves "
         "open — the answer you would propose to that question, in the person's language, one "
         "line. Otherwise \"\".\n"

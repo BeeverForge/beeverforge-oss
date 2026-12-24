@@ -1854,65 +1854,12 @@ _CANNOT_ANSWER_ALERTED = {
     "en": ("I couldn't put an answer together just now — the problem is on my side, not in what "
            "you asked. The team has been alerted. Try again shortly and I'll have another go."),
 }
-#: The same, for the draft that follows an answer (#437): the answer was given, the draft of what
-#: was asked for could not be written.
-_CANNOT_DRAFT = {
-    "pt-BR": ("Não consegui escrever o rascunho agora — o problema é do meu lado. Peça de novo "
-              "daqui a pouco, que eu escrevo."),
-    "en": ("I couldn't write the draft just now — the problem is on my side. Ask again shortly and "
-           "I'll write it."),
-}
-_CANNOT_DRAFT_ALERTED = {
-    "pt-BR": ("Não consegui escrever o rascunho agora — o problema é do meu lado. O time já foi "
-              "avisado. Peça de novo daqui a pouco, que eu escrevo."),
-    "en": ("I couldn't write the draft just now — the problem is on my side. The team has been "
-           "alerted. Ask again shortly and I'll write it."),
-}
 
 
 def cannot_answer(*, alerted: bool, language: str | None = None) -> str:
     """The role's own model call failed (#437). Names no cause the person could act on, never the
     requirements, and says the team was alerted only when it was."""
     return _pick(_CANNOT_ANSWER_ALERTED if alerted else _CANNOT_ANSWER, language)
-
-
-#: What stands under a reply that proposes: every term, whole, where the person agrees to them.
-_IN_FULL = {
-    "pt-BR": {"head": "**O que vai valer, por inteiro: {title}**", "out": "Fica de fora:",
-              "decided": "Decidido por mim, diga se discorda:"},
-    "en": {"head": "**What will be true, in full: {title}**", "out": "Not part of it:",
-           "decided": "Decided by me, say so if you disagree:"},
-}
-
-
-def in_full(*, title: str, terms: list[str], out: list[str] = (), decided: list[str] = (),
-            language: str | None = None) -> str:
-    """A PROPOSAL, WHOLE, under the reply that asks for the yes to it (ADR-0061): its terms
-    numbered, so a person can answer one by its number, what it leaves out, and what the role
-    decided by itself. The role says it in a few words; what is agreed to is this."""
-    words = _pick(_IN_FULL, language)
-    lines = [words["head"].format(title=title), ""]
-    lines += [f"{n}. {term}" for n, term in enumerate(terms, 1)]
-    for heading, rows in ((words["out"], out), (words["decided"], decided)):
-        if rows:
-            lines += ["", heading, *(f"- {row}" for row in rows)]
-    return "\n".join(lines)
-
-
-def appended(text: str, folds: list, row: dict, *, language: str | None = None) -> str:
-    """`text` with the proposal `row` laid whole under it (`in_full`), and where it lies noted in
-    `folds` (`engine.Fold`): the words are the same for every transport, and a page that can draw
-    them closed is told, as data, which characters they are."""
-    from beeverforge.product.engine import Fold
-
-    terms, out, decided = ([str(one) for one in row.get(key) or ()]
-                           for key in ("must_be_true", "out_of_scope", "decided_by_you"))
-    title = str(row.get("title") or "")
-    whole = in_full(title=title, terms=terms, out=out, decided=decided, language=language)
-    text += "\n\n"
-    folds.append(Fold(title=title, start=len(text), end=len(text) + len(whole), terms=len(terms),
-                      out=len(out), decided=len(decided)))
-    return text + whole
 
 
 def stopped(*, language: str | None = None, wrote: bool = False) -> str:
@@ -1974,8 +1921,7 @@ def time_rule(*, minutes: int, language: str | None = None) -> str:
 
 _OWN_VOICE = {"stopped": _STOPPED, "stopped_after_a_write": _STOPPED_AFTER_A_WRITE,
               "broke": _BROKE, "unavailable": _UNAVAILABLE,
-              "cannot_answer": _CANNOT_ANSWER, "cannot_answer_alerted": _CANNOT_ANSWER_ALERTED,
-              "cannot_draft": _CANNOT_DRAFT, "cannot_draft_alerted": _CANNOT_DRAFT_ALERTED}
+              "cannot_answer": _CANNOT_ANSWER, "cannot_answer_alerted": _CANNOT_ANSWER_ALERTED}
 
 
 def own_voice_kind(text: str) -> str:
@@ -2147,18 +2093,9 @@ _ENGINE_SAID = {
     "pt-BR": {
         "board_unread": ("Não consegui ler o quadro de trabalho agora — o problema é do meu lado, "
                          "e o time já tem o detalhe. Tente de novo daqui a pouco."),
-        "stuck_unread": ("Não consegui olhar o que está parado agora — o problema é do meu lado, "
-                         "e o time já tem o detalhe. Tente de novo daqui a pouco."),
         "queue_unread": ("Não consegui olhar o quadro agora — o problema é do meu lado, e o time "
                          "já tem o detalhe. Tente de novo daqui a pouco."),
         "already_agreed": "o requisito {number} já estava acordado.",
-        "already_dropped": "o requisito {number} já não estava valendo.",
-        "too_long_to_record": ("esse texto tem {length} caracteres e o que posso registrar tem no "
-                               "máximo {limit}, então não registrei nada nem pedi confirmação. "
-                               "Me mande uma versão mais curta."),
-        "decision_on_dropped": ("o requisito {number} já não vale, então uma decisão registrada "
-                                "nele ficaria guardada onde ninguém vai procurar. Em qual "
-                                "requisito isso deve entrar?"),
         "accept_dropped": ("o requisito {number} já não vale, então acordá-lo agora seria trazer "
                            "de volta um texto que vocês já tinham tirado da mesa. Se isso voltou "
                            "a fazer sentido, me digam e eu proponho de novo para vocês "
@@ -2194,24 +2131,13 @@ _ENGINE_SAID = {
         # 2026-12-12): the platform's record of a write, never the role's words
         # NO GERUND: the pt-PT reader reads this pack too (the review of the fix)
         "platform": "a plataforma, com o registro do que o sim fez (não são palavras suas)",
-        "performed_written": "escrito", "performed_not_written": "não escrito",
-        "performed_unchanged": "sem mudança (nada novo escrito)",
     },
     "en": {
         "board_unread": ("I could not read the work board just now — the problem is on my side, "
                          "and the team already has the details. Try again in a little while."),
-        "stuck_unread": ("I could not look at what is stuck just now — the problem is on my side, "
-                         "and the team already has the details. Try again in a little while."),
         "queue_unread": ("I could not look at the board just now — the problem is on my side, and "
                          "the team already has the details. Try again in a little while."),
         "already_agreed": "requirement {number} was already agreed.",
-        "already_dropped": "requirement {number} was already no longer in force.",
-        "too_long_to_record": ("that text is {length} characters long and what I can record is "
-                               "{limit} at most, so I recorded nothing and asked for no "
-                               "confirmation. Send me a shorter version."),
-        "decision_on_dropped": ("requirement {number} is no longer in force, so a decision "
-                                "recorded in it would be kept where nobody will look. Which "
-                                "requirement should it go into?"),
         "accept_dropped": ("requirement {number} is no longer in force, so agreeing to it now "
                            "would bring back a text you had already taken off the table. If it "
                            "makes sense again, tell me and I will propose it again for you to "
@@ -2240,8 +2166,6 @@ _ENGINE_SAID = {
         "conversation": "## The conversation so far (oldest first)",
         "you": "you", "somebody": "someone",
         "platform": "the platform, recording what the yes did (not your words)",
-        "performed_written": "written", "performed_not_written": "not written",
-        "performed_unchanged": "unchanged (nothing new written)",
     },
 }
 
@@ -5015,13 +4939,6 @@ def ticket_held_for_its_requirement(*, number: int, running: bool = False,
                                         missing="; ".join(f"“{t}”" for t in missing))
 
 
-def accepted_nothing_to_build(*, number: int, language: str | None = None,
-                              agent_name: str = "") -> str:
-    """The whole answer to accepting a reading of the code: the agreement, then why no work."""
-    return (accepted(number=number, language=language, agent_name=agent_name)
-            + "\n\n" + nothing_to_build(number=number, language=language))
-
-
 _REQUIREMENT_NOT_FOUND = {
     "pt-BR": "não encontrei o requisito {number} escrito na base.",
     "en": "I could not find requirement {number} written in our base.",
@@ -6242,8 +6159,6 @@ _BATCH_SAID = {
         "twice": "aparecia duas vezes; ficou a primeira decisão sobre ele.",
         "carries": ("ele tem o que o {other} não tem — {items}: me peça para fechá-lo sozinho, "
                     "para você ler isso antes do sim."),
-        "uncompared": ("não consegui comparar com o {other}: me peça para fechá-lo sozinho, "
-                       "para você ler o que ele tem antes do sim."),
         "ask": "Confirma as {n}?",
         "done": "Feito: {w} de {n} escritas, cada uma no próprio cartão.",
         "none_done": "Nada foi escrito: 0 de {n}.",
@@ -6276,8 +6191,6 @@ _BATCH_SAID = {
         "twice": "it was there twice; the first decision about it stays.",
         "carries": ("it carries what {other} does not — {items}: ask me to close it on its own, "
                     "so you read that before the yes."),
-        "uncompared": ("I could not compare it with {other}: ask me to close it on its own, so "
-                       "you read what it carries before the yes."),
         "ask": "Confirm all {n}?",
         "done": "Done: {w} of {n} written, each on its own card.",
         "none_done": "Nothing was written: 0 of {n}.",
