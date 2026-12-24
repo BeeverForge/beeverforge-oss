@@ -26,7 +26,8 @@ def published(start: datetime, end: datetime) -> bool:
 def alert(event: dict, now: datetime, trigger: str) -> str | None:
     if "workflow_run" in event:
         run = event["workflow_run"]
-        if run["run_attempt"] != 1 or run["conclusion"] not in ("failure", "timed_out", "cancelled"):
+        if run["run_attempt"] != 1 or run["conclusion"] not in (
+                "failure", "timed_out", "cancelled"):
             return None
         if run["event"] != "schedule" and not triggered(
                 run["event"], 1, run["actor"]["login"], trigger):
