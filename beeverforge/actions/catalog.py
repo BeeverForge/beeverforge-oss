@@ -8389,9 +8389,13 @@ async def _product_release(*, project: str, issue: str, by: Actor,
             f"nothing was released: this puts #{ref} in front of the client's users, with your "
             f"name on it as the approval. That needs `yes`.")
 
-    denied = _needs_product_owner(by, proj, doing="releasing a delivery")
-    if denied is not None:
-        return denied
+    if not _a_product_admin(proj, by):
+        theirs = (getattr(proj, "release_by_requester", False) is True
+                  and by.has_role("requester") and module.asked_for(str(ref), by.id))
+        if not theirs:
+            denied = _needs_product_owner(by, proj, doing="releasing a delivery")
+            if denied is not None:
+                return denied
     from beeverforge.lifecycle import CardEvent
     from beeverforge.product.release import release
 
@@ -8739,6 +8743,10 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                 from beeverforge.contracts.refs import canonical_ref
 
                 column = (placed or {}).get(canonical_ref(wanted)) if placed is not None else None
+                from beeverforge.adapters.tracker.parse import requester_fields
+
+                kept["requester"] = str(getattr(ticket, "requester", "") or "") or str(
+                    (requester_fields(raw) or {}).get("requester", "") or "")
                 detail = {"ref": canonical_ref(wanted), "readable": True, "title": ticket.title,
                           "body": raw, "state": state, "column": column or "",
                           "opened_by_product": opened,
@@ -8757,16 +8765,26 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     # and has not finished — the one place a change can be waiting on the person who asked for it —
     # and the module says whether THIS viewer may send it back (`ProductModule.adjust_view`).
     shown = read["card"]
+    on_card = {"ref": str(shown.get("ref", "")) if shown else "",
+               "requester": kept.get("requester", "")}
     if (shown and shown.get("readable") and shown.get("open") and shown.get("started")
             and not shown.get("finished")):
         vouched = by.has_role("operator") and by.may_enter(FLOOR)
         shown["adjust"] = await asyncio.to_thread(
             lambda: module.adjust_view(shown["ref"], actor=by.id, vouched=vouched))
+        if shown["adjust"].get("offered") and not _admitted_on_card(
+                "product_adjust", by, proj, on_card, project=proj):
+            shown["adjust"] = {"offered": False,
+                               "note": shown["adjust"].get("note", "")}
         # …AND ITS OTHER HALF, "THIS IS IT" (#448 slice 3): drawn only where the module says this
         # viewer may accept and there is a head they tried
         if callable(getattr(module, "accept_view", None)):
             shown["accept"] = await asyncio.to_thread(
                 lambda: module.accept_view(shown["ref"], actor=by.id, vouched=vouched))
+            if shown["accept"].get("offered") and not _admitted_on_card(
+                    "product_accept_change", by, proj, on_card, project=proj):
+                shown["accept"] = {"offered": False,
+                                   "note": shown["accept"].get("note", "")}
     # PUT IN THE QUEUE, FROM THE CARD (#562): the product owner reads the board, and a card nobody
     # started is one they may say the factory takes up next — the module says whether it is
     # offered to THIS person (`ProductModule.queue_view`); the press is `product_promote`
@@ -8774,9 +8792,17 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
         shown["queue"] = await asyncio.to_thread(
             lambda: module.queue_view(shown["ref"], actor=by.id, column=shown.get("column", ""),
                                       board=board))
+        if shown["queue"].get("offered") and not _admitted_on_card(
+                "product_promote", by, proj, on_card, project=proj):
+            shown["queue"] = {"offered": False, "note": shown["queue"].get("note", "")}
     # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means, and what this
     # viewer may do about it — the module says (`ProductModule.parked_view`)
     read["card"] = await asyncio.to_thread(_with_its_park, module, proj, shown, by)
+    if (read["card"] and isinstance(read["card"].get("parked"), dict)
+            and read["card"]["parked"].get("offered")
+            and not _admitted_on_card("product_resume_parked", by, proj, on_card,
+                                      project=proj)):
+        read["card"]["parked"]["offered"] = False
     # WHAT THE CARD REALLY IS, AND ITS WAY OUT (T1): the controls follow the card's state, never
     # its column — a card no job holds is sent back to the queue with an instruction
     if read["card"] and read["card"].get("readable") and read["card"].get("open"):
@@ -16579,14 +16605,14 @@ _PRODUCT_OWNER_ROWS = frozenset({
     "product_document_delete", "product_drop", "product_file_attachment", "product_import",
     "product_ingest", "product_promote", "product_propose", "product_queue",
     "product_record_decision", "product_refine_card", "product_refresh", "product_release",
-    "product_reorder", "reopen_acceptance",
+    "product_reorder", "product_resume_parked", "reopen_acceptance",
 })
 _REQUESTER_ROWS = frozenset({
     "preview_rebuild", "preview_start", "preview_stop", "product_accept_change", "product_adjust",
     "product_announce", "product_answer", "product_discard_attachment", "product_document_upload",
     "product_file_defect", "product_file_ticket", "product_memory_correct", "product_note_fact",
     "product_outside", "product_outside_ask_again", "product_outside_done",
-    "product_resume_parked", "product_say", "product_session_delete", "product_session_rename",
+    "product_say", "product_session_delete", "product_session_rename",
     "product_session_share", "product_shared_create", "product_stop", "product_withdraw_card",
 })
 _APPROVER_ROWS = frozenset({"approve_prod", "promote"})
@@ -17027,6 +17053,7 @@ CATALOG: dict[str, ActionSpec] = {
                      FAILED),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
+            step_up=True,
         ),
         ActionSpec(
             name="promote",
@@ -17035,6 +17062,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, UNAVAILABLE),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
+            step_up=True,
         ),
         ActionSpec(
             name="ask",
@@ -17557,6 +17585,7 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "attachment"),
             optional=("room", "session"),
             needs_admin=False,
+            per_param="room",
         ),
         ActionSpec(
             name="product_requirement",
@@ -17661,6 +17690,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number", "reason"),
             optional=("remove",),
+            per_card=True,
             params={"remove": "`true` to remove the card instead of closing it — only before the "
                               "factory takes it up, and what removal means is the tracker's"},
             # THE MODULE DECIDES WHO (#384): a product admin, or the person who asked for the card
@@ -17679,6 +17709,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number", "instruction"),
             optional=("criteria",),
+            per_card=True,
             # THE MODULE DECIDES WHO (#448, #384's rule): a product admin, or the person who asked
             # for the card — and the second is on no allowlist, so `needs_admin` would refuse them
             needs_admin=False,
@@ -17715,6 +17746,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
             optional=("head",),
+            per_card=True,
             # THE MODULE DECIDES WHO (#448, #384's rule): a product admin, or the person who asked
             # for the card — and the second is on no allowlist, so `needs_admin` would refuse them
             needs_admin=False,
@@ -17732,6 +17764,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
             optional=("text", "title", "yes"),
+            per_card=True,
             choose_when="when a card the product role opened from a request or a defect says the "
                         "wrong thing and the factory has not taken it up — the board refuses to "
                         "edit those cards, and this is the product owner's way to change one",
@@ -17963,6 +17996,7 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE),
             required=("project", "issue"),
             optional=("yes",),
+            per_card=True,
         ),
         ActionSpec(
             name="product_drop",
@@ -18670,3 +18704,66 @@ CATALOG: dict[str, ActionSpec] = {
 #: `ask` and `diagnose` are blocked on C-24 (#52) and #53 rather than on effort — their brains do
 #: not exist as neutral code yet.
 NOT_MOVED: tuple[str, ...] = ()
+
+
+def _admitted_on_card(row: str, by: Actor, proj, on: dict, *, project=None) -> bool:
+    """Whether the one admission function allows `row` to this actor on this card (#1174)."""
+    from beeverforge import actions
+
+    spec = CATALOG.get(row)
+    if spec is None:
+        return False
+    got = actions.admit(spec, by=by, project=str(getattr(proj, "name", "") or ""),
+                        project_grants=proj if project is None else project, on=on)
+    return got.allowed
+
+
+async def admission_context(found: ActionSpec, params: dict, by: Actor) -> dict | None:
+    """The card or conversation `perform` hands the shared admission for one row (#1174).
+
+    Read once, before the row runs, so the read and the act answer the same question. A card that
+    cannot be read here is left to the row's own sentence; a read of the board is never made for a
+    row that names no card.
+    """
+    import asyncio
+
+    project = str(params.get("project") or "").strip()
+    if not project:
+        return None
+    proj, bad = _project(project)
+    if bad:
+        return None
+    if found.per_param:
+        from beeverforge.api.product_chat import conversation_for
+
+        room = str(params.get("room", "")).strip().lower() in ("1", "true", "yes")
+        try:
+            conversation, _why = conversation_for(
+                by, proj, {"room": room, "session": str(params.get("session") or "")})
+        except Exception as exc:  # noqa: BLE001 — the row reports its own refusal
+            log.info("could not resolve the conversation for %s (%s) — the row answers alone",
+                     found.name, type(exc).__name__)
+            conversation = ""
+        return {"conversation": conversation}
+    if not found.per_card:
+        return None
+    ref = (params.get("issue") or params.get("number") or params.get("card") or "")
+    ref = str(ref).strip()
+    if not ref:
+        return None
+    try:
+        _proj, tracker, _board, bad = _board_pair(project)
+        if bad:
+            return None
+        ticket = await asyncio.to_thread(tracker.get_ticket, ref.lstrip("#"))
+        requester = str(getattr(ticket, "requester", "") or "")
+        if not requester:
+            from beeverforge.adapters.tracker.parse import requester_fields
+
+            requester = str((requester_fields(getattr(ticket, "raw", "") or "")
+                             or {}).get("requester", "") or "")
+        return {"ref": ref, "requester": requester}
+    except Exception as exc:  # noqa: BLE001 — unreadable here; the row asks its own board
+        log.info("could not read the card for %s's admission (%s) — the row asks its own board",
+                 found.name, type(exc).__name__)
+        return None
