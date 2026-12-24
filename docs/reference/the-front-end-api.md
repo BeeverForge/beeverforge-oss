@@ -97,10 +97,9 @@ read as 409 `conflict` (a known limitation,
 one of these rows that writes, or from `product_refine_card`, `product_align_card`,
 `product_break_down`, `product_baseline` and `product_answer` (which the worker runs), carries
 `data.reference`, and the panel's log line for that failure carries the same `reference=…` — for a
-write the role reported, the `BEEVERFORGE_PRODUCT_FAILURE_ANSWERED` line. The rows that only read
-or converse — `product_pending`, `product_blockers`, `product_needs_action`, `product_say` and
-`product_queue` — do
-not carry one yet. A row whose implementation raised answers `code: "failed"` with
+write the role reported, the `BEEVERFORGE_PRODUCT_FAILURE_ANSWERED` line. So does a 500 `failed`
+from the rows that only read or converse: `product_pending`, `product_needs_action`, `product_say`
+and `product_queue`. A row whose implementation raised answers `code: "failed"` with
 `data.reason: "raised"`, and its `data.reference` names the `action … raised` log line.
 
 **`product_answer` says whether the staged write happened (#187).** An approval whose write the
@@ -559,6 +558,11 @@ message sent into the subscribed conversation, the `refused` of a conversation o
 of a message or a page asked of the subscribed conversation that broke on the server. It names
 none before a subscription, for a project with no product role, or to a credential that may not
 read the product area (#1088).
+
+Every frame about one conversation also names it, as `conversation` (the conversation's key):
+everything that follows a subscription — `subscribed` onwards — and the `ack` and `refused` of what
+was asked of the subscribed conversation (#239). A client that follows several conversations routes
+by it.
 
 **One typed description of every frame (#679).** The streams above still send their frames in
 the shapes the table gives; none of them sends an envelope yet. What #679 adds so far is a

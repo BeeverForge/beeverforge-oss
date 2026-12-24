@@ -338,7 +338,8 @@ def _from_the_board(project, tickets):
     return read
 
 
-def queue(project, *, tracker=None, from_the_board: bool = False) -> Queue:
+def queue(project, *, tracker=None, from_the_board: bool = False,
+          read_first: bool = False) -> Queue:
     """The project's TO-DO queue, read ONCE, in the order its cards will start — the ONE answer the
     board read's `position`, the Tech Lead's `queue.md`, the product owner role's board and the asks
     to queue and to reorder give (T6). NEVER RAISES: what could not be read is `why`.
@@ -350,7 +351,9 @@ def queue(project, *, tracker=None, from_the_board: bool = False) -> Queue:
     wrote the inverted order back onto the board. The order is now read as the pickup reads it.
 
     `from_the_board` reads each queued card out of the board read (the product owner role's facts,
-    built per message) instead of asking the tracker for each one."""
+    built per message) instead of asking the tracker for each one. `read_first` reads them out of it
+    too, and asks the tracker only for a card the board read does not hold: the board page's read,
+    where a question per card was most of its time (#948)."""
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
     from beeverforge.product.board import read_board, stages_for
     from beeverforge.product.queue import readiness as board_readiness
@@ -403,8 +406,8 @@ def queue(project, *, tracker=None, from_the_board: bool = False) -> Queue:
     read, unread, answered = {}, [], {}
     for at, (ref, _labels) in enumerate(column):
         try:
-            ticket = (get_ticket if at < QUEUE_CAP or ref not in on_the_board
-                      else in_the_read)(ref)
+            ticket = (get_ticket if ref not in on_the_board
+                      or (at < QUEUE_CAP and not read_first) else in_the_read)(ref)
             answered[ref] = str(getattr(ticket, "id", "") or "")
             # UNDER THE REFERENCE THE QUEUE HOLDS IT BY: on a board of two repositories a tracker
             # may answer `acme/web#4` as `#4`, which is the default repository's card

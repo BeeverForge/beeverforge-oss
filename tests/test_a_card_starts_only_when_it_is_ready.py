@@ -393,8 +393,10 @@ def _preflight(tmp_path, monkeypatch, ticket, *, gates="  test: pytest -q", size
 
 def _moved(parked):
     """The door's moves of the card, without the platform's own annotation of a card that starts:
-    its proofs, written before it runs (proof at the source)."""
-    return [p for p in parked if not (p[2] or {}).get("annotated")]
+    its proofs, written before it runs (proof at the source) — and without the sizer's `sized`
+    record row, which moves nothing (#508)."""
+    return [p for p in parked
+            if not (p[2] or {}).get("annotated") and p[1].name != "SIZED"]
 
 
 def test_a_layout_card_that_names_no_check_is_a_suspicion_and_goes_on_to_the_rehearsal(
@@ -489,7 +491,7 @@ def test_the_same_card_in_a_project_with_a_browser_gate_is_sized_and_goes_on(tmp
         tmp_path, monkeypatch, card(LAYOUT, id="#61"), sized=sized,
         gates="  test: pytest -q\n  e2e: npx playwright test")
     assert verdict.verdict == "fit" and sized == [1] and _moved(parked) == []
-    [(_ref, event, facts)] = parked
+    [(_ref, event, facts)] = [p for p in parked if p[1].name != "SIZED"]
     assert event.name == "EDITED" and facts["annotated"], "its proofs, written before it runs"
 
 

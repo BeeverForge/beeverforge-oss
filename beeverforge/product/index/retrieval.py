@@ -57,6 +57,7 @@ from beeverforge.product.index.items import (
 from beeverforge.product.index.search import EXCERPT_CHARS, Found, Hit, Query, search
 from beeverforge.product.index.store import Index
 from beeverforge.product.index.sync import EMBED_PER_TURN, Synced, sync
+from beeverforge.util.private_file import LinkedPath, NotRegularFile, create_private
 
 log = logging.getLogger("beeverforge.product.index")
 
@@ -521,6 +522,9 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
     lock = lock_beside(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        # ITS QUERIES ARE THE CONVERSATION'S WORDS: readable by this user alone (#16)
+        create_private(path, what="product search record",
+                       remedy="remove the link and let the record be made again", tighten=True)
         try:
             lock.acquire(timeout=RECORD_WAIT_SECONDS)
         except Waited:
@@ -536,7 +540,7 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
                 handle.write(line + "\n")
         finally:
             lock.release()
-    except OSError as exc:
+    except (OSError, LinkedPath, NotRegularFile) as exc:
         log.error("BEEVERFORGE_PRODUCT_SEARCH_UNRECORDED product=%s by=%s (%s)", key, by, exc)
         return
     log.info("BEEVERFORGE_PRODUCT_SEARCH product=%s by=%s round=%d hits=%d withheld=%d "

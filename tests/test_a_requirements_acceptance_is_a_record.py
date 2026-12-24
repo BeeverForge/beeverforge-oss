@@ -740,3 +740,106 @@ def test_the_migration_leaves_a_record_already_kept_as_it_is(store, tmp_path):
 
     assert corpus.by_number(7).accepted_by == ADMIN
     assert corpus.by_number(8).status == ACCEPTED and corpus.by_number(8).accepted_by == "Alice"
+
+
+# ── a drop that says what becomes of what the text had replaced (#1306) ──────────────────────────
+
+OLD = "requirements/0008-pacote-antigo.md"
+
+
+def _replaced_pair(git_bed, tmp_path: Path, *, agreed: bool) -> Path:
+    stamp = "superseded by REQ-0007" + (" (was accepted)" if agreed else "")
+    return _repo(git_bed, tmp_path, {
+        PATH: _rendered(7),
+        OLD: _rendered(8, status=stamp, title="Pacote antigo")})
+
+
+def _drop_seven(origin: Path, replaced: str, by: str = OTHER):
+    return drop_requirement(language="en", docs_repo=DOCS, clone_url=str(origin), path=PATH,
+                            number=7, dropped_by=by, today="2026-10-12", replaced=replaced)
+
+
+def _corpus_of_main(origin: Path, tmp_path: Path, name: str, product: str | None = PRODUCT):
+    work = tmp_path / name
+    _git("clone", "--no-local", str(origin), str(work))
+    return load_corpus(work / "requirements", **({"product": product} if product else {}))
+
+
+@pytest.mark.parametrize("agreed", [True, False])
+def test_a_restored_requirement_reads_from_its_record_as_it_stood(tmp_path, store, git_bed,
+                                                                 agreed):
+    origin = _replaced_pair(git_bed, tmp_path, agreed=agreed)
+    _corpus_of_main(origin, tmp_path, "before")
+
+    res = _drop_seven(origin, "restore")
+
+    assert res.ok is True, res
+    corpus = _corpus_of_main(origin, tmp_path, "after")
+    old = corpus.by_number(8)
+    assert (old.status, old.superseded_by) == ("accepted" if agreed else "proposed", None)
+    assert old.is_live and "status-disagrees-with-record" not in _codes(corpus)
+    kept = requirement_acceptance.read(PRODUCT)[8]
+    assert (kept.status, kept.by, kept.on, kept.path) == (old.status, OTHER, "2026-10-12", OLD)
+    assert kept.revision == requirement_acceptance.revision_of(_file_on_main(origin, OLD))
+
+
+def test_a_requirement_restored_as_proposed_can_still_be_agreed(tmp_path, store, git_bed):
+    origin = _replaced_pair(git_bed, tmp_path, agreed=False)
+    assert _drop_seven(origin, "restore").ok is True
+
+    res = accept_requirement(language="en", docs_repo=DOCS, clone_url=str(origin), path=OLD,
+                             number=8, accepted_by=ADMIN, today="2026-10-13")
+
+    assert res.ok is True, res
+    assert requirement_acceptance.read(PRODUCT)[8].status == "accepted"
+
+
+def test_left_with_none_changes_no_record_of_the_old_one(tmp_path, store, git_bed):
+    origin = _replaced_pair(git_bed, tmp_path, agreed=True)
+    _corpus_of_main(origin, tmp_path, "before")
+    before = requirement_acceptance.read(PRODUCT)[8]
+
+    assert _drop_seven(origin, "none").ok is True
+
+    assert requirement_acceptance.read(PRODUCT)[8] == before
+    assert _corpus_of_main(origin, tmp_path, "after").by_number(8).superseded_by == 7
+
+
+def test_a_restore_whose_record_did_not_land_is_finished_by_asking_again(tmp_path, store,
+                                                                        git_bed, monkeypatch):
+    origin = _replaced_pair(git_bed, tmp_path, agreed=True)
+    _corpus_of_main(origin, tmp_path, "before")
+    landing = requirement_acceptance.record
+    monkeypatch.setattr(requirement_acceptance, "record", lambda *a, **kw: False)
+    failed = _drop_seven(origin, "restore")
+    assert failed.ok is False and "REQ-0008" in failed.detail, failed
+    monkeypatch.setattr(requirement_acceptance, "record", landing)
+
+    again = _drop_seven(origin, "restore")
+
+    assert again.ok is True, again
+    corpus = _corpus_of_main(origin, tmp_path, "after")
+    assert (corpus.by_number(8).status, corpus.by_number(7).status) == ("accepted", "dropped")
+    assert "status-disagrees-with-record" not in _codes(corpus)
+
+
+def test_a_drop_recorded_earlier_keeps_who_dropped_it_when_the_old_one_is_settled(tmp_path, store,
+                                                                                 git_bed):
+    origin = _replaced_pair(git_bed, tmp_path, agreed=True)
+    _corpus_of_main(origin, tmp_path, "before")
+    assert _drop_seven(origin, "none", by=ADMIN).ok is True
+
+    assert _drop_seven(origin, "restore").ok is True
+
+    assert requirement_acceptance.read(PRODUCT)[7].by == ADMIN
+    assert requirement_acceptance.read(PRODUCT)[8].status == "accepted"
+
+
+def test_a_restored_requirement_is_in_force_with_no_store(tmp_path, monkeypatch, git_bed):
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "null")
+    origin = _replaced_pair(git_bed, tmp_path, agreed=True)
+
+    assert _drop_seven(origin, "restore").ok is True
+
+    old = _corpus_of_main(origin, tmp_path, "after").by_number(8)
+    assert (old.status, old.superseded_by) == ("accepted", None)

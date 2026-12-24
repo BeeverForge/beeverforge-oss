@@ -2449,6 +2449,7 @@ function paintRequirements(){
     return `<div class="row">
       <span class="tk">${esc(r.number)}</span>
       <div class="grow"><b style="color:var(--txt)">${esc(r.title||r.slug||"")}</b>
+        ${r.why?`<div class="sub" style="color:var(--txt);margin-bottom:4px">${esc(r.why)}</div>`:""}
         <div class="sub">${esc(st)}${r.came_from_the_code?" · read from the code":""}${r.asked_by?` · asked by ${esc(r.asked_by)}`:""}${r.date?` · ${esc(r.date)}`:""}</div>${filedLine}</div>
       <span class="chip ${cls}">${esc(st||"?")}</span>
       <div style="display:flex;gap:8px">${acts}</div></div>`;
@@ -3836,7 +3837,13 @@ async function breakDownRequirement(number){
 async function dropRequirement(number){
   const why=prompt(`Drop requirement ${number}? The reason is recorded beside it.`)||"";
   if(!why.trim())return;
-  const out=await act("product_drop",{project:_prod.project,number:String(number),reason:why,yes:true});
+  const behind=((_prod.reqs||[]).find(r=>String(r.number)===String(number))||{}).replaced_numbers||[];
+  let replaced="";
+  if(behind.length){
+    replaced=(prompt(`It had replaced requirement ${behind.join(", ")}. Type restore to put that back in force, or none to leave it with no requirement on purpose.`)||"").trim().toLowerCase();
+    if(replaced!=="restore"&&replaced!=="none")return;
+  }
+  const out=await act("product_drop",{project:_prod.project,number:String(number),reason:why,replaced,yes:true});
   toast("Drop",out.message||(out.ok?"dropped":"refused"),out.ok?"ok":"err");
   loadRequirements();
 }

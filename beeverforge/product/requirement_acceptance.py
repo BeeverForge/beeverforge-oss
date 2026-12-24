@@ -38,10 +38,11 @@ log = logging.getLogger("beeverforge.product.requirement_acceptance")
 #: The metrics store's kind for one requirement record (`observability/metrics.py::MetricKind`).
 KIND = "requirement_accepted"
 
-#: The statuses a record can carry. `proposed` and `observed` have no record: a requirement with
-#: no row is not a promise, and the file's own status is read for those unless it says `accepted`.
-ACCEPTED, DROPPED, SUPERSEDED = "accepted", "dropped", "superseded"
-RECORDED_STATUSES = frozenset({ACCEPTED, DROPPED, SUPERSEDED})
+#: The statuses a record can carry. A requirement with no row is not a promise, and the file's own
+#: status is read for it unless it says `accepted`. `proposed` is recorded only for one put back in
+#: force that had never been agreed, over the row that said it was replaced.
+ACCEPTED, DROPPED, SUPERSEDED, PROPOSED = "accepted", "dropped", "superseded", "proposed"
+RECORDED_STATUSES = frozenset({ACCEPTED, DROPPED, SUPERSEDED, PROPOSED})
 
 #: The marker row that says the one-time migration of existing files has run for a product.
 _MARKER = "migrated"

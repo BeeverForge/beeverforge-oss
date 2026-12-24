@@ -4519,7 +4519,8 @@ def _not_done(said: str, why: str, *, did: str, **payload) -> Outcome:
 
 
 def _failed(said: str, *, did: str, **payload) -> Outcome:
-    """A product write that was tried and did not happen, as `/api/act` answers it: 500 `failed`,
+    """A product write that was tried and did not happen — or a read or a message that could not be
+    served (#186) — as `/api/act` answers it: 500 `failed`,
     the sentence unchanged, and a reference that is in `data["reference"]` AND in the one line
     logged here — `_not_done`'s failure arm, and a worker's answer that is not ok where no word can
     travel (`product_baseline`), or that names no outcome (`product_answer`). FAILED only, so a
@@ -4674,13 +4675,19 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     # a click will do from this field alone. A page that guessed from `status == "observed"` would
     # agree today and drift the day the rule learns something the status does not say.
     findings = await asyncio.to_thread(_corpus_findings, module, corpus, proj.name)
-    rows = [{"number": r.number, "title": r.title, "status": r.status, "slug": r.slug,
+    from beeverforge.product.requirement_view import promise
+
+    rows = [{"why": promise(str(r.body or "")), "number": r.number,
+             "title": r.title, "status": r.status, "slug": r.slug,
              "asked_by": r.asked_by, "date": r.date, "path": r.path,
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
              "evidence": r.evidence, "observed_at": r.observed_at,
              "live": r.is_live,
              "superseded_by": r.superseded_by,
+             # what dropping it has to say something about (#1306)
+             "replaced_numbers": [o.number for o in corpus.requirements
+                                  if o.superseded_by == r.number],
              # a stale `Dropped by:` line on a requirement that is no longer dropped says nothing
              "dropped_reason": r.dropped_reason if r.status == "dropped" else "",
              "filed": filed.get(r.number, nothing_filed)}
@@ -4941,7 +4948,8 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
         waiting = await asyncio.to_thread(messages.pending, proj.name)
     except Exception:  # noqa: BLE001 — an unreadable store is an answer, not a crash
         log.exception("could not read what is staged for %s", proj.name)
-        return refused(FAILED, "I could not read what is waiting just now.", project=proj.name)
+        return _failed("I could not read what is waiting just now.", did="product_pending",
+                       project=proj.name)
 
     rows = []
     for q in waiting:
@@ -5564,7 +5572,8 @@ async def _product_needs_action(*, project: str, by: Actor, limit: object = 10) 
         # an engine rather than from a repo slug.
         log.exception("the product role could not review what is parked for %s (%s)",
                       proj.name, exc)
-        return refused(FAILED, "I could not work that out just now.", project=proj.name)
+        return _failed("I could not work that out just now.", did="product_needs_action",
+                       project=proj.name)
 
     raw = raw or {}
     if not raw.get("ok"):
@@ -6921,7 +6930,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
         ack = await door.receive(said_it, project=proj, client=client)
         if not ack.accepted:
             log.error("the door refused a message for %s: %s", proj.name, ack.reason)
-            return refused(FAILED, ack.reason, project=proj.name)
+            return _failed(ack.reason, did="product_say", project=proj.name)
         return done(ack.text or "", project=proj.name, measured_on=_measured_on(by), thread=key,
                     id=ack.id, state=ack.state, ahead=ack.ahead, duplicate=ack.duplicate,
                     replies=[], acknowledged=ack.text, pending=True, asks=False, token="",
@@ -6929,7 +6938,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     ack, replies = await door.converse(said_it, project=proj, client=client)
     if not ack.accepted:
         log.error("the door refused a message for %s: %s", proj.name, ack.reason)
-        return refused(FAILED, ack.reason, project=proj.name)
+        return _failed(ack.reason, did="product_say", project=proj.name)
     if replies is None:
         # the wait ended first: the message is enqueued and its answer will be published — the
         # acknowledgement is the honest thing to show until then
@@ -7481,6 +7490,9 @@ async def _product_accept(*, project: str, number: str, by: Actor,
     accepted = _write_outcome(result, did=f"accepted requirement {num}", project=proj.name)
     if not accepted.ok:
         return accepted
+    from beeverforge.product.plans import AGREED
+
+    await asyncio.to_thread(_plan_item_moved, proj, num, AGREED)
     if getattr(result, "nothing_to_build", False) is True:
         return _with_nothing_to_build(accepted, project=proj, number=num)
     from beeverforge.contracts.project import before_its_code
@@ -7787,6 +7799,8 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
     believing cards exist that do not.
     """
     filed: list[dict] = []
+    import asyncio
+
     try:
         if by.via == "panel":
             # THE PANEL ANSWERS AT ONCE, AND THE CARDS ARE WRITTEN AFTER IT. The breakdown is the
@@ -7816,7 +7830,9 @@ async def _with_the_work_filed(accepted: Outcome, *, project: str, number: int,
         # act, and saying so is what lets the module refuse a reading of the code (#182).
         filed = await _broken_down_on_the_worker(project=project, number=number, by=by,
                                                  asked_for=False)
+        await asyncio.to_thread(_plan_item_broken_down, proj, number, filed)
     except _AlreadyBreakingDown as running:
+        await asyncio.to_thread(_plan_item_broken_down, proj, number)
         data = {**accepted.data, "project": project, "number": number,
                 "filed": running.filed or [], "nothing_to_build": False, "running": True}
         return done(f"{accepted.message} {_the_running_breakdown(number, running.filed)}",
@@ -7870,8 +7886,28 @@ async def _breakdown_started_for_the_panel(project: str, number: int, *, by: Act
     conversation, room = await asyncio.to_thread(_where_it_was_written, project, number)
     if not conversation and proj is not None:
         conversation = room = await asyncio.to_thread(room_of, proj)
-    return await breaking.start(proj if proj is not None else project, number, actor=by.id,
-                                asked_for=asked_for, conversation=conversation, room=room)
+    started = await breaking.start(proj if proj is not None else project, number, actor=by.id,
+                                   asked_for=asked_for, conversation=conversation, room=room)
+    if started != breaking.WAITS:
+        await asyncio.to_thread(_plan_item_broken_down, proj, number)
+    return started
+
+
+def _plan_item_moved(proj, number: int, state: str) -> None:
+    """The plan item written as REQ-`number` moved on, as the conversation's own yes moves it
+    (#869): an act from the panel or the command line is the same act. Never costs the act."""
+    from beeverforge.product import confirm
+
+    if proj is not None:
+        confirm._requirement_moved(proj, number, state)
+
+
+def _plan_item_broken_down(proj, number: int, filed: list | None = None) -> None:
+    """…broken down, unless `filed` — what the breakdown answered — holds no card."""
+    from beeverforge.product.plans import BROKEN_DOWN
+
+    if filed is None or any(row.get("ok") for row in filed):
+        _plan_item_moved(proj, number, BROKEN_DOWN)
 
 
 def _the_started_breakdown(number: int, started: str) -> str:
@@ -8107,7 +8143,9 @@ async def _product_break_down(*, project: str, number: str, by: Actor,
                         number=num, filed=[], running=True)
         filed = await _broken_down_on_the_worker(project=proj.name, number=num, by=by,
                                                  asked_for=True)
+        await asyncio.to_thread(_plan_item_broken_down, proj, num, filed)
     except _AlreadyBreakingDown as running:
+        await asyncio.to_thread(_plan_item_broken_down, proj, num)
         data = {"project": proj.name, "number": num, "filed": running.filed or [],
                 "running": True}
         said = _the_running_breakdown(num, running.filed) + kept
@@ -8184,7 +8222,7 @@ def _the_parts_named(module, proj, requirement, titles: list[str]) -> tuple[str,
 
 @_publishes_requirements
 async def _product_drop(*, project: str, number: str, by: Actor, reason: str = "",
-                        yes: object = False) -> Outcome:
+                        yes: object = False, replaced: str = "") -> Outcome:
     """Drop a proposed requirement, with the reason recorded beside it."""
     import asyncio
 
@@ -8198,7 +8236,8 @@ async def _product_drop(*, project: str, number: str, by: Actor, reason: str = "
         return refused(INVALID, f"nothing was dropped: requirement {num} stays as it is without "
                                 f"`yes`.")
     result = await asyncio.to_thread(
-        lambda: module.drop(num, actor=by.id, reason=(reason or "").strip()))
+        lambda: module.drop(num, actor=by.id, reason=(reason or "").strip(),
+                            replaced=str(replaced or "").strip().lower()))
     return _write_outcome(result, did=f"dropped requirement {num}. {result.also}".rstrip(". "),
                           project=proj.name)
 
@@ -8309,11 +8348,12 @@ async def _product_queue(*, project: str, by: Actor, limit: object = 20) -> Outc
             id=f"beeverforge-product-queue-{proj.name}-{want}", task_queue=TASK_QUEUE)
     except Exception:  # noqa: BLE001 — a proposal path must degrade, never raise
         log.exception("the product role could not propose a queue for %s", proj.name)
-        return refused(FAILED, "I could not work that out just now.")
+        return _failed("I could not work that out just now.", did="product_queue",
+                       project=proj.name)
 
     raw = raw or {}
     if raw.get("error"):
-        return refused(FAILED, str(raw["error"]), project=proj.name)
+        return _failed(str(raw["error"]), did="product_queue", project=proj.name)
     return done(f"queue proposed for {proj.name}.", project=proj.name,
                 readiness=raw.get("readiness"), proposal=raw.get("proposal"),
                 measured_on=_measured_on(by))
@@ -10397,14 +10437,12 @@ def _stage(proj, board, issue: str) -> _Stage:
     from beeverforge.adapters.board.base import stage_key, stage_option
     from beeverforge.contracts.in_part import why_in_part
     from beeverforge.contracts.refs import board_key, canonical_ref
-    from beeverforge.product.voice import card_outside_the_slice, card_unmapped
+    from beeverforge.product.voice import card_board_unread, card_outside_the_slice, card_unmapped
 
     if board is None:
         return _Stage()      # tickets only, no columns at all: nothing can have moved it
-    unreadable = _Stage(cannot_tell=(
-        f"{proj.name}'s board could not be read, so there is no way to tell whether the "
-        f"factory has already taken {issue} up. Nothing was changed — try again, and if "
-        f"the board stays unreadable, say it on the card instead."))
+    unreadable = _Stage(cannot_tell=card_board_unread(
+        ref=issue, project=proj.name, language=getattr(proj, "language", None)))
     where = board.columns()
     if where is None:
         return unreadable
@@ -11262,7 +11300,7 @@ async def _card_comment(*, project: str, issue: str, message: str, by: Actor) ->
 
 @_publishes_requirements
 async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str = "",
-                               yes: object = False) -> Outcome:
+                               yes: object = False, labels: object = None) -> Outcome:
     """Open a card as the person described it — no requirement behind it, nothing started."""
     import asyncio
 
@@ -11275,9 +11313,27 @@ async def _product_file_ticket(*, project: str, title: str, by: Actor, body: str
     if not _said_yes(yes):
         return refused(INVALID, "nothing was opened: this puts a card on the client's board and "
                                 "needs `yes`.")
+    from beeverforge.product import cards
+
+    wanted: list[str] = []
+    if labels:
+        tickets, error = await asyncio.to_thread(module._read_board, whole=True)
+        try:
+            wanted, strange = cards.spelled_labels(proj, tickets, labels)
+        except ValueError:
+            return refused(INVALID, "nothing was opened: `labels` is a list of label names.")
+        if strange:
+            used = ", ".join(cards.labels_in_use(proj, tickets)) or "none"
+            return refused(INVALID, f"nothing was opened: the board does not use the labels "
+                                    f"{', '.join(strange)}{' (it could not be read)' * bool(error)}"
+                                    f". It uses: {used}.")
     result = await asyncio.to_thread(
         lambda: module.file_ticket(title=name, described=(body or "").strip(),
                                    reported_by=by.id))
+    if wanted and result.ok and not result.existed:
+        lost = await asyncio.to_thread(cards.label_card, module._tracker(), result.ref, wanted)
+        if lost:
+            result.detail = f"{result.detail} Labels not written: {', '.join(lost)}.".strip()
     return _write_outcome(result, did="opened the card", project=proj.name)
 
 
@@ -16123,6 +16179,43 @@ def _withheld(text: object, *secrets: str) -> str:
     return scrubbed(text, *secrets, limit=sys.maxsize)
 
 
+def _what_the_sources_claim(project, sources: list[str], into: Path) -> dict[str, str | None]:
+    """The `docs_repo` each source's manifest declares (#244): `""` for none, None when the
+    manifest could not be read. The registry project's own repository is read as the project's
+    manifest is; every other one from a shallow clone of its default branch."""
+    import subprocess
+
+    from beeverforge.contracts.project import before_its_code
+    from beeverforge.loader import load_manifest
+    from beeverforge.product.config import _source_repo, normalize_repo
+    from beeverforge.product.onboard import context_clone_url
+
+    claims: dict[str, str | None] = {}
+    if not sources:
+        return claims
+    own = "" if before_its_code(project) else normalize_repo(_source_repo(project))
+    for at, source in enumerate(sources):
+        try:
+            if own and normalize_repo(source) == own:
+                manifest = load_manifest(project)
+            else:
+                url, checkout = context_clone_url(project, source), into / f"source-{at}"
+                with gitowner.upload_pack(url) as served:
+                    command, env = gitcredential.signed(gitpin.argv(
+                        ["clone", "--no-local", "--depth", "1", "-q", *served, "--", url,
+                         str(checkout)]))
+                    subprocess.run(command, capture_output=True, check=True, env=env,
+                                   timeout=_A_CONTEXT_GIT_S)
+                manifest = load_manifest(project, repo_root=checkout)
+            claims[source] = str(manifest.docs_repo or "").strip()
+        except Exception as exc:  # noqa: BLE001 — said to the person as not read
+            # ITS KIND ONLY: what git raises is its whole argv, and the address carries a credential
+            log.info("[%s] the manifest of %s could not be read (%s)", project.name,
+                     normalize_repo(source), type(exc).__name__)
+            claims[source] = None
+    return claims
+
+
 def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[str],
                           write: bool, made_now: bool, shown: dict, withhold: list[str]) -> dict:
     """The product's declaration in its context repository, as one step: already there, shown,
@@ -16169,7 +16262,8 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
         # base is what every later step assumes.
         subprocess.run(["git", "-C", str(root), "checkout", "-B", "main"],
                        capture_output=True, text=True, timeout=60)
-    result = plan(project, root, sources=sources)
+    result = plan(project, root, sources=sources,
+                  claims=_what_the_sources_claim(project, sources, root.parent))
     if result.refusal:
         return _step("declaration", STEP_FAILED, result.refusal)
     shown.update(docs_repo=result.docs_repo, requirements_dir=result.requirements_dir,
@@ -17587,7 +17681,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_file_ticket,
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "title"),
-            optional=("body", "yes"),
+            optional=("body", "yes", "labels"),
         ),
         ActionSpec(
             name="product_queue",
@@ -17699,7 +17793,7 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_drop,
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
-            optional=("reason", "yes"),
+            optional=("reason", "yes", "replaced"),
         ),
         # ── a preview of the product, on demand (ADR-0050 D6). Product-area rows: the person who
         # asked for the change is the one who looks at it before it merges.

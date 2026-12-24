@@ -417,7 +417,9 @@ def _product_board(project, *, jobs, tracker, token, sessions, language, done_of
         from beeverforge.techlead.conversation import tracker_for
 
         tracker = tracker_for(project)
-    queue_found = sight.queue(project, tracker=tracker)
+    # THE CARDS ARE THE BOARD READ'S, which this request just took: asking the tracker for each
+    # one again was a round trip per card (#948)
+    queue_found = sight.queue(project, tracker=tracker, read_first=True)
     todo, why = queue_found.cards, queue_found.why
     if todo is None:
         gaps.append(why)
@@ -427,8 +429,7 @@ def _product_board(project, *, jobs, tracker, token, sessions, language, done_of
     backlog_refs = [t.number for t in tickets
                     if _COLUMN_OF_STAGE.get(stages.get(t.column, ""), "") == "backlog"
                     and t.state != "closed"]
-    found = sight.checked(project, tickets, backlog_refs, tracker=tracker, todo=todo,
-                          language=language)
+    found = sight.checked(project, tickets, backlog_refs, todo=todo, language=language)
     cards, verdicts = found.cards, found.verdicts
     if found.unread:
         gaps.append(f"{len(found.unread)} backlog card(s) could not be read and were not checked")
