@@ -1,0 +1,556 @@
+"""The harness of the long journey (#30, part of #21), with doubles for the installer, the CLI, the
+platform's reads and the models: nothing here reaches a daemon, a network or a model. The real
+pieces it can have for nothing are real: the synthetic product is generated, the CLI's own parser
+and the action catalogue are asked whether each call exists, and this checkout's `install.sh` runs
+through the shims a commit candidate uses, over a `docker` that only answers."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.journey import product as synthetic
+from tests.journey.long import __main__ as long_journey
+from tests.journey.long import core, install, platform, report
+from tests.journey.long.world import Done, World
+
+ROOT = Path(__file__).resolve().parents[1]
+#: shaped like nothing, so only the run's own list of secrets can withhold it
+CREDENTIAL = "not-a-shape-7f3a9c1e55aa"
+GENERATED = "init-made-this-one-4c1d"
+FOREIGN = "an-operators-own-container"
+
+
+class FakeWorld(World):
+    """One installation that behaves, until a test says otherwise."""
+
+    def __init__(self, **wrong) -> None:
+        self.wrong = wrong
+        self.clock = 0.0
+        self.calls: list[list[str]] = []
+        self.stdins: list[str | None] = []
+        self.envs: list[dict] = []
+        self.requests: list[tuple[str, str, str, dict | None]] = []
+        self.removed: list[str] = []
+        self.requirement = False
+        self.accepted = False
+        self.turns: list[dict] = []
+        self.root: Path | None = None
+        self.env_file: Path | None = None
+
+    # ── the clock ──
+    def now(self):
+        self.clock += 1
+        return self.clock
+
+    def sleep(self, seconds):
+        self.clock += seconds
+
+    def free_port(self):
+        return 40000 + len(self.calls)
+
+    # ── commands ──
+    def run(self, argv, *, env, timeout, cwd=None, stdin=None):
+        self.calls.append(argv)
+        self.envs.append(env)
+        self.stdins.append(stdin)
+        assert timeout > 0
+        line = " ".join(argv)
+        if hook := self.wrong.get("on_command"):
+            answered = hook(self, line)
+            if answered is not None:
+                return answered
+        if argv[0] == "curl":
+            Path(argv[-1]).write_text("# the release's installer\n")
+            return Done(0)
+        if argv[0] == "sh":
+            folder = Path(argv[argv.index("--dir") + 1])
+            self.root, self.env_file = folder.parent, folder / ".env.compose"
+            self.env_file.write_text("CLAUDE_CODE_OAUTH_TOKEN=\nPANEL_PORT=8787\n"
+                                     f"BEEVERFORGE_PREVIEW_SECRET={GENERATED}\n")
+            (folder / "docker-compose.yml").write_text("name: beeverforge\n")
+            return Done(0, "installed")
+        if argv[:2] == ["docker", "compose"]:
+            if "logs" in argv:
+                return Done(0, f"worker | token {CREDENTIAL} {GENERATED}\n")
+            if "exec" not in argv:
+                return Done(0)
+            if "python" in argv:
+                return self.python(argv[-1], json.loads(stdin))
+            return self.cli(argv[argv.index("beeverforge") + 1:])
+        return self.docker(argv[1:])
+
+    def docker(self, args):
+        if args[:2] == ["ps", "-aq"]:
+            return Done(0, "stack box theirs\n")
+        if args[0] == "inspect":
+            project = self.envs[-1]["COMPOSE_PROJECT_NAME"]
+            return Done(0, json.dumps([
+                {"Id": "stack", "Config": {"Labels": {"com.docker.compose.project": project}}},
+                {"Id": "box", "Config": {"Labels": {}},
+                 "Mounts": [{"Source": f"{self.root}/work/job-1"}]},
+                {"Id": FOREIGN, "Mounts": [{"Source": "/home/somebody/work"}],
+                 "Config": {"Labels": {"com.docker.compose.project": "beeverforge"}}}]))
+        if args[0] == "rm":
+            self.removed += args[3:]
+        return Done(0)
+
+    def python(self, script, asked):
+        if "merge_pr" in script:
+            return Done(0, '{"merged": true}')
+        prompt = asked["prompt"]
+        if "Return ONLY one JSON object" not in prompt:
+            answer = "Please let customers export their bookings."
+        elif self.wrong.get("judge_says") is not None:
+            answer = self.wrong["judge_says"]
+        else:
+            count = len(re.findall(r"^\d+\. ", prompt.split("## Statements")[1], re.M))
+            holds = not self.wrong.get("judge_refuses")
+            answer = json.dumps({"verdicts": [{"holds": holds, "why": "it does" if holds else
+                                               "it is in another language"}] * count})
+        return Done(0, "a line of the worker's own\n" + json.dumps(
+            {"text": answer, "cost_usd": self.wrong.get("cost", 0.01)}))
+
+    def cli(self, args):
+        said = " ".join(args)
+        if said.startswith("preflight"):
+            return Done(0, json.dumps({"ok": True, "findings": [
+                {"check": "docker_daemon", "ok": True, "answered": True, "remedy": ""}]}))
+        if said.startswith("doctor"):
+            return Done(0, "a banner\n" + json.dumps(
+                {"ok": True, "checks": [{"id": "box", "result": "ok", "remedy": ""}]}))
+        if args[0] != "act":
+            return Done(0, "ok")
+        return Done(0, json.dumps({"ok": True, "data": self.act(
+            args[1], dict(a.split("=", 1) for a in args[4::2]))}))
+
+    def act(self, action, params):
+        if action == "onboard_status":
+            return {"onboarding": {
+                "repos": [{"repo": name, "state": "done",
+                           "pr": f"http://panel/p/{name}/pr/1"} for name in synthetic.REPOSITORIES],
+                "context": {"repo": synthetic.CONTEXT, "state": "done",
+                            "pr": "http://panel/p/harbourline/pr/2"},
+                "spend": {"passes": 4, "priced": 4, "cost_usd": 1.5}}}
+        if action == "product_requirements":
+            return {"requirements": [{"number": 1, "title": "Export bookings"}]
+                    if self.requirement else []}
+        if action == "product_requirement":
+            cards = self.wrong.get("cards", [("#1", "api"), ("#2", "button")])
+            if self.wrong.get("second_set") and self.turns_after_accept():
+                cards = [*cards, ("#3", "api again")]
+            return {"status": "proposed", "asked_by": "ana", "why": "exports",
+                    "criteria": [{"text": "a file is downloaded", "met": None}],
+                    "cards": [{"ref": r, "title": t} for r, t in cards] if self.accepted else []}
+        if action == "product_board":
+            waits = self.wrong.get("waits", {"#2": "#1"}).get(params["card"])
+            fence = f"---\ndepends_on: ['{waits}']\n---\n" if waits else ""
+            return {"card": {"body": fence + "The work."}}
+        return {}
+
+    def turns_after_accept(self):
+        return self.accepted and any(t["role"] == "person" for t in self.turns[2:])
+
+    # ── HTTP ──
+    def http(self, method, url, *, token="", body=None, timeout):
+        path = "/" + url.split("/", 3)[3]
+        self.requests.append((method, path, token, body))
+        if path == "/healthz":
+            return 200, "ok"
+        if path.endswith("/system"):
+            return 200, {"state": "published",
+                         "sources": [{"repo": n} for n in synthetic.REPOSITORIES]}
+        if path.startswith("/api/metrics"):
+            return 200, {"runs": [{"cost_usd": 0.2, "cost_reported": True}]}
+        action, params = path.rsplit("/", 1)[1], body["params"]
+        data, message = {}, ""
+        if action == "product_thread":
+            room = [{"role": "agent", "text": "Filed for requirement 1: #1 and #2."}]
+            data = {"turns": (room if self.accepted and self.wrong.get("told_in_room") else [])
+                    if "thread" in params else list(self.turns)}
+        elif action == "product_say":
+            self.turns += [{"role": "person", "text": params["message"]},
+                           {"role": "agent", "text": "I drafted it. Shall I write it?"}]
+            message = self.turns[-1]["text"]
+            data = {"token": "" if self.accepted else "ana|draft"}
+        elif action == "product_answer":
+            self.requirement, message = True, "Requirement 1 is written."
+        elif action == "product_accept":
+            self.accepted = True
+            message = ("Accepted. The cards are being written." if self.wrong.get("told_in_room")
+                       else "Accepted. I filed #1 and #2.")
+        return 200, {"ok": True, "message": message, "data": data}
+
+
+def _play(tmp_path, world, *, candidate="v9.9.9", **environ):
+    environ = {"HOME": str(tmp_path / "home"), "PATH": os.environ["PATH"],
+               "LONG_JOURNEY_RUNS": str(tmp_path / "runs"),
+               "JOURNEY_CLAUDE_CODE_OAUTH_TOKEN": CREDENTIAL,
+               "ANTHROPIC_API_KEY": "the-shells-own-key", "BEEVERFORGE_REGISTRY": "/theirs",
+               **environ}
+    code = long_journey.journey(candidate, environ=environ, world=world)
+    [folder] = (tmp_path / "runs").iterdir()
+    result = json.loads((folder / "report" / "result.json").read_text())
+    return code, folder, result
+
+
+def _verdicts(result):
+    return [s["verdict"] for s in result["stages"]]
+
+
+def _taken_down(world, folder):
+    assert any("down" in c and "-v" in c for c in world.calls), "the stack was not taken down"
+    assert not (folder / "install" / ".env.compose").exists(), "the credential file was left"
+
+
+# ── a run ──────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_run_passes_its_four_stages_takes_down_what_it_started_and_reports(tmp_path):
+    world = FakeWorld()
+    code, folder, result = _play(tmp_path, world)
+
+    page = (folder / "report" / "index.html").read_text()
+    assert code == 0, page
+    assert _verdicts(result) == ["passed"] * 4
+    _taken_down(world, folder)
+    assert world.removed == ["stack", "box"], "it removed what is not the run's, or missed a box"
+    assert "not a browser" in page
+    for said in ("requester", "I drafted it", "I filed #1 and #2"):
+        assert said in page
+    assert "over" in result["cost"]["judge"] and result["cost"]["platform"].startswith("$0.8000")
+    assert result["cost"]["onboarding"].startswith("$1.5000")
+
+
+def test_neither_the_report_nor_a_log_beside_it_carries_a_credential(tmp_path):
+    world = FakeWorld()
+    _, folder, _ = _play(tmp_path, world)
+
+    tokens = {t for _, _, t, _ in world.requests if t}
+    assert len(tokens) == 2, "the requester and the operator present their own credentials"
+    written = [p for p in (folder / "report").rglob("*") if p.is_file()]
+    assert any("[withheld]" in p.read_text() for p in written), "the logs held the credential"
+    for path in written:
+        text = path.read_text()
+        for secret in (CREDENTIAL, GENERATED, *tokens):
+            assert secret not in text, f"{path.name} carries a credential"
+
+
+def test_a_credential_by_its_shape_is_withheld_though_the_run_never_held_it():
+    said = report.redact("Authorization: Bearer ghp_abcdefghij0123456789 and sk-ant-" + "a" * 30
+                         + " and https://user:pw@host/x", set())
+    assert "ghp_" not in said and "sk-ant-" not in said and "user:pw" not in said
+
+
+def test_nothing_of_the_operators_shell_reaches_the_installation(tmp_path):
+    world = FakeWorld()
+    _, folder, _ = _play(tmp_path, world)
+    for env in world.envs:
+        assert "ANTHROPIC_API_KEY" not in env and "BEEVERFORGE_REGISTRY" not in env
+        assert "JOURNEY_CLAUDE_CODE_OAUTH_TOKEN" not in env
+        assert env["HOME"] == str(folder / "home")
+        assert env["COMPOSE_PROJECT_NAME"].startswith("bfj-")
+    assert not any(CREDENTIAL in " ".join(c) for c in world.calls), "a credential on a command line"
+
+
+@pytest.mark.parametrize("environ", [
+    {"JOURNEY_CLAUDE_CODE_OAUTH_TOKEN": ""},
+    {"JOURNEY_ANTHROPIC_API_KEY": "both-set"},
+    {"JOURNEY_LANGUAGE": "xx"}])
+def test_a_run_that_cannot_start_touches_nothing(tmp_path, environ):
+    world = FakeWorld()
+    with pytest.raises(install.Refused):
+        _play(tmp_path, world, **environ)
+    assert world.calls == [] and not (tmp_path / "runs").exists()
+
+
+def test_a_failed_stage_ends_the_run_and_nothing_is_tried_twice(tmp_path):
+    def broken(world, line):
+        return Done(1, "setup: failed") if "box prove harbourline-web" in line else None
+
+    world = FakeWorld(on_command=broken)
+    code, folder, result = _play(tmp_path, world)
+
+    assert code == 1
+    assert _verdicts(result) == ["failed", "not run", "not run", "not run"]
+    assert "box prove harbourline-web" in result["stages"][0]["why"]
+    proofs = [" ".join(c) for c in world.calls if "prove" in c and "box" in c]
+    assert len(proofs) == len(set(proofs)) == 4
+    _taken_down(world, folder)
+
+
+def test_a_run_past_its_budget_fails_with_its_evidence(tmp_path):
+    def slow(world, line):
+        if "onboard harbourline" in line:
+            world.clock += core.BUDGET_SECONDS
+        return None
+
+    world = FakeWorld(on_command=slow)
+    code, folder, result = _play(tmp_path, world)
+
+    assert code == 1
+    assert _verdicts(result) == ["passed", "failed", "not run", "not run"]
+    assert "budget of 6 hours" in result["stages"][1]["why"]
+    _taken_down(world, folder)
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_an_interrupt_still_takes_down_and_reports_and_a_second_one_is_ignored(tmp_path, signum):
+    def stop(world, line):
+        if "preview prove" in line or line.endswith("down -v --remove-orphans"):
+            os.kill(os.getpid(), signum)
+        return None
+
+    before = signal.getsignal(signum)
+    world = FakeWorld(on_command=stop)
+    code, folder, result = _play(tmp_path, world)
+
+    assert code == 1 and result["interrupted"] and not result["left_behind"]
+    assert result["stages"][0]["why"] == "interrupted"
+    assert world.removed == ["stack", "box"]
+    _taken_down(world, folder)
+    assert signal.getsignal(signum) is before
+
+
+def test_an_installer_that_fails_is_still_cleaned_up_after(tmp_path):
+    world = FakeWorld(on_command=lambda w, line: Done(1, "", "no release")
+                      if line.startswith("curl") else None)
+    code, _, result = _play(tmp_path, world)
+    assert code == 1 and "no release" in result["stages"][0]["why"]
+    assert not result["left_behind"]
+
+
+def test_a_teardown_that_fails_fails_the_run_and_the_other_steps_still_run(tmp_path):
+    world = FakeWorld(on_command=lambda w, line: Done(1, "", "busy")
+                      if line.endswith("down -v --remove-orphans") else None)
+    code, folder, result = _play(tmp_path, world)
+    assert code == 1 and "busy" in result["left_behind"][0]
+    assert world.removed and not (folder / "install" / ".env.compose").exists()
+
+
+# ── what is judged, and what is asserted ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("wrong", [
+    {"judge_refuses": True},
+    {"judge_says": "I would rather not say."},
+    {"judge_says": ""}])
+def test_a_judge_that_says_no_or_nothing_readable_fails_the_stage(tmp_path, wrong):
+    world = FakeWorld(**wrong)
+    code, folder, result = _play(tmp_path, world)
+    assert code == 1
+    assert _verdicts(result) == ["passed", "passed", "failed", "not run"]
+    asked = [e for c, e in zip(world.calls, world.stdins, strict=True) if c[-1] == platform.ASK]
+    assert len(asked) == len(set(asked)), "a model was asked the same thing again"
+    if wrong.get("judge_refuses"):
+        assert "another language" in (folder / "report" / "index.html").read_text()
+
+
+def test_the_verdict_the_reasoning_and_the_rubrics_version_are_on_the_page(tmp_path):
+    _, folder, _ = _play(tmp_path, FakeWorld())
+    page = (folder / "report" / "index.html").read_text()
+    version, sections = platform.rubric()
+    assert version and set(sections) == {"conversation", "requirement", "filed"}
+    assert "&quot;rubric&quot;: &quot;" + version in page and "it does" in page
+
+
+@pytest.mark.parametrize("wrong, check", [
+    ({"second_set": True}, "no other door filed a second set"),
+    ({"waits": {"#1": "#2"}}, "each front was filed after the ones it builds on"),
+    ({"cards": [("#1", "api"), ("#2", "API ")]}, "each front was filed once")])
+def test_what_the_breakdown_did_wrong_fails_stage_four(tmp_path, wrong, check):
+    code, _, result = _play(tmp_path, FakeWorld(**wrong))
+    assert code == 1
+    assert _verdicts(result)[:3] == ["passed"] * 3
+    assert check in result["stages"][3]["why"]
+
+
+def test_the_cards_told_in_the_products_room_are_heard(tmp_path):
+    code, _, result = _play(tmp_path, FakeWorld(told_in_room=True))
+    assert code == 0, result
+
+
+def test_a_cost_nobody_said_stays_unknown(tmp_path):
+    _, _, result = _play(tmp_path, FakeWorld(cost=None))
+    assert result["cost"]["judge"].startswith("unknown")
+    assert report.money([0.5, 0.25]) == "$0.7500 over 2 calls"
+    assert report.money([0.5, None]).startswith("unknown (1 of 2")
+
+
+def test_a_later_slice_adds_a_stage_and_an_invariant_without_touching_the_harness(tmp_path):
+    class Later:
+        key, title = "5-later", "Later"
+
+        def run(self, run):
+            run.require("it reads what stage 4 left", run.state["cards"])
+
+    environ = {"HOME": str(tmp_path), "PATH": os.environ["PATH"],
+               "LONG_JOURNEY_RUNS": str(tmp_path / "runs"), "JOURNEY_ANTHROPIC_API_KEY": CREDENTIAL}
+    from tests.journey.long.stages import STAGES
+
+    code = long_journey.journey("v9.9.9", environ=environ, world=FakeWorld(),
+                                stages=(*STAGES, Later()),
+                                invariants=[lambda run: ["a traceback was read"]
+                                            if run.stages[4].started else []])
+    [folder] = (tmp_path / "runs").iterdir()
+    result = json.loads((folder / "report" / "result.json").read_text())
+    assert code == 1 and len(result["stages"]) == 5
+    assert "invariant" in result["stages"][4]["why"]
+
+
+# ── the calls exist ───────────────────────────────────────────────────────────────────────────
+
+def _parses(args: list[str]) -> None:
+    """The CLI's own parser takes `args`; no command is run."""
+    from typer.main import get_command
+
+    from beeverforge.cli import app
+
+    command, rest = get_command(app), list(args)
+    context = command.make_context("beeverforge", list(rest))
+    while hasattr(command, "commands"):
+        rest = [*getattr(context, "_protected_args", getattr(context, "protected_args", [])),
+                *context.args]
+        name, command, rest = command.resolve_command(context, rest)
+        context = command.make_context(name, rest, parent=context)
+
+
+def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
+    from beeverforge.actions import CATALOG
+    from beeverforge.api.app import app as panel
+
+    world = FakeWorld()
+    code, _, _ = _play(tmp_path, world)
+    assert code == 0
+
+    ran = [c[c.index("beeverforge") + 1:] for c in world.calls
+           if "exec" in c and "beeverforge" in c]
+    assert {"preflight", "project", "product", "box", "preview", "doctor", "onboard",
+            "act"} <= {args[0] for args in ran}
+    for args in ran:
+        _parses(args)
+    called = [(a[1], [p.split("=", 1)[0] for p in a[4::2]]) for a in ran if a[0] == "act"]
+    called += [(path.rsplit("/", 1)[1], list(body["params"]))
+               for _, path, _, body in world.requests if path.startswith("/api/act/")]
+    for name, params in called:
+        spec = CATALOG[name]
+        assert set(spec.required) <= set(params), f"{name} lacks {set(spec.required) - set(params)}"
+        assert set(params) <= {*spec.required, *spec.optional}, f"{name} takes not all of {params}"
+    routes = {re.sub(r"\{[^}]+\}", "[^/]+", r.path) for r in panel.routes}
+    for _, path, _, _ in world.requests:
+        assert any(re.fullmatch(route, path.split("?")[0]) for route in routes), path
+
+
+def test_the_init_answers_the_installer_is_handed_are_ones_init_takes(tmp_path):
+    world = FakeWorld()
+    _play(tmp_path, world)
+    [installer] = [c for c in world.calls if c[0] == "sh"]
+    _parses(["init", "--out", "x", "--runtime", "compose", *installer[installer.index("--") + 1:]])
+
+
+def test_the_scripts_the_worker_runs_call_what_the_package_has(monkeypatch, capsys):
+    """`ASK` is executed against a double of the harness builder: its imports and the platform's
+    judge axis it goes through are the real ones."""
+    import io
+
+    from beeverforge.adapters.agent import registry
+    from beeverforge.adapters.agent.base import AgentRunResult
+    from beeverforge.registry import ProjectRegistry
+
+    class Harness:
+        def ask(self, *, sandbox, workspace, prompt, phase):
+            return AgentRunResult(ok=True, summary=f"heard {prompt}", cost_usd=0.5)
+
+    monkeypatch.setattr(registry, "build_asker", lambda project, *, role: Harness())
+    monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: None)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"project": "p", "prompt": "this"})))
+    exec(compile(platform.ASK, "ASK", "exec"), {})
+    assert core.parsed(capsys.readouterr().out) == {"text": "heard this", "cost_usd": 0.5}
+    compile(platform.MERGE, "MERGE", "exec")
+    from beeverforge.adapters.forge.local import LocalForge
+
+    inspect.signature(LocalForge.merge_pr).bind(None, pr="u")
+
+
+# ── isolation, on the real compose file and the real installer ────────────────────────────────
+
+def _installation(tmp_path, candidate="v9.9.9"):
+    run = core.Run(World(), candidate)
+    made = install.Installation(run, tmp_path / "run", {
+        "HOME": str(tmp_path / "theirs"), "PATH": os.environ["PATH"],
+        "JOURNEY_ANTHROPIC_API_KEY": CREDENTIAL})
+    for folder in ("home", "install", "work"):
+        (made.root / folder).mkdir(parents=True, exist_ok=True)
+    return made
+
+
+@pytest.mark.skipif(not shutil.which("docker") or subprocess.run(
+    ["docker", "compose", "version"], capture_output=True).returncode != 0,
+    reason="needs the docker CLI with the compose plugin")
+def test_the_stack_shares_no_name_port_or_folder_with_an_installation(tmp_path):
+    made = _installation(tmp_path)
+    shutil.copy(ROOT / "docker-compose.yml", made.dir)
+    (made.dir / "docker-compose.override.yml").write_text(made.override())
+    (made.dir / ".env.compose").write_text("PANEL_PORT=8787\n")
+    env = made.env | {"DOCKER_CONFIG": os.path.expanduser("~/.docker")}
+    said = subprocess.run(["docker", "compose", "--env-file", ".env.compose", "config",
+                           "--format", "json"], cwd=made.dir, env=env, capture_output=True,
+                          text=True, check=True)
+    config = json.loads(said.stdout)
+
+    assert config["name"] == made.name
+    services = config["services"]
+    assert services["core"]["container_name"] == f"{made.name}-core"
+    worker = services["worker"]["environment"]
+    assert worker["BEEVERFORGE_TOOLBOX_VOLUME"] == config["volumes"]["beeverforge_toolbox"]["name"]
+    assert worker["BEEVERFORGE_PANEL_CONTAINER"] == f"{made.name}-core"
+    ports = [int(p["published"]) for s in services.values() for p in s.get("ports", [])]
+    assert len(ports) == 4 and not set(ports) & {8787, 8786, 8080, 7233}
+    binds = [v["source"] for s in services.values() for v in s.get("volumes", [])
+             if v["type"] == "bind" and v["source"] != "/var/run/docker.sock"]
+    assert binds and all(b.startswith(str(made.root)) for b in binds), binds
+
+
+def _script(path: Path, body: str) -> None:
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+@pytest.mark.skipif(not shutil.which("sha256sum"), reason="sha256sum is not on PATH")
+def test_this_checkouts_installer_runs_from_a_commits_assets_and_images(tmp_path):
+    """What a commit candidate does after its build: the release job's own script assembles the
+    assets and `install.sh`, unmodified, takes them and the local images through the shims."""
+    made = _installation(tmp_path)
+    assets, shims, real = (tmp_path / n for n in ("assets", "shims", "real"))
+    for folder in (shims, real):
+        folder.mkdir()
+    subprocess.run(["sh", "scripts/collect-release-assets.sh", str(assets)], cwd=ROOT, check=True,
+                   capture_output=True)
+    version, calls = "journey-abc123", tmp_path / "docker-calls"
+    _script(real / "curl", 'echo "the network was asked: $*" >&2\nexit 7\n')
+    _script(real / "docker", f"""echo "$*" >> {calls}
+case "$*" in
+    "context inspect"*) echo tcp://127.0.0.1:9 ;;
+    *" init "*) printf 'BEEVERFORGE_VERSION=\\n' > {made.dir}/.env.compose ;;
+esac
+""")
+    install.write_shims(shims, assets, version, str(real / "curl"), str(real / "docker"))
+    env = made.env | {"PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
+
+    done = subprocess.run(
+        ["sh", "install.sh", "--dir", str(made.dir), "--version", version, "--no-run", "--",
+         "--forge", "local"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (made.dir / "docker-compose.yml").read_text() == (ROOT / "docker-compose.yml").read_text()
+    assert f"BEEVERFORGE_VERSION={version}" in (made.dir / ".env.compose").read_text()
+    asked = calls.read_text()
+    assert "pull" not in asked and f"beeverforge-cli:{version}" in asked
+    assert " up " not in asked, "--no-run started the stack"
