@@ -38,7 +38,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -48,7 +47,7 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
-from beeverforge.memory import people
+from beeverforge.memory import in_memory, people
 
 log = logging.getLogger("beeverforge.product.remember")
 
@@ -176,7 +175,7 @@ class ModelRememberer:
         harness = self._asker()
         if harness is None:
             return Remembered(error=self._why or "no model can read conversations here")
-        with tempfile.TemporaryDirectory(prefix="beeverforge-remember-") as scratch:
+        with in_memory.scratch("beeverforge-remember-") as scratch:
             room = Path(scratch)
             (room / "conversation.txt").write_text(
                 "\n".join(f"[{line.ts[:16]}] {line.who}: {line.text}" for line in span.lines),

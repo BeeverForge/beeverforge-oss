@@ -1,0 +1,143 @@
+# The long journey (#21, #35, docs/long-journey.md): `make e2e-journey` on a runner of the
+# project's own, on a REAL MODEL, for up to six hours.
+#
+# IT RUNS on the commit about to be tagged as a final (the version pull request's merge, a push to
+# `main` that declares a new final version), on a `v*-rc*` tag, and on demand with a candidate.
+# The release gate (`release.yml`, and the nightly release's job `long_journey`) reads its runs:
+# `scripts/journey_gate.py`, which also makes every decision here.
+#
+# OFF UNTIL A MAINTAINER TURNS IT ON: with the repository variable `LONG_JOURNEY_RUNNER` unset the
+# journey is skipped, saying why, and nothing queues for a runner that does not exist.
+#
+# THE CREDENTIAL is a secret of the environment `long-journey`, deployed from `main` only. No
+# trigger here runs a pull request's code, and a candidate must be a commit on `main` or
+# `release/*`. A candidate's tag only dispatches this workflow on `main`.
+name: long journey
+
+# The commit, which is how the gate finds a commit's runs.
+run-name: long journey on ${{ inputs.candidate || github.sha }}
+
+on:
+  push:
+    # `paths` is read for the branch alone: GitHub does not filter a tag's push by path
+    branches: [main]
+    tags: ["v*-rc*"]
+    paths: [CHANGELOG.md]
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: "A release tag or a commit on main or release/*. Empty: main's head."
+        type: string
+        default: ""
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: does the journey run, and on what
+    if: github.repository == 'BeeverForge/beeverforge-oss'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      dispatch: ${{ steps.plan.outputs.dispatch }}
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: the candidate, or why it is skipped
+        env:
+          RUNNER: ${{ vars.LONG_JOURNEY_RUNNER }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: python3 -m scripts.journey_gate plan --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --sha "$GITHUB_SHA" --candidate="$CANDIDATE" --runner "$RUNNER"
+
+  dispatch:
+    name: a candidate's name starts it on main, by its commit
+    needs: plan
+    if: needs.plan.outputs.dispatch == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: start the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: gh workflow run e2e-journey.yml --repo "$GITHUB_REPOSITORY" --ref main -f candidate="$SHA"
+
+  journey:
+    name: the long journey
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: [self-hosted, long-journey]
+    environment: long-journey
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: install the harness, in a virtual environment of this run
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          make install
+      # `timeout` ends the run with SIGTERM before the job's own cap would kill it: the harness
+      # then takes its installation down and writes the report.
+      - name: run it
+        env:
+          JOURNEY_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
+          JOURNEY_ANTHROPIC_API_KEY: ${{ secrets.JOURNEY_ANTHROPIC_API_KEY }}
+          CANDIDATE: ${{ needs.plan.outputs.sha }}
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          LONG_JOURNEY_RUNS="$RUNNER_TEMP/long-journey" timeout --kill-after=25m 315m make e2e-journey CANDIDATE="$CANDIDATE"
+      # the gate finds a commit's runs by this name
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: long-journey-report-${{ needs.plan.outputs.sha }}
+          path: ${{ runner.temp }}/long-journey/*/report
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 90
+
+  report:
+    name: the run, in the release's tracking issue
+    needs: [plan, journey]
+    if: always() && needs.plan.outputs.run == 'true'
+    continue-on-error: true  # a comment that fails does not turn a green journey red
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: link it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          RESULT: ${{ needs.journey.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -m scripts.journey_gate report --version "$VERSION" --sha "$SHA" --result "$RESULT" --run-url "$RUN"

@@ -6,7 +6,10 @@ through the main journey against the synthetic product. `make e2e-journey CANDID
     install.py    the candidate, its installation of the run's own, and its removal
     platform.py   the operator's CLI, the platform's readers, the judge and the phrasing model
     requester.py  the synthetic person: a goal, a language, scripted decisions, and their door
-    stages.py     the main journey (`STAGES`): a later stage is one more object in the list
+    stages.py     the main journey, stages 1 to 4
+    delivery.py   stages 5 to 10, and `STAGES`
+    invariants.py what holds after every stage
+    pipeline.py   the product's own CI and CD, which the local forge lacks
     report.py     the one page per run, redacted
     rubric.md     what the judge is asked, versioned
 

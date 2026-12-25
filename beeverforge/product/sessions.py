@@ -152,6 +152,9 @@ def delete(project, *, conversation: str) -> Deleted:
     from beeverforge.roles import places
 
     key = product_key(project)
+    # A TURN THAT IS RUNNING FIRST: erasing takes a while, and one that ended meanwhile recorded
+    # its reply into the conversation being erased
+    places.deleting(project, conversation)
     lines, complete = transcript.erase(project, thread=conversation)
     from beeverforge.memory import people
 

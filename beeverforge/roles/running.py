@@ -231,7 +231,8 @@ def _one_run(agent, role: Role, desk: Desk, sandbox, workspace, message: str, se
           Hands(role.tools, desk) as hands):
         turn = SessionTurn(message=message, session=session, home=desk.home,
                            instructions=role.instructions, tools=tuple(hands.command),
-                           seconds=role.seconds, edits=role.edits)
+                           seconds=role.seconds, edits=role.edits, scratch=desk.scratch,
+                           shown=desk.shown)
 
         def run() -> None:
             try:

@@ -724,11 +724,11 @@ def test_a_notice_no_inbox_takes_is_the_logs_and_counted(inbox, monkeypatch, cap
         real = inbox.messages.asked
         calls = []
 
-        def asked(name):
+        def asked(name, **how_read):
             calls.append(name)
             if len(calls) > 1:
                 raise RuntimeError("the store went away")
-            return real(name)
+            return real(name, **how_read)
 
         monkeypatch.setattr(inbox.messages, "asked", asked)
 

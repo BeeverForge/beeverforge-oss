@@ -291,7 +291,7 @@ def test_a_record_that_could_not_be_brought_up_to_date_says_so(session, monkeypa
 
     monkeypatch.setattr(transcript, "scan", broken)
     text, _ = search(session, ROOM, ADMIN, "carrier contract")
-    assert "the record may be behind" in text and "the stores could not be read" in text
+    assert "the record could not be read" in text and "the stores could not be read" in text
 
 
 # ── by meaning ──────────────────────────────────────────────────────────────────────────────────

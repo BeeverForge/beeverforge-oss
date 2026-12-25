@@ -9,7 +9,9 @@ import subprocess
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from http.client import HTTPConnection, HTTPSConnection
 from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -48,6 +50,34 @@ class World:
             return status, json.loads(text)
         except ValueError:
             return status, text
+
+    def browse(self, url: str, *, timeout: float) -> tuple[int, str]:
+        """`(status, page)` of `url` as a browser's navigation gets it: redirects followed, each
+        host's cookies kept, and a `*.localhost` name taken as this machine, which the system's
+        resolver does not do everywhere. No script runs: it is not a browser."""
+        cookies: dict[str, dict[str, str]] = {}
+        for _ in range(10):
+            parts = urlsplit(url)
+            host = parts.hostname or ""
+            local = host == "localhost" or host.endswith(".localhost")
+            make = HTTPSConnection if parts.scheme == "https" else HTTPConnection
+            line = make("127.0.0.1" if local else host, parts.port, timeout=timeout)
+            try:
+                kept = "; ".join(f"{k}={v}" for k, v in cookies.get(host, {}).items())
+                line.request("GET", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
+                             headers={"Host": parts.netloc, **({"Cookie": kept} if kept else {})})
+                answered = line.getresponse()
+                for one in answered.headers.get_all("Set-Cookie") or []:
+                    name, _, value = one.split(";", 1)[0].partition("=")
+                    cookies.setdefault(host, {})[name.strip()] = value.strip()
+                moved = answered.headers.get("Location")
+                if answered.status in (301, 302, 303, 307, 308) and moved:
+                    url = urljoin(url, moved)
+                    continue
+                return answered.status, answered.read().decode("utf-8", "replace")
+            finally:
+                line.close()
+        raise OSError(f"{url} redirects without end")
 
     def now(self) -> float:
         return time.monotonic()

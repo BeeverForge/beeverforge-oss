@@ -360,6 +360,49 @@ def test_a_summary_whose_key_cannot_be_had_is_an_error_and_not_no_summary(books,
         thread.read(books, ANA)
 
 
+def test_a_key_that_is_away_does_not_take_the_factorys_own_questions_with_it(books, monkeypatch):
+    """A proposal of a conversation cannot be read then; the notices the factory raised, never
+    sealed, are read and answered all the same."""
+    from beeverforge.memory import messages
+
+    assert messages.ask("books", PHRASE, token="p|1", approve="Yes", reject="No", channel=ANA,
+                        payload=PHRASE, said_in=books)
+    assert messages.ask("books", "the deploy stopped", token="n|1", approve="Yes", reject="No",
+                        channel="books")
+
+    def away(*, make):
+        raise sealed.NoInstallationKey("the vault did not answer")
+
+    monkeypatch.setattr(sealed, "_installation", away)
+    with pytest.raises(sealed.NoInstallationKey):
+        messages.pending("books")
+    assert [(q.token, q.text, q.payload) for q in messages.pending("books", whole=False)] == [
+        ("p|1", "", ""), ("n|1", "the deploy stopped", "")]
+
+
+def test_a_key_that_is_away_does_not_take_what_the_tech_leads_session_has_with_it(
+        books, monkeypatch):
+    from types import SimpleNamespace
+
+    from beeverforge.memory import messages
+    from beeverforge.ops import notice
+
+    assert messages.ask("books", PHRASE, token="p|1", approve="Yes", reject="No", channel=ANA,
+                        payload=PHRASE, said_in=books)
+    token = f"{notice.TOKEN}N1"
+    assert messages.hold("books", "the deploy stopped", token=token)
+
+    def away(*, make):
+        raise sealed.NoInstallationKey("the vault did not answer")
+
+    monkeypatch.setattr(sealed, "_installation", away)
+    monkeypatch.setattr(notice, "is_a_session", lambda project: True)
+
+    assert [(n["token"], n["text"]) for n in notice.raised(SimpleNamespace(name="books"))] == [
+        (token, "the deploy stopped")]
+    assert notice._kept_for_the_session("books", notice.id_of(token)).token == token
+
+
 @pytest.mark.parametrize("data", [sealed.MAGIC + b"x" * 40, sealed.ESCAPE_BYTES + b"x"])
 def test_a_file_that_looks_sealed_is_read_as_written_through_a_move(books, monkeypatch, data):
     key = product_key(books)
