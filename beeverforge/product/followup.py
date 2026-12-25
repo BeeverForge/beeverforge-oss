@@ -250,9 +250,8 @@ def filed_from(loop: Loop) -> tuple[str, str]:
 
 
 def a_requirements_loop(loop: Loop | None) -> bool:
-    """Whether `loop` is a requirement's — THE ONE RULE (#490), read by the resolver below, the
-    "did not work" defect (`engine._violated_promise`) and the numbers the ledger retires
-    (`retired.numbers_in_ledger`), so the three cannot drift apart.
+    """Whether `loop` is a requirement's — THE ONE RULE (#490), read by the resolver below and the
+    numbers the ledger retires (`retired.numbers_in_ledger`), so the two cannot drift apart.
 
     A requirement's loop is the product's DELIVERY or ACCEPTANCE whose subject is the number, and
     neither a defect's (`defect`) nor a card's (`ticket`). Every other loop with a digit subject

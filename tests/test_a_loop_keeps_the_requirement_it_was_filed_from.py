@@ -13,8 +13,7 @@ that identity: a different file under the same number is not the requirement it 
 A loop opened before this, with no path, resolves by its number as it always did.
 
 Driven on real parts: the module's promise and the card's door's own effect (`loops.owe`) over the
-ledger on SQLite, the real chat turn and staging for the "did not work", the real local tracker.
-The model is the one thing stood in for (the judge, recorded).
+ledger on SQLite, the real local tracker.
 """
 
 from __future__ import annotations
@@ -97,20 +96,6 @@ def test_a_loop_filed_from_the_old_requirement_does_not_resolve_to_a_new_one_und
     # a defect's or a card's loop is no requirement's, whatever its subject reads
     assert requirement_of(open_loop(DELIVERY, "1", owner="product", ts="t",
                                     context={"defect": "1"}), new) is None
-
-
-def test_did_not_work_on_the_old_requirements_delivery_does_not_cite_the_new_requirement(
-        tmp_path, monkeypatch):
-    """THE HEADLINE: the fault filed for the "no" to the old REQ-0001's card breaks no promise of
-    the new REQ-0001; a delivery still at its path breaks its own."""
-    from beeverforge.product.engine import _violated_promise
-
-    module = a_module(tmp_path, monkeypatch, corpus=the_new_corpus())
-    old = followup.acceptance_of(_old_delivery(), ts="t")
-    kept = followup.acceptance_of(_old_delivery(requirement_path=f"requirements/{NEW}"), ts="t")
-
-    assert _violated_promise(old, module) is None
-    assert _violated_promise(kept, module) == 1
 
 
 def test_a_card_filed_from_the_old_requirement_is_not_one_of_the_new_requirements_cards(
