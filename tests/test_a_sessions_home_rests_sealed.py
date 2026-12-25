@@ -154,8 +154,9 @@ def test_readable_files_a_dead_worker_had_not_removed_yet_are_removed_at_the_nex
     with monkeypatch.context() as dead:
         dead.setattr(at_rest, "_readable", dies)
         with pytest.raises(SystemExit):
-            box, taken = at_rest._open(world.project, ANA, world.home)
-            at_rest._close(box, world.home, world.project, ANA, taken)
+            keyed = sealed.key_ready(world.project, ANA)
+            box, taken = at_rest._open(world.project, ANA, world.home, keyed)
+            at_rest._close(box, world.home, world.project, ANA, taken, keyed)
     assert _holding(world) != []
 
     assert at_rest.sweep() >= 1        # the memory folder is the machine's, not this test's alone
@@ -371,8 +372,9 @@ def test_a_home_written_before_is_counted_when_the_room_for_it_is_asked(world, m
     asked, real = [], in_memory.root_for
     monkeypatch.setattr(in_memory, "root_for", lambda size=0: (asked.append(size), real(size))[1])
 
-    box, taken = at_rest._open(world.project, ANA, world.home)
-    at_rest._close(box, world.home, world.project, ANA, taken)
+    keyed = sealed.key_ready(world.project, ANA)
+    box, taken = at_rest._open(world.project, ANA, world.home, keyed)
+    at_rest._close(box, world.home, world.project, ANA, taken, keyed)
 
     assert asked[0] >= 2 * 5000 and not box.exists()
 
