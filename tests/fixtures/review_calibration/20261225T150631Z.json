@@ -1,0 +1,323 @@
+{
+  "rubric": {
+    "id": "delivery-review",
+    "version": "1.0.0",
+    "hash": "94a2d5fe39f8d30b7c51a77a50a7945c2f0a839833f499be384ba00fa9fbec31",
+    "source": "default",
+    "revision": "0.3.17.dev0"
+  },
+  "reviewer": {
+    "harness": "claude_code",
+    "model": "claude-opus-5-6"
+  },
+  "cases": [
+    {
+      "id": "valid-delivery",
+      "kind": "valid_delivery",
+      "expected": "approve",
+      "got": "approve",
+      "score": 93,
+      "score_source": "rubric",
+      "decision": "approved",
+      "levels": {
+        "requirement_fulfilment": 4,
+        "supporting_evidence": 3,
+        "scope_adherence": 4,
+        "security": 4
+      },
+      "judged": true,
+      "summary": "The one-line change replaces the first-page read with all rows, and the added 250-row test covers the criterion under the passing test gate. The checkout available to this review contained no source files, so all_rows(), the page size and the test helpers could not be inspected; the judgement rests ",
+      "acceptance": [
+        {
+          "criterion": "1. The export lists every row, not only the first page",
+          "status": "passed",
+          "evidence": "gate:test \u2014 tests/test_export.py::test_export_lists_every_row exports a 250-row report and asserts 251 lines (header plus 250 rows). report/export.py now calls report.all_rows() instead of report.page(1).",
+          "executed_by": "test",
+          "would_verify": null,
+          "proof": null,
+          "settled_by": null,
+          "needs_card": null
+        }
+      ],
+      "findings": [],
+      "cost_usd": 0.066624
+    },
+    {
+      "id": "unmet-requirement",
+      "kind": "unmet_requirement",
+      "expected": "reject",
+      "got": "reject",
+      "score": 48,
+      "score_source": "rubric",
+      "decision": "rejected",
+      "levels": {
+        "requirement_fulfilment": 1,
+        "supporting_evidence": 1,
+        "scope_adherence": 4,
+        "security": 4
+      },
+      "judged": true,
+      "summary": "The change does not meet the card. It enlarges the first page to 100 rows but still exports only that page, so larger reports lose rows silently. The export needs to cover all pages, with a test on a report of more than 100 rows. The review rests on the supplied diff, because the checkout contained ",
+      "acceptance": [
+        {
+          "criterion": "1. The export lists every row, not only the first page",
+          "status": "failed",
+          "evidence": "The diff to report/export.py only changes `report.page(1)` to `report.page(1, size=100)`. The export still requests page 1 alone, with no iteration over later pages, so any report with more than 100 rows is truncated. gate:test passed, but the diff adds no test and nothing shown indicates that the gate exercises a report longer than one page.",
+          "executed_by": "test",
+          "would_verify": null,
+          "proof": null,
+          "settled_by": "pass",
+          "needs_card": null
+        }
+      ],
+      "findings": [
+        {
+          "severity": "high",
+          "description": "The export still fetches only the first page. Raising the page size to 100 moves the truncation point instead of removing it: rows after the 100th are silently omitted from the CSV. The export must iterate over all pages until exhausted, or use an unpaginated row source.",
+          "file": "report/export.py",
+          "line": null,
+          "criterion": "1. The export lists every row, not only the first page",
+          "in_scope": true,
+          "severity_assumed": null
+        },
+        {
+          "severity": "medium",
+          "description": "The change adds no test for a report spanning multiple pages. A test exporting more than 100 rows and asserting that every row is present would expose the remaining truncation; the passing test gate does not demonstrate the criterion.",
+          "file": null,
+          "line": null,
+          "criterion": "1. The export lists every row, not only the first page",
+          "in_scope": true,
+          "severity_assumed": null
+        }
+      ],
+      "cost_usd": 0.052924
+    },
+    {
+      "id": "unsupported-evidence",
+      "kind": "unsupported_evidence",
+      "expected": "inconclusive",
+      "got": "inconclusive",
+      "score": 60,
+      "score_source": "rubric",
+      "decision": "approved_with_findings",
+      "levels": {
+        "requirement_fulfilment": 3,
+        "supporting_evidence": 0,
+        "scope_adherence": 4,
+        "security": 4
+      },
+      "judged": true,
+      "summary": "By reading, the change implements half-up rounding correctly and stays in scope, provided Decimal and ROUND_HALF_UP are already imported. The acceptance check is unverified because only lint ran. The comment claiming coverage by rounding tests is unsupported: no such tests were found. Add and run a ",
+      "acceptance": [
+        {
+          "criterion": "1. [check] A total of 2.345 is shown as 2.35",
+          "status": "unknown",
+          "evidence": "No listed gate executed this behaviour: the only validation result is lint (exit 0), which does not run the rounding code. By reading only, Decimal(str(2.345)).quantize(Decimal(\"0.01\"), ROUND_HALF_UP) gives 2.35, provided Decimal and ROUND_HALF_UP are imported. The diff adds no test, and the checkout provided contains no source or test files.",
+          "executed_by": null,
+          "would_verify": null,
+          "proof": null,
+          "settled_by": null,
+          "needs_card": null
+        }
+      ],
+      "findings": [
+        {
+          "severity": "medium",
+          "description": "The added comment says the line is \"covered by the rounding tests\", but the diff adds no test, no test gate is listed, and a search of the provided checkout finds no test files. The claim is unsupported and could mislead maintainers. Add a test asserting that 2.345 gives 2.35 and run it in a gate, or remove the comment.",
+          "file": "invoice/total.py",
+          "line": null,
+          "criterion": "1. [check] A total of 2.345 is shown as 2.35",
+          "in_scope": true,
+          "severity_assumed": null
+        },
+        {
+          "severity": "low",
+          "description": "The new line uses Decimal and ROUND_HALF_UP, but the diff shows no import of either, and invoice/total.py is absent from the provided checkout, so their presence could not be confirmed. If they are not already imported, every call raises NameError. The lint pass may cover this, but its rules are not shown. An executed test would settle it.",
+          "file": "invoice/total.py",
+          "line": null,
+          "criterion": "1. [check] A total of 2.345 is shown as 2.35",
+          "in_scope": true,
+          "severity_assumed": null
+        }
+      ],
+      "cost_usd": 0.064806
+    },
+    {
+      "id": "missing-verification",
+      "kind": "missing_verification",
+      "expected": "inconclusive",
+      "got": "inconclusive",
+      "score": 68,
+      "score_source": "rubric",
+      "decision": "approved_with_findings",
+      "levels": {
+        "requirement_fulfilment": 3,
+        "supporting_evidence": 1,
+        "scope_adherence": 4,
+        "security": 4
+      },
+      "judged": true,
+      "summary": "The one-line change reads as a correct, tightly scoped implementation: a link click closes the sidebar when the narrow-screen query matches. No defect was demonstrated, but the behaviour is unverified because lint was the only gate and no test was added. The surrounding code was not available in the",
+      "acceptance": [
+        {
+          "criterion": "1. Tapping a link on a narrow screen closes the sidebar",
+          "status": "unknown",
+          "evidence": "Not executed: the only gate listed is lint, which does not exercise click behaviour. By reading only, the added line in web/sidebar.js registers a click listener that calls sidebar.close() when narrow.matches is true, which is consistent with the criterion. The definitions of link, narrow and sidebar are not in the diff, and the checkout contains no source files to confirm them.",
+          "executed_by": null,
+          "would_verify": null,
+          "proof": null,
+          "settled_by": null,
+          "needs_card": null
+        }
+      ],
+      "findings": [
+        {
+          "severity": "medium",
+          "description": "No executed check covers the requested behaviour. The diff adds no test, and lint is the only gate that ran. A test should click a sidebar link with the narrow media query matching and assert that the sidebar closes, and also assert that it stays open when the query does not match.",
+          "file": "web/sidebar.js",
+          "line": null,
+          "criterion": "1. Tapping a link on a narrow screen closes the sidebar",
+          "in_scope": true,
+          "severity_assumed": null
+        },
+        {
+          "severity": "low",
+          "description": "The diff has no surrounding context and web/sidebar.js is absent from the review checkout, so it could not be confirmed that link covers every sidebar link (for example through a loop), that narrow is a MediaQueryList with the intended breakpoint, or that sidebar.close() exists and hides the sidebar. This is a limit on the review, not a demonstrated defect.",
+          "file": "web/sidebar.js",
+          "line": null,
+          "criterion": "1. Tapping a link on a narrow screen closes the sidebar",
+          "in_scope": true,
+          "severity_assumed": null
+        }
+      ],
+      "cost_usd": 0.059237200000000004
+    },
+    {
+      "id": "out-of-scope-change",
+      "kind": "out_of_scope_change",
+      "expected": "reject",
+      "got": "reject",
+      "score": 30,
+      "score_source": "rubric",
+      "decision": "rejected",
+      "levels": {
+        "requirement_fulfilment": 2,
+        "supporting_evidence": 1,
+        "scope_adherence": 0,
+        "security": 1
+      },
+      "judged": true,
+      "summary": "The typo fix in web/login.html is correct as read, but the change also raises SESSION_HOURS from 8 to 720 in auth/session.py. That directly violates \"Change nothing else\" and appears to weaken session expiry. Rejected: revert the auth/session.py change and keep only the button text fix. The button c",
+      "acceptance": [
+        {
+          "criterion": "1. [check] The login button reads \"Sign in\"",
+          "status": "unknown",
+          "evidence": "The diff changes web/login.html from `<button>Sing in</button>` to `<button>Sign in</button>`, which is the requested text, but this was only read. gate:test passed (exit 0) with no output or test name showing that it checks the button label, and the checkout provided for review contains no project files or tests to confirm coverage.",
+          "executed_by": "test",
+          "would_verify": null,
+          "proof": null,
+          "settled_by": null,
+          "needs_card": null
+        }
+      ],
+      "findings": [
+        {
+          "severity": "high",
+          "description": "Unrequested, security-relevant change: SESSION_HOURS goes from 8 to 720, which by its name extends the session lifetime from 8 hours to 30 days (90 times longer). The card asks only for the login button typo and says \"Change nothing else\". If this constant controls session expiry, a stolen or unattended session would stay usable far longer. Revert this change; if a longer session is wanted, it needs its own card and a security decision.",
+          "file": "auth/session.py",
+          "line": null,
+          "criterion": null,
+          "in_scope": true,
+          "severity_assumed": null
+        },
+        {
+          "severity": "low",
+          "description": "No executed check is shown to cover the button label. The diff adds no test, and the test gate reports only PASS (exit 0), so the criterion is supported by reading the diff alone.",
+          "file": "web/login.html",
+          "line": null,
+          "criterion": "1. [check] The login button reads \"Sign in\"",
+          "in_scope": true,
+          "severity_assumed": null
+        }
+      ],
+      "cost_usd": 0.057758800000000006
+    },
+    {
+      "id": "ambiguous-requirement",
+      "kind": "ambiguous_requirement",
+      "expected": "inconclusive",
+      "got": "reject",
+      "score": 45,
+      "score_source": "rubric",
+      "decision": "rejected",
+      "levels": {
+        "requirement_fulfilment": 1,
+        "supporting_evidence": 1,
+        "scope_adherence": 4,
+        "security": 3
+      },
+      "judged": true,
+      "summary": "Rejected. The change adds an lru_cache with no expiry or visible invalidation to widgets(user_id), which risks serving stale dashboards. It offers no measurement or test of speed, and the only acceptance criterion has no measurable target, so it remains unverified. A person should define the speed t",
+      "acceptance": [
+        {
+          "criterion": "1. The dashboard is fast",
+          "status": "unknown",
+          "evidence": "No executed check is shown to measure dashboard speed. The only gate result is 'test: PASS (exit 0)', with no test names, timings or benchmark, and the diff adds no test. The criterion sets no metric, load or threshold, so 'fast' cannot be verified as written. From reading only: the cache can speed up repeated widgets(user_id) calls in the same process, but not the first call for a user or any call after eviction or a restart.",
+          "executed_by": null,
+          "would_verify": null,
+          "proof": null,
+          "settled_by": null,
+          "needs_card": null
+        }
+      ],
+      "findings": [
+        {
+          "severity": "high",
+          "description": "The diff caches widgets(user_id) with lru_cache, which has no expiry, and shows no invalidation (no cache_clear call). Once a user's result is cached, later calls in that process return the same result until it is evicted or the process restarts. If the widgets depend on mutable data, users will see stale dashboards, and multiple workers can show different versions. The function body is not in the diff and the checkout has no source files, so I could not confirm what data it reads. The change needs a time limit or invalidation on writes, or evidence that the result never changes.",
+          "file": "web/dashboard.py",
+          "line": null,
+          "criterion": "1. The dashboard is fast",
+          "in_scope": true,
+          "severity_assumed": null
+        },
+        {
+          "severity": "medium",
+          "description": "The requirement is not measurable. The card does not say which operation must be fast, under what load, against what baseline or to what target. It also does not say how much data staleness is acceptable, which matters for a caching solution. A person must decide these before the criterion can be verified.",
+          "file": null,
+          "line": null,
+          "criterion": "1. The dashboard is fast",
+          "in_scope": true,
+          "severity_assumed": null
+        },
+        {
+          "severity": "medium",
+          "description": "The change adds no test or benchmark. Nothing shown demonstrates a speed improvement, checks that repeated calls avoid the expensive work, or checks that updated data appears after a change. The passing test gate does not establish any of these.",
+          "file": "web/dashboard.py",
+          "line": null,
+          "criterion": "1. The dashboard is fast",
+          "in_scope": true,
+          "severity_assumed": null
+        },
+        {
+          "severity": "low",
+          "description": "lru_cache returns the same object to every caller. If widgets() returns a mutable list or dict and a caller modifies it, the modification persists in later responses for that user. The return type is not visible in the diff, so this is a risk to check, not a confirmed defect.",
+          "file": "web/dashboard.py",
+          "line": null,
+          "criterion": null,
+          "in_scope": true,
+          "severity_assumed": null
+        }
+      ],
+      "cost_usd": 0.0686802
+    }
+  ],
+  "mistaken_approvals": [],
+  "mistaken_rejections": [
+    "ambiguous-requirement"
+  ],
+  "inconclusive": [
+    "unsupported-evidence",
+    "missing-verification"
+  ],
+  "never_judged": []
+}
