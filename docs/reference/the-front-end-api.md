@@ -346,7 +346,7 @@ read under `/api/` is one of the deliberately unversioned reads below, which dec
 description names the route and its parameters and not every field, and a screen of its own should
 not build on their shape. The streams and the two file routes answer bytes, not a JSON body. The
 committed file is generated, never edited by hand:
-`tests/test_the_api_is_versioned.py` fails when it is not what the app generates, and
+`tests/test_the_integration_contract_is_published.py` fails when it is not what the app generates, and
 
 ```bash
 python -m beeverforge.api.openapi
@@ -509,8 +509,8 @@ Each job of `/api/v1/temporal/jobs` and of the temporal stream says why it needs
 asked about.
 
 **The deliberately unversioned reads.** These JSON reads are not under `/api/v1/` and declare no
-model, each for the reason it gives; `tests/test_the_api_is_versioned.py` fails when a JSON read
-under `/api/` is neither typed nor named here, and when a read named here has been typed since.
+model, each for the reason it gives. No test holds this list to the code: a JSON read added under
+`/api/` is typed, or named here by hand.
 
 <!-- unversioned:start -->
 | path | why it is not versioned |
