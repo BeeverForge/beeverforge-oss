@@ -221,6 +221,25 @@ async def test_a_deleted_conversation_opens_nowhere_and_stops_no_other(
         assert not any(planted.encode() in p.data for p in opened), planted
 
 
+def test_a_file_of_before_a_deletion_does_not_silence_what_is_said_after_it(registry):  # noqa: F811
+    """The workflow joins what one person said, so a turn may hold both."""
+    from beeverforge.product import engine_words
+
+    product = product_key(registry["books"])
+
+    def sent(text, name):
+        return (engine_words.seal_text(product, "sala", text),
+                engine_words.seal_attachments(product, "sala", [{"id": name, "name": name}]))
+
+    before, old = sent("the old question", "old.pdf")
+    assert sealed.forget(product, "sala")
+    after, new = sent("the new question", "new.pdf")
+
+    opener = sealed.Opener(product, "sala")
+    assert engine_words.open_text(opener, f"{before}\n\n{after}") == "the new question"
+    assert [f["name"] for f in engine_words.open_attachments(opener, old + new)] == ["new.pdf"]
+
+
 @pytest.mark.parametrize("sealed_when_said", [True, False])
 async def test_a_conversation_deleted_while_it_is_answered_keeps_nothing_of_the_answer(
         env, registry, role, monkeypatch, sealed_when_said):  # noqa: F811

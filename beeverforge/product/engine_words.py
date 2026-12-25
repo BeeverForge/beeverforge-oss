@@ -99,8 +99,16 @@ def seal_attachments(project, conversation: str, files) -> list[dict]:
 
 
 def open_attachments(opener: sealed.Opener, files) -> list[dict]:
-    return [{**f, "name": opener.text(f["name"], place=ATTACHMENT)} if f.get("name")
-            else dict(f) for f in files or ()]
+    """The files as they were; one whose key is gone is not there, as a message is not
+    (`open_text`): a file of before a deletion does not silence what is said after it."""
+    out = []
+    for f in files or ():
+        try:
+            out.append({**f, "name": opener.text(f["name"], place=ATTACHMENT)} if f.get("name")
+                       else dict(f))
+        except sealed.Unopenable as exc:
+            log.info("a file of a conversation is not there (%s)", exc)
+    return out
 
 
 def seal_replies(project, conversation: str, replies: list[dict], *,
