@@ -334,9 +334,11 @@ first; `next_cursor` asks for the next. An unreadable store is a 503, and `store
 none is kept. `GET /api/v1/tasks/{project}/{ref}` is one task: `ref` also opens the card
 (`/api/v1/cards/{project}/{ref}`) and its journal (`/api/jobs/{project}/{ref}/events`). Its
 `reviews` and `gates` come from the journal (`journal`: `read`, `absent` or `unreadable`), the
-newest 20 and 50. Each review's `criteria` says what that attempt recorded about the criteria it
-used; no review records them yet, and the configuration in force now is never shown in their place.
-`acceptance` is `null`: the result per criterion is on the pull request, not in these records.
+newest 20 and 50. Each review's `criteria` says what that attempt recorded about the rubric it
+used (its `id`, `version`, `hash` and `source`, and in `levels` the level it gave each criterion of
+the rubric, 0 to 4, `null` when it did not score every one). An attempt that recorded none says so,
+and the configuration in force now is never shown in its place. `acceptance` is `null`: the result
+per acceptance criterion of the card is on the pull request, not in these records.
 
 **Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), served
 whether or not the default front end is on, and the same description is committed with the code

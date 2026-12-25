@@ -2538,6 +2538,13 @@ TASKS: dict[str, dict[str, str]] = {
     "criteria.used": {
         "en": "Reviewed against the rubric {id} {version}, from {source}.",
         "pt-BR": "Revisado com os critérios {id} {version}, de {source}."},
+    "criteria.levels": {
+        "en": "Its level on each criterion, from 0 to {top}: {levels}.",
+        "pt-BR": "A nota em cada critério, de 0 a {top}: {levels}."},
+    "criteria.no_levels": {
+        "en": "Not every criterion was scored, so the score is the reviewer's own.",
+        "pt-BR": "Nem todos os critérios receberam nota; por isso a nota final é a do próprio "
+                 "revisor."},
     "criteria.refused": {
         "en": "The product's review rubric, {source}, was refused, so nothing was reviewed.",
         "pt-BR": "Os critérios de revisão do produto, {source}, foram recusados; por isso nada "
@@ -2548,10 +2555,10 @@ TASKS: dict[str, dict[str, str]] = {
         "pt-BR": "Esta tentativa não registrou os critérios de revisão. A configuração vigente "
                  "agora não é mostrada no lugar."},
     "acceptance.none": {
-        "en": "The result per acceptance criterion and the review's dimensions are not in the "
-              "records; the pull request carries the review.",
-        "pt-BR": "O resultado por critério de aceitação e as dimensões da revisão não estão nos "
-                 "registros; o pull request traz a revisão."},
+        "en": "The result per acceptance criterion is not in the records; the pull request carries "
+              "the review.",
+        "pt-BR": "O resultado por critério de aceitação não está nos registros; o pull request "
+                 "traz a revisão."},
     "journal.absent": {
         "en": "No journal of this task is here, so its reviews and gate results are not "
               "recorded.",

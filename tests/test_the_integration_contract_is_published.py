@@ -365,3 +365,12 @@ def test_the_release_workflow_test_runs_the_check_on_a_changed_parameter(tmp_pat
     assert re.search(r"python\s+-m\s+beeverforge\.api\.contract\s+--check", str(step["run"]))
     assert main(["--check", str(changed)]) == 1
     assert "python -m beeverforge.api.contract" in capsys.readouterr().err
+
+
+def test_the_committed_description_is_the_one_the_app_serves():
+    """A stale one stops the nightly release: its version pull request writes the file again and
+    may change `info.version` alone."""
+    from beeverforge.api import openapi
+
+    committed = (ROOT / openapi.COMMITTED).read_text(encoding="utf-8")
+    assert committed == openapi.render(), f"write it again: {openapi.COMMAND}"
