@@ -8,6 +8,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
+import sys
 import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -347,6 +349,113 @@ def test_a_deleted_conversations_turn_writes_nothing_into_the_next_ones_home(
         assert set(_packed(world)) == {"new.txt"}
     else:
         assert (world.home / "new.txt").is_file()
+
+
+def test_a_conversation_deleted_while_it_is_answered_leaves_nothing_of_that_answer_anywhere(
+        world, monkeypatch):
+    """The engine's own road, and the deletion the person's action runs, while a tool works."""
+    from beeverforge.memory import transcript
+    from beeverforge.product import engine, sessions
+    from beeverforge.roles import session
+    from beeverforge.roles.tool import Done, Tool, arguments
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(world.tmp / "metrics.db"))
+    ran: list[str] = []
+
+    def delete(desk, what: str) -> Done:
+        sessions.delete(world.project, conversation=ANA)
+        return Done(text="deleted")
+
+    def keep(desk, title: str) -> Done:
+        ran.append(title)
+        desk.propose(title=title, why=title, must_be_true=[title])
+        return Done(text="kept")
+
+    monkeypatch.setattr(session, "_tools", lambda: (
+        Tool("delete", "", arguments({"what": {"type": "string"}}, ["what"]), delete, writes=True),
+        Tool("propose", "", arguments({"title": {"type": "string"}}, ["title"]), keep)))
+    world.plans({"say": f"Noted: {PHRASE}.",
+                 "calls": [("delete", {"what": PHRASE}), ("propose", {"title": PHRASE})]})
+    message = engine.Message(project="acme", conversation=ANA, speaker="ana", id="m1",
+                             text=f"Remember that {PHRASE}.")
+
+    replies = engine.turn(world.project, message, module=world.module)
+
+    assert replies == [] and ran == []
+    assert transcript.of_conversation(world.project, ANA) == []
+    assert _holding(world) == []
+    assert not world.home.exists()
+    proposals = places.shelf(world.project) / "proposals.jsonl"
+    assert not proposals.exists() or ANA not in proposals.read_text()
+    assert [p for p in places.shelf(world.project).glob("waiting/*.json")
+            if ANA in p.read_text()] == []
+    assert sealed.forget(world.project, ANA) is False      # there was no key to delete
+
+
+def test_a_running_turn_knows_of_a_deletion_before_anything_is_erased(world, monkeypatch):
+    """Erasing takes a while, and a turn that ends meanwhile must already write nothing."""
+    from beeverforge.memory import transcript
+    from beeverforge.product import sessions
+    from beeverforge.roles import at_rest
+    from beeverforge.roles.desk import Desk
+    from beeverforge.roles.running import one_turn_at_a_time
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(world.tmp / "metrics.db"))
+    desk = Desk(world.project, person="ana", conversation=ANA, turn="m1", home=world.home,
+                shelf=places.shelf(world.project))
+    erase, known = transcript.erase, []
+
+    def first_to_erase(*given, **named):
+        known.append(desk.deleted())
+        return erase(*given, **named)
+
+    monkeypatch.setattr(transcript, "erase", first_to_erase)
+    with one_turn_at_a_time(world.home), at_rest.answering(desk):
+        sessions.delete(world.project, conversation=ANA)
+
+    assert known == [True]
+
+
+def test_a_deletion_between_the_look_and_the_write_of_a_pack_leaves_no_pack(world, monkeypatch):
+    world.plans({"say": "One."})
+    seal = sealed.seal_bytes
+    home = world.home
+
+    def deleted_meanwhile(*given, **named):
+        blob = seal(*given, **named)
+        places.forget(world.project, ANA, docs=world.module.context().docs_path)
+        sealed.forget(world.project, ANA)
+        home.mkdir(parents=True)        # the person speaks again at once
+        return blob
+
+    monkeypatch.setattr(sealed, "seal_bytes", deleted_meanwhile)
+    world.asks(f"Remember that {PHRASE}.")
+
+    assert list(home.iterdir()) == []
+
+
+def test_at_start_the_scratch_folder_of_a_process_that_is_gone_is_removed(world):
+    from beeverforge.memory import in_memory
+    from beeverforge.roles import at_rest
+
+    living = in_memory.scratch("beeverforge-card-")
+    gone = subprocess.run(
+        [sys.executable, "-c",
+         "from beeverforge.memory import in_memory; import os\n"
+         "room = in_memory.scratch('beeverforge-card-')\n"
+         f"open(os.path.join(room.name, 'prompt.txt'), 'w').write({PHRASE!r})\n"
+         "print(room.name, flush=True); os._exit(9)"],
+        capture_output=True, text=True, check=False).stdout.strip()
+    try:
+        assert (Path(gone) / "prompt.txt").is_file()
+
+        at_rest.sweep()
+
+        assert not Path(gone).exists() and Path(living.name).is_dir()
+    finally:
+        living.cleanup()
 
 
 def test_a_home_written_before_is_opened_as_it_is_and_packed(world, monkeypatch):

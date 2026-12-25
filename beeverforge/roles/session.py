@@ -80,8 +80,11 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
                   "harness for this role", name, getattr(agent, "name", type(agent).__name__))
         return voice.cannot_answer(alerted=_the_team_is_told(
             ex.project, "the role's harness cannot hold a session"), language=ex.lang)
-    with one_turn_at_a_time(home), at_rest.answering(desk):
-        return _answered(ex, desk, agent, arrival_ts=arrival_ts, again=again)
+    try:
+        with one_turn_at_a_time(home), at_rest.answering(desk):
+            return _answered(ex, desk, agent, arrival_ts=arrival_ts, again=again)
+    finally:
+        ex.deleted = desk.deleted()     # for the engine, which records what comes back
 
 
 def _answered(ex, desk: Desk, agent, *, arrival_ts: str, again: bool):

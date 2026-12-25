@@ -390,6 +390,9 @@ class Exchange:
         self.module = module or ProductModule(project, via=message.via)
         #: whether an earlier attempt at this message did not finish (`turn(again=…)`)
         self.again = False
+        #: the conversation was deleted while this message was answered (`session.answer`):
+        #: nothing of the turn is recorded, summarised or said
+        self.deleted = False
         #: the receipts said so far, in order; the answer is appended by `turn`
         self.replies: list[Reply] = []
         #: THIS CONVERSATION AS THE ROLE READ IT, and the typed intake beside it — kept for the
@@ -543,10 +546,12 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         # A PERSON ENDED THE TURN: no reply to record, nothing staged — what was shown, and the
         # platform's line
         reply = None
-        halted = stopped_replies(project, message, shown=ended.shown, again=again,
-                                 late=ended.late, done=halt.done if halt is not None else (),
-                                 received=arrival_ts or message.at,
-                                 wrote=_wrote_so_far(ex.module if ex is not None else module))
+        if ex is None or not ex.deleted:    # a stopped turn records its lines: not of a deleted one
+            halted = stopped_replies(project, message, shown=ended.shown, again=again,
+                                     late=ended.late,
+                                     done=halt.done if halt is not None else (),
+                                     received=arrival_ts or message.at,
+                                     wrote=_wrote_so_far(ex.module if ex is not None else module))
     except stop.TurnCancelled as given_up:
         # NOBODY PRESSED STOP: the activity running this turn was cancelled (the turn's ceiling, a
         # worker going down) and its harness was killed with it. "Stopped" is a person's word, and
@@ -563,15 +568,21 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         # got nothing — indistinguishable from being ignored, and invisible to us until they
         # complained. It also broke the platform's own standing invariant: every stall either
         # self-heals or asks a human; none of them is a quiet nothing.
-        log.exception("[%s] product channel handler failed", name)
+        if ex is not None and ex.deleted:   # its open folder went with it: nobody is left unheard
+            log.info("[%s] a turn ended in an error after its conversation was deleted", name,
+                     exc_info=True)
+        else:
+            log.exception("[%s] product channel handler failed", name)
         # a distinct marker so ONE occurrence pages, rather than blending into the generic error
         # burst threshold — a client hearing nothing is not a transient
-        log.error("BEEVERFORGE_PRODUCT_MUTE project=%s thread=%s — the client got no "
-                  "answer", name, thread)
-        from beeverforge.product.voice import broke
+            log.error("BEEVERFORGE_PRODUCT_MUTE project=%s thread=%s — the client got no "
+                      "answer", name, thread)
+            from beeverforge.product.voice import broke
 
-        reply = broke(language=getattr(project, "language", None))
+            reply = broke(language=getattr(project, "language", None))
     finally:
+        if ex is not None and ex.deleted:
+            reply = None
         # the AGENT's turn still lands after: what she said only exists once the stages return
         if reply:
             # recorded from the TEXT even when it carries options — her memory must hold the
@@ -592,6 +603,8 @@ def turn(project, message: Message, *, module=None, again: bool = False,
                                                             for p in performed]})
         release(ex.module if ex is not None else module)
         turn_log.finish(spent, spending, project=name)
+    if ex is not None and ex.deleted:
+        return []       # an empty list is the role staying quiet: nothing reaches the room
     said = list(ex.replies) if ex is not None else []
     said.extend(halted)
     if halted or gone:

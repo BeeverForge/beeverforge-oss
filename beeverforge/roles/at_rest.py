@@ -227,10 +227,22 @@ def _close(box: Path, home: Path, project, conversation: str, taken: str, keyed:
         shutil.rmtree(box, ignore_errors=True)
         return
     try:
-        _write_pack(box / home.name, home, project, conversation, make=not keyed)
+        blob = _write_pack(box / home.name, home, project, conversation, make=not keyed)
     except Exception as exc:  # noqa: BLE001 — said, and tried again by `_recover`
+        if not (home / taken).exists():     # deleted while it was packed
+            shutil.rmtree(box, ignore_errors=True)
+            return
         log.error("BEEVERFORGE_SESSION_NOT_PACKED %s (%s): it stays open at %s until the next "
                   "turn of this conversation or the next start", home.name, str(exc)[:200], box)
+        return
+    # ASKED AGAIN, because a deletion takes no turn lock: it takes the marker before it erases
+    # anything (`deleting`), so a marker still here means the deletion comes after this pack and
+    # takes it; a marker gone means the pack may have landed behind it, and it is taken out
+    if not (home / taken).exists():
+        with contextlib.suppress(OSError):
+            if (home / PACK).read_bytes() == blob:      # never a later turn's own
+                (home / PACK).unlink()
+        shutil.rmtree(box, ignore_errors=True)
         return
     for one in _readable(home):
         if one.is_dir():
@@ -245,7 +257,7 @@ def _close(box: Path, home: Path, project, conversation: str, taken: str, keyed:
     shutil.rmtree(box, ignore_errors=True)
 
 
-def _write_pack(opened: Path, home: Path, project, conversation: str, *, make: bool) -> None:
+def _write_pack(opened: Path, home: Path, project, conversation: str, *, make: bool) -> bytes:
     held = io.BytesIO()
     with tarfile.open(fileobj=held, mode="w:gz", compresslevel=1) as tar:
         for one in sorted(opened.iterdir()):
@@ -263,6 +275,7 @@ def _write_pack(opened: Path, home: Path, project, conversation: str, *, make: b
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    return blob
 
 
 def _recover(home: Path) -> None:
@@ -291,6 +304,14 @@ def _unpack_in_place(project, conversation: str, home: Path) -> None:
     (home / PACK).unlink(missing_ok=True)
 
 
+def deleting(home: Path) -> None:
+    """A deletion of `home` begins: the turns running in it are told before anything is erased
+    (`Desk.deleted`), by their markers going."""
+    for marker in home.glob(f"{_TAKEN}*"):
+        with contextlib.suppress(OSError):
+            marker.unlink()
+
+
 def forget(home: Path) -> None:
     """What is open of a home that is being deleted, removed. A process that does not reach the
     folder (another container's memory) leaves it to the turn, which writes nothing back."""
@@ -299,11 +320,12 @@ def forget(home: Path) -> None:
 
 
 def sweep() -> int:
-    """Every home left open with no turn running, packed. How many were looked at."""
+    """Every home left open with no turn running, packed, and the scratch folders of processes
+    that are gone, removed. How many were looked at."""
     from beeverforge.locks import Waited
     from beeverforge.roles import places
 
-    found = 0
+    found = in_memory.sweep_scratch()
     for root in in_memory.roots():
         for marker in root.glob(f"*/{_MARKER}"):
             try:

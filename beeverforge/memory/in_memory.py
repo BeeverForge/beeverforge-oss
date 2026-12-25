@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -24,6 +25,9 @@ SHM = Path("/dev/shm")
 
 #: Room that must be left in memory beyond what is about to be written there.
 HEADROOM = 32 * 1024 * 1024
+
+#: What a scratch folder's name says of the process that made it: its id and when it started.
+_MADE_BY = re.compile(r"-of(\d+)\.(\d+)-")
 
 
 def is_memory(path: Path) -> bool:
@@ -112,7 +116,31 @@ def scratch(prefix: str, *, size: int = 0) -> tempfile.TemporaryDirectory:
     if sealed.sealing_on():
         found, memory = root_for(size)
         root = found if memory else None
-    return tempfile.TemporaryDirectory(prefix=prefix, dir=root)
+    pid = os.getpid()
+    return tempfile.TemporaryDirectory(prefix=f"{prefix}of{pid}.{_started(pid)}-", dir=root)
+
+
+def _started(pid: int) -> str:
+    """When the process `pid` started, as the system counts it: what tells it from a later one of
+    the same id. "0" when there is no such process, or the system does not say."""
+    try:
+        said = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return said.rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return "0"
+
+
+def sweep_scratch() -> int:
+    """The scratch folders whose process is gone, removed: a worker that died in the middle of a
+    call left what people said readable there. How many."""
+    found = 0
+    for root in dict.fromkeys([*roots(), Path(tempfile.gettempdir())]):
+        for one in root.glob("beeverforge-*-of*"):
+            made = _MADE_BY.search(one.name)
+            if made and not one.is_symlink() and _started(int(made[1])) != made[2]:
+                shutil.rmtree(one, ignore_errors=True)
+                found += 1
+    return found
 
 
 def said() -> tuple[int, str]:
