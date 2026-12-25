@@ -37,6 +37,7 @@ from beeverforge.adapters.reviewer.base import (
     WRITTEN_ANSWER_RULE,
     ReviewerAdapter,
     ReviewInput,
+    answer_shape,
     card_sections,
     constraint_sections,
     criteria_for_the_reviewer,
@@ -268,7 +269,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
         parts.extend(guideline_sections(ri.guidelines))
         parts.extend(rubric_sections(ri.rubric))
         parts.append("\n## Diff\n```diff\n" + ri.diff + "\n```")
-        parts.append("\n" + _SCHEMA)
+        parts.append("\n" + answer_shape(_SCHEMA, ri.rubric))
         return "\n".join(parts)
 
     def _cli(self, prompt: str, harness: str = "claude", prompt_path: str | None = None,

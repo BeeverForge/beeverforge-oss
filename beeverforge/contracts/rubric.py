@@ -88,6 +88,7 @@ def record(review) -> dict:
     return {"id": review.rubric_id, "version": review.rubric_version,
             "hash": review.rubric_hash, "source": review.rubric_source,
             "revision": review.rubric_revision, "score_source": review.score_source,
+            "model_score": review.model_score,
             "levels": {d.id: d.level for d in review.dimensions}}
 
 

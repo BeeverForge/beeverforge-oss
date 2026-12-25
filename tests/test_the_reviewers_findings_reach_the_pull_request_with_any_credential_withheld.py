@@ -312,6 +312,7 @@ def test_every_word_the_reviewer_writes_is_withheld_and_nothing_else_changes():
         "finding.criterion": token("fcriterion"),
         "check.criterion": token("criterion"), "check.evidence": token("evidence"),
         "check.would_verify": token("would_verify"), "check.executed_by": token("executed_by"),
+        "dimension.evidence": token("dimension"),
     }
     review = ReviewResult(
         decision="approved_with_findings", score=71, evidence_checked=True, model="m-196",
@@ -324,7 +325,9 @@ def test_every_word_the_reviewer_writes_is_withheld_and_nothing_else_changes():
                                     criterion=f"c {fields['check.criterion']}",
                                     evidence=f"e {fields['check.evidence']}",
                                     would_verify=f"w {fields['check.would_verify']}",
-                                    executed_by=f"x {fields['check.executed_by']}")])
+                                    executed_by=f"x {fields['check.executed_by']}")],
+        dimensions=[{"id": "scope_adherence", "level": 2,
+                     "evidence": f"e {fields['dimension.evidence']}"}])
 
     for shape in (review, review.model_dump()):
         withheld = _review_withheld(shape)
@@ -334,9 +337,9 @@ def test_every_word_the_reviewer_writes_is_withheld_and_nothing_else_changes():
             assert secret not in repr(dumped), f"{name} reached the renderers as written: {dumped}"
         assert repr(dumped).count(WITHHELD_CREDENTIAL) == len(fields), dumped
         assert dumped["findings"][0]["file"] == f"f/{WITHHELD_CREDENTIAL}", dumped
-        assert {k: v for k, v in dumped.items() if k not in ("summary", "findings", "acceptance")
-                } == {k: v for k, v in review.model_dump().items()
-                      if k not in ("summary", "findings", "acceptance")}, dumped
+        worded = ("summary", "findings", "acceptance", "dimensions")
+        assert {k: v for k, v in dumped.items() if k not in worded} == {
+            k: v for k, v in review.model_dump().items() if k not in worded}, dumped
         assert (dumped["findings"][0]["line"], dumped["findings"][0]["severity"],
                 dumped["acceptance"][0]["status"]) == (7, "medium", "passed"), dumped
     # a key the dict lacks stays absent: `headline` reads `{}` as "no review"
