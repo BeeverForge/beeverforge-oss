@@ -123,8 +123,13 @@ and the runner refuses a live run inside pytest.
 
 - Each question is asked in a conversation of its own, by a person the role has never heard from.
   The run keeps no memory, so the order of the questions cannot change the score.
-- The run's state (repository cache, board, memory) lives in a temporary directory, which is
-  removed afterwards.
+- The run's state (repository cache, board, memory, and the operator's folder with the context
+  repository in it) lives in a temporary directory, which is removed afterwards. Your own
+  `~/.beeverforge` is neither read nor written.
+- The role's tools read the fixture as they read a real product: its requirements, its board and
+  what is at work. The board is empty and nothing is at work.
+- Search is by exact words unless `BEEVERFORGE_EMBED_MODEL` names a local embedding model, and the
+  run says so once at its start. Give both sides of a comparison the same setting.
 - What reaches the model is the fixture and the questions, and nothing else.
 
 **Which engines it uses.**
@@ -170,7 +175,10 @@ Commit the pair you want to keep as the baseline.
 1. **Take the baseline** on a clean checkout, with the model named so that the record can say it:
    `BEEVERFORGE_PRODUCT_MODEL=<model> BEEVERFORGE_REVIEWER_MODEL=<judge model> make eval-product`.
    A live run needs the harness's program installed and its credential in the environment: a
-   session is given a home of its own, so a sign-in kept in your account's home is not seen.
+   session is given a home of its own, so a sign-in kept in your account's home is not seen. For
+   Claude Code, `claude setup-token` prints a token; hand it over without leaving it in the shell's
+   history: `read -rs CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN`. An
+   `ANTHROPIC_API_KEY` in the environment does too.
 2. **Change one thing**: a line of the role's page (`beeverforge/roles/instructions/`), or one
    model setting.
 3. **Run again**, with the same judge.
