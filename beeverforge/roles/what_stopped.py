@@ -19,9 +19,11 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
+from datetime import datetime, timedelta
 
 from beeverforge.roles.wakes import (
     AGAIN_SLOW,
+    ANSWER,
     DEPLOY,
     MAIN,
     MOST_SLOW,
@@ -35,6 +37,9 @@ log = logging.getLogger("beeverforge.roles")
 
 #: How much of the lines a failing step printed is told.
 LINES_TOLD = 2500
+
+#: How long an operator's answer is told for, where no turn of the session's ran.
+ANSWER_FORGOTTEN = timedelta(days=2)
 
 #: How many of the branch's latest runs a look reads: enough to see where each pipeline went red.
 RUNS_READ = 60
@@ -260,6 +265,33 @@ def with_the_run(project, stop: Wake) -> Wake:
 
 
 # ── a notice a role raised ────────────────────────────────────────────────────────────────
+
+def answered_notices(project, now: datetime) -> list[Wake] | None:
+    """What the operators answered to the notices the session raised, each told ONCE and to nobody
+    else (`quiet`): the notice is closed by the answer, so it is no stop any more, and what it held
+    stood still until a person wrote to the product role (#1632)."""
+    from beeverforge.ops import notice
+
+    try:
+        rows = notice.answered_to_the_session(project, since=(now - ANSWER_FORGOTTEN).isoformat())
+    except Exception as exc:  # noqa: BLE001 — said; what is kept of these stays
+        log.warning("BEEVERFORGE_TECHLEAD_ANSWERS_UNREAD project=%s (%s)",
+                    getattr(project, "name", "?"), str(exc)[:200])
+        return None
+    found = []
+    for one in rows:
+        card = str(one.get("card") or "").lstrip("#")
+        found.append(Wake(
+            key=f"{ANSWER}{one['id']}", card=card, quiet=True, most=1,
+            text=(f"The people who run the factory answered your notice {one['id']}"
+                  + (f", about card #{card}" if card else "") + ": "
+                  + ("they say it is mended." if one["resolved"] else
+                     "they say it is not theirs to mend.")
+                  + f"\nWhat you had told them: {one.get('seen') or '(it does not say)'}\n"
+                  f"Look whether it is so, and go on from there: what it held is still where it "
+                  f"was.")))
+    return found
+
 
 def open_notices(project) -> list[Wake] | None:
     """The technical notices nobody answered, each as work of the session's: the ones it has before

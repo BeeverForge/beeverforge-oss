@@ -33,6 +33,7 @@ from beeverforge.roles.desk import Desk
 from beeverforge.roles.running import Kept, Role, ask, lay_the_ground, one_turn_at_a_time
 from beeverforge.roles.tool import Tool
 from beeverforge.roles.wakes import (
+    ANSWER,
     ANSWERED,
     DEPLOY,
     MAIN,
@@ -372,7 +373,8 @@ def _beside_the_floor(project, jobs, cards, *, board: bool) -> tuple[list[Wake],
     if board:
         notice.withdraw_what_is_over(project, jobs, cards)
     notices = what_stopped.open_notices(project)
-    for read, begins in ((deploys, DEPLOY), (mains, MAIN), (notices, NOTICE)):
+    answers = what_stopped.answered_notices(project, datetime.now(UTC))
+    for read, begins in ((deploys, DEPLOY), (mains, MAIN), (notices, NOTICE), (answers, ANSWER)):
         if read is None:
             unread.append(begins)
     from beeverforge.roles import stop_waiting
@@ -384,7 +386,11 @@ def _beside_the_floor(project, jobs, cards, *, board: bool) -> tuple[list[Wake],
                     getattr(project, "name", "?"), str(exc)[:160])
         awaited = []
     setup = what_stopped.red_setup(project)
-    return [*(deploys or ()), *box, *(mains or ()), *setup, *awaited, *(notices or ())], unread
+    # …of a card that is still open, where the board could be read: one that closed holds nothing
+    answers = [one for one in answers or ()
+               if not (board and one.card) or canonical_ref(one.card) in opened]
+    return [*(deploys or ()), *box, *(mains or ()), *setup, *awaited, *answers,
+            *(notices or ())], unread
 
 
 def _pickup_held(project, cards, stages, waits):

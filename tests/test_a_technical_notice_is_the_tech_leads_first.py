@@ -272,6 +272,87 @@ def test_the_session_is_told_who_a_notice_it_passed_on_is_with(floor, said, aske
     assert "Whoever asked for the work" in told[False] and _inbox(project) == []
 
 
+def _reported(floor) -> str:
+    """The session tells the operators, as `report_outside` does; the id of what they have."""
+    sent = notice.notify(floor.session.project, seen="The builds have no credential for the feed.",
+                         card="#4", by=notice.SESSION_LEAD, kind=notice.OUTSIDE,
+                         matter="no credential", whole=True)
+    assert sent.inbox
+    return sent.id
+
+
+def _passed_on(floor, project) -> str:
+    [one] = notice.for_the_tech_lead(project)
+    text, refused = floor.call("pass_on_notice", notice_id=one["id"], why="Reported.",
+                               what_they_must_do="Give the builds the credential.")
+    assert not refused, text
+    return text
+
+
+def test_a_card_whose_cause_the_operators_have_is_asked_of_nobody_else(
+        floor, said, asked, readable):
+    project = _is_a_session(floor)
+    _is_refused(project)
+    theirs = _reported(floor)
+
+    text = _passed_on(floor, project)
+
+    assert asked.of_people == [], "whoever asked for the card cannot give a credential"
+    assert theirs in text and "whoever asked for the card" not in text
+    assert notice.for_the_tech_lead(project) == [] and len(_inbox(project)) == 1
+
+
+def test_what_the_operators_have_from_before_or_of_another_card_changes_nothing(
+        floor, said, asked, readable):
+    project = _is_a_session(floor)
+    _reported(floor)                                  # …before the card was refused
+    _is_refused(project)
+
+    assert "whoever asked for the card" in _passed_on(floor, project)
+    assert len(asked.of_people) == 1
+
+
+def test_an_operators_answer_is_told_to_the_session_once(floor, said):
+    from datetime import UTC, datetime, timedelta
+
+    from beeverforge.roles.wakes import due, worn_out
+
+    project, now = _is_a_session(floor), datetime.now(UTC)
+    ident = _reported(floor)
+    assert what_stopped.answered_notices(project, now) == [], "nobody answered yet"
+    [ask] = _inbox(project)
+    messages.answer(project.name, token=ask.token, answer=notice.RESOLVED, by="roberto")
+
+    [wake] = what_stopped.answered_notices(project, now)
+
+    assert ident in wake.text and "mended" in wake.text and "no credential" in wake.text
+    assert wake.card == "4" and due([wake], {}, now=now) == (wake, 0)
+    told = {wake.key: {"times": 1, "at": now.isoformat()}}
+    later = now + timedelta(hours=6)
+    assert due([wake], told, now=later) is None, "once"
+    assert not [w for w in worn_out([wake], told) if not w.quiet], "and no person hears of it"
+    assert what_stopped.answered_notices(project, now + timedelta(days=3)) == []
+
+
+def test_the_look_tells_it_of_an_open_card_and_not_of_one_that_closed(floor, said, monkeypatch):
+    from beeverforge.roles import techlead_session
+
+    project = _is_a_session(floor)
+    _reported(floor)
+    [ask] = _inbox(project)
+    messages.answer(project.name, token=ask.token, answer=notice.NOT_OURS, by="roberto")
+
+    def told(state: str) -> list:
+        card = SimpleNamespace(number="4", state=state)
+        found, unread = techlead_session._beside_the_floor(project, [], [card], board=True)
+        assert "answer:" not in unread
+        return [wake for wake in found if wake.key.startswith("answer:")]
+
+    [wake] = told("open")
+    assert "not theirs to mend" in wake.text
+    assert told("closed") == []
+
+
 def test_one_that_cannot_be_given_back_does_not_hold_the_others(floor, said, asked, readable):
     project = _is_a_session(floor)
     _is_refused(project)

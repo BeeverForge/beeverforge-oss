@@ -123,6 +123,8 @@ class Wake:
 
 #: What a stop's key begins with, by what it is.
 JOB, DEPLOY, MAIN, NOTICE = "stop:", "deploy:", "main:", "notice:"
+#: …and an operator's answer to a notice the session raised
+ANSWER = "answer:"
 #: What the key of a merge ends with once the person it asked a question answered it
 ANSWERED = "+answered"
 #: …and the project's setup failing on its main line
