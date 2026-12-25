@@ -74,7 +74,7 @@ def interpolate(reference: str, env: Mapping[str, str] | None = None) -> str:
     """A compose value with its `${…}` expressions resolved against `env`, else their defaults.
 
     INNERMOST FIRST, AS COMPOSE DOES: the file nests one default inside another
-    (`${BEEVERFORGE_CORE_PORT:-${PANEL_PORT:-8787}}`), and read outermost first the inner `}`
+    (`${TEMPORAL_UI_URL:-http://localhost:${TEMPORAL_UI_PORT:-8080}}`), and read outermost first the inner `}`
     closes the outer default. `${A:-d}` takes `d` when A is unset or empty, `${A-d}` only when it is
     unset — the one-character difference `test_the_version_row_of_the_example_file_is_what_the_
     images_resolve_to` measures on Compose itself."""

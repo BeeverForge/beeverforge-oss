@@ -3,7 +3,7 @@
 THE SHAPE OF THE DEFECT THIS PACKAGE EXISTS TO END. The panel used to compute that answer in five
 disconnected places, and they contradicted each other on screen: the pilot read `floor: running` in
 the header, `Floor idle` in the card directly beneath it, and a `reconnecting` pill that is about
-his own browser. #141 collapsed those five into one ladder — and left it in `panel.html`'s
+his own browser. #141 collapsed those five into one ladder — and left it in the panel's
 JavaScript, which is the same defect one level up: a Slack bot asked "is the factory working?"
 would have to re-implement nine rungs, and the two would drift exactly as the five did.
 

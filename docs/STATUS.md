@@ -60,8 +60,9 @@ file.
 
 **The panel.** The panel rebuilt in React on the front-end API alone,
 [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)'s image, is what
-the compose stack opens, in front of the core. For one release four rows of `.env.compose` go back
-to the page the core serves ([ONBOARDING, the new panel](ONBOARDING.md#the-new-panel)). Its
+the compose stack opens, in front of the core, which serves no page of its own. The one-machine
+door runs the core without the panel's image: there the panel opens from its development server
+([setup/one-machine.md](setup/one-machine.md)). Its
 [parity audit](https://github.com/BeeverForge/beeverforge-panel/blob/main/docs/PARITY.md) finds
 nothing of the old page missing, and it has been run against a real deployment
 ([BeeverForge/beeverforge-panel#19](https://github.com/BeeverForge/beeverforge-panel/issues/19)). Not

@@ -32,8 +32,8 @@ record logged inside it — by the platform or by a library — carries the proj
 project belongs to (`product/key.py`). A record may also say it itself, with `extra={"project": …}`.
 
 THE PRODUCT COSTS NO REQUEST ANYTHING (second review of #818, measured: with JSON on, each request
-to a route that takes `{project}` read the registry on the default executor — the HTML shell too,
-which the gate admits without a credential — and 300 unauthenticated `GET /p/acme` against a
+to a route that takes `{project}` read the registry on the default executor — the core's page
+too, which the gate admitted without a credential — and 300 unauthenticated `GET /p/acme` against a
 registry 200 ms slow held an operator's `GET /api/whoami` for 5.1 s; a hung registry held it past
 20 s). So the product is never read for a request or an activity. It is read from `_PRODUCTS`, this
 process's copy of what the registry says each project belongs to:
@@ -45,8 +45,8 @@ process's copy of what the registry says each project belongs to:
     THREAD OF ITS OWN and never on the default executor the gate and the activities share — so a
     registry that hangs holds that one thread, and the lines keep the products last read;
   · ONLY WORK THE GATE ADMITTED ASKS FOR THE READ (`freshen_products`): an activity, and a panel
-    route behind the gate. A path the gate opens to anybody — the HTML shell — names its project
-    and asks for nothing;
+    route behind the gate. A path the gate opens to anybody names its project and asks for
+    nothing;
   · THE COPY IS BOUNDED BY THE REGISTRY: it holds the projects the registry names, never the names
     a URL carries.
 
@@ -274,7 +274,7 @@ def writes_json() -> bool:
 
 def announce(logger: logging.Logger | logging.LoggerAdapter, line: str,
              level: int = logging.INFO) -> None:
-    """A line printed for a person reading a process's output — when it starts (`panel: http://…`,
+    """A line printed for a person reading a process's output — when it starts (`core: http://…`,
     `beeverforge worker up · …`) or from the work it runs (a pre-flight that could not size, a
     leftover box removed, a resumed session) — on stdout as it always was, or, in a process that
     writes JSON lines, logged at `level`: a container's log is stdout and stderr together, and one

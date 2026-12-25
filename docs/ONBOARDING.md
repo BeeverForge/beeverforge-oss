@@ -206,30 +206,13 @@ Then open http://localhost:8787 in a browser — the panel, the product's refere
 install the panel is an **empty floor** with "New production line" — that is correct; §2 fills it.
 
 <a id="the-new-panel"></a>
-> **The new panel, and the way back.** The panel is rebuilt in React, on the
+> **The new panel.** The panel is rebuilt in React, on the
 > [front-end API](reference/the-front-end-api.md) alone, in a repository of its own:
 > [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel). It reaches a
 > deployment as that repository's image, which `docker-compose.yml` names as the service `panel`,
 > pinned by digest, in front of the core (the service `core`): it passes the API, the streams, the
-> sign-in and the previews on. Every address and link you kept opens on it. The core answers on a
-> second port, 8786 (`BEEVERFORGE_CORE_PORT`), which nobody opens and which must be free.
->
-> **For one release you can go back** to the page the core itself serves. Write these four rows in
-> `.env.compose`, together (`.env.compose.example` carries them, commented):
->
-> ```bash
-> BEEVERFORGE_PANEL_REPLICAS=0     # do not start the panel's image
-> BEEVERFORGE_PANEL_PULL=never     # nor download it
-> BEEVERFORGE_CORE_PAGE=on         # the core serves its own page
-> BEEVERFORGE_CORE_PORT=8787       # where you open the panel: the same value as PANEL_PORT
-> ```
->
-> Then `docker compose --env-file .env.compose up -d`. To return to the panel, delete the four rows
-> and run the same command. Part of the four is refused: `beeverforge init` and
-> `beeverforge preflight` name the row that is missing, and the core does not start, with the
-> reason in `docker compose --env-file .env.compose logs core`. The old page goes in the release
-> after the one that made this panel the default
-> ([BeeverForge/beeverforge-panel#21](https://github.com/BeeverForge/beeverforge-panel/issues/21)).
+> sign-in and the previews on. Every address and link you kept opens on it. The core serves no page
+> and publishes no port on this machine; a script that calls the API uses the panel's address.
 >
 > | the floor | one line |
 > |---|---|

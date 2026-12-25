@@ -17,8 +17,7 @@ WHAT IS PINNED HERE:
     conversation's presence in order, a turn past its bound is still at work and still says what
     it is doing, the hand-off names the stage it was at, and the stage is gone with the answer;
   - no stage reaches the transcript, the outbox a chat add-on reads, the replies or the model;
-  - the panel is handed the stage in its presence frame, once per change, and draws it as ONE line
-    it replaces — executed under node.
+  - a panel is handed the stage in its presence frame, once per change.
 """
 
 from __future__ import annotations
@@ -457,24 +456,3 @@ async def test_each_stage_is_handed_ONCE_and_the_next_replaces_it():
         frames.append(sub.frames.get_nowait())
     assert [f.get("stage") for _generation, f in frames] == ["lendo o quadro",
                                                            "escrevendo a proposta"]
-
-
-def test_the_page_draws_the_stage_as_ONE_line_and_a_later_presence_replaces_it():
-    from tests.test_the_panel_is_a_chat import _run
-
-    got = _run("""nodes['#prodThread']=node();_pc.live=true;_pc.agentName='Nina';
-      _pc.items.push({who:'me',text:'abre um cartão',id:'m1'});
-      pchatFrame({kind:'presence',state:'thinking',ahead:0,stage:'lendo o quadro'});
-      const one=pchatPresenceText();
-      pchatFrame({kind:'presence',state:'thinking',ahead:0,stage:'revisando o cartão (1/2)'});
-      const two=pchatPresenceText(),html=nodes['#prodThread'].innerHTML;
-      pchatFrame({kind:'presence',state:'thinking',ahead:0});
-      const three=pchatPresenceText();
-      pchatFrame({kind:'presence',state:'thinking',ahead:1,stage:'lendo o quadro'});
-      return {one,two,three,queued:pchatPresenceText(),html}""", pathname="/product/books")
-    assert got["one"] == "Nina — lendo o quadro…"
-    assert got["two"] == "Nina — revisando o cartão (1/2)…"
-    assert "revisando o cartão (1/2)" in got["html"] and "lendo o quadro" not in got["html"], (
-        "the page kept the old stage beside the new one")
-    assert got["three"] == "Nina is thinking…"
-    assert got["queued"] == "Nina is busy — yours is next", "a stage hid the person's place"

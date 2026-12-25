@@ -320,11 +320,10 @@ def test_a_harness_without_the_capability_SAYS_it_cannot_check(monkeypatch, tmp_
 def test_the_model_surfaces_name_no_harness_and_no_vendor():
     """The tool serves harness × model, so nothing that decides what to SHOW or SAVE may know a
     harness's name. Claude-specific knowledge belongs in the Claude adapter — the CLI asks the
-    harness the project declared, and the panel renders whatever string came back."""
+    harness the project declared."""
     import ast
     import inspect
     import textwrap
-    from pathlib import Path
 
     from beeverforge import cli
     from beeverforge.actions import catalog
@@ -348,7 +347,3 @@ def test_the_model_surfaces_name_no_harness_and_no_vendor():
                 "project declared and pass the model string through verbatim")
     assert "harness_kind(" in inspect.getsource(cli._model_recognition_note), (
         "the harness is assumed rather than resolved from the project")
-
-    panel = (Path(cli.__file__).resolve().parent / "api" / "panel.html").read_text()
-    bar = panel[panel.index('<span class="lbl">models</span>'):][:400]
-    assert "claude" not in bar.lower(), "the MODELS gauge hardcodes a vendor's name"

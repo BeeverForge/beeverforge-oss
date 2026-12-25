@@ -171,7 +171,7 @@ class StatusRule(NamedTuple):
 
 #: WHAT EACH STATUS MEANS AND ALLOWS (#488, #1335) — ONE TABLE, in the order a list is read: a
 #: front end draws a row's buttons and the legend under the list from it, so the two cannot
-#: disagree, and so it need not copy it. It was written in `panel.html` alone; the server said none
+#: disagree, and so it need not copy it. It was written in the panel alone; the server said none
 #: of it, and a front end that could not read it offered every act on every row.
 #:
 #: AN ALLOW-LIST, held to the acts by `tests/test_the_requirement_statuses_say_what_the_acts_do.py`:

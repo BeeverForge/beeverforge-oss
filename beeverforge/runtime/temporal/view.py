@@ -1224,7 +1224,7 @@ async def connect() -> Client:
     IT OPENED A FRESH gRPC CLIENT ON EVERY CALL AND RELEASED NONE. Every read-side caller resolves
     through here — `/api/floor` and `/api/floor/{project}` (the page asks for ONE of the two on
     every engine frame, so as often as the SSE stream's 2 s tick emits one, plus a 20 s safety
-    refresh — `panel.html::applyEngine`), `/api/inbox`, `/api/coordinator/messages`,
+    refresh), `/api/inbox`, `/api/coordinator/messages`,
     `/api/temporal/jobs`, `/api/decisions`, the action catalog's `_connected()` — so a panel
     process accumulated one client per request for as long as a tab was open. Measured by the
     reporter on 2026-09-15, on a freshly restarted panel with NO browser attached: six sequential

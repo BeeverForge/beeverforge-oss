@@ -29,33 +29,24 @@ draws on every frame, saying of a held floor that nothing is on it. And the pull
 the board's own few-second tick, drew a review timeline it could not read as "no review recorded".
 
 WHAT IS HELD HERE: a frame carries a job list exactly when it read one (`None` otherwise, `[]`
-still the engine's own "nothing"); the page keeps the list it last had, marks it as that, and
-offers no scan while it cannot say whether the floor is busy; the floor never says "nothing is
-running" over a list it did not read. Section 6 joins the two ends: the route's REAL degraded
-body is what the page is fed. Section 7 is the rest of the class the same check found — the page's
-project list, a remote box's journal, and the poller's CLI after a pause.
+still the engine's own "nothing"); the floor never says "nothing is running" over a list it did not
+read. Section 5 is the rest of the class the same check found — a remote box's journal, and the
+poller's CLI after a pause. What a page does with such a frame is the panel's own to hold
+(BeeverForge/beeverforge-panel).
 
-EXECUTED, NOT READ, wherever the thing can be run: the routes under `TestClient` and the stream's
-own generator, the page's functions under node.
+EXECUTED, NOT READ: the routes under `TestClient`, and the stream's own generator.
 """
 
 from __future__ import annotations
 
 import json
-import re
-import shutil
-import subprocess
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 import yaml
 
 from beeverforge import floor
 from beeverforge.api import app as api
-
-ROOT = Path(__file__).resolve().parent.parent
-PANEL = (ROOT / "beeverforge" / "api" / "panel.html").read_text(encoding="utf-8")
 
 #: The sentence the reporter captured, verbatim — `view._within`'s own.
 DEADLINE = "the engine did not answer the job list within 3s (BEEVERFORGE_ENGINE_DEADLINE)"
@@ -328,239 +319,10 @@ def test_a_review_timeline_that_could_not_be_read_is_not_an_empty_one(monkeypatc
         f"handed {got['events']!r} — `None` is could not look, `[]` is looked and found none")
 
 
-# ── 5. the page: keep what it last knew, mark it, offer no scan it cannot vouch for ─────────────
-
-def _without_comments(page: str) -> str:
-    page = re.sub(r"/\*.*?\*/", "", page, flags=re.S)
-    return "\n".join(re.sub(r"(^|\s)//.*$", r"\1", line) for line in page.splitlines())
-
-
-CODE = _without_comments(PANEL)
-
-
-def _function(name: str) -> str:
-    """One whole page function, cut at its own closing brace — or "" when the page has none, so a
-    case can be driven against a page that predates the fix and fail on what it DOES."""
-    at = CODE.find(f"function {name}(")
-    if at < 0:
-        return ""
-    start = at - 6 if CODE[max(0, at - 6):at] == "async " else at
-    depth = 0
-    for pos in range(CODE.index("{", at), len(CODE)):
-        depth += {"{": 1, "}": -1}.get(CODE[pos], 0)
-        if depth == 0:
-            return CODE[start:pos + 1]
-    raise AssertionError(f"could not find the end of panel function {name}")
-
-
-def _const(name: str) -> str:
-    found = re.search(rf"^const {re.escape(name)}=.*$", CODE, re.M)
-    assert found, f"the page no longer defines {name}"
-    return found.group(0)
-
-
-#: What every case stands on: the page's own merge, its scan rule and the two painters, over the
-#: page's own starting engine object and a clock the case moves.
-PRELUDE = r"""
-let clock=1790000000000;Date.now=()=>clock;
-let _floorRefused="",_engineAt=0;
-"""
-
-
-def _page(scenario: str, *, start: str | None = None) -> object:
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not on PATH — the page's JavaScript cannot be executed here")
-    boot = re.search(r"^let projects=[^,]*,engine=(\{[^;]*?\}),", CODE, re.M)
-    assert boot, "the page's starting engine object is not where this guard can read it"
-    script = "\n".join([
-        PRELUDE, f"let engine={start or boot.group(1)};",
-        _const("esc"), _const("ENGINE_KEPT_IF_ABSENT"),
-        *(_function(f) for f in ("since", "fmtDur", "applyEngineFrame", "jobsStaleLine",
-                                 "scanOffered", "_bevents", "mdInline", "mdRender", "paintPR")),
-        "console.log(JSON.stringify((()=>{" + scenario + "})()))"])
-    done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr[-1200:]
-    return json.loads(done.stdout)
-
-
-GOOD = {"connected": True, "jobs": [RUNNING], "intake": {"known": True, "on": True}}
-IDLE = {"connected": True, "jobs": []}
-#: The frame the reporter captured, in the shape the server sends it now.
-BLIP = {"connected": False, "jobs": None, "error": DEADLINE, "build": {}}
-
-
-def _frames(*frames: dict) -> str:
-    return "".join(f"clock+=8000;applyEngineFrame({json.dumps(f)});" for f in frames)
-
-
-def test_a_frame_that_could_not_read_the_jobs_KEEPS_the_list_the_engine_last_gave():
-    """THE DEFECT, on the page: the running job left the screen until the next good frame."""
-    got = _page(_frames(GOOD, BLIP) + "return engine.jobs")
-    assert got == [RUNNING], f"a failed read cleared the floor: engine.jobs is {got!r}"
-
-
-def test_the_kept_list_is_MARKED_with_why_and_when_it_was_read():
-    got = _page(_frames(GOOD) + "const read=clock;" + _frames(BLIP)
-                + "return {read,at:engine.jobs_read_at,why:engine.jobs_unread,"
-                  "line:jobsStaleLine()}")
-    assert got["at"] == got["read"], (
-        "the kept list is dated by the frame that failed, not by the read that produced it")
-    assert got["why"] == DEADLINE, f"the reason the list is old was dropped: {got['why']!r}"
-    assert "could not be read" in got["line"] and DEADLINE in got["line"], got["line"]
-    assert 'data-since="' in got["line"], "the age is printed once and never ticks"
-
-
-def test_a_list_a_frame_DID_read_replaces_the_kept_one_and_clears_the_mark():
-    """The twin, and the old guard's real point: `[]` from an engine that answered is its answer,
-    so finished work still leaves the screen — and the mark goes with the failure."""
-    got = _page(_frames(GOOD, BLIP, IDLE)
-                + "return {jobs:engine.jobs,why:engine.jobs_unread,line:jobsStaleLine()}")
-    assert got == {"jobs": [], "why": "", "line": ""}, got
-
-
-def test_SCAN_is_not_offered_while_the_page_cannot_say_whether_the_floor_is_busy():
-    """`scanOffered()` saw an empty list and offered the scan under a job holding the floor. The
-    kept list here has NOTHING running in it — an idle floor read, then a read that failed — so
-    the only thing standing between the page and the button is that the list is not current."""
-    got = _page(_frames(IDLE) + "const before=scanOffered(null);" + _frames(BLIP)
-                + "const during=scanOffered(null);" + _frames(IDLE)
-                + "return {before,during,after:scanOffered(null)}")
-    assert got == {"before": True, "during": False, "after": True}, (
-        f"offered before/during/after the blip: {got} — an unknown floor is not an idle one, and "
-        f"a floor read idle again is")
-
-
-def test_SCAN_is_not_offered_before_any_job_list_was_read():
-    """At boot the page draws the project before its first engine read lands: `engine.jobs` is
-    the `[]` it was declared with, which nobody read."""
-    assert _page("return scanOffered(null)") is False
-
-
-def test_a_list_NEVER_read_says_so_rather_than_how_old_it_is():
-    got = _page(_frames(BLIP) + "return {jobs:engine.jobs,line:jobsStaleLine()}")
-    assert got["jobs"] == [] and "nothing here says what is running" in got["line"], got
-
-
-def test_the_project_page_PAINTS_the_mark_and_ASKS_the_scan_rule():
-    """The rules are only rules if the page that draws the card reads them."""
-    body = _function("refreshProject")
-    assert re.search(r"stale\.innerHTML\s*=\s*said", body) and "jobsStaleLine()" in body, (
-        "the project page never draws the mark on the list it kept")
-    assert re.search(r"sb\.style\.display\s*=\s*scanOffered\(parked\)", body)
-    assert 'id="jobsStale"' in _function("renderProject"), "there is nowhere to draw the mark"
-
-
-def test_the_pull_request_page_tells_an_unread_timeline_and_body_from_empty_ones():
-    got = _page("""
-      const drawer={innerHTML:"",classList:{add(){},remove(){}},setAttribute(){}};
-      globalThis.$=s=>s==="#boardview .drawer"?drawer:{classList:{add(){},remove(){}}};
-      const draw=pr=>{globalThis._bd={data:{pr:{ref:"7",state:"open",diff:"",...pr}}};
-                      paintPR();return drawer.innerHTML};
-      return {unread:draw({events:null,body:null}),empty:draw({events:[],body:""})}""")
-    assert "reviews on this pull request could not be read" in got["unread"], got["unread"]
-    assert "description could not be read" in got["unread"], got["unread"]
-    assert "no review recorded" not in got["unread"] and "nothing written" not in got["unread"]
-    assert "no review recorded" in got["empty"] and "nothing written" in got["empty"]
-
-
-# ── 6. the two ends, joined ─────────────────────────────────────────────────────────────────────
-
-def test_the_route_s_REAL_degraded_body_neither_clears_the_floor_nor_offers_a_scan(engine):
-    """What the reporter saw, end to end: a good read with a job running, then the route's own
-    answer to a job list that did not answer, fed to the page's own functions. Joined so the two
-    ends cannot drift apart behind two green halves."""
-    good = _get("/api/temporal/jobs")
-    engine["jobs"] = _unreachable()
-    blip = _get("/api/temporal/jobs")
-    got = _page(_frames(good, blip)
-                + "return {jobs:engine.jobs,scan:scanOffered(null),line:jobsStaleLine()}")
-    assert got["jobs"] == [RUNNING], f"the job holding the floor left the screen: {got['jobs']!r}"
-    assert got["scan"] is False, "a scan is offered over a floor the page cannot see"
-    assert DEADLINE in got["line"], got["line"]
-
-
-# ── 7. the rest of the class: the project list, a remote box's journal, the poller's CLI ────────
+# ── 5. the rest of the class: a remote box's journal, the poller's CLI ──────────────────────────
 #
 # Found by the check of every route and frame the page reads, and closed under this issue because
 # it names the class: each is a read that failed, arriving as an empty answer.
-
-def _boot_projects_read() -> str:
-    """What `boot()` does to learn the project list — the statements between the surface being
-    set and the first paint, run as the page runs them."""
-    boot = _function("boot")
-    start = boot.index('_surface="floor";') + len('_surface="floor";')
-    return boot[start:boot.index("render();", start)]
-
-
-def _index(scenario: str) -> dict:
-    """Run `scenario` (an async body) over the page's own project read and index painter, with an
-    `api` that answers from `routes` — `{fail: "..."}` rejects, the way `api()` does on a non-2xx."""
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not on PATH — the page's JavaScript cannot be executed here")
-    declared = re.search(r"^let projects=([^,]*),engine=", CODE, re.M)
-    assert declared, "the page's starting project list is not where this guard can read it"
-    script = "\n".join([
-        f"let projects={declared.group(1)};let routes={{}};let _surface='';",
-        "async function api(u){const a=routes[u];if(!a||a.fail)throw new Error((a&&a.fail)||'x');"
-        "return JSON.parse(JSON.stringify(a.body))}",
-        "const nodes={'#app':{innerHTML:''}};function $(s){return nodes[s]||null}",
-        "const document={activeElement:null};",
-        "let _floor=null,inbox=null;function needsYouHtml(){return ''}function boxChip(){return ''}",
-        "const toasts=[];function toast(a,b){toasts.push(b)}function curProject(){return ''}",
-        "let _bd={};",
-        _const("esc"),
-        *(_function(f) for f in ("loadProjects", "waitingSaid", "renderIndex", "openBoard")),
-        "(async()=>{" + scenario + "})().then(o=>console.log(JSON.stringify(o)))"
-        ".catch(e=>{console.error(String(e&&e.stack||e));process.exit(1)})"])
-    done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr[-1200:]
-    return json.loads(done.stdout)
-
-
-def test_the_BOOT_read_of_the_project_list_does_not_turn_a_failure_into_no_projects():
-    """`boot()` read `/api/projects` with `.catch(()=>[])`, so a failed read drew "no projects yet
-    — register the first one" on a deployment whose registry is full, and the index's own
-    "could not be read" sentence, written for exactly this, could never be reached."""
-    got = _index("routes={'/api/projects':{fail:'503 the registry could not be read'}};"
-                 + _boot_projects_read() + "renderIndex();return {html:nodes['#app'].innerHTML}")
-    assert "no projects yet" not in got["html"], "a read that failed is drawn as no projects"
-    assert "the project list could not be read" in got["html"], got["html"]
-
-
-def test_a_failed_re_read_keeps_the_project_list_the_page_has():
-    got = _index("projects=[{name:'acme'}];routes={'/api/projects':{fail:'503'}};"
-                 "await loadProjects();return {projects}")
-    assert got["projects"] == [{"name": "acme"}], got
-
-
-def test_a_project_list_that_WAS_read_is_drawn_as_it_is_empty_or_not():
-    """The twin: an empty registry that answered is still "no projects yet"."""
-    got = _index("routes={'/api/projects':{body:[]}};" + _boot_projects_read()
-                 + "renderIndex();const empty=nodes['#app'].innerHTML;"
-                 "routes={'/api/projects':{body:[{name:'acme',box:{},tracker:'local',"
-                 "forge:'local',enabled:true}]}};await loadProjects();renderIndex();"
-                 "return {empty,full:nodes['#app'].innerHTML}")
-    assert "no projects yet" in got["empty"], got["empty"]
-    assert "acme" in got["full"] and "no projects yet" not in got["full"], got["full"]
-
-
-def test_the_projects_page_says_which_cards_wait_and_for_what():
-    """In the server's own sentences (#965), three of them, and how many more there are."""
-    got = _index("routes={'/api/projects':{body:[{name:'acme',box:{},tracker:'local',"
-                 "forge:'local',enabled:true}]}};await loadProjects();"
-                 "_floor={per_project:{acme:{clause:'ready',lane:{waiting:[1,2,3,4,5].map(n=>"
-                 "({card:String(n),said:`#${n} depends on <b>#9</b>`}))}}}};"
-                 "renderIndex();return {html:nodes['#app'].innerHTML}")
-    assert "#3 depends on &lt;b&gt;#9" in got["html"] and "#4 depends" not in got["html"]
-    assert "and 2 more waiting" in got["html"]
-
-
-def test_the_board_does_not_say_there_is_no_project_when_the_list_could_not_be_read():
-    got = _index("projects=null;await openBoard();return {toasts}")
-    assert got["toasts"] and "could not be read" in got["toasts"][0], got
-    assert "has no project" not in got["toasts"][0], got
 
 
 class _RemoteTail:
@@ -596,25 +358,6 @@ def test_a_journal_that_WAS_read_and_is_empty_is_still_empty(engine, monkeypatch
     monkeypatch.setattr(api, "_boxes_are_remote", lambda: remote)
     monkeypatch.setattr(api, "_remote_tail", lambda *_a, **_k: _RemoteTail([]))
     assert _get("/api/jobs/acme/7/events") == []
-
-
-def test_the_briefing_says_it_could_not_read_the_log_rather_than_that_there_is_none():
-    """The card's briefing read `/events` with `catch(e){ evs=[] }` and drew "no journal for this
-    run on this machine" for a read that failed. The Logs page already said "couldn't read"."""
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not on PATH — the page's JavaScript cannot be executed here")
-    script = "\n".join([_const("esc"), "const _LOG_CAP=200;", _function("logBlock"),
-                        "console.log(JSON.stringify({unread:logBlock([],'503 the box is away'),"
-                        "none:logBlock([])}))"])
-    done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr[-1200:]
-    got = json.loads(done.stdout)
-    assert "couldn't read this run's log" in got["unread"], got["unread"]
-    assert "503 the box is away" in got["unread"] and "no journal" not in got["unread"]
-    assert "no journal" in got["none"], "a run that wrote nothing is no longer said to have"
-    assert re.search(r"logBlock\(evs,\s*evsErr\)", _function("openJobDetail")), (
-        "the briefing does not hand the reason its read failed to the log block")
 
 
 def _poller(monkeypatch, *, jobs):

@@ -536,12 +536,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 
   core:
-    # THE CORE: the API, the streams, the sockets, the sign-in, the previews, and until
-    # BeeverForge/beeverforge-panel#21 its own page, `panel.html`. CALLED `panel` UNTIL THE NEW PANEL
-    # ARRIVED (BeeverForge/beeverforge-panel#9): that name is the new panel's, below, and a person
-    # who opens the panel opens that service. An installation upgraded across the rename loses
-    # nothing: this service's container has a name of its own too (below), and Compose replaces
-    # the old one in a single `up -d`.
+    # THE CORE: the API, the streams, the sockets, the sign-in and the previews. It serves no page.
+    # CALLED `panel` UNTIL THE NEW PANEL ARRIVED (BeeverForge/beeverforge-panel#9): that name is the
+    # new panel's, below, and a person who opens the panel opens that service. An installation
+    # upgraded across the rename loses nothing: this service's container has a name of its own too
+    # (below), and Compose replaces the old one in a single `up -d`.
     #
     # THE WORKER'S IMAGE, deliberately the same reference and not a fourth published one: the core
     # is `python -m beeverforge.cli serve` out of the very same wheel, and `docker/worker.Dockerfile`
@@ -607,12 +606,6 @@ services:
       BEEVERFORGE_REGISTRY: /var/lib/beeverforge/registry.yaml
       # What `beeverforge doctor` calls this container on its own line (#532).
       BEEVERFORGE_ROLE: panel
-      # THE CORE'S OWN PAGE IS OFF: the service `panel`, below, is what a person opens, and one
-      # panel answers (BeeverForge/beeverforge-panel#20, ADR-0059 D7). `BEEVERFORGE_CORE_PAGE=on` is
-      # one of the four rows of the way back. Written here and not left to the env file, because
-      # `beeverforge init` wrote `BEEVERFORGE_DEFAULT_FRONT_END=on` into every file before the
-      # switch, and `environment:` wins over a row nobody chose.
-      BEEVERFORGE_DEFAULT_FRONT_END: ${BEEVERFORGE_CORE_PAGE:-off}
       # The board this platform can hold itself (ADR-0049 D5). BOTH halves point at it:
       # the worker polls it and the panel serves it, from the state volume they share.
       BEEVERFORGE_BOARD_DB: /var/lib/beeverforge/board.db
@@ -658,31 +651,16 @@ services:
       # The same directory the worker mounts, and for the panel's own reason: the pull-request
       # page reads the diff out of the person's repository (ADR-0049 D3/D4).
       - ${BEEVERFORGE_REPOS_DIR:-${HOME}/beeverforge/repos}:${BEEVERFORGE_REPOS_DIR:-${HOME}/beeverforge/repos}
-    # LOOPBACK BY DEFAULT. The panel authenticates, but it speaks plain HTTP, so on a network its
-    # sign-in tokens cross in clear text. A deployment that means to serve it to other machines
-    # says so with PANEL_BIND (an address, e.g. 0.0.0.0) and puts TLS in front of it — a reverse
-    # proxy or a VPN. PANEL_BIND and never PANEL_PORT: other rows build URLs out of the port.
-    #
-    # A PORT OF ITS OWN, FOR ONE RELEASE (ADR-0059 D7). PANEL_PORT is the panel's, below, and nobody
-    # is sent to this one: the panel reaches the core over the stack's network. It is published
-    # because this one mapping is what the way back moves onto PANEL_PORT, and it goes with
-    # BeeverForge/beeverforge-panel#21. 8786 is `beeverforge/listeners.py`'s, and `beeverforge
-    # preflight` checks that it is free.
-    #
-    # ON PANEL_BIND, AND NOT ON 127.0.0.1, because Compose cannot tell the two states apart: one
-    # mapping has one address, and on the loopback the way back would leave a panel served to other
-    # machines answering this one alone, unless a fifth row said otherwise. What it adds on that
-    # address is a second port to the same API, behind the same sign-in, with no page: nothing the
-    # panel's port does not already pass on. On an address other machines reach it speaks plain HTTP
-    # too, so a firewall or a proxy that guards PANEL_PORT has to keep this one closed.
-    ports: ["${PANEL_BIND:-127.0.0.1}:${BEEVERFORGE_CORE_PORT:-8786}:8787"]
+    # NO PORT ON THIS MACHINE (BeeverForge/beeverforge-panel#21). A person opens the panel, below, and
+    # it passes every request on to this service over the stack's network, by its name and the port
+    # its command serves. A program on this machine asks the API at PANEL_PORT too.
 
   # ── the panel (BeeverForge/beeverforge-panel#9, ADR-0059) ───────────────────────────────────
   panel:
     # THE PANEL REBUILT IN REACT ON THE PUBLIC API ONLY, in a repository of its own: nginx serving
     # its built files, and passing every other request (the API, the streams, the sockets, the
     # sign-in, every host under the preview domain) to the core above, on the same origin, so the
-    # `__Host-` cookie and the sockets work as they do on the core's own page. No Node runs here.
+    # `__Host-` cookie and the sockets work as they do on the core itself. No Node runs here.
     #
     # PINNED BY DIGEST, AND NOT BY BEEVERFORGE_VERSION (ADR-0059 D4, ADR-0043 §3's note). This
     # repository's release does not publish it — BeeverForge/beeverforge-panel's does — so the
@@ -697,19 +675,8 @@ services:
     init: true
     # Comes back by itself after a crash or a reboot, and stays stopped when a person stops it.
     restart: unless-stopped
-    # WHAT A DEPLOYMENT OPENS (BeeverForge/beeverforge-panel#20): a file that writes none of the rows
-    # below gets this service on PANEL_PORT. THE WAY BACK to the core's own page, for one release, is
-    # four rows of .env.compose, together (ADR-0059 D7, and `.env.compose.example`):
-    #
-    #     BEEVERFORGE_PANEL_REPLICAS=0   BEEVERFORGE_PANEL_PULL=never
-    #     BEEVERFORGE_CORE_PAGE=on       BEEVERFORGE_CORE_PORT=<PANEL_PORT>
-    #
-    # Rows, never a profile (the ADR's "Considered and rejected"). Zero replicas alone still PULLS
-    # the image on `up`; `never` beside it is what lets a machine that cannot reach the registry go
-    # back. Part of the four is refused by name: `beeverforge/way_back.py`.
-    deploy:
-      replicas: ${BEEVERFORGE_PANEL_REPLICAS:-1}
-    pull_policy: ${BEEVERFORGE_PANEL_PULL:-missing}
+    # A STACK WITHOUT IT, for a deployment with screens of its own, is a docker-compose.override.yml:
+    # `docs/reference/building-a-front-end.md`, section 4.
     depends_on: [core]
     # ITS TWO SETTINGS, AND NOT .env.compose. The image reads these two and nothing else, and every
     # row of that file — the panel's tokens, a forge's key — has no business in a container that
@@ -720,9 +687,13 @@ services:
     environment:
       BEEVERFORGE_CORE_URL: http://core:8787
       BEEVERFORGE_PREVIEW_DOMAIN: ${BEEVERFORGE_PREVIEW_DOMAIN:-preview.localhost}
-    # THE ADDRESS A PERSON TYPES: the same PANEL_BIND and PANEL_PORT the core's page
-    # answered on, so BEEVERFORGE_PANEL_URL and every link already written stay right. The image
+    # THE ADDRESS A PERSON TYPES, and the one BEEVERFORGE_PANEL_URL and every link name. The image
     # listens on 8080, as the unprivileged user it runs as.
+    #
+    # LOOPBACK BY DEFAULT. The panel authenticates, but it speaks plain HTTP, so on a network its
+    # sign-in tokens cross in clear text. A deployment that means to serve it to other machines
+    # says so with PANEL_BIND (an address, e.g. 0.0.0.0) and puts TLS in front of it — a reverse
+    # proxy or a VPN. PANEL_BIND and never PANEL_PORT: other rows build URLs out of the port.
     ports: ["${PANEL_BIND:-127.0.0.1}:${PANEL_PORT:-8787}:8080"]
 
 volumes:

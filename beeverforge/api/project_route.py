@@ -13,9 +13,9 @@ A route that names no project is built exactly as FastAPI builds it.
 IT COSTS THE REQUEST NOTHING (second review of #818). Naming the project is a context variable. The
 product is never read here: the line's formatter takes it from what this process last read of the
 registry, and only a request the gate admitted asks for that to be read again — without waiting,
-on a thread of the log's own (`logs.freshen_products`). A path the gate opens to anybody, the HTML
-shell, asks for nothing, so no stranger can make this process read a file for them. A route measured
-before this read the registry on the gate's own executor once per request, the shell's included.
+on a thread of the log's own (`logs.freshen_products`). A path the gate opens to anybody asks
+for nothing, so no stranger can make this process read a file for them. A route measured before
+this read the registry on the gate's own executor once per request, behind the gate or not.
 """
 
 from __future__ import annotations

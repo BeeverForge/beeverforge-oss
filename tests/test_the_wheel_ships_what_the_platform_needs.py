@@ -102,7 +102,6 @@ MUST_SHIP = [
     # resolves fine on the developer tree that wrote it.
     "beeverforge/org_defaults/profiles/prototype.yaml",
     "beeverforge/org_defaults/profiles/regulated.yaml",
-    "beeverforge/api/panel.html",
     # THE EVIDENCE PACK'S PUBLISHED SCHEMA (#356). `certify deployment` validates every pack
     # against it before writing; absent from a wheel, no pip install could write a pack.
     "beeverforge/certify/pack.schema.json",
@@ -114,6 +113,9 @@ MUST_SHIP = [
     # because `[tool.setuptools.packages.find]` names it too.
     "openfactory/__init__.py",
 ]
+
+#: What a page is made of. The core's wheel holds none.
+A_PAGES_FILES = (".html", ".htm", ".js", ".mjs", ".css")
 
 
 
@@ -352,6 +354,12 @@ def test_every_runtime_data_file_is_inside_the_built_wheel():
         "these ship in the repository and NOT in the wheel, so a `pip install` of this platform "
         f"is missing them and nothing at runtime will say so: {missing}"
     )
+
+    # AND NO PAGE (BeeverForge/beeverforge-panel#21, ADR-0059). The panel is an image of its own; the
+    # core's old one was `api/panel.html`, shipped by an `api/*.html` glob. A page in the wheel again
+    # is a second front end nobody releases.
+    pages = sorted(f for f in shipped if f.endswith(A_PAGES_FILES))
+    assert not pages, f"the wheel ships a front end's files, and the core serves none: {pages}"
 
 
 def test_the_declared_build_floor_can_actually_build_this_package():

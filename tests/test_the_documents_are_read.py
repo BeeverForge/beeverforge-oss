@@ -184,17 +184,6 @@ def test_a_floor_credential_is_shown_the_internal_documents_by_name(two_credenti
         "reason": "a protected PDF: it needs a password to be opened"}]
 
 
-def test_the_panel_page_draws_the_unreadable_documents_with_their_reason():
-    """The product page asks the documents route and draws each unreadable one with its reason
-    — read off the page's own source, the one thing a person opens."""
-    page = (Path(__file__).parents[1] / "beeverforge" / "api" / "panel.html").read_text()
-    assert 'api("/api/product/"+encodeURIComponent(_prod.project)+"/documents")' in page
-    assert "loadDocuments()" in page.split("function loadDocuments")[0]
-    painted = page.split("function paintDocuments(){", 1)[1].split("\n}\n", 1)[0]
-    for said in ("esc(x.path)", "esc(x.reason)", "unreadable", "d.unreadable_internal"):
-        assert said in painted, said
-
-
 def test_a_chart_image_s_record_says_its_content_came_from_an_image(lark, tree, monkeypatch):
     described = bed.use_stub_vision(monkeypatch)
     (tree / "charts").mkdir()

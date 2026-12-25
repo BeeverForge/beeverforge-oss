@@ -1,9 +1,8 @@
 """The words the server owns, for any front end to read (#783, ADR-0059 D5).
 
-THE PAGE THE CORE SERVES IS HANDED SOME OF THEM AT RENDER TIME (`api/app.py::_panel_vocabulary`,
-#164). A front end of its own is handed nothing, so it kept copies, and they drifted: two maps from
-a state to a station that disagreed with each other, a list of the states past the merge that missed
-four of them, and a reason for a rate-limited park that was not `floor.ladder.need_kind`'s.
+A front end was handed none of them, so it kept copies, and they drifted: two maps from a state to a
+station that disagreed with each other, a list of the states past the merge that missed four of
+them, and a reason for a rate-limited park that was not `floor.ladder.need_kind`'s.
 
 WHAT IS HERE IS THE WORDING; WHAT IT IS ABOUT IS READ FROM WHERE THE FACTORY DECIDES IT: which
 states are past the merge (`contracts/state.py`), which need a person and what a standing merge wait

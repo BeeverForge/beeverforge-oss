@@ -529,13 +529,3 @@ def test_the_agenda_on_the_panel_says_what_it_is_in_the_projects_language(
     assert data["about"] == voice.agenda_about(agent_name=AGENT, language=LANG)
     assert data["about"].startswith(f"O que {AGENT} espera de você")
     assert data["empty"] == voice.agenda_empty(LANG)
-
-
-def test_the_panel_draws_the_servers_words_for_the_agenda():
-    page = (ROOT / "beeverforge/api/panel.html").read_text()
-    code = page[page.index("function loadAgenda("):page.index("function paintAgenda(")]
-    paint = page[page.index("function paintAgenda("):]
-    paint = paint[:paint.index("\n}\n")]
-    assert "out.data.about" in code and "out.data.empty" in code
-    assert "i.chip" in paint and "i.when" in paint and "_prod.agendaEmpty" in paint
-    assert 'id="prodAgendaAbout"' in page and "_prod.agendaAbout" in paint

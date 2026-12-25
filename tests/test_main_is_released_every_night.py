@@ -1795,8 +1795,7 @@ def test_marking_gives_a_fresh_file_what_a_real_installation_holds():
     for key in UPGRADE.ALWAYS_MARKED:                 # whether the file had the row or not
         assert rows[key] == UPGRADE.marker(key) != "", key
     for key, port in UPGRADE.MOVED_PORTS.items():
-        # the core's own port came with BeeverForge/beeverforge-panel#20, and `init` writes no row
-        assert rows[key] == port != UPGRADE.rows(FRESH).get(key), key
+        assert rows[key] == port != UPGRADE.rows(FRESH)[key], key
     assert rows[UPGRADE.HAND_ROW[0]] == UPGRADE.HAND_ROW[1]
     # a row that was there is rewritten where it stands, once
     assert marked.count("BEEVERFORGE_FORGE_TOKEN=") == 1
@@ -1923,7 +1922,7 @@ def test_compose_has_to_publish_the_ports_the_file_names():
     assert UPGRADE.published(_compose(*MOVED)) == set(MOVED)
     found = UPGRADE.problems(before, after, "v0.3.0", _compose("8787", *MOVED[1:]))
     assert found == ["`PANEL_PORT` is `18787` in the file, and Compose does not publish that "
-                     "port (it publishes 17233, 18080, 18786, 8787)"]
+                     "port (it publishes 17233, 18080, 8787)"]
 
 
 def test_the_two_commands_mark_a_file_in_place_and_fail_on_a_loss(tmp_path):
@@ -1985,8 +1984,7 @@ elif args[0] == "rmi":
 elif args[0] == "compose":
     rows = dict(line.split("=", 1) for line in Path(".env.compose").read_text().splitlines()
                 if "=" in line and not line.startswith("#"))
-    ports = [rows["PANEL_PORT"], rows["BEEVERFORGE_CORE_PORT"], rows["TEMPORAL_UI_PORT"],
-             rows["TEMPORAL_PORT"]]
+    ports = [rows["PANEL_PORT"], rows["TEMPORAL_UI_PORT"], rows["TEMPORAL_PORT"]]
     print(json.dumps({"services": {"stack": {"ports": [{"published": p} for p in ports]}}}))
 elif args[0] == "run":
     given = dict(arg.split("=", 1) for arg in args if re.match(r"[A-Z_]+=", arg))
@@ -2095,7 +2093,7 @@ def test_the_rehearsal_passes_on_an_upgrade_that_keeps_everything(rehearsal, tmp
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Upgrade rehearsal: passed" in report.read_text()
     assert "from `v9.8.0` to `v9.9.0`" in report.read_text()
-    assert "ports Compose publishes: 17233, 18080, 18786, 18787" in report.read_text()
+    assert "ports Compose publishes: 17233, 18080, 18787" in report.read_text()
 
     fresh, upgrade = rehearsal.inits()
     # the previous release's CLI wrote the file: its image, its version, and no --force

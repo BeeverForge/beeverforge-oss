@@ -65,9 +65,8 @@ beeverforge act card_move -p myapp -i 1 -P column=TO-DO
 beeverforge poll myapp                   # one card, all the way to Done
 ```
 
-`beeverforge serve` serves the same thing in a browser at http://localhost:8787 — the Board, the
-job, the pull request. The whole door is **[docs/setup/one-machine.md](docs/setup/one-machine.md)**,
-including what happens to your working tree when a merge lands.
+The whole door is **[docs/setup/one-machine.md](docs/setup/one-machine.md)**, including how to see
+the same thing in a browser and what happens to your working tree when a merge lands.
 
 ## Quickstart — with Docker, on a hosted forge
 
@@ -139,9 +138,8 @@ Then open http://localhost:8787 in a browser — the panel (8080 is the engine's
 **The panel is an image of its own**, in front of the core: rebuilt in React on the
 [front-end API](docs/reference/the-front-end-api.md) alone, in
 [a repository of its own](https://github.com/BeeverForge/beeverforge-panel)
-([ADR-0059](docs/adr/0059-the-react-panel-replaces-panel-html.md)). For one release, four rows of
-`.env.compose` go back to the page the core serves:
-[ONBOARDING, the new panel](docs/ONBOARDING.md#the-new-panel).
+([ADR-0059](docs/adr/0059-the-react-panel-replaces-panel-html.md)). The core serves the API and no
+page.
 
 ![The panel's floor: every production line with its live card and the station it has reached, the oldest ask a red plate with its answers, and what needs you beside them](docs/assets/panel-floor.png)
 
