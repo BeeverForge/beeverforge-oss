@@ -99,7 +99,10 @@ def written_rules(checkout: Path | str, *, project=None) -> tuple[list[str], str
             return [], ""
         guidelines = []
         for _by, named in declared_guidelines(manifest):
-            path, refused = resolve_inside(root, named)
+            try:
+                path, refused = resolve_inside(root, named)
+            except OSError:  # one entry that cannot be resolved (a link to itself) hides no other
+                continue
             if not refused and path.is_file():
                 guidelines.append(Path(named).as_posix())
         glob = str(manifest.docs.constraints or "")

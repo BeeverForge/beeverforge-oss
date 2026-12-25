@@ -711,3 +711,19 @@ def test_it_is_told_where_the_repositorys_declared_written_rules_are(world, monk
     records = guideline.replace("guidelines.md", "adr/*.md")
     assert f"written rules: {guideline}; decision records: {records}." in message
     assert "gone.md" not in message and "Money is kept" not in message
+
+
+def test_a_guideline_that_cannot_be_resolved_hides_no_other_written_rule(tmp_path):
+    """A link to itself among the declared guidelines: the others are still named."""
+    from beeverforge.product import sizing
+
+    (tmp_path / "docs" / "adr").mkdir(parents=True)
+    (tmp_path / "docs" / "a.md").write_text("A rule.\n")
+    (tmp_path / "docs" / "adr" / "0001-one.md").write_text("# One\n")
+    (tmp_path / "docs" / "loop.md").symlink_to("loop.md")
+    (tmp_path / ".beeverforge").mkdir()
+    (tmp_path / ".beeverforge" / "project.yaml").write_text(
+        'version: 1\nsetup: []\nvalidate:\n  test: "true"\n'
+        "docs:\n  constraints: docs/adr/*.md\n  guidelines: [docs/loop.md, docs/a.md]\n")
+    assert sizing.written_rules(tmp_path) == (["docs/a.md"], "docs/adr/*.md")
+

@@ -461,7 +461,7 @@ a turn of it runs. A session reads the rest with its own tools, unless the row s
 | `product/cards.py::TITLE_LIMIT` | `80` | a card's title | the role writes it again; then it is shortened with a mark | `said` | — |
 | `product/cards.py::ATTEMPTS` | `2` | drafts of one card | the person is told what is still wrong | `said` | — |
 | `product/adjust.py::INSTRUCTION_LIMIT` | `2000` | an adjust instruction | it is refused, with both sizes | `refused` | — |
-| `product/sizing.py::_COMMAND_CHARS` | `160` | one gate's command, as a card is checked against it | cut, with a mark | `silent` | — |
+| `product/sizing.py::_COMMAND_CHARS` | `160` | one gate's command, as a card is checked against it | cut, with a mark | `said` | — |
 | `runtime/temporal/io.py::BREAKDOWN_ROUNDS` | `2` | rounds of one breakdown | what is still wrong is told | `said` | — |
 | `runtime/temporal/io.py::BREAKDOWN_RE_RUNS` | `3` | rounds lost to a worker that went away | the breakdown ends and says so | `said` | — |
 | `runtime/temporal/workflow.py::_ROUND_CEILING` | `timedelta(minutes=60)` | one round | it ends and says so | `said` | — |
