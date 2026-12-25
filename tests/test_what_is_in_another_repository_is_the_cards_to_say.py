@@ -28,8 +28,8 @@ def _parsed(**more) -> tuple:
 
 
 def _judged(missing: tuple, *, here: str = OWN) -> tuple:
-    return rehearsal.in_another_repository(missing, here=here,
-                                           declares=lambda name: name in (OWN, API, LIB))
+    return rehearsal.in_another_repository(
+        missing, here=here, declared=lambda name: name if name in (OWN, API, LIB) else "")
 
 
 def test_what_is_in_another_declared_repository_is_the_cards_content():
@@ -37,7 +37,8 @@ def test_what_is_in_another_declared_repository_is_the_cards_content():
 
     assert (item.cause, item.who, item.kind) == (
         refinement.CARD_CONTENT, contract.TECH_LEAD, contract.NEED_IN_ANOTHER_REPOSITORY)
-    assert API in contract.sentence([item], "en") and "give the card" in item.needed
+    assert API in contract.sentence([item], "en") and item.repository == API
+    assert dict(item.what)["repository"] == API
     assert API in contract.sentence([item], "pt-BR")
     assert API in contract.proposed_wording([item], None, "pt-BR")
     assert contract.Missing.from_dict(item.as_dict()) == item
@@ -117,7 +118,7 @@ def test_the_tech_lead_is_told_and_the_card_it_corrects_is_rehearsed_there(world
     assert held.verdict == "not_ready" and held.cause == refinement.CARD_CONTENT, held
     assert shelf.board().columns()[ref] == "Backlog"
     [told] = notice.for_the_tech_lead(shelf.project)
-    assert API in told["seen"] and "give the card that repository" in told["seen"], told
+    assert API in told["seen"], told
     assert world.operators == [] and world.asked == []
     assert not [c for c in shelf.tracker().comments(ref) if "cannot do this" in c.body]
 
@@ -141,3 +142,23 @@ def test_what_the_product_does_not_declare_is_told_to_the_operators(world):
     assert held.cause == refinement.PLATFORM_CAPABILITY, held
     assert len(world.operators) == 1
     assert [c for c in world.shelf.tracker().comments(ref) if "cannot do this" in c.body]
+
+
+def test_a_bare_name_is_given_as_the_product_spells_it(world):
+    from beeverforge.runtime.temporal import activities as acts
+
+    project = world.shelf.project
+
+    assert acts._the_products(project, API.rsplit("/", 1)[-1]) == API
+    assert acts._the_products(project, API) == API
+    assert acts._the_products(project, "acme/elsewhere") == ""
+    assert acts._the_products(project, "elsewhere") == ""
+
+
+def test_a_board_that_keeps_every_card_in_one_place_is_told_as_before(world, monkeypatch):
+    from beeverforge.runtime.temporal import activities as acts
+
+    monkeypatch.setattr("beeverforge.adapters.tracker.registry.holds_the_repository",
+                        lambda project: False)
+
+    assert acts._the_products(world.shelf.project, API) == ""

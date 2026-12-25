@@ -115,19 +115,26 @@ def test_a_card_written_for_the_wrong_repository_is_moved_to_the_right_one(shelf
     _says_it_is_of(shelf, ref, LIB)
 
 
-@pytest.mark.parametrize("lead_writes", [False, True], ids=["role-writes", "lead-writes"])
-def test_the_product_role_gives_a_card_its_repository_and_takes_it_away(shelf, roles,
-                                                                        lead_writes):
+def test_the_product_role_that_writes_its_cards_gives_one_its_repository(shelf, roles):
     ref = roles.a_card()
 
     for repository, recorded in ((API, API), (OWN, "")):
-        text, refused = roles.owner("change_card", lead_writes=lead_writes, number=ref,
-                                    repository=repository)
+        text, refused = roles.owner("change_card", number=ref, repository=repository)
 
         assert not refused, text
         _says_it_is_of(shelf, ref, recorded)
     said = "\n".join(c.body for c in shelf.tracker().comments(ref))
     assert API in said and "repository" in said, said
+
+
+def test_where_the_tech_lead_writes_the_cards_the_repository_is_not_the_roles_to_give(shelf,
+                                                                                      roles):
+    ref = roles.a_card()
+
+    text, refused = roles.owner("change_card", lead_writes=True, number=ref, repository=API)
+
+    assert refused, text
+    _says_it_is_of(shelf, ref, "")
 
 
 @pytest.mark.parametrize("who", ["lead", "owner"])

@@ -1961,13 +1961,12 @@ def for_the_tech_lead(tools: tuple[Tool, ...]) -> tuple[Tool, ...]:
         elif tool.name == "write_cards":
             out.append(next(t for t in PARTS if t.name == "hand_to_the_tech_lead"))
         elif tool.name == "change_card":
-            for gone in ("title", "objective", "context", "criteria", "out_of_scope"):
+            for gone in ("title", "objective", "context", "criteria", "out_of_scope",
+                         "repository"):
                 props.pop(gone, None)
             out.append(replace(
                 tool, does=("Change what a person decides about a card: what it waits for "
-                            "(`waits_for`), or the requirement it follows (`requirement`). "
-                            "`repository` is which of the product's repositories its change is "
-                            "made in. Never "
+                            "(`waits_for`), or the requirement it follows (`requirement`). Never "
                             "its text: what it says is the Tech Lead's, and is handed over with "
                             "`hand_over` `do: hand`. Not for a card already taken up by the "
                             "factory. `look` says what each wait is, as the factory reads "

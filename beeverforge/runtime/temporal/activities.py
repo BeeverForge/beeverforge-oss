@@ -2990,7 +2990,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                            project=project.name)
     checked = rehearsal.verify(plan, ticket, reach)
     checked = replace(checked, missing=rehearsal.in_another_repository(
-        checked.missing, here=repo, declares=lambda other: _is_the_products(project, other)))
+        checked.missing, here=repo, declared=lambda other: _the_products(project, other)))
     if would_hold or not checked.ok:
         # ROUTED BY WHAT THE CARD NEEDS, when it needs anything; else by the rehearsal's own
         # failures, which are the factory's and never the product owner's (`Verified.routed`).
@@ -3022,12 +3022,24 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                                       "kind": ready.REHEARSED})
 
 
-def _is_the_products(project, repo: str) -> bool:
-    """Whether `repo` is one a card of this product may be given: the project's own, or one it
-    declares, as it is written."""
+def _the_products(project, repo: str) -> str:
+    """The product's own spelling of the repository `repo` names, when a card given it would run
+    there from this board: the project's own, one the product declares as it is written, or the
+    only one it declares under that name. `""` otherwise: a card is never given a spelling the
+    product did not write, and a board that keeps every card in one place runs none of them."""
+    from beeverforge.adapters.tracker.registry import holds_the_repository
+    from beeverforge.product.config import MATCH_EXACT, repo_match
+    from beeverforge.product.sources import declared_by
     from beeverforge.runtime import card_repo
 
-    return card_repo._is_default_repo(project, repo) or card_repo.declares(project, repo)
+    if not holds_the_repository(project):
+        return ""
+    if card_repo._is_default_repo(project, repo):
+        return card_repo.coordinate(card_repo._default_repo(project))
+    declared = declared_by(project).repos
+    named = ([one for one in declared if repo_match(repo, one) == MATCH_EXACT]
+             or [one for one in declared if repo_match(repo, one)])
+    return named[0] if len(named) == 1 else ""
 
 
 def _a_wait_it_was_held_for_is_delivered(had, reach) -> bool:

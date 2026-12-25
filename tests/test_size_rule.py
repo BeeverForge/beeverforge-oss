@@ -107,7 +107,7 @@ def test_the_sizer_prompt_is_unchanged_without_a_rule_and_drops_the_conflict_wit
 #: can prove — and a detail the builder settles, which is a decision — and for the sizes and turns
 #: the sizer now states (#508); and for a criterion the card's own "Out of scope" excludes (#965);
 #: and for the repository what is needed lives in, when it is another one (#1609).
-_SIZER_BEFORE = "0cc26505ab85b49947262a5e583efb5debd3fa19cf57c321d9dcb538057fd291"
+_SIZER_BEFORE = "803e3b8e836dff68b3d14b2f0e926ec4fb7d26f6af3a272584adc227991a658a"
 
 
 def test_the_sizer_prompt_is_byte_identical_with_no_rule():

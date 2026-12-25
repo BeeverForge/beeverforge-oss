@@ -275,18 +275,20 @@ def _missing_said(raw: dict) -> Missing | Note | None:
 
 
 def in_another_repository(missing: Iterable[Missing], *, here: str,
-                          declares: Callable[[str], bool]) -> tuple[Missing, ...]:
+                          declared: Callable[[str], str]) -> tuple[Missing, ...]:
     """WHAT IS IN ANOTHER REPOSITORY OF THE PRODUCT IS NOT OUT OF THE FACTORY'S REACH (#1609): the
     card does not say where it belongs, so it is the card's content, its writer's, with the
-    repository to give it. `here` is the repository the card was rehearsed in; `declares` says
-    whether a name is one of the product's. Read from the `repository` the answer gave, never from
-    its sentences: an entry with none, or with one the product does not declare, is as it was."""
+    repository to give it. `here` is the repository the card was rehearsed in; `declared` gives
+    the product's own spelling of the repository a name means, `""` when a card given it would not
+    run there. Read from the `repository` the answer gave, never from its sentences: an entry with
+    none, or with one the product does not declare, is as it was."""
     out = []
     for item in missing:
-        there = item.repository
-        if (item.kind == contract.NEED_OUT_OF_REACH and there
-                and not repo_match(there, here) and declares(there)):
-            found = replace(item, cause=refinement.CARD_CONTENT, who=contract.TECH_LEAD,
+        there = (declared(item.repository)
+                 if item.kind == contract.NEED_OUT_OF_REACH and item.repository else "")
+        if there and not repo_match(there, here):
+            found = replace(item, repository=there, cause=refinement.CARD_CONTENT,
+                            who=contract.TECH_LEAD,
                             kind=contract.NEED_IN_ANOTHER_REPOSITORY,
                             what=(("repository", there), ("found", item.needed)),
                             proposed=f"Give the card the repository `{there}`.")

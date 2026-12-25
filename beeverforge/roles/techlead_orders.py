@@ -130,10 +130,12 @@ class _Order:
                 "correct_card",
                 "Correct a card nobody started (`card`, or the one this is about): only the parts "
                 "you give change, and the answer says which were left. A criterion the requirement "
-                "it cites promises is never taken away or reworded.",
+                "it cites promises is never taken away or reworded. `repository` is which of the "
+                "product's repositories the card's change is made in.",
                 arguments({"card": TEXT, "title": TEXT, "objective": TEXT,
                            **{k: card["properties"][k] for k in ("context", "criteria")},
-                           "out_of_scope": {"type": "array", "items": TEXT}}),
+                           "out_of_scope": {"type": "array", "items": TEXT},
+                           "repository": TEXT}),
                 self._correct, writes=True))
         tools.append(Tool(
             "no_card_for",
@@ -185,7 +187,7 @@ class _Order:
 
     def _correct(self, desk: Desk, title: str = "", objective: str = "",
                  criteria: list | None = None, out_of_scope: list | None = None,
-                 card: str = "", context: str = "") -> Done:
+                 card: str = "", context: str = "", repository: str = "") -> Done:
         from beeverforge.roles import outbox, techlead_tools
 
         if outbox.stopped(self.project, str(self.order["id"])):
@@ -207,7 +209,8 @@ class _Order:
         if criteria is not None:
             techlead_tools.promise_kept(desk, ref, card, criteria)
         reads, parts, new = techlead_tools._corrected(
-            desk, card, title, objective, context, criteria, out_of_scope, self.order)
+            desk, card, title, objective, context, criteria, out_of_scope, self.order,
+            repository=repository)
         # WHICH PARTS, NEVER "CORRECTED" ALONE: what was left still says what it said, and whoever
         # tells the person knows of the card only this
         said = f"{ref_label(ref)} {parts}"
