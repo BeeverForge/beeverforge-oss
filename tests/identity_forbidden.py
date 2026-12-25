@@ -164,9 +164,10 @@ NAMESPACE_LITERAL = re.compile(r"\b[A-Z][A-Za-z0-9]*(?:\.[A-Z][A-Za-z0-9]*){2,}\
 
 #: Roots a platform VENDOR owns and publishes. `Microsoft.VSTS.Common.StackRank` is the field an
 #: Azure DevOps board adapter must send under that exact name, and `System.*` is the .NET base
-#: library a knowledge fixture parses. These name a protocol; they name no tenant, so they say
-#: nothing about who our clients are.
-VENDOR_NAMESPACE_ROOTS: frozenset[str] = frozenset({"Microsoft", "NUnit", "System"})
+#: library a knowledge fixture parses. `HostConfig.RestartPolicy.Name` is a field of what
+#: `docker inspect` answers, which the installer reads. These name a protocol; they name no tenant,
+#: so they say nothing about who our clients are.
+VENDOR_NAMESPACE_ROOTS: frozenset[str] = frozenset({"HostConfig", "Microsoft", "NUnit", "System"})
 
 #: Roots THIS TREE invented, each traceable to where it was invented. `ACM` is the synthetic
 #: organisation the fixtures already use everywhere else (`AcmeCorp`, `acme-ai`, `AcmeFixtures`),
