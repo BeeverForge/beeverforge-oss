@@ -4300,7 +4300,7 @@ def problem_tasks(project: str, since: str = "", until: str = "", reason: str = 
         problem = "reason=cost needs min_cost, the cost a task is listed from"
     elif limit < 1 or limit > TASKS_PAGE_MAX:
         problem = f"limit must be between 1 and {TASKS_PAGE_MAX}, got {limit}"
-    elif cursor and not cursor.isdigit():
+    elif cursor and not (cursor.isascii() and cursor.isdigit() and len(cursor) < 10):
         problem = f"that cursor is not one this read gave: {cursor!r}"
     if problem:
         raise HTTPException(status_code=400, detail=problem)

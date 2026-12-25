@@ -2511,7 +2511,7 @@ PREVIEW: dict[str, dict[str, str]] = {
 TASKS: dict[str, dict[str, str]] = {
     "title": {
         "en": "{project} — tasks that went badly, from {since} to {until}",
-        "pt-BR": "{project} — tarefas que correram mal, de {since} a {until}"},
+        "pt-BR": "{project} — tarefas que deram errado, de {since} a {until}"},
     "scope": {
         "en": "A task is read here when something was recorded about it in the window, and its "
               "numbers cover its whole record. A task missing from the list is not shown to be "

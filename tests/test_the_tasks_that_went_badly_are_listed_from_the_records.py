@@ -153,7 +153,7 @@ def test_the_list_is_one_projects_inside_the_window_a_bounded_page_at_a_time(fou
     second = listed(limit=2, cursor=first["next_cursor"])
     assert [len(first["tasks"]), len(second["tasks"]), second["next_cursor"]] == [2, 1, ""]
     assert not {t["ref"] for t in first["tasks"]} & {t["ref"] for t in second["tasks"]}
-    for bad in ({"limit": 0}, {"limit": 201}, {"cursor": "x"}, {"since": "yesterday"},
+    for bad in ({"limit": 0}, {"limit": 201}, {"cursor": "x"}, {"cursor": "²"}, {"since": "yesterday"},
                 {"since": f"{DAY}T00:00:00", "until": "2026-01-01"}, {"reason": "disagreement"},
                 {"min_repairs": 0}, {"min_cost": 0}, {"reason": "cost"}):
         get("/api/v1/tasks/acme", 400, **{**WINDOW, **bad})
