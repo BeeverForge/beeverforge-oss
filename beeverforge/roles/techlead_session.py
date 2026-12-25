@@ -281,7 +281,9 @@ def next_stop(project, *, now: datetime | None = None, jobs=None, cards=None, st
                         room=room, board=board, merged=lambda ref: _merged_since(project, ref),
                         asked=lambda ref: _a_person_was_asked(project, ref),
                         shared=bool(getattr(project, "shared_board", False)),
-                        waits=_what_waits_for_a_card(project), pickup=lambda: _pickup_held(project))
+                        waits=_what_waits_for_a_card(project),
+                        pickup=lambda: (_pickup_held(project)
+                                        or _its_repository_held(project, cards, stages)))
     more, unread = _beside_the_floor(project, jobs, cards, board=board)
     found += more
     live = {stop.key for stop in found}
@@ -391,6 +393,17 @@ def _pickup_held(project):
     from beeverforge.roles import pickup_held
 
     return pickup_held.of(project)
+
+
+def _its_repository_held(project, cards, stages):
+    """What holds a queued card that belongs to another repository of the product (#1620): read as
+    `_pickup_held` is, only when cards wait and nothing runs."""
+    from beeverforge.roles import pickup_held
+    from beeverforge.roles.wakes import _key
+
+    return pickup_held.of_the_cards(project, [
+        str(c.number) for c in cards or ()
+        if str(getattr(c, "state", "") or "") != "closed" and _key(c, stages) == "todo"])
 
 
 def _what_waits_for_a_card(project) -> set[str]:

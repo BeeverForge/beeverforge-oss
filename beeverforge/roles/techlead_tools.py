@@ -415,7 +415,7 @@ def look(desk: Desk, number: str) -> str:
         {"state": job.get("state"), "status": job.get("status"), "started": job.get("start_time"),
          "ended": job.get("close_time"), "waits_on": action}, ensure_ascii=False, default=str,
         indent=1), 9000, limit="techlead.job", project=name) if job
-        else "no job holds this card" + session_stops.pickup_held_note(desk.project))]
+        else "no job holds this card" + session_stops.pickup_held_note(desk.project, ref))]
     if job.get("verdict"):
         parts.append("\n## What the reviewer said\n" + cut(json.dumps(
             job["verdict"], ensure_ascii=False, default=str, indent=1), 14000,
@@ -1146,7 +1146,7 @@ def start(desk: Desk, cards: list, why: str, first: bool = False) -> Done:
                     said_by += (" (it was queued but not moved first: "
                                 f"{str(no).replace(' Nothing was changed.', '')})")
         said_by += (_the_cause_that_stands(desk, ref, _job(desk, ref)) if stopped[ref]
-                    else session_stops.pickup_held_note(desk.project))
+                    else session_stops.pickup_held_note(desk.project, ref))
         done = _done(desk, ref, "start", why, said_by, _say(desk, "started", why=why),
                      attempt=stopped[ref])
         lines.append(done.text)

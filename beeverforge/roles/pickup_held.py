@@ -10,6 +10,7 @@ never proved (or its proof ran out), or the poller is paused.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 log = logging.getLogger("beeverforge.roles")
@@ -43,6 +44,36 @@ def of(project, *, box: bool = True) -> Held | None:
     paused = _the_poller_is_paused()
     if paused:
         return Held(f"the poller is paused ({paused})", "`beeverforge poller resume`")
+    return None
+
+
+def of_the_cards(project, cards: Iterable[str]) -> Held | None:
+    """What holds the first of `cards` that belongs to another repository of the product: that
+    repository's box, when it is not proved (#1620). Such a card starts on its own repository's
+    proof, never on the project's (`scan_todo`), and the reason was said to the log alone: the Tech
+    Lead was told that nothing was built, guessed, and reported a fault of the platform. A card of
+    the project's own repository asks nothing here: `of` answered for it. None when none is held or
+    it could not be read. Never raises."""
+    name = str(getattr(project, "name", "") or "")
+    try:
+        from beeverforge.box_prove import gate_reason
+        from beeverforge.contracts.refs import ref_label
+        from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo, _without_userinfo
+        from beeverforge.runtime.temporal.io import default_sandbox
+
+        asked: dict[str, str | None] = {}
+        for card in cards:
+            repo, _bare = _ref_repo(project, str(card).lstrip("#"))
+            if not repo or _is_default_repo(project, repo):
+                continue
+            if repo not in asked:
+                asked[repo] = gate_reason(project, sandbox=default_sandbox(), repo=repo)
+            if asked[repo]:
+                return Held(f"{ref_label(card)} belongs to `{_without_userinfo(repo)}`, and the "
+                            f"box of that repository is not proved: {asked[repo]}", "")
+    except Exception as exc:  # noqa: BLE001 — said; the stop is told without it
+        log.info("could not read whether the box of a queued card's repository of %s is proved "
+                 "(%s)", name, str(exc)[:120])
     return None
 
 
