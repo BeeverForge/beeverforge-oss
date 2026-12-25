@@ -117,9 +117,10 @@ def opened(found: list[dict], scope: str) -> list[dict]:
         try:
             for name in marked:
                 value = opener.text(extra[name], place=_place(name))
-                # a field that is not a text was made one only to be sealed
-                plain[name] = value if name == "text" or not sealed.is_sealed(extra[name]) \
-                    else json.loads(value)
+                # a field that is not a text was made one only to be sealed; what was not sealed
+                # comes back the very value it was, and is what was written
+                plain[name] = value if name == "text" or value is extra[name] \
+                    or not sealed.is_sealed(extra[name]) else json.loads(value)
         except sealed.Unopenable:
             gone += 1
             continue

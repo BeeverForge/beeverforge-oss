@@ -12,11 +12,16 @@ and none of them can win, leak, outlive or crowd out what the whole could not (#
 
 from __future__ import annotations
 
+import pytest
+
 from beeverforge.product.index.items import SUPERSEDED
 from beeverforge.product.index.search import Query, search
 from beeverforge.product.triage import Ticket
 from tests import index_bed as bed
 from tests import pieces_bed as pb
+from tests.index_bed import lines_in_the_index  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("lines_in_the_index")
 
 EMB = pb.Diluting
 

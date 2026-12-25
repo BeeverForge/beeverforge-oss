@@ -1,11 +1,13 @@
 """The search of the product's memory: what a session of a role, a client of the knowledge read and
 the "done before?" check are answered from (#269 slice 2, ADR-0053 D8, D12).
 
-EVERY SEARCH IS RECORDED (D8): who formulated it, the query, the hits
-(their ids, sources, dates and standing, never their text) and the conversation, as a digest, in
-`<product_state_dir>/searches.jsonl`. A wrong answer is then traceable to what was found. The query
-is a person's words, so the record keeps the transcript's retention (the operator's bound, none
-by default) and forgets past it. A log line per search carries the counts and never the words.
+EVERY SEARCH IS RECORDED (D8): who formulated it, the hits (their ids, sources, dates and
+standing, never their text) and the conversation, as a digest, in
+`<product_state_dir>/searches.jsonl`. A wrong answer is then traceable to what was found. THE WORDS
+SEARCHED FOR ARE A PERSON'S, AND ARE NOT KEPT while what a person says rests sealed (ADR-0070);
+with sealing off the query is in the record, as it was. The record keeps the transcript's retention
+(the operator's bound, none by default) and forgets past it. A log line per search carries the
+counts and never the words.
 
 A PRIVATE CONVERSATION'S LINES COME BACK ONLY TO IT, and a room is searched for everybody in it: the
 audience is the turn's (`documents/record.py::turn_audience`), and a pack another conversation's
@@ -23,6 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.contracts.document import INTERNAL
+from beeverforge.memory import sealed
 from beeverforge.product.index.items import (
     CARD,
     DECISION,
@@ -74,13 +77,21 @@ def embedder():
 # ── the index, brought up to date ───────────────────────────────────────────────────────────────
 
 def said_of(project) -> list:
-    """The product's conversation lines as its recall index holds them — refreshed by this very
-    turn a moment earlier (`engine._with_elsewhere`), read here as it stands."""
+    """The product's conversation lines. With sealing on they are read from the record now, in
+    memory (ADR-0070), and a record that could not be read RAISES: it is not one with no lines.
+    With sealing off, as the recall index on disk holds them."""
+    from beeverforge.memory import recall, transcript
     from beeverforge.memory.recall import CONVERSATION, INDEX_FILE, MemoryIndex, Said
     from beeverforge.paths import project_memory_dir
 
-    held = MemoryIndex.load(Path(project_memory_dir(project)) / INDEX_FILE,
-                            str(getattr(project, "name", "") or ""))
+    name = str(getattr(project, "name", "") or "")
+    if sealed.sealing_on():
+        held = recall.refresh(name, Path(project_memory_dir(project)),
+                              partition=transcript.partition(project))
+        if held.stale:
+            raise OSError(f"the conversations of {name} could not be read: {held.stale}")
+    else:
+        held = MemoryIndex.load(Path(project_memory_dir(project)) / INDEX_FILE, name)
     out = []
     for row in held.rows.values():
         if row.get("store") != CONVERSATION:
@@ -286,9 +297,11 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
     from beeverforge.util.filelock import Waited, lock_beside
 
     when = now or datetime.now(UTC)
+    wordless = sealed.sealing_on()
     line = json.dumps({
         "ts": when.isoformat(timespec="seconds"), "by": by, "round": round_,
-        "query": found.query.text, "conversation": conversation_digest(conversation),
+        **({} if wordless else {"query": found.query.text}),
+        "conversation": conversation_digest(conversation),
         "audience": found.query.audience, "overheard": found.query.overheard,
         "degraded": found.degraded, "embedder": found.embedder, "searched": found.searched,
         "withheld": found.withheld, "took_ms": found.took_ms,
@@ -300,7 +313,7 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
     lock = lock_beside(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        # ITS QUERIES ARE THE CONVERSATION'S WORDS: readable by this user alone (#16)
+        # WHAT IT SAYS OF WHO ASKED AND WHAT WAS FOUND is readable by this user alone (#16)
         create_private(path, what="product search record",
                        remedy="remove the link and let the record be made again", tighten=True)
         try:
@@ -312,6 +325,8 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
                 handle.write(line + "\n")
             return
         try:
+            if wordless:
+                _drop_words(key, path)
             if cutoff:
                 _forget_old(path, cutoff)
             with path.open("a", encoding="utf-8") as handle:
@@ -326,9 +341,59 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
              "yes" if found.degraded else "no")
 
 
+def _drop_words(key: str, path: Path) -> None:
+    """Rewrite the record without the words searched for, when it holds any: written before they
+    stopped being kept, or by a process with sealing off. Its first and last lines say so, which
+    two reads answer. Under the record's lock."""
+    from beeverforge.util.filelock import replace_atomically
+
+    if not any(_has_words(raw) for raw in _ends_of(path)):
+        return
+    kept, rewritten = [], 0
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue  # a line that says nothing to a reader may still hold the words
+        if isinstance(entry, dict) and "query" in entry:
+            del entry["query"]
+            rewritten += 1
+            raw = json.dumps(entry, ensure_ascii=False, sort_keys=True)
+        kept.append(raw)
+    replace_atomically(path, "".join(f"{raw}\n" for raw in kept))
+    log.warning("BEEVERFORGE_PRODUCT_SEARCH_WORDS_REMOVED product=%s searches=%d - the record "
+                "keeps what was found, not the words searched for", key, rewritten)
+
+
+def _ends_of(path: Path) -> tuple[str, ...]:
+    """The first and the last line of `path`, () when there is none."""
+    try:
+        with path.open("rb") as handle:
+            first = handle.readline()
+            size = handle.seek(0, os.SEEK_END)
+            back = 8192
+            while True:
+                handle.seek(max(0, size - back))
+                lines = handle.read().splitlines()
+                if len(lines) > 1 or back >= size:
+                    break
+                back *= 4
+    except FileNotFoundError:
+        return ()
+    return tuple(raw.decode("utf-8", "replace") for raw in (first, *lines[-1:]))
+
+
+def _has_words(raw: str) -> bool:
+    try:
+        entry = json.loads(raw)
+    except ValueError:
+        return bool(raw.strip())
+    return isinstance(entry, dict) and "query" in entry
+
+
 def forget_conversation(key: str, conversation: str) -> int:
-    """Drop the searches made in conversation `conversation` from the product's record — each
-    carries the person's words as its query (#335). Under the record's lock; RAISES `Waited`."""
+    """Drop the searches made in conversation `conversation` from the product's record (#335).
+    Under the record's lock; RAISES `Waited`."""
     from beeverforge.util.filelock import lock_beside, replace_atomically
 
     path = searches_path(key)

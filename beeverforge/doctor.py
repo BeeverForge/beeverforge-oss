@@ -976,9 +976,13 @@ def _tech_lead_session_findings(p: Probes) -> list[Finding]:
 
 def _product_search(state: ReadingState) -> Finding:
     if state.search == "semantic":
+        from beeverforge.memory import sealed
+
+        lines = ("; what was said in a conversation is looked for by its words alone, while it "
+                 "rests sealed" if sealed.sealing_on() else "")
         return Finding("product_search", True,
                        f"the product's search is by meaning as well as words — "
-                       f"{state.search_detail}")
+                       f"{state.search_detail}{lines}")
     if state.search == "broken":
         # A model IS configured and its files verify, yet the library cannot run it, so every
         # search answers by words while this line used to say "on". A deployment that was told

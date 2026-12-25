@@ -1013,3 +1013,16 @@ def test_the_contract_says_the_export_is_a_gzip_archive():
 
     said = app.openapi()["paths"]["/api/projects/{name}/memory"]["get"]["responses"]["200"]
     assert list(said["content"]) == ["application/gzip"], said
+
+
+def test_the_cases_arrive_sealed_with_the_keys_of_where_they_arrive(remembered, tmp_path):
+    from beeverforge.paths import project_memory_dir
+    from beeverforge.product import case
+    from beeverforge.registry import ProjectRegistry
+
+    archive = _export(tmp_path)
+    remembered.on("b")
+    assert _import(archive).exit_code == 0
+
+    path = project_memory_dir(ProjectRegistry().get("books")) / case.CASES_FILE
+    assert "o saldo vem errado" not in path.read_text(encoding="utf-8")

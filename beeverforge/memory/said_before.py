@@ -15,12 +15,12 @@ up, one of somebody else's private conversation, one of a needs-action conversat
 this one, and one that holds no line, all end in the same `Unreadable`: whether another private
 conversation exists is not something the answer can say.
 
-WORDS FROM THE RECORD THAT IS COMPLETE, MEANING FROM THE INDEX THAT MAY NOT BE. The words come from
-the project's memory index (`recall.refresh`), which is paged from the whole table and holds every
-line whole up to what the store itself keeps (`transcript.TEXT_CEILING`, said on a cut line). The
-meaning comes from the product's hybrid index (`product/index`) when the deployment has an embedder,
-and only over the lines that already have a vector: what it does not cover yet is said in `note`,
-and the words answer for the rest.
+WORDS FROM THE RECORD, WHICH IS COMPLETE. The words come from `recall.refresh`, which is paged
+from the whole table and holds every line whole up to what the store itself keeps
+(`transcript.TEXT_CEILING`, said on a cut line). With sealing on, that reading is made now and in
+memory and a line has no meaning to be found by (ADR-0070): `note` says so. With sealing off the
+meaning comes from the product's hybrid index (`product/index`) when the deployment has an
+embedder, over the lines that already have a vector: what it does not cover yet is said in `note`.
 
 NOBODY IS NAMED ACROSS CONVERSATIONS (ADR-0051 D9). A line says whether the person or the role said
 it, and a person's name only where the line was said in the conversation the role is in — which
@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from beeverforge.memory import recall, transcript
+from beeverforge.memory import recall, sealed, transcript
 from beeverforge.memory.recall import CONVERSATION, Said, may_read
 from beeverforge.product.conversation import is_private, owner_of, person_of
 
@@ -68,8 +68,21 @@ PAGE_CHARS = 12_000
 #: for the session (`transcript.STEP`). Handed back as "you said", it would be an invented promise.
 _NOT_SAID = (transcript.STOPPED, transcript.STEP)
 
+#: Said on every look while a line of a conversation is in no index (ADR-0070).
+WORDS_ALONE = ("found by words only: what was said is not searched by meaning, so try the words "
+               "the person would use")
+
 #: The one sentence for every handle that cannot be read — made up, somebody else's, or empty.
 NOT_READABLE = "There is no conversation with that handle that you may read."
+
+
+def _behind(index) -> str:
+    """What is said of an index that is not the record as it stands: "" when it is. With nothing in
+    hand the answer is no answer, and must not read as a record where nothing was said."""
+    if not index.stale:
+        return ""
+    return ("the record may be behind: " if index.rows else
+            "the record could not be read, so this is not that nothing was said: ") + index.stale
 
 
 class Unreadable(Exception):
@@ -279,11 +292,14 @@ class Opened:
         if not retrieval.enabled():
             return None, None, retrieval.KNOWLEDGE_OFF
         try:
+            if sealed.sealing_on() and not entries:
+                return None, None, WORDS_ALONE  # no line is in the index: nothing to bring up
             row, why = retrieval.embedder()
             store = Index(product_key(self.project))
             if row is None and not entries:
                 return None, None, f"found by words only ({why})"
-            said = [Said(**r) for r in self.index.rows.values() if r.get("store") == CONVERSATION]
+            said = None if sealed.sealing_on() else \
+                [Said(**r) for r in self.index.rows.values() if r.get("store") == CONVERSATION]
             held = retrieval.remembered(self.project) if entries else None
             if entries and held is None:
                 self.whole = False
@@ -329,7 +345,7 @@ class Opened:
             out.lines.append(Line(said=said, excerpt=shown,
                                   found_by=" and ".join(s for s in ("words", "meaning")
                                                         if s in how[i])))
-        notes = [n for n in (("the record may be behind: " + index.stale) if index.stale else "",
+        notes = [n for n in (_behind(index),
                              why) if n]
         out.note = "; ".join(notes)
         out.readable = sum(1 for row in index.rows.values() if keep(row))
@@ -349,8 +365,7 @@ class Opened:
         for row in rows[-max(1, min(int(limit or LISTING_LIMIT), LISTING_LIMIT)):]:
             said = Said(**row)
             out.lines.append(Line(said=said, excerpt=_excerpt(said.text, ""), found_by="time"))
-        if index_stale := self.index.stale:
-            out.note = "the record may be behind: " + index_stale
+        out.note = _behind(self.index) or out.note
         return out
 
     def done(self, *, since: str = "", until: str = "") -> list[tuple[str, str, str]]:
@@ -437,6 +452,8 @@ class Opened:
         from beeverforge.product.index.items import TURN
         from beeverforge.product.index.search import Query, search
 
+        if sealed.sealing_on():
+            return [], WORDS_ALONE, {}
         if self._embedder is None:
             return [], self._why, {}
         try:

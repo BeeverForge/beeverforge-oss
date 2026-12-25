@@ -326,13 +326,18 @@ def _cut_of(row: dict, scope: str) -> Cut | None:
 
 def read(project, thread: str) -> Cut | None:
     """The stored summary of one conversation, or None when it has none — or when the store cannot
-    be read, which is logged: the role then reads what fits, and the turn goes on."""
+    be read, which is logged: the role then reads what fits, and the turn goes on. RAISES
+    `sealed.NoInstallationKey`: a key that cannot be had is not a conversation with no summary."""
     if not thread:
         return None
     try:
         found = transcript._rows_of_conversation(project, thread, kind=KIND, ceiling=20)
         scope = transcript._where(project, members=False).key
         cuts = [c for c in (_cut_of(row, scope) for row in found) if c is not None]
+    except sealed.NoInstallationKey:
+        # NOT A CONVERSATION WITH NO SUMMARY: the key cannot be had, and the turn that went on
+        # without the summary would answer as if nothing had been said before
+        raise
     except Exception as exc:  # noqa: BLE001
         log.warning("BEEVERFORGE_THREAD_SUMMARY_UNREADABLE project=%s — %s",
                     getattr(project, "name", project), exc)

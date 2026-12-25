@@ -1450,7 +1450,10 @@ def route(project, card: str, *, cause: str, reason: str, tracker, event_id: str
         back to the backlog awaiting refinement through its door, with `reason` and the builder's
         `finding` on its record (`refinement_end`), and the product owner is asked — the question
         built from the finding's parts (`ask_the_product_owner`). `asking=None` records and asks
-        nobody: the caller already put its own question, or found nobody to ask.
+        nobody: the caller already put its own question, or found nobody to ask. WHERE THE TECH
+        LEAD WRITES THE CARDS AND ITS SESSION LOOKS, IT IS TOLD FIRST
+        (`the_tech_lead_corrects_it`): the text is its own, and a person is asked what it leaves,
+        or the second time in a row.
       * THE OPERATORS' (a capability the deployment lacks; a broken environment): NOTHING is
         recorded on the card as a refinement and the product owner is NOT asked — a person would
         be sent to rewrite a card that was never the problem. Said in the log by name
@@ -1484,6 +1487,8 @@ def route(project, card: str, *, cause: str, reason: str, tracker, event_id: str
                           box_said=box_said, by=by, commits=commits, at=at)
     if asking is None:
         asked = "not asked: the caller put its own question"
+    elif not done.twice and the_tech_lead_corrects_it(project, card, reason, finding):
+        asked = "the Tech Lead writes the cards, and has it"
     else:
         asked = ask_the_product_owner(
             project, tracker, done.ticket, reason, finding=finding, cause=cause,
@@ -1624,6 +1629,62 @@ def ask_the_product_owner(project, tracker, ticket, reason: str, *, twice: bool,
     return put.outcome
 
 
+def the_tech_lead_corrects_it(project, card: str, reason: str, finding: object = None) -> bool:
+    """A card that cannot be built AS IT IS WRITTEN, told to who wrote it: where the Tech Lead
+    writes the cards and its session looks, it corrects the card and queues it again, and asks a
+    person only what is theirs. Whether it was told; False is the product owner's, as before."""
+    from beeverforge.ops import notice
+    from beeverforge.roles import who_writes_cards
+
+    if not (who_writes_cards.the_tech_lead(project) and notice.a_session_looks(project)):
+        return False
+    words, parts = _words(getattr(project, "language", None)), refinement.parts_of(finding)
+    why = _found(parts, reason, words) if parts else _norm(reason) or words["no_reason"]
+    kept = notice.notify(project, seen=words["not_as_written"].format(why=why), card=card,
+                         by=notice.FACTORY, kind=notice.TECHNICAL, on_the_card=False,
+                         matter=why, whole=True)
+    if kept.inbox:
+        return False  # it could not be kept for the session, which therefore does not have it
+    try:
+        # ONE THE SESSION HAD AND CLOSED TODAY does not open again: the product owner is asked then
+        return any(one["id"] == kept.id for one in notice.for_the_tech_lead(project))
+    except Exception as exc:  # noqa: BLE001 — nobody can say it has it: a person is asked
+        log.warning("BEEVERFORGE_REFINEMENT_LEAD_UNREAD %s %s (%s)",
+                    getattr(project, "name", "?"), card, str(exc)[:160])
+        return False
+
+
+def _why_not_as_written(seen: str) -> str:
+    """What was found, out of what the Tech Lead was told (`not_as_written`): what it was told to do
+    about it is not said to a person."""
+    for words in _SAID.values():
+        before, after = words["not_as_written"].split("{why}")
+        if seen.startswith(before) and seen.endswith(after.rstrip()):
+            return seen.removeprefix(before).removesuffix(after.rstrip()).strip()
+    return seen
+
+
+def ask_about_a_card_left_by_the_tech_lead(project, card: str, seen: str, report: str) -> None:
+    """What the Tech Lead's session left of such a card (`seen`, as it was told, and its own
+    `report`), put to the product owner and to whoever asked for it (`ask_the_product_owner`).
+    RAISES when the question could not be put: the caller keeps the notice."""
+    from beeverforge.product.module import ProductModule
+    from beeverforge.runtime.temporal.asks import DID_NOT_ASK
+
+    tracker = ProductModule(project, via="api")._tracker()
+    ticket = tracker.get_ticket(card)
+    if ticket is None:
+        raise RuntimeError(f"card {card} could not be read")
+    history = history_of(project, card)
+    ended = next((e for e in streak(history) if e.outcome == REFINEMENT), None) if history else None
+    put = ask_the_product_owner(
+        project, tracker, ticket, " ".join(x for x in (_why_not_as_written(seen), report) if x),
+        twice=False, found_by=ended.found_by if ended else "", comment=tracker.comment,
+        event_id=lambda name: "", now=lambda: datetime.now(UTC).isoformat())
+    if put.startswith(("not asked", f"{DID_NOT_ASK}:")):
+        raise RuntimeError(put)
+
+
 def question(card: str, reason: str, *, twice: bool = False, language=None,
              finding: object = None, cause: str = "", found_by: str = "",
              proposed: str = "") -> str:
@@ -1662,6 +1723,9 @@ _SAID = {
         "refinement_open": "Not started: this card is awaiting refinement with the product owner.",
         "by_run": "Its last run",
         "by_start_check": "The start check",
+        "not_as_written": "the card cannot be built as it is written, and is back in the backlog: "
+                          "{why} Correct the card and queue it again; ask a person only what the "
+                          "product should do.",
         "refinement": "{who}, on {date}, found: {found} Nothing on the card changed since.",
         "found": "“{reason}”.",
         "found_material": "the builder could not deliver it without material it did not have. "
@@ -1725,6 +1789,9 @@ _SAID = {
         "refinement_open": "Não iniciado: este cartão está aguardando refinamento com o PO.",
         "by_run": "A última execução",
         "by_start_check": "A verificação de início",
+        "not_as_written": "o cartão não pode ser construído como está escrito, e voltou ao "
+                          "backlog: {why} Corrija o cartão e ponha-o de novo na fila; pergunte a "
+                          "uma pessoa só o que o produto deve fazer.",
         "refinement": "{who}, em {date}, encontrou: {found} Nada no cartão mudou desde então.",
         "found": "“{reason}”.",
         "found_material": "o construtor não conseguiu entregá-lo sem material que não tinha. "

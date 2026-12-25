@@ -105,6 +105,47 @@ def test_a_home_a_dead_worker_left_open_is_packed_before_the_next_turn(world, mo
     assert "--resume" in world.runs()[2]["argv"]
 
 
+def test_a_turn_inside_a_turn_works_in_the_folder_that_is_open(world):
+    """A tool that takes a request back tells it in the same conversation, on the same thread."""
+    from beeverforge.roles import at_rest
+    from beeverforge.roles.desk import Desk
+    from beeverforge.roles.running import one_turn_at_a_time
+
+    def desk(turn):
+        return Desk(world.project, person="", conversation=ANA, turn=turn, home=world.home,
+                    shelf=places.shelf(world.project), via="factory")
+
+    outer, inner = desk("m1"), desk("told")
+    with one_turn_at_a_time(world.home), at_rest.answering(outer):
+        (outer.home / "one").write_text(PHRASE)
+        with one_turn_at_a_time(world.home), at_rest.answering(inner):
+            assert inner.home == outer.home and (inner.home / "one").read_text() == PHRASE
+            (inner.home / "two").write_text("told")
+        assert inner.home == world.home
+        assert (outer.home / "two").read_text() == "told" and outer.scratch.is_dir()
+
+    assert set(_packed(world)) >= {"one", "two"} and _holding(world) == []
+
+
+def test_a_folder_that_could_not_be_packed_is_gone_on_with_and_not_replaced_by_the_old_pack(
+        world, monkeypatch):
+    world.plans({"say": "One."}, {"say": "Two."}, {"say": "Three."}, {"say": "Four."})
+    world.asks("The first thing.", ident="m1")
+
+    def full(*_a, **_k):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as disk:
+        disk.setattr("beeverforge.roles.at_rest._write_pack", full)
+        assert world.asks(f"Then {PHRASE}.", ident="m2")[0].text == "Two."
+        assert world.asks("The third thing.", ident="m3")[0].text == "Three."
+    assert PHRASE not in _transcript(world)
+
+    world.asks("The fourth thing.", ident="m4")
+
+    said = _transcript(world)
+    assert PHRASE in said and "The third thing." in said and "The fourth thing." in said
+    assert _holding(world) == []
 def test_a_turn_inside_a_turn_answers_in_the_folder_that_is_open(world):
     """A home's lock is taken again by its holder: the factory tells its news while a tool of the
     person's turn runs. The inner turn uses the folder that is open and only the outer one packs."""

@@ -24,7 +24,6 @@ import os
 import shutil
 import tarfile
 import tempfile
-import threading
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -39,6 +38,10 @@ _MARKER = "open.json"
 #: A file laid in the home while a turn has it open: a deleted conversation takes it, and the turn
 #: that was running then writes nothing back.
 _TAKEN = ".taken-"
+
+#: The homes this process has open for a turn now, and where. Read and written under the home's
+#: turn lock alone, so an entry met there is this very thread's.
+_OPEN: dict[str, Path] = {}
 
 STAYS = frozenset({
     PACK, "turn.lock", "a-turn-is-waiting", "untold.jsonl", "turns", "filed.jsonl", "rows.jsonl",
@@ -66,48 +69,43 @@ def _digest(home: Path) -> str:
     return hashlib.sha256(str(home.resolve()).encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
-#: THE HOMES THIS PROCESS HAS OPEN, and how many turns deep each is. A home's turn lock is taken
-#: again by its holder: the factory tells its news in a conversation while a tool of the person's
-#: turn is still running there. That turn inside a turn answers in the folder that is open, and
-#: the outermost one packs it; taking the open folder for one a dead worker left would pack it
-#: away under the turn that is using it.
-_OPEN_HERE: dict[str, list] = {}
-_OPEN_GUARD = threading.RLock()
-
-
 @contextlib.contextmanager
 def answering(desk) -> Iterator[None]:
     """`desk`'s home, open for one turn. Called inside `one_turn_at_a_time`: `desk.home` is the
     open folder until this ends, and `desk.beside` the home itself throughout."""
     home = desk.home
     project, conversation = desk.project, key_of(desk.conversation)
+    if box := _OPEN.get(_digest(home)):
+        # A TURN INSIDE A TURN: a tool of the turn that holds this home told something here, and
+        # the home's lock lets the same thread in again. It works in the folder that is open, and
+        # the turn that opened it packs it.
+        was = desk.home, desk.scratch, desk.shown
+        desk.home, desk.scratch, desk.shown = box / home.name, box / "tmp", box / "found"
+        try:
+            yield
+        finally:
+            desk.home, desk.scratch, desk.shown = was
+        return
+    _recover(home)
     if not sealed.sealing_on():
-        _recover(home)
         _unpack_in_place(project, conversation, home)
         yield
         return
-    name = _digest(home)
-    with _OPEN_GUARD:
-        held = _OPEN_HERE.get(name)
-        if held is None:
-            _recover(home)
-            held = _OPEN_HERE[name] = [*_open(project, conversation, home), 0]
-        held[2] += 1
-    box = held[0]
+    box, taken = _open(project, conversation, home)
     desk.home, desk.scratch, desk.shown = box / home.name, box / "tmp", box / "found"
+    _OPEN[_digest(home)] = box
     try:
         yield
     finally:
         desk.home, desk.scratch, desk.shown = home, None, None
-        with _OPEN_GUARD:
-            held[2] -= 1
-            if not held[2]:
-                del _OPEN_HERE[name]
-                _close(box, home, project, conversation, held[1])
+        _OPEN.pop(_digest(home), None)
+        _close(box, home, project, conversation, taken)
 
 
 def _open(project, conversation: str, home: Path) -> tuple[Path, str]:
     """The pack (or, before there was one, the readable files) laid out in a folder of its own."""
+    if left := _left_open(home):
+        return left
     pack = home / PACK
     data = _plain(project, conversation, pack)
     size = sum(m.size for m in data.getmembers()) if data is not None else 0
@@ -133,6 +131,23 @@ def _open(project, conversation: str, home: Path) -> tuple[Path, str]:
         {"scope": sealed._scope(project), "conversation": conversation, "home": str(home),
          "taken": taken}), encoding="utf-8")
     return box, taken
+
+
+def _left_open(home: Path) -> tuple[Path, str] | None:
+    """The folder of an earlier turn that `_recover` could not pack just now (a full disk), gone on
+    with as it is: it is newer than the pack, and laying the pack over it would lose that turn."""
+    for root in in_memory.roots():
+        box = root / _digest(home)
+        try:
+            taken = str(json.loads((box / _MARKER).read_text(encoding="utf-8"))["taken"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if (home / taken).exists() and (box / home.name).is_dir():
+            for one in (box / "tmp", box / "found"):        # that turn's own, laid again by this
+                shutil.rmtree(one, ignore_errors=True)
+                one.mkdir(mode=0o700)
+            return box, taken
+    return None
 
 
 def _plain(project, conversation: str, pack: Path) -> tarfile.TarFile | None:

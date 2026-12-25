@@ -80,6 +80,10 @@ TOKEN = "notice:"
 PRODUCT, TECH_LEAD = "product", "tech-lead"
 #: …and the Tech Lead that is a session, which is told of notices and raises its own to people.
 SESSION_LEAD = "techlead"
+#: …and the factory itself, of a card that cannot be built as it is written where the Tech Lead
+#: writes the cards: what the session leaves of it is asked of whoever asked for the card, never of
+#: the operators.
+FACTORY = "factory"
 #: The two answers an operator gives in the inbox (`messages.answer`'s words).
 RESOLVED, NOT_OURS = "approve", "reject"
 #: …and the one the role gives its own notice, when the card moved past what it says.
@@ -180,7 +184,7 @@ def _today_in_the_inbox(name: str, day: str) -> list[str] | None:
     from beeverforge.memory import messages
 
     try:
-        return [m.token for m, _closed in messages.asked(name)
+        return [m.token for m, _closed in messages.asked(name, whole=False)
                 if m.token.startswith(f"{TOKEN}{day}:")]
     except Exception as exc:  # noqa: BLE001 — the notice is still logged; the count is unknown
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNREAD project=%s (%s) — today's notices could "
@@ -316,7 +320,7 @@ def _gather(project, day: str, notice_id: str, *, seen: str, words: str, card: s
             token = token_of(name, day=day, card="", conversation="gathered", seen=str(n))
 
             def asked(token=token):
-                return next(((m, closed) for m, closed in messages.asked(name)
+                return next(((m, closed) for m, closed in messages.asked(name, whole=False)
                              if m.token == token), (None, None))
 
             if asked()[0] is None and not _to_the_inbox(
@@ -358,7 +362,7 @@ def raised(project, *ids: str) -> list[dict]:
 
     wanted = {str(i).upper() for i in ids if i}
     name = getattr(project, "name", "") or ""
-    rows = list(messages.asked(name))
+    rows = list(messages.asked(name, whole=False))
     if is_a_session(project):
         # …AND THE ONES THE TECH LEAD'S SESSION HAS OR ANSWERED ITSELF, which no person was asked
         passed_on = {ask.token for ask, _closed in rows}
@@ -443,7 +447,7 @@ def add_to(project, notice_id: str, *, words: str, theirs: str = "", who: str = 
     said = line_of(_clean(theirs, 10**6), WORDS_CHARS, "these words")
     line = operator_notice_added(words=added, who=who or "-", theirs=said, language=lang)
     with _LOCK:
-        found = next((p for p in messages.pending(name)
+        found = next((p for p in messages.pending(name, whole=False)
                       if p.token.startswith(TOKEN) and id_of(p.token).upper() == wanted), None)
         kept = (_kept_for_the_session(name, wanted)
                 if found is None and is_a_session(project) else None)
@@ -481,28 +485,6 @@ def add_to(project, notice_id: str, *, words: str, theirs: str = "", who: str = 
 def _heard(theirs: str) -> str:
     """A person's message as a notice's record keeps it: a digest, never the words."""
     return blake2b(theirs.encode(), digest_size=8).hexdigest() if theirs else ""
-
-
-def raised_in(project, conversation: str, *, by: str = PRODUCT) -> list[tuple[str, str]]:
-    """`(its id, what it says)` of every notice `by` raised in `conversation` that nobody answered,
-    oldest first, whoever has it. RAISES when the messages could not be read, like `add_to`."""
-    from beeverforge.memory import messages
-
-    found, name = [], getattr(project, "name", "") or ""
-    kept = ([held for held, closed in messages.held(name) if closed is None]
-            if is_a_session(project) else [])
-    for one in [*messages.pending(name), *kept]:
-        if not one.token.startswith(TOKEN):
-            continue
-        try:
-            record = json.loads(one.payload or "{}")
-        except ValueError:
-            record = {}
-        record = record if isinstance(record, dict) else {}
-        if str(record.get("by") or PRODUCT) == by and conversation and str(
-                record.get("conversation") or "") == conversation:
-            found.append((id_of(one.token), _clean(str(record.get("seen") or one.text), 160)))
-    return found
 
 
 # ── the Tech Lead's loop decides where a notice goes (#1294) ─────────────────────────────────────
@@ -566,7 +548,9 @@ def _to_the_session(project, token: str, notice_id: str, *, seen: str, words: st
     """KEPT FOR THE SESSION: no inbox, no channel, nothing on the card. The log line holds it for
     whoever runs the deployment, and the raiser is told in one line who has it. One already raised
     today, whoever has it, takes what the person said under it. One that could not be kept goes to
-    the people as it always did: a notice is never lost for want of a place to keep it."""
+    the people as it always did: a notice is never lost for want of a place to keep it. NOT ONE
+    THE FACTORY RAISED OF ITS OWN WORK (`FACTORY`): that one stays in the log, and its raiser goes
+    to who asked."""
     from beeverforge.memory import messages
     from beeverforge.product.voice import notice_to_the_tech_lead, operator_notice_text
 
@@ -586,6 +570,13 @@ def _to_the_session(project, token: str, notice_id: str, *, seen: str, words: st
             token=token, payload=_payload(notice_id, conversation=conversation, card=card, by=by,
                                           language=language, seen=seen, state=state,
                                           rests_on=rests_on, kind=kind or TECHNICAL, words=words))
+    if not kept and by == FACTORY:
+        # WHAT THE FACTORY RAISED OF ITS OWN WORK HAS NO ROAD TO THE OPERATORS' INBOX (#1275): the
+        # log line above holds it, and its raiser, told it is not kept, goes to who asked
+        log.error("BEEVERFORGE_OPERATOR_NOTICE_NOT_KEPT project=%s id=%s — it could not be kept "
+                  "for the Tech Lead's session, and it is the factory's own: no inbox takes it",
+                  name, notice_id)
+        return Notice(id=notice_id, token=token, card=card)
     if not kept:
         inbox = _to_the_inbox(project, token, notice_id, seen=seen, words=words, card=card,
                               conversation=conversation, by=by, language=language, state=state,
@@ -652,8 +643,9 @@ def settled(project, notice_id: str, *, done: str) -> dict | None:
 def to_people(project, notice_id: str, *, tried: str) -> dict | None:
     """The session could not settle the notice: IT BECOMES A PERSON'S NOW, whole, with what was
     `tried` under it: in the inbox, on the channel and on the card, as a notice always went. One
-    people had already gets what was tried, and they are not told a second time. Its record, or None
-    when no such notice is open. RAISES as `settled` does."""
+    people had already gets what was tried, and they are not told a second time. WHAT THE FACTORY
+    RAISED OF ITS OWN WORK (`FACTORY`) goes to who asked instead (`_left_of_the_factorys_own`).
+    Its record, or None when no such notice is open. RAISES as `settled` does."""
     from beeverforge.memory import messages
 
     one = _of_the_session(project, notice_id)
@@ -667,6 +659,10 @@ def to_people(project, notice_id: str, *, tried: str) -> dict | None:
         add_to(project, one["id"], words=tried, by="", who=SESSION_LEAD, language=lang)
         return one
     report = _clean_lines(tried, REPORT_CHARS)
+    if str(one.get("by")) == FACTORY:
+        _left_of_the_factorys_own(project, one, report, lang)
+        messages.release(name, token=one["token"], answer=PASSED_ON, by=SESSION_LEAD)
+        return one
     if not _to_the_inbox(project, one["token"], one["id"], seen=str(one.get("seen") or ""),
                          words="", card=str(one.get("card") or ""),
                          conversation=str(one.get("conversation") or ""),
@@ -681,17 +677,50 @@ def to_people(project, notice_id: str, *, tried: str) -> dict | None:
     return one
 
 
+def _left_of_the_factorys_own(project, one: dict, report: str, language) -> None:
+    """WHAT THE FACTORY RAISED OF ITS OWN WORK NEVER REACHES THE OPERATORS' INBOX (#1275). A card
+    that cannot be built as written is put to the product owner and to whoever asked for it (RAISES
+    when nobody could be asked: the session keeps the notice). Work of a role that did not finish
+    has no card: the log holds it with what was tried, and whoever asked is told, where they
+    asked, for their word is what starts it again."""
+    from beeverforge.product.voice import notice_left_by_the_tech_lead
+
+    if one.get("card"):
+        from beeverforge.runtime.endings import ask_about_a_card_left_by_the_tech_lead
+
+        ask_about_a_card_left_by_the_tech_lead(project, str(one["card"]),
+                                               str(one.get("seen") or ""), report)
+        return
+    log.error("BEEVERFORGE_ROLE_WORK_NOT_SETTLED project=%s id=%s: %s — the Tech Lead's session "
+              "left it: %s", getattr(project, "name", "?"), one["id"],
+              _clean(str(one.get("seen") or ""), SEEN_CHARS), report or "nothing said")
+    _told_where_it_was_raised(project, one, PASSED_ON, lambda spoken: (
+        notice_left_by_the_tech_lead(tried=_account(report), language=spoken)), language)
+
+
+def is_the_factorys_own(project, notice_id: str) -> bool:
+    """Whether the session holds this notice and THE FACTORY raised it of its own work: one that no
+    operator is told of. RAISES when the messages could not be read."""
+    one = _of_the_session(project, notice_id)
+    return one is not None and one["first"] and str(one.get("by")) == FACTORY
+
+
 def back_to_people(project) -> int:
     """EVERY NOTICE THE SESSION STILL HAS, GIVEN TO THE PEOPLE: for a project whose Tech Lead is a
     session no more, where nobody would read them again. How many. NEVER RAISES."""
     given = 0
     try:
-        for one in for_the_tech_lead(project):
-            if one["first"] and to_people(project, one["id"], tried="") is not None:
-                given += 1
+        kept = [one for one in for_the_tech_lead(project) if one["first"]]
     except Exception as exc:  # noqa: BLE001 — asked again at the next round
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_NOT_GIVEN_BACK project=%s (%s)",
                     getattr(project, "name", "?"), str(exc)[:160])
+        return 0
+    for one in kept:
+        try:
+            given += to_people(project, one["id"], tried="") is not None
+        except Exception as exc:  # noqa: BLE001 — this one again at the next round; not the others
+            log.warning("BEEVERFORGE_OPERATOR_NOTICE_NOT_GIVEN_BACK project=%s id=%s (%s)",
+                        getattr(project, "name", "?"), one["id"], str(exc)[:160])
     return given
 
 
@@ -809,7 +838,7 @@ def withdraw_for_the_tech_lead(stop, why: str) -> bool:
         return False
     try:
         token, record = next(((a.token, json.loads(a.payload or "{}"))
-                              for a in messages.pending(name)
+                              for a in messages.pending(name, whole=False)
                               if a.token.startswith(TOKEN) and id_of(a.token) == wanted),
                              ("", {}))
     except Exception as exc:  # noqa: BLE001 — the notice stands; said in the log
@@ -947,7 +976,7 @@ def unanswered(project) -> list[dict]:
     from beeverforge.memory import messages
 
     found = []
-    for ask in messages.pending(getattr(project, "name", "") or ""):
+    for ask in messages.pending(getattr(project, "name", "") or "", whole=False):
         if ask.token.startswith(TOKEN):
             try:
                 record = json.loads(ask.payload or "{}")
@@ -1088,7 +1117,8 @@ def answered(project, *, token: str, answer: str, by: str = "") -> bool:
     if not str(token or "").startswith(TOKEN):
         return False
     try:
-        row = next((m for m, _closed in messages.asked(name) if m.token == token), None)
+        row = next((m for m, _closed in messages.asked(name, whole=False)
+                    if m.token == token), None)
         record = json.loads(row.payload or "{}") if row is not None else {}
     except Exception as exc:  # noqa: BLE001 — the answer is recorded; only the telling is lost
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNTOLD project=%s token=%s (%s)", name, token,

@@ -33,6 +33,8 @@ file.
 
 from __future__ import annotations
 
+import re
+
 from beeverforge.language import variant
 
 #: English, because a deployment that never says otherwise is not a Brazilian one — the same
@@ -96,9 +98,14 @@ def why_it_stopped(note: str, language: str | None) -> str:
         return note
     from beeverforge.techlead.classify import classify
 
-    if "activity task timed out" in note.lower():
+    # the engine's own words, where it writes them: a message that only quotes them is another stop
+    engine = re.match(r"job errored after retries: (\w+: )?(activity task timed out"
+                      r"|(activity )?heartbeat timed? ?out)\b", note, re.I)
+    if engine and engine[2].lower().startswith("activity task"):
         return say(NARRATION, "park.passed.out-of-time", language)
     detail = classify(note).detail
+    if detail == "engine-interrupted" and not engine:
+        detail = ""
     return say(DETAIL if detail in DETAIL else NARRATION,
                detail if detail in DETAIL else "park.passed.a-step", language)
 

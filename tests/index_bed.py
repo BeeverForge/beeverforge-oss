@@ -16,6 +16,7 @@ import re
 import shutil
 from pathlib import Path
 
+import pytest
 import yaml
 
 from beeverforge.product.documents.reading import Reading
@@ -37,6 +38,12 @@ DECISIONS = {
         {"text": "payment reminders go by e-mail, no longer by registered post",
          "date": "2023-03-12"}],
 }
+
+
+@pytest.fixture
+def lines_in_the_index(monkeypatch):
+    """Lines of a conversation are items of the index only with sealing off (ADR-0070)."""
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")
 
 
 class FixtureReader:

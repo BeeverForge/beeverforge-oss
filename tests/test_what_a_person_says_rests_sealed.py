@@ -5,6 +5,7 @@ The store is a real sqlite file and the keys a real folder; the vault is faked a
 
 from __future__ import annotations
 
+import base64
 import multiprocessing
 import socket
 import sqlite3
@@ -246,6 +247,139 @@ def test_a_line_that_looks_sealed_is_read_as_written(books, monkeypatch, switch,
     assert _texts(books, ANA) == [text]
 
 
+def test_what_an_earlier_version_wrote_in_the_shape_of_a_sealed_text_is_still_read(books,
+                                                                                  monkeypatch):
+    """Its shape alone made it a line whose key is gone: a line that is no longer there."""
+    with monkeypatch.context() as earlier:      # the text itself, as it was written then
+        earlier.setattr(sealed, "seal", lambda project, conversation, text, *, place: text)
+        _said(books, ANA, LOOKS_SEALED)
+        assert thread.write(books, ANA, thread.Cut(
+            summary=LOOKS_SEALED, notes="", through="2026-01-01T00:00:00+00:00", turns=2))
+    _said(books, ANA, PHRASE)                   # and the installation has sealed since
+
+    assert _texts(books, ANA) == [LOOKS_SEALED, PHRASE]
+    assert thread.read(books, ANA).summary == LOOKS_SEALED
+    assert sealed.unseal_bytes(books, ANA, sealed.MAGIC + b"x" * 40, place="file") \
+        == sealed.MAGIC + b"x" * 40
+
+    # what WAS sealed here and lost its key is still a line that is no longer there
+    assert sealed.forget(books, ANA)
+    assert _texts(books, ANA) == [LOOKS_SEALED]
+
+
+def _as_the_first_sealing_wrote(value: str) -> str:
+    """A sealed text in the form the first sealing gave it: the same, with no stamp."""
+    raw = base64.b64decode(value[len(sealed.PREFIX):])
+    return sealed.PREFIX + base64.b64encode(raw[:12] + raw[20:]).decode("ascii")
+
+
+def test_what_the_first_sealing_wrote_without_a_stamp_is_still_opened(books, monkeypatch):
+    """Its own key says it was sealed. Without that key it is a text of that shape, as written."""
+    seal = sealed.seal
+    with monkeypatch.context() as first:
+        first.setattr(sealed, "seal", lambda project, conversation, text, *, place:
+                      _as_the_first_sealing_wrote(seal(project, conversation, text, place=place)))
+        _said(books, ANA, PHRASE)
+        assert thread.write(books, ANA, thread.Cut(
+            summary=PHRASE, notes="", through="2026-01-01T00:00:00+00:00", turns=1))
+    _said(books, ANA, "and one more")           # written since, with its stamp
+
+    assert _texts(books, ANA) == [PHRASE, "and one more"]
+    assert thread.read(books, ANA).summary == PHRASE
+
+    assert sealed.forget(books, ANA)
+    assert PHRASE not in " ".join(_texts(books, ANA))
+
+
+def _proposed(project, conversation: str, text: str) -> str:
+    """The role proposes to record `text` in `conversation`; the key it waits under."""
+    from beeverforge.product import staging
+
+    key = staging.key_for(conversation, "ana")
+    staging.remember(key, {"kind": "fact", "term": "merger", "text": text}, lang="en",
+                     project=project, person="ana")
+    return key
+
+
+def test_what_the_role_proposes_rests_sealed_until_somebody_says_yes(books, tmp_path):
+    """A proposal waiting for its yes is still the conversation: the words are in no file, the
+    panel and a restarted worker read them as they were proposed, and with the conversation gone
+    nothing of it opens."""
+    from beeverforge.memory import messages
+    from beeverforge.product import staging
+
+    key = _proposed(books, ANA, PHRASE)
+
+    assert _on_disk(tmp_path, "pumpernickel") == []
+    waiting = [q for q in messages.pending("books") if q.token.startswith(key)]
+    assert len(waiting) == 1 and PHRASE in waiting[0].text and PHRASE in waiting[0].payload
+    staging._PENDING.clear()                    # another process: only the store remembers
+    assert staging.pending_for(key, project=books)["text"] == PHRASE
+
+    assert sealed.forget(books, ANA)
+    assert all(PHRASE not in m.text + m.payload for m in messages.read("books"))
+
+
+def test_a_question_that_is_the_factorys_own_work_rests_as_it_is_written(books, tmp_path):
+    """A notice, a question of the tech lead: the work, read by whoever does it (ADR-0070, 5)."""
+    from beeverforge.memory import messages
+
+    assert messages.ask("books", PHRASE, token="t|1", approve="Yes", reject="No", channel="books")
+
+    assert _on_disk(tmp_path, "pumpernickel") == ["metrics.db"]
+    assert [q.text for q in messages.pending("books")] == [PHRASE]
+
+
+@pytest.mark.parametrize("lost", ["the whole folder", "another folder in its place"])
+def test_a_lost_keys_folder_never_hands_the_cipher_to_a_reader(books, monkeypatch, tmp_path, lost):
+    """A backup does not carry the keys: restored without them, a line is no longer there."""
+    _said(books, ANA, PHRASE)
+    whole = sealed.seal(books, ANA, PHRASE, place="message")
+    monkeypatch.setenv(sealed.KEYS_ENV, str(tmp_path / "other-keys"))
+    if lost == "another folder in its place":
+        sealed.seal(books, "person:bruno", "somebody else's", place="message")
+
+    with pytest.raises(sealed.SealError):
+        sealed.unseal(books, ANA, whole, place="message")
+    try:
+        read = _texts(books, ANA)
+    except sealed.NoInstallationKey:
+        read = []
+    assert read == []
+
+
+def test_a_summary_whose_key_cannot_be_had_is_an_error_and_not_no_summary(books, monkeypatch):
+    assert thread.write(books, ANA, thread.Cut(summary=PHRASE, notes="",
+                                               through="2026-01-01T00:00:00+00:00", turns=2))
+
+    def lost(*, make):
+        raise sealed.NoInstallationKey("the vault did not answer")
+
+    monkeypatch.setattr(sealed, "_installation", lost)
+    with pytest.raises(sealed.NoInstallationKey):
+        thread.read(books, ANA)
+
+
+def test_a_key_that_is_away_does_not_take_the_factorys_own_questions_with_it(books, monkeypatch):
+    """A proposal of a conversation cannot be read then; the notices the factory raised, never
+    sealed, are read and answered all the same."""
+    from beeverforge.memory import messages
+
+    assert messages.ask("books", PHRASE, token="p|1", approve="Yes", reject="No", channel=ANA,
+                        payload=PHRASE, said_in=books)
+    assert messages.ask("books", "the deploy stopped", token="n|1", approve="Yes", reject="No",
+                        channel="books")
+
+    def away(*, make):
+        raise sealed.NoInstallationKey("the vault did not answer")
+
+    monkeypatch.setattr(sealed, "_installation", away)
+    with pytest.raises(sealed.NoInstallationKey):
+        messages.pending("books")
+    assert [(q.token, q.text, q.payload) for q in messages.pending("books", whole=False)] == [
+        ("p|1", "", ""), ("n|1", "the deploy stopped", "")]
+
+
 @pytest.mark.parametrize("data", [sealed.MAGIC + b"x" * 40, sealed.ESCAPE_BYTES + b"x"])
 def test_a_file_that_looks_sealed_is_read_as_written_through_a_move(books, monkeypatch, data):
     key = product_key(books)
@@ -282,6 +416,52 @@ def test_each_process_says_which_key_and_which_keys_folder_it_holds(books, monke
     lines()
     other = sealed.state()
     assert other.key_id == now.key_id and other.folder_id != now.folder_id
+
+
+def _says_sealing(caplog, logger: str) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.name == logger and r.getMessage().startswith("BEEVERFORGE_SEALING")]
+
+
+def test_the_worker_says_it_when_it_starts(books, monkeypatch, caplog):
+    import asyncio
+
+    from beeverforge.runtime.temporal import schedule
+    from tests.test_an_openfactory_0_7_deployments_temporal_work_is_picked_up import (
+        _boot_faked,
+        _decided_upgrade,
+    )
+
+    worker = _boot_faked(monkeypatch)
+    monkeypatch.setattr(schedule, "decide_former", _decided_upgrade, raising=False)
+    with caplog.at_level("INFO"):
+        asyncio.run(asyncio.wait_for(worker.main(), timeout=10))
+
+    [said] = _says_sealing(caplog, worker.log.name)
+    assert "sealing is on" in said
+
+
+def test_the_panel_says_it_when_it_starts(books, caplog):
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api import app as api
+
+    with caplog.at_level("INFO"), TestClient(api.app):
+        pass
+
+    [said] = _says_sealing(caplog, "beeverforge.panel")
+    assert "sealing is on" in said
+
+
+def test_the_doctor_of_a_project_has_the_sealing_line(books, monkeypatch):
+    from beeverforge import doctor
+    from tests.test_doctor import _probes
+
+    monkeypatch.setenv("BEEVERFORGE_SEAL_KEY", "0" * 64)
+    report = doctor.diagnose(_probes(sealing=doctor.probes_for(books).sealing))
+
+    [line] = [f for f in report.findings if f.check == "sealing"]
+    assert line.ok and f"key id {sealed.state().key_id}" in line.message
 
 
 # ── the installation's key ──────────────────────────────────────────────────────────────────────
