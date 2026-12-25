@@ -100,6 +100,7 @@ import re
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 from beeverforge import namespace
@@ -4012,7 +4013,8 @@ class ProductModule:
     def file_ticket(self, *, title: str, described: str, reported_by: str, source: str = "",
                     tracker=None, board=_UNSET, seen: int | None = None,
                     card: str = "", conversation: str = "",
-                    requester: str = "", filing_key: str = "") -> WriteResult:
+                    requester: str = "", filing_key: str = "",
+                    repository: str = "") -> WriteResult:
         """Open the card a person asked for, as described — the first of the three verbs at the
         frontier (#33: create, reorder, move to `To Do`), and until now the one that did not exist:
         `file_defect` filed a broken promise and `breakdown` filed work from a matched gesture, and
@@ -4042,16 +4044,17 @@ class ProductModule:
         lang = getattr(getattr(self, "project", None), "language", None)
         said = _pick(_FILING, lang)
         ctx = self.context()
+        tracker = tracker or self._tracker()
+        where, belongs_to = self._where_it_goes(repository, tracker)[:2]
         # the role's words, with its paths as the repository reads them (journey 0, #640)
-        name = _in_repository_terms(self, title.strip().rstrip("."))
-        described = _in_repository_terms(self, described)
+        name = _in_repository_terms(self, title.strip().rstrip("."), where)
+        described = _in_repository_terms(self, described, where)
         # A TITLE MISSING OR TOO LONG IS THE PERSON'S TO MEND, NOT A WRITE THAT FAILED (#908):
         # through `_could_not` an 81-character title answered 500 `failed` with a reference
         # (measured by the review of PR #970 on a647d604, 2026-10-20); it is `NOT_VALID`, a 400
         held = self._ticket_refused(name, described, card, ctx)
         if held is not None:
             return held
-        tracker = tracker or self._tracker()
         # WHERE THE CARD WOULD BE BORN IS ASKED BEFORE IT IS WRITTEN (#536)
         board = self._board_or_default(board)
         held = self._born_in_the_queue(tracker, board, act="file a ticket")
@@ -4059,7 +4062,7 @@ class ProductModule:
             return held
 
         def _open() -> WriteResult:
-            existing = None if filing_key else tracker.find_ticket(title=name)
+            existing = None if filing_key else self._card_titled(tracker, name, where)
             if existing:
                 return WriteResult(ok=True, ref=str(existing), existed=True,
                                    url=self._issue_url(tracker, str(existing)),
@@ -4069,9 +4072,10 @@ class ProductModule:
                 body=ticket_body(described=described, reported_by=reported_by, source=source,
                                  docs_repo=ctx.link.docs_repo, card=card,
                                  language=recorded(self.project),
-                                 filing_key=filing_key,
+                                 filing_key=filing_key, belongs_to=belongs_to,
                                  requester_forge=forge_identity_for(
-                                     getattr(self, "project", None), reported_by, tracker)))
+                                     getattr(self, "project", None), reported_by, tracker)),
+                **({"repo": where} if where else {}))
             return WriteResult(ok=True, ref=str(made), url=self._issue_url(tracker, made))
 
         try:
@@ -4119,7 +4123,8 @@ class ProductModule:
                     severity: str = "", source: str = "", tracker=None,
                     board=_UNSET, seen: int | None = None, conversation: str = "",
                     requester: str = "", card: str = "", title: str = "",
-                    linked: str = "", filing_key: str = "") -> WriteResult:
+                    linked: str = "", filing_key: str = "",
+                    repository: str = "") -> WriteResult:
         """Register a broken promise as work — classified, citing the requirement it violates.
 
         A defect skips the requirement-drafting ceremony ON PURPOSE: the promise already exists;
@@ -4152,9 +4157,10 @@ class ProductModule:
                                    detail=said["title_too_long_defect"].format(limit=TITLE_LIMIT))
         else:
             title = restated.strip().rstrip(".")[:80]
-        # the role's words, with its paths as the repository reads them (journey 0, #640)
-        title, restated = _in_repository_terms(self, [title, restated])
         tracker = tracker or self._tracker()
+        where, belongs_to = self._where_it_goes(repository, tracker)[:2]
+        # the role's words, with its paths as the repository reads them (journey 0, #640)
+        title, restated = _in_repository_terms(self, [title, restated], where)
         # WHERE THE DEFECT WOULD BE BORN IS ASKED BEFORE IT IS WRITTEN (#536)
         board = self._board_or_default(board)
         held = self._born_in_the_queue(tracker, board, act="file a defect")
@@ -4167,7 +4173,7 @@ class ProductModule:
             # prompt explicitly asks her for — crashed before the try, reached the channel's
             # catch-all as a generic "broke" message, and the consumed confirmation was gone.
             cited = ctx.corpus.by_number(violates) if violates else None
-            existing = None if filing_key else tracker.find_ticket(title=title)
+            existing = None if filing_key else self._card_titled(tracker, title, where)
             if existing:
                 return WriteResult(ok=True, ref=str(existing), existed=True,
                                    detail=said["defect_exists"])
@@ -4176,7 +4182,7 @@ class ProductModule:
                 body=defect_body(restated=restated, reported_by=reported_by,
                                  severity=severity, source=source, card=card,
                                  language=recorded(getattr(self, "project", None)),
-                                 linked=linked, filing_key=filing_key,
+                                 linked=linked, filing_key=filing_key, belongs_to=belongs_to,
                                  requester_forge=forge_identity_for(
                                      getattr(self, "project", None), reported_by, tracker),
                                  requirement=cited,
@@ -4184,7 +4190,8 @@ class ProductModule:
                                  # corpus's own field is a bare filename (`requirement_file`)
                                  requirement_path=(self._requirement_path(cited) if cited else ""),
                                  docs_repo=ctx.link.docs_repo,
-                                 commit=ctx.docs_commit))
+                                 commit=ctx.docs_commit),
+                **({"repo": where} if where else {}))
             return WriteResult(ok=True, ref=str(made), url=self._issue_url(tracker, made))
 
         try:
@@ -5123,35 +5130,23 @@ class ProductModule:
             return WriteResult(ok=True, routed={
                 "kind": kind, "title": draft.title.strip(), "objective": draft.objective.strip(),
                 "criteria": [str(c) for c in draft.acceptance_criteria]})
-        where, elsewhere = self._filing_repo(draft, tracker)
+        where, belongs_to, beside, elsewhere = self._where_it_goes(draft.target_repo, tracker)
         # IN THE TERMS OF THE REPOSITORY IT IS FILED IN (journey 0, #640): the role wrote its
         # paths as its view reads them, `src/<name>/…`, and the repository reads them from its root
         draft = _in_repository_terms(self, draft, where)
         title = draft.title.strip()
-        # A FRONT FILED WHERE ITS REF DOES NOT SAY ITS REPOSITORY SAYS IT ON THE CARD (#665): on a
-        # board that keeps every card in one place, so the queue, the pickup and the pre-flight
-        # never run it in this project's repository; and on the platform's own board, which keeps
-        # the repository beside the card's number and whose card a person reads (#1288)
-        from beeverforge.adapters.tracker.registry import holds_the_repository
-
-        beside = bool(where) and holds_the_repository(self.project)
         # A FRONT FILED WAITING ON ONE NOT FILED SAYS SO ON ITS CARD (#487): `filing.waiting_on`
         # is the whole title of the front not filed that the breakdown found this one waits on
         body = self._issue_body(draft, requirement, tracker, waiting_on=filing.waiting_on,
                                 depends_on=filing.depends_on, waits_by=filing.waits_by,
-                                belongs_to=(self._home_of(draft) if beside or not where
-                                            else ""), runs_there=beside)
+                                belongs_to=belongs_to, runs_there=beside)
 
         def _write() -> WriteResult:
             # THE RE-READ AND THE WRITE, UNDER THE PRODUCT'S SEMAPHORE (#563 slice 18d, ADR-0051
             # D7/D8)
             # An existing issue with this title is this operation's own prior result far more often
             # than it is a coincidence: a retried conversation must not file the work twice.
-            existing = tracker.find_ticket(title=title) or self._titled_in(where, title)
-            if _takes(tracker.find_ticket, "repo"):
-                # …IN THE REPOSITORY IT IS FILED FOR, on a tracker that tells two cards of one title
-                # in two repositories apart
-                existing = tracker.find_ticket(title=title, repo=where)
+            existing = self._card_titled(tracker, title, where)
             existing = ref_label(reused) if reused else existing
             if existing and canonical_ref(existing) in filing.earlier:
                 again = new_text.write_again(self, tracker, str(existing), title=title, body=body,
@@ -5459,6 +5454,44 @@ class ProductModule:
             return "", breakdown_said("one_place", default=default, home=home,
                                       language=getattr(self.project, "language", None))
         return home, ""
+
+    def _where_it_goes(self, target: str, tracker) -> tuple[str, str, bool, str]:
+        """`(repository to file in, what the card says it belongs to, whether the board runs it
+        there, what is said when the name was not honoured)` for a card that names `target` — the
+        one answer for a requirement's card, a fault and a small change.
+
+        A CARD FILED WHERE ITS REF DOES NOT SAY ITS REPOSITORY SAYS IT ON THE CARD (#665): on a
+        board that keeps every card in one place, so the queue, the pickup and the pre-flight
+        never run it in this project's repository; and on the platform's own board, which keeps
+        the repository beside the card's number and whose card a person reads (#1288)."""
+        from beeverforge.adapters.tracker.registry import holds_the_repository
+
+        if not str(target or "").strip():
+            return "", "", False, ""
+        draft = SimpleNamespace(target_repo=target)
+        where, said = self._filing_repo(draft, tracker)
+        beside = bool(where) and holds_the_repository(self.project)
+        return where, self._home_of(draft) if beside or not where else "", beside, said
+
+    def _card_titled(self, tracker, title: str, where: str) -> str | None:
+        """An open card titled `title` in the repository a card is being filed for."""
+        if _takes(tracker.find_ticket, "repo"):
+            # …on a tracker that tells two cards of one title in two repositories apart
+            return tracker.find_ticket(title=title, repo=where)
+        return tracker.find_ticket(title=title) or self._titled_in(where, title)
+
+    def _not_declared(self, target: str) -> list[str]:
+        """The product's repositories when `target` names none of them and not the project's own;
+        `[]` when a card may name it."""
+        from beeverforge.product.config import repo_match
+        from beeverforge.runtime.card_repo import coordinate
+
+        target = str(target or "").strip().strip("/")
+        default = self._source_repo()
+        if (not target or (default and repo_match(target, default))
+                or self._source_named(SimpleNamespace(target_repo=target))):
+            return []
+        return list(dict.fromkeys(coordinate(s) for s in (default, *self._sources()) if s))
 
     def _home_of(self, draft) -> str:
         """`_source_named`, as a card may carry it: a source pasted as an address is reduced to the

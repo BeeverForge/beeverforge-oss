@@ -1,0 +1,97 @@
+"""A fault or a small change written for another repository of the product is a card of that
+repository, as a requirement's card is (#1604): the board records it, the card says it, and the job
+runs there. A repository the product does not declare is refused, whatever the card is.
+
+Through the Tech Lead's own `write_cards`, over a product of three repositories on the platform's
+board and real git."""
+# ruff: noqa: F811 — `git_bed` is the fixture `shelf` needs, imported by name
+
+from __future__ import annotations
+
+import pytest
+
+from beeverforge.adapters.tracker.parse import front_matter_of
+from beeverforge.memory import transcript
+from beeverforge.roles.hands import Hands
+from beeverforge.roles.techlead_tools import TOOLS
+from beeverforge.runtime.card_repo import _ref_repo
+from tests.a_product_session import Session, a_requirement_agreed
+from tests.several_repositories import API, CONTEXT, LIB, OWN, commit
+from tests.several_repositories import shelf as _shelf
+from tests.the_git_bed import git_bed  # noqa: F401 — the fixture, by name
+
+CARD = {"title": "The list loses the chosen filter",
+        "objective": "A person who filtered the list finds it filtered when they come back.",
+        "criteria": [{"must": "a list filtered by author stays filtered after a reload",
+                      "proof": "test"}]}
+
+#: a fault, and a small change: neither has a requirement behind it
+NO_REQUIREMENT = pytest.mark.parametrize("fault", [True, False], ids=["a-fault", "a-small-change"])
+
+
+@pytest.fixture
+def shelf(tmp_path, monkeypatch, git_bed):
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setattr("beeverforge.product.parked._jobs", lambda: [])
+    monkeypatch.setattr("beeverforge.actions.catalog._LiveWorld.verdict", lambda self, card: None)
+    monkeypatch.setattr(transcript, "rows_of", lambda project, thread: [])
+    made = _shelf(tmp_path, monkeypatch, git_bed)
+    commit(made.paths[CONTEXT], {"requirements/0001-seed.md": a_requirement_agreed()}, "agreed")
+    return made
+
+
+def _write(shelf, turn: str = "m1", **given) -> tuple[str, bool]:
+    card = {**CARD, **{k: given.pop(k) for k in ("repository",) if k in given}}
+    desk = Session(project=shelf.project, root=shelf.root / "session").desk(
+        person="techlead", conversation="techlead", turn=turn)
+    tool = next(t for t in TOOLS if t.name == "write_cards")
+    return Hands(TOOLS, desk).call(tool, {"cards": [card], **given})
+
+
+def _the_card(shelf):
+    [row] = shelf.tracker().list_tickets()
+    return shelf.tracker().get_ticket(row.ref)
+
+
+@NO_REQUIREMENT
+def test_it_is_filed_as_a_card_of_the_repository_it_names(shelf, fault):
+    text, refused = _write(shelf, repository=API, fault=fault)
+    assert not refused, text
+
+    card = _the_card(shelf)
+    bare = card.id.lstrip("#")
+    assert shelf.tracker().repository_of(bare) == API
+    assert front_matter_of(card.raw)["belongs_to"] == API
+    assert _ref_repo(shelf.project, f"#{bare}") == (API, bare)
+
+
+@pytest.mark.parametrize("kind", [{"fault": True}, {}, {"requirement_number": 1}],
+                         ids=["a-fault", "a-small-change", "a-requirements-card"])
+def test_a_repository_the_product_does_not_declare_is_refused(shelf, kind):
+    text, refused = _write(shelf, repository="acme/elsewhere", **kind)
+
+    assert refused, text
+    assert all(name in text for name in ("acme/elsewhere", OWN, API, LIB)), text
+    assert shelf.tracker().list_tickets() == []
+
+
+@NO_REQUIREMENT
+def test_one_that_names_none_is_of_the_default_repository(shelf, fault):
+    text, refused = _write(shelf, fault=fault)
+    assert not refused, text
+
+    card = _the_card(shelf)
+    bare = card.id.lstrip("#")
+    assert "belongs_to" not in front_matter_of(card.raw)
+    assert shelf.tracker().repository_of(bare) == ""
+    assert _ref_repo(shelf.project, bare) == (OWN, bare)
+
+
+@NO_REQUIREMENT
+def test_one_title_in_two_repositories_is_two_cards(shelf, fault):
+    for turn, repository in enumerate((API, LIB, API)):
+        text, refused = _write(shelf, turn=f"m{turn}", repository=repository, fault=fault)
+        assert not refused, text
+
+    assert sorted(shelf.tracker().repositories().values()) == [API, LIB]
