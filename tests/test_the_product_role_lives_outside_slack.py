@@ -370,7 +370,7 @@ def test_the_worker_actually_REGISTERS_what_the_panel_dispatches_to():
     from beeverforge.product import door
 
     src = (ROOT / "beeverforge/runtime/temporal/worker.py").read_text()
-    workflows = src.split("workflows=[", 1)[1].split("]", 1)[0]
+    workflows = src.split("WORKER_WORKFLOWS = [", 1)[1].split("]", 1)[0]
     activities = src.split("WORKER_ACTIVITIES = [", 1)[1].split("\n]", 1)[0]
 
     assert door.WORKFLOW in workflows, (
@@ -1326,7 +1326,7 @@ def test_every_workflow_a_row_DISPATCHES_is_registered_on_the_worker():
     assert dispatched, "no row dispatches a workflow by name — the scan has broken"
 
     src = (ROOT / "beeverforge/runtime/temporal/worker.py").read_text()
-    registered = src.split("workflows=[", 1)[1].split("]", 1)[0]
+    registered = src.split("WORKER_WORKFLOWS = [", 1)[1].split("]", 1)[0]
     missing = sorted(n for n in dispatched if n not in registered)
     assert not missing, (
         f"{missing} are dispatched by a row and registered by no worker — the call succeeds, the "
