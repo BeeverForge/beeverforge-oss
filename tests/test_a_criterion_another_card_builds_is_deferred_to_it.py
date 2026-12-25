@@ -22,7 +22,9 @@ from beeverforge.contracts import (
     Ticket,
 )
 from beeverforge.contracts.project import Project, ProviderRef
+from beeverforge.contracts.run import RunResult
 from beeverforge.review import holds
+from beeverforge.review import left as what_is_left
 from beeverforge.testing.local_flow import run_flow
 from tests.test_a_card_that_stopped_unchanged_is_not_started_again import (
     _queued,
@@ -69,19 +71,19 @@ class _Tracker(spine.FakeTracker):
 
 
 class _Reviewer:
-    def __init__(self, needs_card) -> None:
-        self.needs_card = needs_card
+    def __init__(self, needs_card, decision: str = "approved") -> None:
+        self.needs_card, self.decision = needs_card, decision
 
     def review(self, *, sandbox, workspace, review_input):
         return ReviewResult(
-            decision="approved", score=90, summary="read the change",
+            decision=self.decision, score=90, summary="read the change",
             acceptance=[
                 AcceptanceCheck(criterion=f"1. {HERE}", status="passed", evidence="feature.py:1"),
                 AcceptanceCheck(criterion=f"2. {ELSEWHERE}", status="unknown",
                                 needs_card=self.needs_card)])
 
 
-def _walk(repo, tmp_path, *, needs_card, policy="auto", **tracker_more):
+def _walk(repo, tmp_path, *, needs_card, policy="auto", protected=(), **tracker_more):
     forge = spine.FakeForge()
     ticket = Ticket(id="53", title="triage", objective="start triage", repo="o/app",
                     acceptance_criteria=[
@@ -92,7 +94,8 @@ def _walk(repo, tmp_path, *, needs_card, policy="auto", **tracker_more):
                       tracker=ProviderRef(kind="github", repo="testbed/app"))
 
     def card(issue):
-        manifest = Manifest(validate={"test": "true"}, merge_policy=policy)
+        manifest = Manifest(validate={"test": "true"}, merge_policy=policy,
+                            protected_paths=list(protected))
         runner = spine._runner(repo, tracker, manifest, tmp_path,
                                reviewer=_Reviewer(needs_card), forge=forge)
         runner.project = project
@@ -164,45 +167,96 @@ def test_a_project_whose_merges_are_a_persons_keeps_its_repair_pass(
     assert (tracker.body == THERE) is (policy == "human")
 
 
-def _read_again(repo, tmp_path):
-    """The runner of a card a review held, and what a new review of it decides from."""
+def _read_again(repo, tmp_path, *, needs_card="#51", decision="approved", **tracker_more):
+    """The runner of a card a review held, and the result it was held with."""
     held, _forge, tracker = _walk(repo, tmp_path, needs_card=None)
     assert held.held_by.kind == "not-proven"
+    for name, value in tracker_more.items():
+        setattr(tracker, name, value)
     runner = spine._runner(repo, tracker, Manifest(validate={"test": "true"}, merge_policy="auto"),
-                           tmp_path, reviewer=_Reviewer("#51"), forge=spine.FakeForge())
+                           tmp_path, reviewer=_Reviewer(needs_card, decision),
+                           forge=spine.FakeForge())
     runner.project = Project(name="testbed", repo_path=str(repo),
                              tracker=ProviderRef(kind="github", repo="testbed/app"))
-    review = _Reviewer("#51").review(sandbox=None, workspace=None, review_input=None)
-    return runner, tracker, review, held.model_dump(mode="json")
+    return runner, tracker, held
+
+
+def _asked_again(runner, held, **more) -> RunResult:
+    """`review_pr` handed what the job hands it."""
+    return runner.review_pr("#53", pr_url=held.pr_url, decided_from=held.decision_inputs(), **more)
 
 
 def test_a_new_review_of_the_change_defers_it_as_the_first_would(repo, tmp_path, queued):
-    runner, tracker, review, decided = _read_again(repo, tmp_path)
+    runner, tracker, held = _read_again(repo, tmp_path)
 
-    assert runner._merges_again(decided, review=review, head={}, ticket=tracker.ticket)
-    assert [(d.criterion, d.card) for d in runner._deferred_again] == [(2, "51")]
+    got = _asked_again(runner, held)
+
+    assert got.auto_merge and got.held_by is None
+    assert [(d.criterion, d.card) for d in got.deferred] == [(2, "51")]
     assert _criteria(tracker.body) == ["the queue lists them", ELSEWHERE]
+
+
+def test_a_new_review_of_a_corrected_change_says_why_it_could_not_defer(repo, tmp_path, queued):
+    runner, tracker, held = _read_again(repo, tmp_path, there="closed")
+
+    got = _asked_again(runner, held, first=held.validated_head)
+
+    assert not got.auto_merge and tracker.body == THERE
+    assert [x.why for x in got.left_to_a_person] == ["not-proven"]
+    assert "card #51 is closed" in what_is_left.said(got.left_to_a_person, "en")
+    # …and it reaches the job with the rest of the result
+    back = RunResult.model_validate(got.model_dump(mode="json"))
+    assert back.left_to_a_person[0].undeferred.why == "closed"
+
+
+@pytest.mark.parametrize("corrected", [False, True])
+def test_a_rejected_new_review_writes_nothing_on_the_other_card(
+        repo, tmp_path, queued, corrected):
+    runner, tracker, held = _read_again(repo, tmp_path, decision="rejected")
+
+    got = _asked_again(runner, held, **({"first": held.validated_head} if corrected else {}))
+
+    assert tracker.body == THERE and not any("#51" in said for said in tracker.said)
+    assert got.deferred == []
+    if corrected:       # the rejection is what holds it, and is what is named
+        assert [x.why for x in got.left_to_a_person] == ["not-approved"]
+
+
+def test_a_change_held_for_something_else_writes_nothing_on_the_other_card(
+        repo, tmp_path, queued):
+    result, forge, tracker = _walk(repo, tmp_path, needs_card="#51", protected=["*.py"])
+
+    assert forge.merge_calls == 0 and result.protected_hits
+    assert tracker.body == THERE and not any("#51" in said for said in tracker.said)
+    assert result.deferred == []
 
 
 def test_a_card_that_waited_for_the_main_line_says_what_it_deferred(
         repo, tmp_path, queued, monkeypatch):
-    from beeverforge.contracts.run import RunResult
     from beeverforge.orchestrator import after_main
 
-    runner, tracker, review, decided = _read_again(repo, tmp_path)
+    runner, tracker, held = _read_again(repo, tmp_path)
+    review = _Reviewer("#51").review(sandbox=None, workspace=None, review_input=None)
+    decided = held.what_the_policy_reads()
     for name, answer in {"_pr_diff": "diff", "_take_census": None, "_what_the_head_is": {},
                          "_settled": review}.items():
         monkeypatch.setattr(runner, name, lambda *_a, answer=answer, **_kw: answer, raising=False)
-    back = RunResult.model_validate(decided)
+    decided["review"] = review.model_dump(mode="json")
+    # a pass wrote to it: a person merges, and nothing goes to the other card meanwhile
+    back = RunResult.model_validate(held.model_dump(mode="json"))
     after_main._decided_now(runner, tracker.ticket, None, "main", back,
-                            {**decided, "review": review.model_dump(mode="json")})
+                            {**decided, "pushed_after_review": "repair"})
+
+    assert not back.deferred and tracker.body == THERE
+
+    back = RunResult.model_validate(held.model_dump(mode="json"))
+    after_main._decided_now(runner, tracker.ticket, None, "main", back, decided)
 
     assert back.auto_merge and back.held_by is None
     assert [(d.criterion, d.card) for d in back.deferred] == [(2, "51")]
 
 
 def test_what_was_written_before_a_write_that_failed_is_still_said(queued, monkeypatch):
-    from beeverforge.contracts.run import RunResult
     from beeverforge.contracts.state import JobState
     from beeverforge.orchestrator import deferred
 
@@ -244,7 +298,7 @@ def test_on_a_real_board_the_criterion_joins_the_others_once(deployment):  # noq
 def test_a_card_the_factory_already_took_up_is_given_nothing_more_to_verify(
         deployment, monkeypatch):  # noqa: F811
     from beeverforge.adapters.board import build_board
-    from beeverforge.contracts.run import RunResult, ValidationResult
+    from beeverforge.contracts.run import ValidationResult
     from beeverforge.contracts.state import JobState
     from beeverforge.orchestrator import deferred
 

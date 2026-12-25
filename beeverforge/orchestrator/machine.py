@@ -154,6 +154,7 @@ from beeverforge.orchestrator.merge_policy import (
     format_review,
     hold_of,
     named_check_unread,
+    rejects,
     review_event,
     should_auto_merge,
     takes_the_commit_that_was_read,
@@ -6266,7 +6267,8 @@ class JobRunner:
             # pull request, so the gate they are standing at does not close — it re-opens with a
             # reading of the code in hand.
             # THE MERGE DECIDED AGAIN ON THIS READING OF THE HEAD (K8), and what holds it now
-            merges = self._merges_again(decided_from, review=review, head=head, ticket=ticket)
+            merges = self._merges_again(decided_from, review=review, head=head, ticket=ticket,
+                                        may_defer=not rejects(review))
             self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
             # CHARGED (#310): the total was here, the row the total is made of was not.
             return self._charged(RunResult(
@@ -6301,7 +6303,8 @@ class JobRunner:
                                           False)), **head, **whole.census)
         if not whole.left and self.manifest.okf_gate == "enforce":
             self._knowledge_gate(ticket, ws, base, back)
-        if not whole.left:
+        # NOTHING GOES TO ANOTHER CARD WHILE SOMETHING ELSE HOLDS THE MERGE (#965)
+        if not whole.left and not rejects(review) and self._read_commit == whole.commit:
             self._defer(ticket, back)
         back.auto_merge = read_again.decided(self.manifest, whole, back, self._read_commit,
                                              getattr(self, "_profile", None))
@@ -6367,7 +6370,7 @@ class JobRunner:
               language=getattr(self.project, "language", None))
 
     def _merges_again(self, decided_from: dict | None, *, review: ReviewResult,
-                      head: dict, ticket: Ticket) -> bool:
+                      head: dict, ticket: Ticket, may_defer: bool = True) -> bool:
         """`should_auto_merge`, ASKED AGAIN ON A NEW VERDICT (K8): what the decision reads that no
         head can say — the gates, the census, the knowledge stance, the look — from `decided_from`,
         everything it reads of a head from THIS head (`_what_the_head_is`), and the new review in
@@ -6391,7 +6394,8 @@ class JobRunner:
                         "person (%s)", str(exc)[:200])
             return False
         again = first.model_copy(update={**head, "review": review})
-        self._defer(ticket, again)
+        if may_defer:       # not where the caller already knows the merge is a person's (#965)
+            self._defer(ticket, again)
         self._deferred_again = again.deferred
         self._held_again = hold_of(self.manifest, again, profile=profile)
         return should_auto_merge(self.manifest, again, profile=profile)
