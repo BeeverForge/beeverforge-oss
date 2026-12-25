@@ -61,6 +61,8 @@ delivery, unmet requirement, unsupported evidence, missing verification, out-of-
 ambiguous requirement. CI checks them with written readings. `make eval-review` asks the configured
 reviewer, which spends tokens, and reports mistaken approvals, mistaken rejections and inconclusive
 outcomes apart, with the rubric, harness and model. A maintainer reviews every change to the cases.
+The live runs kept, with what they do not show, are in
+[`tests/fixtures/review_calibration/`](../../tests/fixtures/review_calibration/README.md).
 
 ## Consequences
 
