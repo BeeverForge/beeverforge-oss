@@ -65,6 +65,21 @@ class ChannelAdapter(Protocol):
 
 
 @runtime_checkable
+class StoppableChannel(Protocol):
+    """A channel whose listeners can be stopped while its process goes on (#1297).
+
+    OPTIONAL, AND A SEPARATE PROTOCOL like `ConfirmingChannel`: an adapter without it is complete.
+    An upgrade starts a new worker beside the running one, which retires; a provider that can stop
+    what `start_listeners` opened does so, and the two do not both answer a message. One without
+    it goes on listening until the retiring worker exits."""
+
+    def stop_listeners(self) -> None:
+        """Receive no more messages. What is already being answered goes on, and `say` still
+        works. Called once, from a thread of its own; a raise is logged and nothing else."""
+        ...
+
+
+@runtime_checkable
 class PeopleOfAChannel(Protocol):
     """WHO A CHANNEL'S USER IS, as a person of the platform — the add-on's answer, and the one place
     it gives it (#266 slice 6, ADR-0051 D1 and D16).

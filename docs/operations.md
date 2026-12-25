@@ -901,14 +901,32 @@ running goes on until it ends, for at most `BEEVERFORGE_RETIRE_SECONDS`
 ([configuration](reference/configuration.md#the-floor-the-limits-and-the-state-directory)), and the
 process then exits 0. A worker started beside it takes the new work. A cancel from a job still
 reaches what the retiring one runs. The log says `BEEVERFORGE_RETIRING`, with how many activities
-it holds, and `BEEVERFORGE_RETIRED` when it ends; `/readyz` says `"retiring": true`.
+it holds, and `BEEVERFORGE_RETIRED` when it ended with all of it done, or
+`BEEVERFORGE_RETIRE_CUT` when something it held was cut; `/readyz` says `"retiring": true`.
 
 SIGTERM means what it always did, during a retire too: 60 seconds, then what still runs is
 cancelled and goes on, on another worker. So `docker stop` and a supervisor's stop cut a retire
 short. Send SIGUSR1 to the worker's own process, once it has said `beeverforge worker up`: the
 compose image's `tini` hands the signal on, while `beeverforge up` and `worker --with-panel` run
-the worker as a child of a supervisor that does not. The chat listeners of a retiring worker keep
-listening until it exits.
+the worker as a child of a supervisor that does not. A retiring worker stops its chat listeners, on
+the channels whose provider can (`stop_listeners`); one that cannot goes on listening until the
+worker exits.
+
+### An upgrade of a compose installation
+
+`install.sh --force` does this for you. When the upgrade changes the worker, it starts the new one
+beside the one running, waits for it to be up, sets the old container's restart policy to `no` and
+sends it SIGUSR1. It returns without waiting: it prints how many activities the old worker still
+holds and the `docker logs -f` that shows it end. The next `--force` removes the ended container,
+and so does `docker compose --env-file .env.compose rm -f worker`. Where the running worker cannot
+retire (an earlier release, or one still booting) or a step fails, the installer says so and runs
+the plain `docker compose up -d`, which cuts what runs as above.
+
+**While a worker is retiring, do not run `docker compose up -d` yourself.** Compose keeps one worker:
+it stops and removes the retiring one, which cuts what it was running after 60 seconds (it goes on,
+on the new one). `docker compose down`, `stop` and `restart` cut it too, and
+`docker compose exec worker` reaches the older of the two: add `--index` with the new one's number
+(`docker compose ps` shows it) to reach the new one.
 
 ## Web panel (observability + management)
 

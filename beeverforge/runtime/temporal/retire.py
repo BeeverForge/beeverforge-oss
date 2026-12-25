@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
+from pathlib import Path
 
 from temporalio import activity
 from temporalio.bridge.proto.activity_task import (
@@ -35,6 +37,13 @@ VARIABLE = "BEEVERFORGE_RETIRE_SECONDS"
 #: the tasks cut here and not yet answered
 _CUT: set[bytes] = set()
 
+#: how many activities of this process ended short at a shutdown, whoever cut them
+_ENDED_SHORT = 0
+
+
+def ended_short() -> int:
+    return _ENDED_SHORT
+
 
 def seconds() -> int:
     """`VARIABLE`, or `ACTIVITY_CEILING`: the longest the engine waits for any run of a build, so a
@@ -47,6 +56,24 @@ def seconds() -> int:
     log.error("%s=%r is not a whole number of seconds above 0 — a retiring worker waits %s",
               VARIABLE, raw, ACTIVITY_CEILING)
     return ACTIVITY_CEILING
+
+
+def listening(proc: Path = Path("/proc")) -> bool:
+    """Whether the worker of THIS container handles SIGUSR1 now. `install.sh` asks with
+    `docker exec` before it sends it: the signal KILLS a process that does not, which is an
+    earlier release, a worker still booting, or one run as a supervisor's child."""
+    for entry in proc.glob("[0-9]*"):
+        try:
+            argv = (entry / "cmdline").read_bytes().split(b"\0")
+            # `tini` names the module too, and handles nothing: only the interpreter counts
+            if b"python" not in argv[0] or b"beeverforge.runtime.temporal.worker" not in argv:
+                continue
+            for line in (entry / "status").read_text().splitlines():
+                if line.startswith("SigCgt:"):
+                    return bool(int(line.split()[1], 16) >> (signal.SIGUSR1 - 1) & 1)
+        except OSError:
+            continue
+    return False
 
 
 def held(workers) -> int | str:
@@ -105,7 +132,7 @@ class _AsACut(ActivityInboundInterceptor):
     async def execute_activity(self, input: ExecuteActivityInput):
         token = activity.info().task_token
         try:
-            return await super().execute_activity(input)
+            return await self._counted(input)
         except (asyncio.CancelledError, CancelledError):
             if token not in _CUT:
                 raise
@@ -113,3 +140,12 @@ class _AsACut(ActivityInboundInterceptor):
                                    "in time", type="WorkerShutdown") from None
         finally:
             _CUT.discard(token)
+
+    async def _counted(self, input: ExecuteActivityInput):
+        global _ENDED_SHORT
+        try:
+            return await super().execute_activity(input)
+        except BaseException:
+            why = activity.cancellation_details()
+            _ENDED_SHORT += bool(why and why.worker_shutdown)
+            raise
