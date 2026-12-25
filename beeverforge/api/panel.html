@@ -2021,6 +2021,14 @@ function boxChip(b){
   return `<span class="chip ${look[0]}" title="${why}">${look[1]}</span>`;
 }
 
+// WHICH QUEUED CARDS WAIT, AND FOR WHAT, in the server's own sentences (#965): behind the card that
+// holds the project's place, or for a card they depend on.
+function waitingSaid(lane){
+  const all=(lane&&lane.waiting)||[],shown=all.slice(0,3);
+  return shown.map(w=>`<div class="sub" data-waits="${esc(w.card)}">${esc(w.said)}</div>`).join("")
+    +(all.length>shown.length?`<div class="sub">and ${all.length-shown.length} more waiting</div>`:"");
+}
+
 // --- index: the projects ---------------------------------------------------
 function renderIndex(){
   const active=document.activeElement;
@@ -2052,7 +2060,7 @@ function renderIndex(){
         <button type="button" id="pickup-${encodeURIComponent(p.name)}" class="sw ${p.enabled?"on":""}" role="switch" aria-checked="${p.enabled}"
           aria-label="Pickup for ${esc(p.name)}" title="${p.enabled?"enabled — pulls TO-DO on its own":"disabled"}"
           onclick="event.stopPropagation();toggleProject('${esc(p.name)}',${!p.enabled})"></button>
-      </div></div>`}).join("");
+      </div>${waitingSaid(fs.lane)}</div>`}).join("");
   $("#app").innerHTML=`
     ${needsYouHtml(inbox)}
     <div class="sechead"><span class="lbl">Projects</span><span class="rule"></span>
@@ -6281,6 +6289,7 @@ function paintCard(){
       ${c.readable ? `<h3>${esc(c.title)}</h3>
         <div><div class="sechead">Description</div>
           <div class="cm"><div class="md">${esc(c.body||"") || "<i>nothing written</i>"}</div></div>
+          ${c.pull_request ? `<p data-card-pr><a href="${esc(safeUrl(c.pull_request.url))}" target="_blank" rel="noopener">${c.pull_request.merged ? "Its merged pull request" : "Its pull request"} ↗</a></p>` : ""}
           ${_bcontrols(c, "board")}${said}
         </div>` : `<div class="dark"><div class="d"></div><h3>This card could not be read</h3>
           <p>The tracker refused or does not hold <code>${esc(c.ref)}</code>.</p></div>`}

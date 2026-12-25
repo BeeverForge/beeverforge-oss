@@ -8961,6 +8961,22 @@ class _SplitProblem(NamedTuple):
     what: str
 
 
+def carried_by_the_other_cards(requirement: int, tickets, card: str) -> set[str]:
+    """The criteria (`norm_criterion`) carried by the cards, other than `card`, that execute the
+    requirement: open or delivered. A closed card that was not delivered carries nothing."""
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+    from beeverforge.lifecycle.ports import withdrawn
+
+    out: set[str] = set()
+    for other in tickets:
+        if other.number == card or requirement_a_card_executes(other.body or "") != requirement \
+                or (other.state != "open" and withdrawn(other)):
+            continue
+        out |= {norm_criterion(c.text) for c in parse_ticket_body(
+            id="", title="", body=other.body or "", repo="").acceptance_criteria}
+    return out
+
+
 def _split_uncovers(requirement, tickets, card, new_criteria: list[str],
                     old_criteria: list[str]) -> _SplitProblem | None:
     """`(reason, what)` when carrying `new_criteria` on `card` instead of `old_criteria` loses a
@@ -8971,24 +8987,11 @@ def _split_uncovers(requirement, tickets, card, new_criteria: list[str],
     before and by nobody after is `uncovered`. A criterion dropped that is none of the
     requirement's, while one of the requirement's is carried by no card (before or after), may be
     that one in other words: `ambiguous`. A closed card that was not delivered carries nothing."""
-    from beeverforge.adapters.tracker.parse import parse_ticket_body
-    from beeverforge.lifecycle.ports import withdrawn
-
     asked = {norm_criterion(c): c for c in must_be_true(getattr(requirement, "body", ""))}
     if not asked:
         return None
 
-    def carried_by_the_others() -> set[str]:
-        out: set[str] = set()
-        for other in tickets:
-            if other.number == card.number or requirement_a_card_executes(other.body or "") != (
-                    requirement.number) or (other.state != "open" and withdrawn(other)):
-                continue
-            out |= {norm_criterion(c.text) for c in parse_ticket_body(
-                id="", title="", body=other.body or "", repo="").acceptance_criteria}
-        return out
-
-    others = carried_by_the_others()
+    others = carried_by_the_other_cards(requirement.number, tickets, card.number)
     before = others | {norm_criterion(c) for c in old_criteria}
     after = others | {norm_criterion(c) for c in new_criteria}
     lost = [asked[k] for k in asked if k in before and k not in after]

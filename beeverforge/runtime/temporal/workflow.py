@@ -6815,7 +6815,8 @@ class JobWorkflow:
                                 branch_prefix=params.branch_prefix,
                                 correlation_id=params.correlation_id,
                                 # what the first decision read, so the merge is asked again (K8)
-                                decided_from=result.decision_inputs() if decides else None),
+                                decided_from=self._what_a_reading_decides_from(result)
+                                if decides else None),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
@@ -7365,6 +7366,23 @@ class JobWorkflow:
                     break
         return read
 
+    def _what_a_reading_decides_from(self, result: RunResult) -> dict:
+        """What the first decision read, and THE COMMITS AT WHICH THIS READING MAY WRITE A CRITERION
+        ON ANOTHER CARD (`defers_at`, #965): the ones `_the_reading_is_in` would merge, and none
+        where the merge is a person's whatever is read. Only the job knows it, and a criterion
+        written elsewhere while this change waits for a person is on two cards. Left out where the
+        job knows no commit to name."""
+        corrected, at = self._a_new_review_decides(), None
+        if not (corrected if self._after_a_pass else not self._was_corrected):
+            at = []
+        else:
+            if result.read_commit and self._passes == self._passes_read:
+                at = [result.read_commit]
+            if corrected and self._pushed_heads:
+                at = [c for c in self._pushed_heads if at is None or c in at]
+        decided = result.decision_inputs()
+        return {**decided, "defers_at": at} if decided and at is not None else decided
+
     async def _the_head_is_read(self, params: JobParams, result: RunResult, pr_url: str,
                                 attempt: int, *, first: str = "") -> RunResult:
         """One reading of the head by `review_pr`, or what broke it as a reading of nothing: the
@@ -7376,7 +7394,7 @@ class JobWorkflow:
                                 sandbox=params.sandbox, attempt=attempt + self._head_reads,
                                 change=params.change, branch_prefix=params.branch_prefix,
                                 correlation_id=params.correlation_id,
-                                decided_from=result.decision_inputs(),
+                                decided_from=self._what_a_reading_decides_from(result),
                                 first=first),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),

@@ -205,6 +205,7 @@ async def test_a_repaired_build_goes_in_at_the_commit_the_new_review_approved_an
     assert done.state is JobState.MERGED and _commits() == [PUSHED] and _only_by_its_commit()
     [read] = head._READS
     assert read.first == READ, "the new review was not told what the change was first read at"
+    assert read.decided_from.get("defers_at") != [], "a review that decides may defer (#965)"
     [said] = head._SAID
     assert (said.merges, said.left, said.commit, said.sent_back) == (True, [], PUSHED, False)
     assert _notices() == [] and after._TOLD == [], "somebody was asked for a merge that was not theirs"

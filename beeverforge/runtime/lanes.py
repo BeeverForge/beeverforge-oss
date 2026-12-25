@@ -61,6 +61,10 @@ _SAID = {
         "en": "{project} runs {lane} at a time; {card} is waiting behind {behind}.",
         "pt-BR": "{project} roda {lane} por vez; {card} está esperando atrás de {behind}.",
     },
+    "depends": {
+        "en": "{card} depends on {behind} and starts by itself once that is done.",
+        "pt-BR": "{card} depende de {behind} e começa sozinho quando isso estiver pronto.",
+    },
     "cards": {
         "en": ("one card", "{n} cards"),
         "pt-BR": ("um cartão", "{n} cartões"),
@@ -200,6 +204,13 @@ def said_waits(project: str, lane: int, card, behind: list, *, language=None) ->
     return _SAID["waits"][_lang(language)].format(
         project=project, lane=_cards(lane, language), card=shown(card),
         behind=", ".join(shown(b) for b in behind))
+
+
+def said_depends(card, behind: list, *, language=None) -> str:
+    """One sentence for a queued card that waits for the cards it depends on (#965): the lane may be
+    free, and it starts only once they are done."""
+    return _SAID["depends"][_lang(language)].format(
+        card=shown(card), behind=", ".join(shown(b) for b in behind))
 
 
 def said_overlaps(project: str, card, behind, area: str, *, unread="", detail="", cause="",
@@ -541,9 +552,11 @@ def hot_paths_shown(project: str, lane: int) -> dict:
 
 
 def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str]], *,
-            overlaps: dict | None = None, language=None) -> dict:
+            overlaps: dict | None = None, depends: dict[str, list[str]] | None = None,
+            language=None) -> dict:
     """What the board shows of one project's lane: `lane`, `running` (how many cards hold a place,
-    and `cards`, which), `waiting` (each card and the cards it waits behind), `turns` (the cards a
+    and `cards`, which), `waiting` (each card and the cards it waits behind, those that wait for a
+    card they depend on, `depends`, included), `turns` (the cards a
     person answered, which take the next places), `parked` (the cards that wait for a person, and
     hold no place) and `said`, the sentence for each.
 
@@ -567,6 +580,9 @@ def reading(project: str, lane: int, jobs: list[dict], waits: dict[str, list[str
 
     waiting = [{"card": card, "behind": behind, "said": said(card, behind)}
                for card, behind in waits.items() if card not in has_a_job]
+    waiting += [{"card": card, "behind": on, "said": said_depends(card, on, language=language)}
+                for card, on in (depends or {}).items()
+                if on and card not in waits and card not in has_a_job]
     return {"lane": lane, "running": sum(1 for j in live if place_of(j) == HELD),
             "cards": where[HELD], "waiting": waiting,
             "turns": [{"card": c, "said": said_turn(project, c, language=language)}

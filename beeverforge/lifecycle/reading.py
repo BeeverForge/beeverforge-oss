@@ -156,6 +156,16 @@ def its_pull_request_merged(history) -> bool:
     return False
 
 
+def its_pull_request(history) -> dict | None:
+    """The card's latest pull request as its record names it, `{"url", "merged"}`, or None when it
+    names none: the record alone, so a page that shows a card asks no forge for it (#965)."""
+    for row in reversed(getattr(history, "rows", ()) or ()):
+        if str(getattr(row, "event", "") or "") == "pr_opened":
+            url = str((getattr(row, "facts", None) or {}).get("pr_url") or "")
+            return {"url": url, "merged": its_pull_request_merged(history)} if url else None
+    return None
+
+
 #: What ends the wait for a delivery after a merge: the card was delivered, closed, discarded,
 #: removed or withdrawn, a new pull request is the card's change now, it was reopened, or a stage
 #: sent it back.

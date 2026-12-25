@@ -11825,6 +11825,7 @@ def card_view(proj, tracker, board, ref: str, *, opened_by: str, column: str | N
     from beeverforge.adapters.board.columns import has_finished, has_started
     from beeverforge.adapters.tracker.base import removes
     from beeverforge.contracts.refs import board_key
+    from beeverforge.lifecycle.reading import its_pull_request
     from beeverforge.product.voice import card_controls
 
     if column is None and board is not None:
@@ -11845,6 +11846,8 @@ def card_view(proj, tracker, board, ref: str, *, opened_by: str, column: str | N
     closes_delivered = _closes_delivered(proj, key, ref)
     return {"started": started, "finished": finished, "removes": can_remove,
             "open": (state or "open") == "open",
+            # ITS PULL REQUEST, AS ITS RECORD NAMES IT (#965): None when no job opened one
+            "pull_request": its_pull_request(_the_cards_record(proj, ref)[0]),
             "words": card_controls(opened_by_product=bool(opened_by), started=started,
                                    removes=can_remove, finished=closes_delivered,
                                    language=getattr(proj, "language", None))}

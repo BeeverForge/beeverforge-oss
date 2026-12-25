@@ -197,6 +197,8 @@ async def test_a_pass_that_pushed_at_the_gate_is_read_and_the_verdict_is_said(en
         assert [g["name"] for g in read.decided_from["validations"]] == ["test", "docs"], (
             "the new head was decided on the old head's gates")
         assert read.decided_from["validated_head"] == "b" * 40, "the reader is not handed them"
+        assert read.decided_from["defers_at"] == [], (
+            "a criterion would go to another card while the merge is a person's (#965)")
         [said] = _SAID
         assert said.review is not None and said.merges is False
         verdict = await h.query(JobWorkflow.verdict) or {}

@@ -511,7 +511,7 @@ def _index(scenario: str) -> dict:
         "const toasts=[];function toast(a,b){toasts.push(b)}function curProject(){return ''}",
         "let _bd={};",
         _const("esc"),
-        *(_function(f) for f in ("loadProjects", "renderIndex", "openBoard")),
+        *(_function(f) for f in ("loadProjects", "waitingSaid", "renderIndex", "openBoard")),
         "(async()=>{" + scenario + "})().then(o=>console.log(JSON.stringify(o)))"
         ".catch(e=>{console.error(String(e&&e.stack||e));process.exit(1)})"])
     done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
@@ -544,6 +544,17 @@ def test_a_project_list_that_WAS_read_is_drawn_as_it_is_empty_or_not():
                  "return {empty,full:nodes['#app'].innerHTML}")
     assert "no projects yet" in got["empty"], got["empty"]
     assert "acme" in got["full"] and "no projects yet" not in got["full"], got["full"]
+
+
+def test_the_projects_page_says_which_cards_wait_and_for_what():
+    """In the server's own sentences (#965), three of them, and how many more there are."""
+    got = _index("routes={'/api/projects':{body:[{name:'acme',box:{},tracker:'local',"
+                 "forge:'local',enabled:true}]}};await loadProjects();"
+                 "_floor={per_project:{acme:{clause:'ready',lane:{waiting:[1,2,3,4,5].map(n=>"
+                 "({card:String(n),said:`#${n} depends on <b>#9</b>`}))}}}};"
+                 "renderIndex();return {html:nodes['#app'].innerHTML}")
+    assert "#3 depends on &lt;b&gt;#9" in got["html"] and "#4 depends" not in got["html"]
+    assert "and 2 more waiting" in got["html"]
 
 
 def test_the_board_does_not_say_there_is_no_project_when_the_list_could_not_be_read():

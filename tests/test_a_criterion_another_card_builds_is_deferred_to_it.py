@@ -181,9 +181,12 @@ def _read_again(repo, tmp_path, *, needs_card="#51", decision="approved", **trac
     return runner, tracker, held
 
 
-def _asked_again(runner, held, **more) -> RunResult:
+def _asked_again(runner, held, *, defers_at=None, **more) -> RunResult:
     """`review_pr` handed what the job hands it."""
-    return runner.review_pr("#53", pr_url=held.pr_url, decided_from=held.decision_inputs(), **more)
+    decided = held.decision_inputs()
+    if defers_at is not None:
+        decided["defers_at"] = defers_at
+    return runner.review_pr("#53", pr_url=held.pr_url, decided_from=decided, **more)
 
 
 def test_a_new_review_of_the_change_defers_it_as_the_first_would(repo, tmp_path, queued):
@@ -237,6 +240,24 @@ def test_a_corrected_change_measured_at_another_commit_writes_nothing_on_the_oth
 
     assert not got.auto_merge and "commit" in [x.why for x in got.left_to_a_person]
     assert tracker.body == THERE and not any("#51" in said for said in tracker.said)
+
+
+@pytest.mark.parametrize("corrected", [False, True])
+@pytest.mark.parametrize("where", ["nowhere", "another commit", "this commit"])
+def test_a_criterion_goes_to_the_other_card_only_at_a_commit_the_job_would_merge(
+        repo, tmp_path, queued, corrected, where):
+    """Only the job knows that the merge is a person's: after a pass a person asked for, or when
+    somebody else pushed since the last reading."""
+    runner, tracker, held = _read_again(repo, tmp_path)
+    at = {"nowhere": [], "another commit": ["0" * 40], "this commit": [held.validated_head]}[where]
+
+    got = _asked_again(runner, held, defers_at=at,
+                       **({"first": held.validated_head} if corrected else {}))
+
+    taken = where == "this commit"
+    assert got.auto_merge is taken and bool(got.deferred) is taken
+    assert (tracker.body != THERE) is taken
+    assert any("#51" in said for said in tracker.said) is taken
 
 
 def test_a_change_held_for_something_else_writes_nothing_on_the_other_card(

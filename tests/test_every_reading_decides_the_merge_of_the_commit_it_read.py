@@ -273,6 +273,9 @@ async def test_a_push_by_somebody_else_stays_a_persons_at_every_reading_after(en
         assert await _run(env, lambda: len(head._READS) == 2)
         await _run(env, lambda: bool(asked), n=10)
         assert asked == [], "somebody's push went in on a later review"
+        # …and no criterion goes to another card for it: at first only at the commit that was read
+        # before, and never again once somebody pushed (#965)
+        assert [r.decided_from["defers_at"] for r in head._READS] == [["H1"], []]
         with contextlib.suppress(Exception):
             await h.terminate("done")
 

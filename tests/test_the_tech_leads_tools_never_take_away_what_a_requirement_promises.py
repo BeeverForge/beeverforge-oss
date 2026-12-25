@@ -96,3 +96,91 @@ def test_a_correction_is_written_on_the_card_in_the_projects_language(floor):
     said = floor.session.desk().module()._tracker().comments(card, limit=20)
     assert any(c.body.startswith("**Tech Lead:** I corrected this card. the title hid the part")
                for c in said)
+
+
+# ── a promised criterion written on the wrong card moves to the card that builds it ─────────────
+
+PAGE = {"must": "the page lists the pack", "proof": "test"}
+
+
+def _an_api_card_and_a_page_card(floor: Floor) -> tuple[str, str]:
+    api = _a_card_of_the_requirement(floor)
+    text, refused = floor.session.call(
+        floor.session.desk(turn="page", person="ana"), "write_cards",
+        cards=[{"title": "Seed: the page", "objective": "A person sees what the seed says.",
+                "criteria": [PAGE]}], requirement_number=1)
+    assert not refused, text
+    page = str(max(int(t.number) for t in floor.session.board()))
+    assert page != api
+    return api, page
+
+
+def _corrected_to(floor: Floor, card: str, *criteria) -> tuple[str, bool]:
+    floor.call("look", number=card)
+    return floor.call("correct_card", number=card, why="it belongs to the other card",
+                      criteria=list(criteria))
+
+
+def test_a_promised_criterion_leaves_a_card_once_another_card_carries_it(floor):
+    api, page = _an_api_card_and_a_page_card(floor)
+    before = _body(floor, api)
+
+    text, refused = _corrected_to(floor, api, OWN)
+    assert refused and "first write it there" in text and _body(floor, api) == before
+
+    text, refused = _corrected_to(floor, page, PAGE, PROMISED)
+    assert not refused, text
+    text, refused = _corrected_to(floor, api, OWN)
+    assert not refused, text
+    assert "the seed holds" not in _body(floor, api) and "the seed holds" in _body(floor, page)
+
+    # and now the page card is the only one that carries it
+    before = _body(floor, page)
+    text, refused = _corrected_to(floor, page, PAGE)
+    assert refused and "the seed holds" in text and _body(floor, page) == before
+
+
+def test_a_card_closed_without_delivery_carries_nothing(floor):
+    from beeverforge.product.board import forget_board
+
+    api, page = _an_api_card_and_a_page_card(floor)
+    text, refused = _corrected_to(floor, page, PAGE, PROMISED)
+    assert not refused, text
+    floor.session.desk().module()._tracker().close_ticket(page, "not needed", delivered=False)
+    forget_board()
+    before = _body(floor, api)
+
+    text, refused = _corrected_to(floor, api, OWN)
+
+    assert refused and "ask_person" in text and _body(floor, api) == before
+
+
+def test_a_delivered_card_still_carries_the_criterion(floor):
+    from beeverforge.product.board import forget_board
+
+    api, page = _an_api_card_and_a_page_card(floor)
+    text, refused = _corrected_to(floor, page, PAGE, PROMISED)
+    assert not refused, text
+    floor.session.desk().module()._tracker().close_ticket(page, "shipped", delivered=True)
+    forget_board()
+
+    text, refused = _corrected_to(floor, api, OWN)
+
+    assert not refused, text
+    assert "the seed holds" not in _body(floor, api)
+
+
+def test_nothing_moves_while_the_board_cannot_be_read(floor, monkeypatch):
+    from beeverforge.product.module import ProductModule
+
+    api, page = _an_api_card_and_a_page_card(floor)
+    text, refused = _corrected_to(floor, page, PAGE, PROMISED)
+    assert not refused, text
+    before = _body(floor, api)
+    floor.call("look", number=api)
+
+    with monkeypatch.context() as down:
+        down.setattr(ProductModule, "_read_board", lambda self, **_k: ([], "the board is down"))
+        text, refused = floor.call("correct_card", number=api, why="x", criteria=[OWN])
+
+    assert refused and "could not be read" in text and _body(floor, api) == before

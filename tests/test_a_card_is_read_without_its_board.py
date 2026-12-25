@@ -324,3 +324,29 @@ def test_the_contract_names_the_card_read_and_its_paged_thread():
         "the reference does not say the card answer counts the comments and the thread is paged")
     assert "tickets alone" in said or "no board" in said, (
         "the reference does not say a project with no board reads its card")
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_the_cards_detail_shows_the_pull_request_its_record_names(
+        deployment, monkeypatch, tmp_path, merged):
+    """The board's drawer and the card's own read (#965), from the record: no forge is asked."""
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.lifecycle import record
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    tracker, sink = _tracker(), record.keyed_sink()
+    ref = tracker.create_ticket(title="Render the board", body="## Objective\nShow the queue\n")
+    url = f"/api/v1/cards/acme/{ref.lstrip('#')}"
+    assert deployment.get(url).json()["pull_request"] is None
+
+    PR = "https://forge.example/acme/pull/7"
+    for seq, event in enumerate(["pr_opened", "merged"][:1 + merged], start=1):
+        assert record.write(sink, "acme", record.Row(
+            card=canonical_ref(ref), seq=seq, event_id=event, event=event, by="the workflow",
+            facts={"pr_url": PR}))
+
+    shown = {"url": PR, "merged": merged}
+    assert deployment.get(url).json()["pull_request"] == shown
+    board = deployment.get("/api/board/acme", params={"card": ref}).json()
+    assert board["card"]["pull_request"] == shown
