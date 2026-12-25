@@ -862,14 +862,12 @@ class _NoRequirement:
 
 
 def _gates(module) -> list[str] | None:
-    """The checks the project can execute, as the breakdown reads them (None: not known)."""
-    from beeverforge.product.module import _breakdown_inputs, _gates_known
+    """The checks the project can execute, as its sources declare them (None: not known)."""
+    from beeverforge.product.module import _gates_known, _gates_of_sources
 
     module._workspace()
     try:
-        inputs = _breakdown_inputs(module, lambda *, rules=None, carrying=None: None, None,
-                                   module._sources())
-        return _gates_known(inputs.get("rules"))
+        return _gates_known(_gates_of_sources(module, module._sources()))
     finally:
         module.release()
 

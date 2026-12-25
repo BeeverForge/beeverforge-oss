@@ -446,50 +446,12 @@ def _read_natively(module) -> tuple:
     return tuple(places)
 
 
-def _takes(fn, name: str) -> bool:
-    """Whether `fn` declares the keyword `name`, by name or through `**kwargs` — read from the
-    signature, so a double written before the keyword is called exactly as before."""
-    import inspect
-
-    try:
-        params = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return False
-    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD
-                                 for p in params.values())
-
-
-def _breakdown_inputs(module, issues_for, carrying, sources: list, missing=(), *,
-                      only: bool = False) -> dict:
-    """The keywords the decomposition is handed beyond the requirement — each only when its
-    `issues_for` takes it, so a role or double written before it is called as before: the cards
-    that already execute the requirement (#563) and what each source repository decided and must
-    pass (#486). `sources` is the list the breakdown already read, never read a second time."""
-    out = {"carrying": carrying} if _takes(issues_for, "carrying") else {}
-    if missing and _takes(issues_for, "missing"):
-        out["missing"] = list(missing)
-        # …THOSE ALONE, when a person confirmed which they are (`lacking.order`)
-        if only and _takes(issues_for, "only_missing"):
-            out["only_missing"] = True
-    if _takes(issues_for, "rules"):
-        out["rules"] = _sizing_rules(
-            sources, getattr(module, "_mounted_sources", None) or {},
-            getattr(module, "_missing_sources", None) or {},
-            project=getattr(module, "project", None), own=_own_repo(module))
-    return out
-
-
-#: What a source reads as when the reader itself broke; why is in the operator's log (#486).
-_SIZING_READER_BROKE = ("the platform's reader failed (the operator's log names why), so it was "
-                        "not read")
-
-
 def _own_repo(module) -> str:
     """The project's own source repository, or "" when it cannot be said — then no source is read
     with the registry's row, and each is read at the default manifest path."""
     try:
         return module._source_repo() or ""
-    except Exception:  # a source repo that cannot be named costs the row, never the breakdown
+    except Exception:  # a source repo that cannot be named costs the row, never the read
         log.warning("BEEVERFORGE_PRODUCT_SIZING_NO_OWN_SOURCE project=%s — the project's own "
                     "source could not be named, so every source is read at the default manifest "
                     "path", getattr(getattr(module, "project", None), "name", "?"), exc_info=True)
@@ -506,44 +468,41 @@ def _of(table: dict, repo: str):
     return next((v for k, v in table.items() if k and repo_match(k, repo)), None)
 
 
-def _sizing_rules(sources: list, mounted: dict, missing: dict, *, project, own: str = "") -> list:
-    """What each source repository decided and must pass, for the breakdown's prompt (#486): its
-    ADRs, conventions and declared gates, read from the checkout `_workspace()` mounted for this
-    turn (`mounted`, repo to path) or unread with why it was not mounted (`missing`, repo to
-    reason). The project's own source (`own`) is read with the registry's row (`project`).
-
-    NEVER A STOPPED BREAKDOWN, AND ONE SOURCE AT A TIME: a source not mounted reads as unread with
-    why; a reader that fails anyway on one source gives that source an unread reason and logs the
-    failure, every other source is still read, and the breakdown still drafts and files."""
-    return [_one_source(repo, mounted, missing, project=project, own=own) for repo in sources]
-
-
-def _one_source(repo: str, mounted: dict, missing: dict, *, project, own: str):
+def _gates_of_sources(module, sources: list) -> list:
+    """The declared gates of each source repository, read from the checkout `_workspace()` mounted
+    for this turn (`sizing.read_gates`). One source at a time: a reader that fails on one is logged
+    and leaves that one unread, and the others are still read."""
     from beeverforge.product import sizing
+    from beeverforge.product.config import repo_match
 
-    try:
-        from beeverforge.product.config import repo_match
+    mounted = getattr(module, "_mounted_sources", None) or {}
+    missing = getattr(module, "_missing_sources", None) or {}
+    project = getattr(module, "project", None)
+    own = _own_repo(module)
+    read = []
+    for repo in sources:
+        try:
+            row = project if own and repo_match(repo, own) else None
+            read.append(sizing.read_gates(_of(mounted, repo), _of(missing, repo) or "",
+                                          project=row))
+        except Exception:  # whatever broke, the other sources are still read
+            log.warning("BEEVERFORGE_PRODUCT_SIZING_UNREAD project=%s source=%s — its gates could "
+                        "not be read", getattr(project, "name", "?"), repo, exc_info=True)
+            read.append(sizing.SourceGates(unread="the platform's reader failed"))
+    return read
 
-        row = project if own and repo_match(repo, own) else None
-        return sizing.read_rules(repo, _of(mounted, repo), _of(missing, repo) or "", project=row)
-    except Exception:  # whatever broke, the breakdown sizes without this source
-        log.warning("BEEVERFORGE_PRODUCT_SIZING_UNREAD project=%s source=%s — its ADRs, "
-                    "conventions and gates could not be read, so the breakdown sizes without them",
-                    getattr(project, "name", "?"), repo, exc_info=True)
-        return sizing.unread(repo, _SIZING_READER_BROKE)
 
-
-def _gates_known(rules) -> list[str] | None:
-    """The project's blocking checks as `name: command`, from the rules the breakdown read for its
-    prompt — or None when they were not read, which says nothing to the floor (readiness check (c)
-    must never judge on what is not known: a false positive starves the queue)."""
-    if not rules:
+def _gates_known(read) -> list[str] | None:
+    """The project's blocking checks as `name: command` — or None when they were not all read, which
+    says nothing to the floor (readiness check (c) must never judge on what is not known: a false
+    positive starves the queue)."""
+    if not read:
         return None
     named: list[str] = []
-    for source in rules:
-        if source.gates_unread or source.no_manifest:
+    for source in read:
+        if source.unread or source.no_manifest:
             return None
-        named += [f"{g.name}: {g.command}" for g in source.gates]
+        named += source.gates
     return named
 
 
