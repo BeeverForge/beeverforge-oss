@@ -131,6 +131,24 @@ def test_a_job_and_a_breakdown_are_counted_together_on_the_one_line(capsys):
     assert "restart: NOT safe" in job, job
 
 
+def test_a_card_that_waits_for_the_main_line_is_said_safe_until_its_work_is_run_on_it(capsys):
+    """#1627: it sleeps on the engine's clock until that line moves, and only then is there a build
+    to cut off."""
+    waits = {**JOB, "issue": "4", "state": "merging",
+             "action": {"kind": "merge_wait", "auto": True, "waits_for_main": True}}
+    runs = {**waits, "issue": "5", "action": {**waits["action"], "working": True}}
+    merges = {**waits, "issue": "6", "action": {"kind": "merge_wait", "auto": True}}
+    asks = {**JOB, "issue": "7", "state": "awaiting_your_merge", "attention": True}
+    out = _said(capsys, jobs=[waits, runs, merges, asks])
+    line = {ref: next(x for x in out.splitlines() if f"routing #{ref} " in x)
+            for ref in ("4", "5", "6", "7")}
+
+    assert "restart: safe" in line["4"] and "main line" in line["4"], line["4"]
+    assert "restart: NOT safe" in line["5"], line["5"]
+    assert "restart: NOT safe" in line["6"], line["6"]
+    assert "restart: safe" in line["7"] and "a person" in line["7"], line["7"]
+
+
 def test_an_unread_list_of_breakdowns_or_turns_is_unknown_never_nothing(capsys):
     out = _said(capsys, breakdowns=None, turns=None)
 
