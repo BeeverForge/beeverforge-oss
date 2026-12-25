@@ -1162,6 +1162,54 @@ def test_a_true_wait_becomes_a_decision_of_what_the_card_waits_for(world):
     assert world.asked == [] and world.told == []
 
 
+def test_the_card_that_needs_the_page_waits_for_the_page_card_and_then_starts_by_itself(
+        world, monkeypatch):
+    """A requirement broken into an API card, a page card and a third card that needs the page."""
+    from beeverforge import box_prove
+    from beeverforge.lifecycle import CardEvent, transition
+    from beeverforge.runtime.temporal import activities as acts
+
+    class Engine:
+        async def list_workflows(self, query):
+            for running in ():
+                yield running
+
+    async def free():
+        return 5
+
+    def scan() -> list[str]:
+        return asyncio.run(acts.scan_todo(ScanInput(
+            project="acme", board_owner="", board_number="",
+            pickup_status=_board(world).pickup_column())))
+
+    monkeypatch.setattr(acts, "engine_client", lambda: Engine())
+    monkeypatch.setattr(acts, "_floor_free", free)
+    monkeypatch.setattr(box_prove, "gate_reason", lambda *a, **k: None)
+    api = queued(world, "Serve the invoice totals", ("The API answers the total.",))
+    page = queued(world, "Show the invoice page", ("The page lists the invoices.",))
+    for other in (api, page):
+        _board(world).set_column(issue=f"#{other}", issue_url="", name="Backlog")
+    world.model.answer = answer(missing=[{
+        "criterion": 1, "needed": "the invoice page, which that card builds",
+        "looked": ["src/invoices"], "who": "tech-lead", "kind": "wait", "card": f"#{page}"}])
+    ref = queued(world, "Show the total on the invoice page")
+
+    # the pickup, as the poller runs it: the scan, then each card's door before a job exists
+    assert scan() == [ref] and not door(world, ref).ok
+    assert _tracker(world).get_ticket(ref).depends_on == [f"#{page}"]
+    assert any(f"#{page}" in said for said in comments(world, ref)), "the reason names the card"
+
+    world.model.answer = answer(step())
+    assert scan() == [], "not before the page card is delivered"
+
+    moved = transition(world.project, page, CardEvent.DELIVERED, by="the workflow", facts={
+        "note": "done", "deploy": {"status": "success", "run_sha": "a" * 40,
+                                   "merge_sha": "b" * 40}},
+        tracker=_tracker(world), board=_board(world))
+    assert not moved.refused, moved.refused
+    assert scan() == [ref] and door(world, ref).ok
+
+
 def test_no_card_is_put_in_needs_action_before_a_job_exists(world):
     """A card the rehearsal cannot size is the card's content: the product owner takes it, and the
     card waits in the backlog — never in the column of the parked jobs."""
