@@ -1326,6 +1326,9 @@ def _whose_now(one: dict) -> str:
     if str(one.get("by")) != notice.FACTORY or not one.get("first"):
         return ("The people who run the factory are told, with what you found and tried. It is "
                 "theirs from here.")
+    if one.get("with"):
+        return (f"The people who run the factory have it, by your notice {one['with']}, and nobody "
+                f"else is asked. You are told when they answer.")
     if one.get("card"):
         return ("The product owner and whoever asked for the card are asked, with what you found. "
                 "It is theirs from here.")

@@ -34,12 +34,17 @@ ever runs.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import platform
 import shutil
+import time
+import uuid
 from pathlib import Path
+
+from beeverforge.locks import Waited, lock_for
 
 log = logging.getLogger("beeverforge.toolbox")
 
@@ -186,8 +191,18 @@ def populate(*, source: Path | None = None, live: Path | None = None,
     # were, so the boxes keep a harness that runs and the next boot tries again; it does not leave
     # them with none.
     for debris in dst.glob(f"{_STAGING}*"):  # what a boot killed mid-copy or mid-swap left
-        _remove(debris)
-    staging = dst / f"{_STAGING}{os.getpid()}"
+        if not debris.name.endswith(_LOCK):
+            _remove_if_abandoned(debris)
+        elif _is_left_alone(debris):
+            _remove_if_abandoned(debris.with_name(debris.name.removesuffix(_LOCK)))
+    # not the process id: two containers on one volume can have the same one
+    staging = dst / f"{_STAGING}{uuid.uuid4().hex}"
+    with _filling(staging):
+        return _copy_and_swap(src, dst, staging, harnesses, was)
+
+
+def _copy_and_swap(src: Path, dst: Path, staging: Path, harnesses: list[str], was: dict) -> dict:
+    """The toolbox of `src` copied into `staging` and swapped into `dst`; returns the stamp."""
     try:
         for entry in src.iterdir():
             if entry.name != STAMP:
@@ -238,6 +253,59 @@ def populate(*, source: Path | None = None, live: Path | None = None,
 #: the old toolbox is moved aside during the swap. Hidden, so it is never taken for a harness.
 _STAGING = ".toolbox-staging-"
 _OLD = ".old"
+#: Beside a staging directory, the lock whoever fills it holds.
+_LOCK = ".lock"
+
+
+@contextlib.contextmanager
+def _filling(staging: Path):
+    """`staging` held as being filled, from before it exists, so another boot leaves it alone; the
+    kernel lets go of a holder that dies. A volume that holds no lock gets its copy all the same,
+    seen by no other boot as before there was one."""
+    lock = lock_for(f"{staging}{_LOCK}")
+    try:
+        lock.acquire(timeout=0)
+    except OSError as exc:
+        log.warning("BEEVERFORGE_TOOLBOX_UNLOCKED no lock could be taken at %s (%s): a worker that "
+                    "starts now could remove this copy while it is made", lock.path,
+                    str(exc)[:160])
+        yield
+        return
+    try:
+        yield
+    finally:
+        if not staging.exists():  # one left behind keeps its lock file for the next boot
+            Path(lock.path).unlink(missing_ok=True)
+        lock.release()
+
+
+#: A lock file with no staging directory is a boot about to make one, or one that died there.
+_LOCK_KEPT = 3600
+
+
+def _is_left_alone(lock: Path) -> bool:
+    try:
+        return (not lock.with_name(lock.name.removesuffix(_LOCK)).exists()
+                and time.time() - lock.stat().st_mtime > _LOCK_KEPT)
+    except OSError:
+        return False
+
+
+def _remove_if_abandoned(staging: Path) -> None:
+    """Remove a staging directory nobody is filling, with its lock file. Where the volume holds no
+    lock nobody can say they fill it, and it goes as it did before there was one."""
+    lock = lock_for(f"{staging}{_LOCK}")
+    try:
+        lock.acquire(timeout=0)
+    except Waited:
+        return
+    except OSError:
+        return _remove(staging)
+    try:
+        _remove(staging)
+        Path(lock.path).unlink(missing_ok=True)
+    finally:
+        lock.release()
 
 
 def _put_back(dst: Path, staging: Path, old: Path, moved: list[str], aside: list[str],

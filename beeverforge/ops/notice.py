@@ -660,7 +660,9 @@ def to_people(project, notice_id: str, *, tried: str) -> dict | None:
         return one
     report = _clean_lines(tried, REPORT_CHARS)
     if str(one.get("by")) == FACTORY:
-        _left_of_the_factorys_own(project, one, report, lang)
+        one["with"] = _the_operators_have(project, one)
+        if not one["with"]:
+            _left_of_the_factorys_own(project, one, report, lang)
         messages.release(name, token=one["token"], answer=PASSED_ON, by=SESSION_LEAD)
         return one
     if not _to_the_inbox(project, one["token"], one["id"], seen=str(one.get("seen") or ""),
@@ -675,6 +677,38 @@ def to_people(project, notice_id: str, *, tried: str) -> dict | None:
         _on_the_card(project, str(one["card"]), one["id"], str(one.get("seen") or ""),
                      by=str(one.get("by") or PRODUCT), language=lang)
     return one
+
+
+def _the_operators_have(project, one: dict) -> str:
+    """The notice by which the session told the operators of `one`'s card SINCE `one` was raised,
+    still unanswered; "" when there is none.
+
+    SEEN IN USE (#1632). A card stopped for a credential the factory's builds do not have. The
+    session reported it to the operators and then passed the card's notice on, and whoever had
+    asked for the card was asked how they saw a refused download. What is already with who can mend
+    it is asked of nobody else; the answer comes back to the session (`answered_to_the_session`)."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    if not one.get("card"):
+        return ""
+    card, since = canonical_ref(str(one["card"])), str(one.get("at") or "")
+    return next((other["id"] for other in reversed(unanswered(project))
+                 if other.get("by") == SESSION_LEAD and str(other["at"]) >= since
+                 and canonical_ref(str(other.get("card") or "")) == card), "")
+
+
+def answered_to_the_session(project, *, since: str) -> list[dict]:
+    """The notices the session raised and an operator answered since `since`, oldest first: each
+    one's record with its `id`, when it was answered (`at`) and whether they say it is `resolved`.
+    RAISES when the messages could not be read."""
+    from beeverforge.memory import messages
+
+    return [{**record, "id": id_of(ask.token), "at": closed.ts,
+             "resolved": closed.answer == RESOLVED}
+            for ask, closed in messages.asked(getattr(project, "name", "") or "", whole=False)
+            if closed is not None and ask.token.startswith(TOKEN) and closed.ts >= since
+            and closed.answer in (RESOLVED, NOT_OURS)
+            and (record := _record_of(ask)).get("by") == SESSION_LEAD]
 
 
 def _left_of_the_factorys_own(project, one: dict, report: str, language) -> None:

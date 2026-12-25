@@ -29,11 +29,13 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
+from urllib.parse import quote
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
@@ -80,6 +82,7 @@ from beeverforge.contracts.review_threads import GivenThread, ThreadAnswer
 from beeverforge.contracts.run import WHY_IT_WAS_NOT_MERGED, MergeHold
 from beeverforge.credentials import box_launch_credentials, box_options
 from beeverforge.factory import build_runner, resolve_box_image
+from beeverforge.locks import Waited, lock_for
 from beeverforge.observability import limits, logs
 from beeverforge.orchestrator import child_criteria
 from beeverforge.registry import ProjectRegistry
@@ -406,9 +409,90 @@ def _the_job_of(box) -> tuple[str, str]:
     return box.project, str(box.issue).lstrip("#")
 
 
-def _at_work(box, stop: Stop, fn):
-    """`fn`, seen at work on its job from its thread's first step to its last."""
+class _CardBox:
+    """The card's box, held against the other processes that share the state volume (#1297), by a
+    lock the kernel lets go of when its holder dies. Taken and released on a thread of its own: a
+    lock is released by the thread that took it, and it is taken before the work's thread starts."""
+
+    def __init__(self, project: str, card: str) -> None:
+        path = (namespace._state_dir() / "card-boxes"
+                / f"{quote(project, safe='')}--{quote(card, safe='')}.lock")
+        self._lock = lock_for(path, key=f"card-box:{project}:{card}")
+        self._thread = ThreadPoolExecutor(1, thread_name_prefix="card-box")
+        self._mutex = threading.Lock()
+        self._claimed = self._let_go = False
+
+    async def take(self, timeout: float) -> None:
+        await asyncio.get_running_loop().run_in_executor(
+            self._thread, partial(self._lock.acquire, timeout=timeout))
+
+    def claim(self) -> bool:
+        """The work's thread starts: the release is its from here on."""
+        with self._mutex:
+            self._claimed = not self._let_go
+            return self._claimed
+
+    def release_if_unclaimed(self) -> None:
+        """For work cancelled before its thread ever started."""
+        self.release(wait=False, claimed=False)
+
+    def release(self, *, wait: bool = True, claimed: bool = True) -> None:
+        """Let go, once. `claimed` False leaves it to the work's thread where that one started:
+        decided with `claim` under one lock, or the work could start on a box let go."""
+        with self._mutex:
+            if self._let_go or (self._claimed and not claimed):
+                return
+            self._let_go = True
+        # queued behind a `take` still waiting; one that never got it has nothing to release
+        released = self._thread.submit(self._lock.release)
+        self._thread.shutdown(wait=False)
+        if wait:
+            released.result()
+
+
+async def _the_box_is_held(box, detail: str) -> _CardBox | None:
+    """The card's box for this attempt, waited for as `_the_earlier_attempt_ends` waits, and
+    refused the same way. That one tells an attempt of this process to end; another process's can
+    only be waited for. None for a remote box, whose retry takes up the task already running, and
+    where the state directory cannot hold a lock: one process is then guarded as before."""
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    if installed_box_traits(getattr(box, "sandbox", "") or default_sandbox()).remote:
+        return None
+    held = _CardBox(*_the_job_of(box))
+    try:
+        for look in range(_LOOKS_FOR_THE_EARLIER + 1):
+            if look:
+                activity.heartbeat(f"{detail} — waiting for the earlier attempt to end")
+            try:
+                await held.take(_A_LOOK if look else 0)
+                return held
+            except Waited:
+                if not look:
+                    activity.logger.warning(
+                        "BEEVERFORGE_EARLIER_ATTEMPT %s — another worker process holds this "
+                        "card's box: it is waited for", detail)
+        raise ApplicationError(
+            "an earlier attempt of this job is still at work in another worker process and did "
+            f"not end within {_LOOKS_FOR_THE_EARLIER * _A_LOOK / 60:g} minutes, so this one was "
+            "not started: both would work in the same box. Resume tries again once that process "
+            "is done with it.", type="EarlierAttemptAtWork", non_retryable=True)
+    except OSError as exc:
+        held.release(wait=False)
+        activity.logger.warning("BEEVERFORGE_CARD_BOX_UNLOCKED %s — no lock could be taken in the "
+                                "state directory (%s): another worker process would not be seen",
+                                detail, str(exc)[:160])
+        return None
+    except BaseException:
+        held.release(wait=False)
+        raise
+
+
+def _at_work(box, stop: Stop, fn, held: _CardBox | None = None):
+    """`fn`, seen at work on its job from its thread's first step to its last, holding `held`."""
     def work():
+        if held is not None and not held.claim():
+            raise RuntimeError("the attempt was cancelled before its work started")
         mine, job = _Attempt(stop), _the_job_of(box)
         with _AT_WORK_LOCK:
             _AT_WORK[job] = mine
@@ -418,6 +502,8 @@ def _at_work(box, stop: Stop, fn):
             with _AT_WORK_LOCK:
                 if _AT_WORK.get(job) is mine:  # a remote retry may be at work beside it by now
                     del _AT_WORK[job]
+            if held is not None:
+                held.release()
             mine.over.set()
 
     return work
@@ -436,7 +522,8 @@ async def _the_earlier_attempt_ends(box, detail: str) -> None:
     a retry, and the launcher hands it the task that is running.
 
     ONE THAT WILL NOT END REFUSES THIS ONE, in a sentence the job parks with: two attempts at work
-    in one box is the defect. A dead worker's attempt is not seen here, and died with it."""
+    in one box is the defect. A dead worker's attempt is not seen here, and died with it; another
+    live process's is `_the_box_is_held`'s to see."""
     with _AT_WORK_LOCK:
         earlier = _AT_WORK.get(_the_job_of(box))
     if earlier is None:
@@ -710,15 +797,19 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -
     correlation = getattr(box, "correlation_id", "") if box is not None else ""
     if correlation:
         fn = _with_correlation(correlation, fn)
+    held = None
     if stop is not None and box is not None:
         await _the_earlier_attempt_ends(box, detail)
-        fn = _at_work(box, stop, fn)
+        held = await _the_box_is_held(box, detail)
+        fn = _at_work(box, stop, fn, held)
     if stop is not None:
         # THE RUNNER ASKS THE ENGINE BEFORE IT PUBLISHES (review of #453): a heartbeat reaches the
         # server at most once a throttled minute, and a terminate is heard only then
         stop.ask = _the_engine_asked(asyncio.get_running_loop())
         _THE_STOP.set(stop)
     work = asyncio.create_task(asyncio.to_thread(fn))
+    if held is not None:
+        work.add_done_callback(lambda _: held.release_if_unclaimed())
     try:
         while not work.done():
             note = ""
