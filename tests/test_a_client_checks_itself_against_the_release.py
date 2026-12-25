@@ -2,22 +2,23 @@
 
 The test that pinned the contract's route table to the code never asked a route for its answer,
 held one client, read as text, and lived in `tests/`, which the package does not ship.
-`beeverforge.conformance.client` is the suite a client runs — the default
-front end and a screen of one's own alike — and this file holds it two-sided, the way the adapter
-suite is held: our own client runs GREEN through the same function the command runs, and a client
-or an API that breaks a rule runs RED, naming it.
+`beeverforge.conformance.client` is the suite a client runs, BeeverForge's panel and a screen of
+one's own alike, and this file holds it two-sided, the way the adapter suite is held: a whole front
+end runs GREEN through the same function the command runs, and a client or an API that breaks a rule
+runs RED, naming it.
+
+THE WHOLE FRONT END IS A FILE, `tests/fixtures/a_front_end.json`: every route, field and event kind
+the core's own page used up to release 0.4.0, kept when the page was deleted. What the panel uses
+today is the panel's to declare and to check, in its own repository.
 
 WHAT IS PROVEN HERE:
 
-  · the default front end's manifest, read from the page, holds against the app — populated, and
-    holding nothing, where every read answers its refusal — and so does a credentialed run;
-  · that manifest is what the page calls: every address the page writes is one of its routes, a
-    call the page adds is in it with its method, and the explanation of a call is not a call;
+  · that manifest holds against the app — populated, and holding nothing, where every read answers
+    its refusal — and so does a credentialed run;
   · a manifest naming what the API does not have — a route, a field, an event kind or its field —
     fails, naming it, and one naming only what it has passes;
   · an API answering outside what it promises — an unnamed status, a body outside its model, a
     refusal without a sentence, another release, the wrong 401 — fails, naming it;
-  · a call whose method or route the page's text cannot say is named, never guessed;
   · the suite only reads, a manifest it cannot read is refused in one sentence, and the command
     says CONFORMANT or NOT CONFORMANT with the exit code a CI job branches on — 2 for a credential
     it cannot use, 1 for a dependency that cannot answer or an API that stops answering mid-run, never a traceback, and never a run
@@ -45,19 +46,13 @@ from beeverforge.conformance.client import (
     ManifestError,
     check_client,
     parse_manifest,
+    read_manifest,
 )
-from beeverforge.conformance.front_end import (
-    EVENT_FIELDS,
-    FIELDS,
-    PAGE,
-    _code,
-    calls,
-    declared,
-)
-from beeverforge.conformance.front_end import manifest as front_end
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs" / "reference" / "the-client-contract-suite.md"
+#: The manifest of a whole front end.
+WHOLE = ROOT / "tests" / "fixtures" / "a_front_end.json"
 
 #: What fills the bench's routes: its one project, a job with a journal, an address to read.
 BENCH = {"project": "acme", "issue": "12", "repo_path": "/srv/acme"}
@@ -264,14 +259,14 @@ def empty(monkeypatch, tmp_path):
     return TestClient(app)
 
 
-# ── the default front end is the first green run ────────────────────────────────────────────────
+# ── a whole front end is the first green run ────────────────────────────────────────────────────
 
-def test_the_default_front_end_holds_against_a_populated_release(bench):
+def test_a_whole_front_end_holds_against_a_populated_release(bench):
     asked, answered = [], {}
     bench.event_hooks = {
         "request": [lambda request: asked.append(request.method)],
         "response": [lambda answer: answered.update({str(answer.request.url): answer.status_code})]}
-    ours = declared()
+    ours = read_manifest(str(WHOLE))
 
     report = check_client(bench, ours, params=BENCH)
 
@@ -292,7 +287,7 @@ def test_the_default_front_end_holds_against_a_populated_release(bench):
 def test_against_a_release_that_holds_nothing_every_read_answers_a_refusal_it_names(empty):
     """Every `{project}` is the probe no deployment holds, so each read that takes one answers
     its refusal — and each refusal is one the description names for that read."""
-    report = check_client(empty, declared())
+    report = check_client(empty, read_manifest(str(WHOLE)))
 
     assert report.findings == [], _said(report)
     assert any("not checked" in n for n in report.notes), report.notes
@@ -305,7 +300,7 @@ def gated(empty, monkeypatch):
 
 
 def test_a_credentialed_run_checks_the_401_and_holds(gated):
-    report = check_client(gated, declared(), credential="the-operator")
+    report = check_client(gated, read_manifest(str(WHOLE)), credential="the-operator")
 
     assert report.findings == [], _said(report)
     assert not any("not checked" in n for n in report.notes), report.notes
@@ -352,28 +347,18 @@ def test_a_credentialed_run_holds_the_401_of_no_credential_on_its_own(gated):
     assert "with no credential answered 200" in _said(report)
 
 
-# ── the fields the default front end declares ───────────────────────────────────────────────────
+def test_the_whole_front_end_is_the_size_the_guide_says():
+    ours = read_manifest(str(WHOLE))
+    said = re.search(r"(\d+) routes and (\d+) event\s+kinds", GUIDE.read_text(encoding="utf-8"))
 
-def test_every_declared_field_is_of_a_route_the_page_calls_and_named_in_its_code():
-    code = _code(PAGE.read_text(encoding="utf-8"))
-    routes = {(r["method"], r["path"]) for r in front_end()["routes"]}
-    kinds = {e["kind"] for e in front_end()["events"]}
-
-    assert set(FIELDS) <= routes, sorted(set(FIELDS) - routes)
-    assert set(EVENT_FIELDS) <= kinds, sorted(set(EVENT_FIELDS) - kinds)
-    for names in [*FIELDS.values(), *EVENT_FIELDS.values()]:
-        for part in {p for name in names for p in name.split(".")}:
-            assert re.search(rf"\.{part}\b|[\"']{part}[\"']", code), f"the page never names {part}"
+    assert (len(ours.routes), len(ours.events)) == tuple(map(int, said.groups())) == (41, 12)
+    assert {"POST", "WS"} < {r.method for r in ours.routes}
+    assert any(r.fields for r in ours.routes) and any(e.fields for e in ours.events)
 
 
-def test_the_front_ends_manifest_carries_its_fields():
-    ours = declared()
+# ── a release that drops what the front end reads ───────────────────────────────────────────────
 
-    assert {r.path: r.fields for r in ours.routes}["/api/whoami"] == FIELDS["GET", "/api/whoami"]
-    assert {e.kind: e.fields for e in ours.events}["said"] == EVENT_FIELDS["said"]
-
-
-def test_a_field_the_page_relies_on_that_the_release_drops_fails_the_run_naming_it(empty):
+def test_a_field_the_client_relies_on_that_the_release_drops_fails_the_run_naming_it(empty):
     def dropped(request):
         if request.url.path != "/openapi.json":
             return None
@@ -383,130 +368,21 @@ def test_a_field_the_page_relies_on_that_the_release_drops_fails_the_run_naming_
         del document["components"]["schemas"][ref.rsplit("/", 1)[-1]]["properties"]["display"]
         return httpx.Response(200, json=document)
 
-    report = check_client(_through(empty, dropped), declared())
+    report = check_client(_through(empty, dropped), read_manifest(str(WHOLE)))
 
     assert _rules(report) == ["client.field"], _said(report)
     assert "/api/whoami answers no field `display`" in _said(report)
 
 
-def test_an_event_field_the_page_relies_on_that_the_release_drops_fails_the_run(empty, monkeypatch):
+def test_an_event_field_the_client_relies_on_that_the_release_drops_fails_the_run(empty, monkeypatch):
     from beeverforge.api import events
 
     monkeypatch.setitem(events.DATA_MODELS, "said", events.EventData)
 
-    report = check_client(empty, declared())
+    report = check_client(empty, read_manifest(str(WHOLE)))
 
     assert set(_rules(report)) == {"client.event-field"}, _said(report)
     assert "`said` carries no field `speaker`" in _said(report)
-
-
-# ── the default front end's manifest is what the page calls ─────────────────────────────────────
-
-def test_every_address_the_page_calls_is_a_route_of_its_manifest():
-    routes = {(r["method"], r["path"]) for r in front_end()["routes"]}
-    paths = {p for _m, p in routes}
-
-    # read a second, cruder way: the literal start of each address is the start of a route
-    literals = re.findall(r"""["'`](/api/[\w/.-]*)""", _code(PAGE.read_text(encoding="utf-8")))
-    assert literals
-    from beeverforge.conformance.front_end import _reaches
-
-    for literal in literals:
-        assert any(p.startswith(literal) if literal.endswith("/") else _reaches(literal, p)
-                   for p in paths), literal
-    from beeverforge.conformance.front_end import _release_routes
-
-    assert routes <= _release_routes(), sorted(routes - _release_routes())
-    assert ("WS", "/api/stream") in routes and ("WS", "/api/product/stream") in routes
-    assert ("POST", "/api/act/{name}") in routes and ("GET", "/api/floor/{project}") in routes
-
-
-def test_the_page_branches_on_event_kinds_its_manifest_names():
-    kinds = {e["kind"] for e in front_end()["events"]}
-
-    assert {"update", "bye", "said", "reply", "refused"} <= kinds, sorted(kinds)
-
-
-def _page(extra: str) -> str:
-    return PAGE.read_text(encoding="utf-8").replace("</script>", extra + "\n</script>", 1)
-
-
-def test_a_call_the_page_adds_is_in_its_manifest_with_its_method():
-    page = _page('async function added(p){await mfetch("/api/jobs",{method:"POST",body:"{}"});'
-                 'await mfetch(`/api/promote/${p}/${p}`,{headers:{},method:"POST"})}')
-
-    added = calls(page) - calls(PAGE.read_text(encoding="utf-8"))
-
-    assert added == {("POST", "/api/jobs"), ("POST", "/api/promote/{project}/{issue}")}, added
-
-
-def test_the_explanation_of_a_call_is_not_a_call():
-    page = _page('/* mfetch("/api/temporal/jobs",{method:"POST"}) */\n'
-                 '  // mfetch("/api/v1/version")')
-
-    assert calls(page) == calls(PAGE.read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("call", [
-    'const o={method:"DELETE"};mfetch("/api/whoami",o)',
-    'mfetch("/api/whoami",{method:m?"DELETE":"PUT"})',
-    'mfetch("/api/whoami",{...o})',
-], ids=["options in a variable", "method not a literal", "options spread"])
-def test_a_call_whose_method_the_page_does_not_write_is_named_never_read_as_a_get(empty, call):
-    page = _page(f"async function unread(m,o){{{call}}}")
-
-    added = calls(page) - calls(PAGE.read_text(encoding="utf-8"))
-    assert added == {("?", "/api/whoami")}, added
-    report = check_client(empty, declared(page))
-
-    assert _rules(report) == ["client.route"], _said(report)
-    assert "? /api/whoami is a call whose method cannot be read off the page" in _said(report)
-
-
-def test_a_method_the_options_write_is_read_past_what_they_nest():
-    page = _page('async function nested(){await mfetch("/api/jobs",'
-                 '{headers:{method:"GET"},method:"POST"})}')
-
-    assert calls(page) - calls(PAGE.read_text(encoding="utf-8")) == {("POST", "/api/jobs")}
-
-
-@pytest.mark.parametrize(("call", "method"), [
-    ('mfetch("/api/jobs",{"method":"DELETE"})', "DELETE"),
-    ("mfetch(\"/api/jobs\",{'method':'DELETE'})", "DELETE"),
-    ('mfetch("/api/jobs",{headers:{},"method":"POST"})', "POST"),
-    ('mfetch("/api/jobs",{"method":m})', "?"),
-    ("mfetch(\"/api/jobs\",{'method':m?\"DELETE\":\"PUT\"})", "?"),
-], ids=["double quotes", "single quotes", "after another key", "quoted, not a literal",
-        "single quotes, a ternary"])
-def test_a_quoted_method_key_is_read_as_the_bare_one(call, method):
-    """`{"method":"DELETE"}` is the same options as `{method:"DELETE"}`: it is never the GET."""
-    page = _page(f"async function quoted(m){{await {call}}}")
-
-    assert calls(page) - calls(PAGE.read_text(encoding="utf-8")) == {(method, "/api/jobs")}
-
-
-@pytest.mark.parametrize("address", ["`/api/${x}`", '"/api/"+x', "`/api/v1/${x}`"])
-def test_an_address_whose_route_is_a_runtime_value_is_named_not_every_route(empty, address):
-    page = _page(f"async function any(x){{await api({address})}}")
-
-    added = calls(page) - calls(PAGE.read_text(encoding="utf-8"))
-    assert len(added) == 1 and {m for m, _p in added} == {"GET"}, added
-    ((_m, written),) = added
-    assert written.endswith("/${…}"), added
-    report = check_client(empty, declared(page))
-
-    assert _rules(report) == ["client.route"], _said(report)
-    assert "whose route cannot be read off the page" in _said(report)
-
-
-def test_a_call_to_a_route_the_release_does_not_have_is_named_by_the_suite(empty):
-    page = _page('async function gone(){await api("/api/no-such-read")}')
-    assert ("GET", "/api/no-such-read") in calls(page)
-
-    report = check_client(empty, declared(page))
-
-    assert _rules(report) == ["client.route"], _said(report)
-    assert "GET /api/no-such-read" in _said(report)
 
 
 # ── a client that names what the API does not have ──────────────────────────────────────────────
@@ -632,12 +508,10 @@ def test_an_address_that_does_not_answer_is_named():
     ({"method": "GET", "path": "/api/v1/${x}"}, "has a runtime value"),
     ({"method": "GET", "path": "/api/v1/${…}"}, "has a runtime value"),
 ], ids=["?", "${x}", "${…}"])
-def test_what_only_the_page_reader_writes_is_refused_from_a_written_manifest(empty, monkeypatch,
-                                                                             tmp_path, route,
-                                                                             said):
-    """`?` and `${…}` are the default front end's reader naming what a page's text cannot say. A
-    manifest someone wrote names its methods and paths: either is the exit-2 refusal, in one
-    sentence, never a run that fails `client.route`."""
+def test_a_method_or_a_route_left_to_run_time_is_refused(empty, monkeypatch, tmp_path, route, said):
+    """What a tool that reads calls out of a page's source writes for one it could not read. A
+    manifest names its methods and paths: either is the exit-2 refusal, in one sentence, never a
+    run that fails `client.route`."""
     mine = tmp_path / "mine.json"
     mine.write_text(json.dumps({"schema": SCHEMA, "client": "acme dashboard", "routes": [route]}))
 
@@ -650,21 +524,6 @@ def test_what_only_the_page_reader_writes_is_refused_from_a_written_manifest(emp
     assert got.exit_code == 2, got.output
     assert said in got.output and len(got.output.strip().splitlines()) == 1, got.output
     assert "client.route" not in got.output and "Traceback" not in got.output
-
-
-def test_the_page_reader_alone_may_write_what_it_cannot_read():
-    """The same rows the reader writes: through `declared` they hold, and the page's own rows read
-    the same through either door."""
-    page = _page('async function unread(o,x){mfetch("/api/whoami",o);await api(`/api/${x}`)}')
-    data = front_end(page)
-
-    assert {("?", "/api/whoami"), ("GET", "/api/${…}")} <= {(r.method, r.path)
-                                                            for r in declared(page).routes}
-    with pytest.raises(ManifestError):
-        parse_manifest(data)
-    today = front_end()
-    assert declared().routes == parse_manifest(today).routes
-    assert len(today["routes"]) == 41, len(today["routes"])
 
 
 @pytest.mark.parametrize(("data", "said"), [
@@ -687,17 +546,29 @@ def test_a_manifest_the_suite_cannot_read_is_refused_in_one_sentence(data, said)
 
 
 def _cli(monkeypatch, http, *args):
+    """The command, with the whole front end's manifest unless `args` names another."""
     from beeverforge import cli
 
     monkeypatch.setattr(cli, "_client_http", lambda _address: http)
+    if "--manifest" not in args:
+        args = ("--manifest", str(WHOLE), *args)
     return CliRunner().invoke(cli.app, ["conformance-client", "http://api.test", *args])
 
 
-def test_the_command_says_conformant_for_the_default_front_end(bench, monkeypatch):  
+def test_the_command_asks_for_a_manifest():
+    """There is no client of its own to fall back on: a run without one would check nothing."""
+    from beeverforge import cli
+
+    got = CliRunner().invoke(cli.app, ["conformance-client", "http://api.test"])
+
+    assert got.exit_code == 2 and "--manifest" in re.sub(r"\x1b\[[0-9;]*m", "", got.output), got.output
+
+
+def test_the_command_says_conformant_for_a_whole_front_end(bench, monkeypatch):
     got = _cli(monkeypatch, bench, *[a for k, v in BENCH.items() for a in ("--param", f"{k}={v}")])
 
     assert got.exit_code == 0, got.output
-    assert "CONFORMANT — the default front end" in got.output and "FAIL" not in got.output
+    assert "CONFORMANT — a whole front end" in got.output and "FAIL" not in got.output
 
 
 def test_the_command_fails_a_client_naming_what_it_uses_and_the_api_lacks(empty, monkeypatch,

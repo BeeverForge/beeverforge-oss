@@ -2,8 +2,8 @@
 
 Four streams carry frames today, each in a shape of its own: the floor's socket (`/api/stream`), the
 product chat's socket (`/api/product/stream`), the durable jobs' state (`/api/temporal/stream`) and
-one run's log (`/api/jobs/{project}/{issue}/stream`). A screen of one's own had to read
-`panel.html` to learn any of them. This module describes them ONCE:
+one run's log (`/api/jobs/{project}/{issue}/stream`). A screen of one's own had to read another
+screen's code to learn any of them. This module describes them ONCE:
 
   · an ENVELOPE — `kind`, `id`, `at`, `project`, `product` when one applies, and `data`;
   · a DATA MODEL PER KIND, which is what each stream's frame of that kind carries today.

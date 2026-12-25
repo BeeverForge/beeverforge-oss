@@ -202,8 +202,7 @@ looking.
 
 `view.connect()` opened a fresh gRPC client to the durable engine on every call, and every read-side
 caller resolves through it — `/api/floor` and `/api/floor/{project}`, one of which the panel page
-re-reads on every engine frame (`panel.html::applyEngine`, so the SSE stream's 2 s tick plus a 20 s
-safety refresh), plus `/api/inbox`, `/api/temporal/jobs`, `/api/decisions` and the action catalog.
+re-read on every engine frame (so the SSE stream's 2 s tick plus a 20 s safety refresh), plus `/api/inbox`, `/api/temporal/jobs`, `/api/decisions` and the action catalog.
 Nothing released one.
 
 Measured by the reporter on **2026-09-15** (GitHub issue #134), on a freshly restarted panel with

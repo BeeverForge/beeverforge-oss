@@ -6,19 +6,17 @@ writes and the legacy unsalted SHA-256 entries it still accepts. The verbs still
 carry a deprecation notice and are safe to repeat; a write is atomic and a rerun completes it. A
 corrupt store says its reason and neither grants silently nor denies silently.
 
-The panel's approval dialog also says when the deployment turned the step-up off, and offers a
-"sign in again" link that returns to the same card when an old sign-in was refused.
+The approval's read also says when the deployment turned the step-up off, and the refusal of an old
+sign-in names the login that makes a fresh one, which returns to the page it was asked from.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import html as html_lib
 import json
 import logging
 import os
-import re
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -42,7 +40,6 @@ from beeverforge.identity.people import PeopleStore
 from beeverforge.policy import authz
 from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime import start_scope
-from tests.test_a_refusal_is_not_an_answer import run as run_js
 from tests.the_card_at_its_last_gate import at_its_last_gate
 
 WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
@@ -364,7 +361,7 @@ def promote_client(tmp_path, monkeypatch):
     return TestClient(panel_app)
 
 
-def test_the_approve_dialog_says_when_step_up_is_off(promote_client, monkeypatch):
+def test_the_approvals_read_says_when_step_up_is_off(promote_client, monkeypatch):
     monkeypatch.setenv(WINDOW_ENV, "0")
     off = promote_client.get("/api/promote/demo/7").json()
     monkeypatch.delenv(WINDOW_ENV, raising=False)
@@ -372,26 +369,6 @@ def test_the_approve_dialog_says_when_step_up_is_off(promote_client, monkeypatch
 
     assert off["step_up_seconds"] == 0
     assert default["step_up_seconds"] == 300
-
-    def shown(info: dict) -> str:
-        return run_js(
-            f"routes={{'/api/promote/demo/7':[{{status:200,body:{json.dumps(info)}}}]}};"
-            "await openPromote('demo','7');return shown",
-            "openPromote", "promoteDialog", "promoteStepUpLink", "_promoteDialogShow",
-            stubs="let shown='';function modal(h){shown=h}document.querySelectorAll=()=>[];"
-                  "let _sug={};")
-
-    off_html, default_html = shown(off), shown(default)
-
-    assert 'id="pv_stepup"' in off_html
-    assert "Step-up is off" in off_html
-    assert f"{WINDOW_ENV}=0" in off_html
-    assert "Confirm release" in off_html
-    note, button = off_html.index('id="pv_stepup"'), off_html.index('data-act="submitPromote"')
-    assert note < button and "</div>" not in off_html[note:button], (
-        "the note is not beside the approve button")
-    assert 'id="pv_stepup"' not in default_html
-    assert "Step-up is off" not in default_html
 
 
 @pytest.fixture
@@ -422,8 +399,7 @@ def _sign_in(client: TestClient, issuer: Issuer, path: str, *, auth_time: int) -
     return parse_qs(urlparse(out.headers["location"]).query)
 
 
-def test_the_dialog_offers_sign_in_again_on_an_old_sign_in_and_it_returns_to_the_card(
-        sso_panel, monkeypatch):
+def test_the_refusal_of_an_old_sign_in_names_the_login_that_returns_to_the_card(sso_panel):
     client, issuer = sso_panel
     now = int(time.time())
     _sign_in(client, issuer, f"{LOGIN_PATH}?next=/p/demo/card/7", auth_time=now - 3600)
@@ -434,28 +410,8 @@ def test_the_dialog_offers_sign_in_again_on_an_old_sign_in_and_it_returns_to_the
     detail = stale.json()["detail"]
     assert f"{LOGIN_PATH}?step_up=1" in detail
 
-    html = run_js(
-        "nodes['#pv_login']=node();nodes['#pv_login'].value='ana@acme.example';"
-        "nodes['#pv_pass']=node();nodes['#pv_pass'].value='typed-password';"
-        "nodes['#pv_ver']=node();nodes['#pv_ver'].value='1.2.0';"
-        "nodes['#pv_comment']=node();nodes['#pv_comment'].value='';"
-        f"routes={{'/api/temporal/approve/demo/7':[{{status:403,body:{{detail:"
-        f"{json.dumps(detail)}}}}}]}};"
-        "await submitPromote('demo','7');return shown",
-        "submitPromote", "promoteDialog", "promoteStepUpLink", "_promoteDialogShow",
-        stubs="let shown='';function modal(h){shown=h}function closeModal(){}"
-              "document.querySelectorAll=()=>[];let _promoteInfo={};let _sug={};")
-    assert "Sign in again" in html
-    found = re.search(r'<a id="pv_signin_again" href="([^"]+)"', html)
-    assert found, html
-    href = html_lib.unescape(found.group(1))
-    parsed = urlparse(href)
-    assert parsed.path == LOGIN_PATH
-    query = parse_qs(parsed.query)
-    assert query["step_up"] == ["1"]
-    assert query["next"] == ["/p/demo/card/7"]
-
-    out = client.get(href, follow_redirects=False)
+    # the address the refusal names, with the page to come back to, as a front end follows it
+    out = client.get(f"{LOGIN_PATH}?step_up=1&next=/p/demo/card/7", follow_redirects=False)
     assert out.status_code == 302, out.text
     asked = parse_qs(urlparse(out.headers["location"]).query)
     assert asked["max_age"] == ["300"]

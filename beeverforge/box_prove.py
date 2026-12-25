@@ -3861,7 +3861,7 @@ def health(project) -> dict:
 
     THE BOX WAS INVISIBLE, and that is the whole reason this exists. `box prove` writes a proof,
     `gate_reason` reads it and silently returns `[]` from the poller, and NO human surface showed
-    either: measured on `panel.html`, all 41 occurrences of "box" were CSS (`box-shadow`,
+    either: measured on the panel of the time, all 41 occurrences of "box" were CSS (`box-shadow`,
     `border-box`). So the state that decides whether a factory picks up work at all had a file, a
     gate and no window — which for a product built on unattended runs is the one thing a client
     wants to see. The product owner: *"without the BOXes showing a healthy, visible status, this

@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -417,23 +416,6 @@ def test_the_rubric_is_shown_with_the_verdict():
         assert "delivery-review 1.0.0" in text and review.rubric_hash[:12] in text
         assert "scope_adherence 2/4" in text
     assert "rubric: delivery-review 1.0.0" in verdict.line(seen)
-
-
-def test_the_panel_draws_the_rubric_of_a_verdict_that_has_one():
-    """Executed, not read: the page's own `reviewHtml`."""
-    if not (node := shutil.which("node")):
-        pytest.skip("node is not on PATH")
-    page = (ROOT / "beeverforge" / "api" / "panel.html").read_text()
-    body = page[page.index("function reviewHtml("):]
-    body = body[:body.index("\n}\n") + 3]
-    seen = [{"word": "Approved", "level": "ok", "rubric": "delivery-review 1.0.0"},
-            {"word": "Approved", "level": "ok"}]
-    got = subprocess.run([node, "-e", "const esc=s=>String(s);\n" + body + "\nconsole.log("
-                          f"JSON.stringify({json.dumps(seen)}.map(reviewHtml)));"],
-                         capture_output=True, text=True, timeout=60)
-    assert got.returncode == 0, got.stderr[:400]
-    with_one, without = json.loads(got.stdout)
-    assert "rubric: delivery-review 1.0.0" in with_one and "rubric" not in without
 
 
 def test_a_verdict_from_before_rubrics_reads_as_before_and_says_unavailable():

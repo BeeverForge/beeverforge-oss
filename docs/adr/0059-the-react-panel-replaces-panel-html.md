@@ -1,6 +1,6 @@
 # ADR 0059 — The panel is rebuilt in React in a repository of its own, and replaces `panel.html`
 
-- **Status:** Accepted (decided on #547, 2026-11-16, 2026-11-17 and 2026-11-29; being built by the milestone "The new panel" in BeeverForge/beeverforge-panel; the core's compose file starts it by default since BeeverForge/beeverforge-panel#20, with D7's way back for one release)
+- **Status:** Accepted (decided on #547, 2026-11-16, 2026-11-17 and 2026-11-29; being built by the milestone "The new panel" in BeeverForge/beeverforge-panel; the core's compose file starts it by default since BeeverForge/beeverforge-panel#20, with D7's way back for one release, 0.4.0; that release over, the core serves no page: D7's note of 2026-12-25)
 - **Date:** 2026-11-17; revised in review on 2026-11-29 (D4's release rules and D7's way back, decided on #547; counts measured again)
 - **Implements:** #547, for BeeverForge/beeverforge-panel#2.
 - **Relates to:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1 (the reference
@@ -169,6 +169,15 @@ running deployment taking the way back and returning from it.
 
 One release later `panel.html`, the code that serves it, the setting and the four rows are deleted
 (BeeverForge/beeverforge-panel#21).
+
+> **Amended (2026-12-25, BeeverForge/beeverforge-panel#21): D7 has run out.** The release that carried
+> the way back is 0.4.0. From the release after it, `panel.html`, the code that served it, the setting
+> `BEEVERFORGE_DEFAULT_FRONT_END`, the four rows and the core's second published port are gone, and the
+> core serves no page. A row left in an `.env.compose` is not read: `beeverforge init` and the core's
+> log name it, and nothing is refused. A deployment that used the rows to run no panel at all, for
+> screens of its own, says so in a compose override
+> (`docs/reference/building-a-front-end.md`, section 4). The way back to the old page is release 0.4.0.
+> The rest of this section is as it was decided.
 
 ### D8 — The rig and the simulator are tooling, then they go
 

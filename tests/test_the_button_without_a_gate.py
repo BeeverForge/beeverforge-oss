@@ -13,7 +13,7 @@ WHAT IS PROVEN HERE:
   · a refusal comes back in GIT'S OWN WORDS, and the person's tree is untouched;
   · a hosted forge is refused BY NAME, because there the merge belongs to the job that opened the
     pull request — the CI, the branch protection and the promotion chain are all behind it;
-  · the page offers the button only where the row would accept it.
+  · the pull request's read says the button may be offered only where the row would accept it.
 """
 
 from __future__ import annotations
@@ -25,9 +25,6 @@ import pytest
 
 sys.path.insert(0, "tests")
 import one_machine as om  # noqa: E402
-
-PANEL = (__import__("pathlib").Path(__file__).resolve().parents[1]
-         / "beeverforge" / "api" / "panel.html").read_text(encoding="utf-8")
 
 
 def _act(name: str, **params):
@@ -104,15 +101,15 @@ def test_a_hosted_forge_is_refused_BY_NAME(tmp_path, monkeypatch):
     assert "github" in out.message and "merge" in out.message
 
 
-def test_the_page_offers_it_only_where_the_row_would_accept_it(project):
-    """The two must agree: a button the row refuses is a promise the page cannot keep."""
+def test_the_read_offers_it_only_where_the_row_would_accept_it(project):
+    """The two must agree: a panel offers the button on `can_merge_here` and nothing else, and a
+    button the row refuses is a promise it cannot keep."""
     from beeverforge.api.app import _pr_detail
 
     found, repo, pr = project
     detail = _pr_detail(found, pr)
 
     assert detail["can_merge_here"] is True
-    assert "p.can_merge_here" in PANEL and "pr_merge" in PANEL
 
     _act("pr_merge", project="myapp", pr=pr)
     assert _pr_detail(found, pr)["can_merge_here"] is False, "offered on a merged pull request"

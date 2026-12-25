@@ -582,17 +582,6 @@ def test_the_401_names_the_login_page_so_the_page_can_go_there(sso, monkeypatch)
         .json()["logout"] is None
 
 
-def test_the_page_goes_to_the_login_instead_of_prompting_and_adopts_the_cookie():
-    """The page's half of the flow, pinned by text: a 401 that names a login page is followed,
-    not answered with a prompt for a token no such deployment issues; and at boot the cookie the
-    server set wins over a localStorage copy, so the credential a login left reaches every fetch."""
-    html = (ROOT / "beeverforge/api/panel.html").read_text()
-
-    assert 'if(d&&d.login){localStorage.removeItem("beeverforge_token");' in html
-    assert 'location.assign(d.login+"?next="' in html
-    assert 'cookieToken()||localStorage.getItem("beeverforge_token")' in html
-
-
 def test_logout_clears_both_halves_of_the_credential(sso):
     from beeverforge.api.app import app
 

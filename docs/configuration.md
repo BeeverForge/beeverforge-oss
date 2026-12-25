@@ -101,6 +101,11 @@ gated by a **token**, not by IP (right for dynamic IPs + sharing). App Runner ca
 ARM, so the panel uses a dedicated **amd64** build of the worker image (worker/jobs stay
 ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
 
+**That image answers the API and no page.** It is the core, and the page is the panel's own image,
+which the compose stack starts in front of it ([below](#what-answers-on-the-panels-port)). A browser
+that opens the App Runner address gets a 404 at `/`; running the panel's image in front of it there
+is not described here.
+
 - **Build the amd64 panel image + deploy:**
   ```bash
   SHA=$(git rev-parse --short HEAD); ECR=<your-aws-account-id>.dkr.ecr.eu-west-2.amazonaws.com
@@ -117,7 +122,7 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
   terraform output -raw panel_apprunner_url                 # → https://xxxx.eu-west-2.awsapprunner.com
   ```
   - `panel_token` → `BEEVERFORGE_PANEL_TOKEN`. **All `/api/*` routes require it** (reads too); the
-    HTML shell is open but useless without it. Sent as a Bearer header (fetch) or a
+    panel's own files are open but useless without it. Sent as a Bearer header (fetch) or a
     same-origin cookie / `?token=` (SSE). The live socket (`/api/stream`) reads all three, in
     that order, and is opened or refused on exactly the answer a `GET` would get — a browser
     cannot set a header on a WebSocket, a dashboard of your own can. Share the **URL + this
@@ -307,33 +312,24 @@ ARM/Graviton). Defined in `infra/terraform/panel_apprunner.tf`, OFF by default.
 
 ---
 
-### The default front end, on or off
+### What answers on the panel's port
 
-**`BEEVERFORGE_DEFAULT_FRONT_END`** — `on` (the default) or `off`: whether the core serves the page
-it carries, which uses the same API any other front end would. With `off`, the core serves the API
-(`/api/*`), its two streams (`/api/stream`, `/api/product/stream`), the sign-in (`/auth/*`) and the
-previews, and no page: `/`, `/p/…`, `/product/…` and `/logs/…` answer 404, saying why. A dashboard
-served from another origin is admitted by `BEEVERFORGE_PANEL_ORIGINS`. A value that is neither `on`
-nor `off` keeps the page on, and the log says so.
+The panel is an image of its own
+([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel),
+[ADR-0059](adr/0059-the-react-panel-replaces-panel-html.md)). The compose stack starts it on
+`PANEL_PORT`, on the address `PANEL_BIND`, and it passes the API (`/api/*`), the streams, the
+sign-in (`/auth/*`) and the previews on to the core over the stack's own network. The core serves
+no page and publishes no port on the machine: a script that calls the API uses `PANEL_PORT`. A core
+started without the compose file (`beeverforge serve`, `beeverforge up`, `beeverforge worker
+--with-panel`) answers the API on its port, and no page.
 
-**On the compose stack this row is not read from `.env.compose`.** There the panel is an image of its
-own ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel),
-[ADR-0059](adr/0059-the-react-panel-replaces-panel-html.md)) in front of the core on the same
-address, and the compose file turns the core's page off. A `BEEVERFORGE_DEFAULT_FRONT_END` row that
-an earlier `beeverforge init` wrote changes nothing. Four rows, together, say otherwise
-([ONBOARDING, the new panel](ONBOARDING.md#the-new-panel)):
+A dashboard served from another origin is admitted by `BEEVERFORGE_PANEL_ORIGINS`. A stack that
+runs without the panel, for screens of your own, is
+[a compose override](reference/building-a-front-end.md#4-running-without-the-panel).
 
-| row | unset | the core's own page, for one release | no page: screens of your own |
-|---|---|---|---|
-| `BEEVERFORGE_PANEL_REPLICAS` | `1` | `0` | `0` |
-| `BEEVERFORGE_PANEL_PULL` | `missing` | `never` | `never` |
-| `BEEVERFORGE_CORE_PAGE` | `off` | `on` | `off`, written |
-| `BEEVERFORGE_CORE_PORT` | `8786` | the value of `PANEL_PORT` | the value of `PANEL_PORT` |
-
-`BEEVERFORGE_CORE_PORT` alone, set to any other free port, only moves the port the core answers on
-behind the panel. That port is on `PANEL_BIND` like the panel's: where that address is reached by
-other machines, close it to them, because it is the same API without TLS. Close it in front of this
-machine: Docker's rules come before those of a host firewall such as ufw.
+**Five rows are no longer read**, and the log names any that asks for something other than the
+above: `BEEVERFORGE_PANEL_REPLICAS`, `BEEVERFORGE_PANEL_PULL`, `BEEVERFORGE_CORE_PAGE`,
+`BEEVERFORGE_CORE_PORT` and `BEEVERFORGE_DEFAULT_FRONT_END`. Delete them.
 
 ## 4. Prod-release approvers (panel)
 

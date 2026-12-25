@@ -303,22 +303,6 @@ def test_a_query_project_outside_the_confinement_is_refused_as_unregistered(depl
     assert inside.status_code == 200, inside.text
 
 
-@pytest.mark.parametrize(("outside", "unknown"), [
-    ("/p/beta", "/p/ghost"),
-    ("/product/beta", "/product/ghost"),
-    ("/logs/beta", "/logs/ghost"),
-])
-def test_the_shell_serves_the_same_page_for_outside_and_unregistered_projects(
-        deployment, outside, unknown):
-    client = deployment.client
-    a = client.get(outside, headers=_headers(deployment.confined))
-    b = client.get(unknown, headers=_headers(deployment.confined))
-
-    assert a.status_code == b.status_code == 200
-    assert a.text == b.text
-    assert client.get("/", headers=_headers(deployment.confined)).status_code == 200
-
-
 def test_a_whole_deployment_figure_answers_confined_and_logs_without_the_project(
         deployment, caplog):
     client = deployment.client

@@ -2,7 +2,7 @@
 
 WHY THIS IS A DELIVERABLE AND NOT A TEST FOLDER, for the reason the adapter suite beside it is one.
 The core's API is the contract a screen of one's own builds on
-(`docs/reference/the-front-end-api.md`), and the default front end is only its first client.
+(`docs/reference/the-front-end-api.md`), and the panel is only its first client.
 Until this module, the one check of that contract lived in `tests/`, which the package does not
 ship, and it read the route TABLE: that each route exists, never what it answers. A front end built
 on the API had no way to learn, before its users did, that an upgrade had taken away a route, a
@@ -33,7 +33,7 @@ across two releases answers for neither.
 
 THE RULES ARE FUNCTIONS, NOT PYTEST — a client lives in its own repository with its own runner.
 `beeverforge conformance-client` renders the report; the core's own suite drives the same function
-over the default front end's manifest (`beeverforge.conformance.front_end`), against the app.
+over a manifest of its own (`tests/fixtures/a_front_end.json`), against the app.
 """
 
 from __future__ import annotations
@@ -56,12 +56,6 @@ SCHEMA = "beeverforge.client/1"
 #: The methods a manifest row may name: HTTP's, and `WS` for a socket, as the contract's table
 #: writes them.
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "WS")
-
-#: What the default front end's reader writes for what it cannot read off a call — a method that is
-#: not a string literal in the call's own options, or an address whose route is a runtime value —
-#: so the run names that call instead of taking it for the GET, or every route, it might be.
-UNREAD = "?"
-UNREAD_SEGMENT = "${…}"
 
 #: The statuses the contract (section 2) names for EVERY route, which the description therefore does
 #: not repeat on each: no credential or one nobody issued, a credential outside the path's area, and
@@ -134,16 +128,10 @@ def _finding(rule: str, detail: str, why: str) -> Finding:
 
 # ── the manifest ────────────────────────────────────────────────────────────────────────────────
 
-def parse_manifest(data: object, *, source: str = "the manifest",
-                   from_the_reader: bool = False) -> Manifest:
+def parse_manifest(data: object, *, source: str = "the manifest") -> Manifest:
     """`data` as a manifest, or a `ManifestError` naming what is wrong with it. Nothing unknown is
     ignored: a key the suite does not read is a client believing it declared something it did
-    not.
-
-    `from_the_reader` is for the default front end's reader ALONE (`front_end.declared`): only it
-    writes the method `?` and the path segment `${…}` for what a page's text cannot say, so the
-    suite names that call. A manifest someone wrote names its methods and paths, and one that
-    writes either is refused like any other method or path it cannot hold to a route."""
+    not."""
     def refuse(what: str) -> ManifestError:
         return ManifestError(f"{source}: {what} — see docs/reference/the-client-contract-suite.md "
                              f"for the shape")
@@ -176,12 +164,12 @@ def parse_manifest(data: object, *, source: str = "the manifest",
         if not isinstance(row, dict) or set(row) - {"method", "path", "fields"}:
             raise refuse(f"{where} must be an object of `method`, `path` and `fields`")
         method, path = row.get("method"), row.get("path")
-        if method not in METHODS and not (from_the_reader and method == UNREAD):
+        if method not in METHODS:
             raise refuse(f"{where}: `method` is {method!r}, and must be one of "
                          f"{', '.join(METHODS)}")
         if not isinstance(path, str) or not path.startswith("/"):
             raise refuse(f"{where}: `path` must be the route's path, as the contract writes it")
-        if "${" in path and not from_the_reader:
+        if "${" in path:
             raise refuse(f"{where}: `path` {path!r} has a runtime value (`${{…}}`) where the "
                          f"contract writes a parameter as `{{name}}`")
         parsed_routes.append(Route(method, path, fields_of(row, where)))
@@ -637,8 +625,8 @@ def check_client(http: httpx.Client, manifest: Manifest, *, credential: str | No
         report.findings.append(_finding(
             "client.reachable", f"{http.base_url} answered GET /openapi.json with "
                                 f"{described.status_code}, not the API's description",
-            "the description is served whether or not the default front end is on; an address "
-            "that does not serve it is not the core's API"))
+            "every core serves its description; an address that does not serve it is not the "
+            "core's API"))
         return report
     # THE CREDENTIAL FIRST: every answer after it, the version's included, is judged with it, and a
     # caller the API refuses would be reported as an API that refuses everything
@@ -652,15 +640,6 @@ def check_client(http: httpx.Client, manifest: Manifest, *, credential: str | No
     paths = document["paths"]
     for route in manifest.routes:
         name = f"{route.method} {route.path}"
-        if route.method == UNREAD or UNREAD_SEGMENT in route.path:
-            what = "method" if route.method == UNREAD else "route"
-            report.findings.append(_finding(
-                "client.route", f"{name} is a call whose {what} cannot be read off the page: "
-                                f"write the method as a string literal in the call's options, "
-                                f"and the address with its route's segments as literals",
-                "a call the suite cannot read is one it cannot hold to a route, so it is named "
-                "instead of taken for the route it might be"))
-            continue
         if route.method == "WS":
             if route.path not in sockets:
                 report.findings.append(_finding(

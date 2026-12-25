@@ -11,7 +11,6 @@ log, so neither it nor the PO could say what failed.
     the end         the real activity over a forge that fails in a named stage after two repairs,
                     on the real `JobWorkflow`
     the diagnosis   reads the card's branch and the failing log, not the main line
-    the screen      the Needs Action banner shows the step and the link
 """
 
 from __future__ import annotations
@@ -33,7 +32,6 @@ from beeverforge.runtime.temporal.io import JobParams
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 from tests import test_a_failing_check_is_read_for_what_it_is as watch
 
-ROOT = Path(__file__).resolve().parents[1]
 FIRST_LINE = "CI still failing after 2 repair attempt(s) — needs a human"
 URL = "https://github.com/acme/x/actions/runs/777/job/1"
 
@@ -342,13 +340,6 @@ def test_the_impediment_diagnosis_hands_over_the_branch_the_pull_request_and_the
 
 
 # ═══ the screen ═════════════════════════════════════════════════════════════════════════════════
-
-def test_the_needs_action_banner_shows_the_step_and_the_link_not_only_the_first_cut():
-    panel = (ROOT / "beeverforge/api/panel.html").read_text()
-    import re
-
-    assert re.search(r"if\(ev\)fc\.innerHTML\+=`<pre data-park-evidence", panel), (
-        "the parked banner has no place for the evidence lines")
 
 
 def test_the_channel_alert_carries_the_failing_line_not_only_the_first_200_characters():

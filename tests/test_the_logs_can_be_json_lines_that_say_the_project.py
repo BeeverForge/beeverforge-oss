@@ -153,19 +153,19 @@ def test_the_deployment_is_named_on_every_line_when_it_is_set(monkeypatch, capsy
         "factory-eu-1"}
 
 
-def test_the_panel_says_where_it_serves_in_the_format_it_was_asked_for(monkeypatch, capsys):
+def test_the_core_says_where_it_serves_in_the_format_it_was_asked_for(monkeypatch, capsys):
     """`serve`'s first line, for a person: printed as ever, or a JSON line among the others."""
     with _a_fresh_process():
         DRIVEN["panel"](monkeypatch)
-    assert "panel: http://127.0.0.1:8787" in capsys.readouterr().out.splitlines()
+    assert "core: http://127.0.0.1:8787" in capsys.readouterr().out.splitlines()
 
     monkeypatch.setenv(logs.FORMAT_VARIABLE, "json")
     with _a_fresh_process():
         DRIVEN["panel"](monkeypatch)
     written = capsys.readouterr()
     assert not written.out.strip(), written.out
-    assert {"level": "INFO", "message": "panel: http://127.0.0.1:8787"}.items() <= next(
-        line for line in _json_lines(written.err) if "panel:" in line["message"]).items()
+    assert {"level": "INFO", "message": "core: http://127.0.0.1:8787"}.items() <= next(
+        line for line in _json_lines(written.err) if "core:" in line["message"]).items()
 
 
 # ── nothing the package runs writes past the format (fourth review of #818) ─────────────────────
@@ -219,9 +219,6 @@ OUTSIDE_THE_LOG = {
         "main": "`python -m beeverforge.api.contract`, which writes or checks the integration "
                 "contract from a checkout",
         "_answer": "`--has-action`, answered to a terminal by the same command"},
-    "beeverforge/conformance/front_end.py": {
-        "main": "`python -m beeverforge.conformance.front_end`, which prints the default front "
-                "end's manifest to a terminal"},
     "beeverforge/adapters/extract/pdf.py": {
         "main": "the extraction's child process, whose stdout is the pipe its parent reads"},
     "beeverforge/product/evaluation/__main__.py": {
@@ -570,7 +567,7 @@ LINE_LEVELS = {
     ("beeverforge/observability/events.py", "StdoutEventSink.emit", ""): SAID_FOR_THE_RECORD,
     ("beeverforge/runtime/temporal/worker.py", "main",
      "beeverforge worker up · "): SAID_FOR_THE_RECORD,
-    ("beeverforge/cli.py", "serve", "panel: http://"): SAID_FOR_THE_RECORD,
+    ("beeverforge/cli.py", "serve", "core: http://"): SAID_FOR_THE_RECORD,
     ("beeverforge/cli.py", "_worker_with_panel.say", "✗ "): ENDS_THE_SET,
     ("beeverforge/cli.py", "_worker_with_panel.say", "! "): NEVER_SILENT,
     ("beeverforge/cli.py", "_worker_with_panel.say", ""): SAID_FOR_THE_RECORD,
@@ -1165,53 +1162,40 @@ def test_every_route_of_the_panel_is_built_to_say_its_project():
 
 
 def test_every_route_asks_the_gates_own_rule():
-    """The rule the class asks is the gate's: a route it calls guarded is one the gate guards."""
+    """The rule the class asks is the gate's: a route it calls guarded is one the gate guards. And
+    the gate guards every one: a route about a project that answers without a credential was a page
+    of the core's own, and it serves none (BeeverForge/beeverforge-panel#21)."""
     from beeverforge.api.app import _gated
 
     routes = _routes_about_a_project()
     said = {r.path: type(r).gated(r.path) for r in routes}
 
     assert said == {r.path: _gated(r.path) for r in routes}
-    assert set(said.values()) == {True, False}, "the sweep found only one side of the gate"
-
-
-def _open_routes() -> list[str]:
-    """Every GET route about a project that the gate leaves open, its parameters filled."""
-    from beeverforge.api.app import _gated
-
-    return [re.sub(r"\{[^}]+\}", "acme", r.path) for r in _routes_about_a_project()
-            if not _gated(r.path) and "GET" in (r.methods or set())]
-
-
-def test_the_sweep_finds_the_shell():
-    assert {"/p/acme", "/p/acme/board", "/logs/acme", "/product/acme"} <= set(_open_routes())
+    assert set(said.values()) == {True}, [path for path, guarded in said.items() if not guarded]
 
 
 async def test_no_route_the_gate_leaves_open_takes_a_thread_or_reads_the_registry(
         registry, monkeypatch, held_executor):
     """THE GATE'S RULE, "AN UNGATED PATH NEVER TAKES A THREAD" (`app.py::_ask_the_gate`), WITH JSON
     ON. The second review's probe, made deterministic: the gate on, the registry hung, the default
-    executor given one thread and that one held — and two unauthenticated requests to every open
-    route about a project, at once. Each answers; none was handed to the executor; the registry was
-    not read. Before the fix each of them read the registry on that executor, so they queued behind
-    it and so did every request the gate checks.
+    executor given one thread and that one held — and unauthenticated requests to an open route
+    about a project, at once. Each answers; none was handed to the executor; the registry was not
+    read. Before the fix each of them read the registry on that executor, so they queued behind it
+    and so did every request the gate checks.
 
-    TWO, NOT TEN (#619). The proof is per request: the executor counts every hand-off and the hung
-    registry counts every read, and one thread is held, so a single request that took a thread
-    hangs the whole gather. Two at once on each of the eight routes (16 in flight) still has a
-    second request on a route while the first is unanswered, which is what a queue behind the
-    first would need. Ten on each held 80 in flight and raised the worker's resident memory by
-    165 MB for good (two: 59 MB, one: 30 MB, measured alone 2026-11-20): the allocator keeps the
-    pages after Python frees the objects."""
+    ON A PANEL OF THE SAME CLASS, because the core has no such route of its own since its page went
+    (BeeverForge/beeverforge-panel#21): the rule is for the next one.
+
+    TWO ON EACH ADDRESS, NOT TEN (#619). The proof is per request: the executor counts every
+    hand-off and the hung registry counts every read, and one thread is held, so a single request
+    that took a thread hangs the whole gather. Two at once still has a second request while the
+    first is unanswered, which is what a queue behind the first would need."""
     import httpx
 
-    from beeverforge.api.app import app
-
     monkeypatch.setenv(logs.FORMAT_VARIABLE, "json")
-    monkeypatch.setenv("BEEVERFORGE_PANEL_TOKEN", "the-operator")
-    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "null")
     hung = _Hung(monkeypatch)
-    paths = _open_routes()
+    app = _a_panel_of_the_same_class()
+    paths = ["/p/acme", "/p/globex"]
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url="http://panel", timeout=10) as client:

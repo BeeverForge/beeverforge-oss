@@ -1344,24 +1344,12 @@ def init_deployment(
             raise typer.Exit(2)
         work_dir = written
 
-    told = ""
-    if answers.runtime == "compose":
-        # PART OF THE WAY BACK IS REFUSED BEFORE IT REPLACES A FILE THAT RAN
-        # (BeeverForge/beeverforge-panel#20). The rows are only ever a person's, kept from the file
-        # above, and every upgrade through the installer comes by here before it starts the stack.
-        from beeverforge import envfile, way_back
+    # AN UPGRADE THROUGH THE INSTALLER COMES BY HERE BEFORE IT STARTS THE STACK, so a file that asks
+    # for what this version no longer has is told while the person is looking.
+    from beeverforge import envfile
+    from beeverforge.onboarding.retired_rows import no_longer_read
 
-        port = way_back.core_port_to_write(envfile.parse(text))
-        if port:
-            text = (f"{text.rstrip()}\n\n# The core behind the panel: off its default port, which "
-                    f"this file gives to the panel.\n{way_back.PORT}={port}\n")
-            told = (f"the panel is on the port the core takes by default, so the core was given "
-                    f"another: `{way_back.PORT}={port}`. If it is taken here, write a free one")
-        why = way_back.refusal(envfile.parse(text))
-        if why:
-            typer.echo(f"✗ {_shown(dest)}: {why}, and re-run. Nothing was changed.")
-            raise typer.Exit(2)
-        told = ". ".join(filter(None, (told, way_back.a_page_comes_back(envfile.parse(text)))))
+    told = no_longer_read(envfile.parse(text))
 
     # CREATED HERE RATHER THAN LEFT TO DOCKER, and that is the whole point of moving it out of
     # /var/lib. An absent bind source is not an error to Docker: the daemon creates it, owned by
@@ -1602,10 +1590,8 @@ def _client_http(address: str):
 def conformance_client(
     address: str = typer.Argument(..., help="where the API answers, e.g. "
                                                  f"http://localhost:{_PANEL.default_port}"),
-    manifest: str = typer.Option("", "--manifest", help="the JSON manifest of what your client "
-                                                        "uses; without it, the default front "
-                                                        "end's, read from the page this release "
-                                                        "ships"),
+    manifest: str = typer.Option(..., "--manifest", help="the JSON manifest of what your client "
+                                                         "uses"),
     token_env: str = typer.Option("", "--token-env", help="the environment variable holding the "
                                                           "credential to present; the credential "
                                                           "itself is never an argument"),
@@ -1624,10 +1610,9 @@ def conformance_client(
     import httpx
 
     from beeverforge.conformance.client import ManifestError, check_client, read_manifest
-    from beeverforge.conformance.front_end import declared as front_end
 
     try:
-        declared = read_manifest(manifest) if manifest else front_end()
+        declared = read_manifest(manifest)
     except ManifestError as exc:
         typer.echo(str(exc))
         raise typer.Exit(2) from None
@@ -4567,7 +4552,8 @@ def up(
         raise typer.Exit(code=1) from None
     for line in deployment.said:
         typer.echo(f"! {line}")
-    typer.echo(f"the panel will be at {deployment.reach[_PANEL.name]}")
+    typer.echo(f"the core will answer at {deployment.reach[_PANEL.name]}: the API, with no page of "
+               f"its own. docs/setup/one-machine.md says how to open the panel on it")
     code = host.run(deployment.plan, say=typer.echo, env=deployment.env)
     if not binary:
         # "THE PANEL WORKS", WITH OR WITHOUT THE LIBRARY (#178). Between #174 and #178 this line
@@ -4585,7 +4571,11 @@ def serve(
     host: str = typer.Option("127.0.0.1", help="Bind host"),
     port: int = typer.Option(_PANEL.default_port, help="Bind port"),
 ) -> None:
-    """Serve the web panel (observability + management) at http://host:port."""
+    """Serve the core at http://host:port: the API, its streams, the sign-in and the previews.
+
+    It serves no page. The panel is an image of its own
+    (https://github.com/BeeverForge/beeverforge-panel), which the compose stack starts in front
+    of this."""
     import os
 
     import uvicorn
@@ -4605,19 +4595,14 @@ def serve(
     from beeverforge.observability import logs
 
     logs.configure()
-    # THE COMPOSE STACK'S CORE REFUSES PART OF THE WAY BACK (BeeverForge/beeverforge-panel#20): a
-    # person who only ran `docker compose up -d` met no other check, and Compose exits 0 on a file
-    # that leaves the panel's port with nobody on it. Asked there alone, by the role its file sets:
-    # the rows are that file's, and `beeverforge up` moves its panel with none of them.
-    if (os.environ.get("BEEVERFORGE_ROLE") or "").strip() == PANEL_ROLE:
-        from beeverforge import way_back
+    # A ROW THAT ASKS FOR WHAT IS GONE IS NAMED HERE TOO: who only runs `docker compose up -d` meets
+    # no other check.
+    from beeverforge.onboarding.retired_rows import no_longer_read
 
-        why = way_back.refusal_in_the_core(os.environ)
-        if why:
-            log.error("BEEVERFORGE_WAY_BACK_REFUSED .env.compose: %s, then run `docker compose "
-                      "--env-file .env.compose up -d` again", why)
-            raise typer.Exit(2)
-    # SAY WHICH BUILD SERVES THIS PAGE, where the other halves can read it (#135). Symmetric with
+    told = no_longer_read(os.environ)
+    if told:
+        log.warning("BEEVERFORGE_SETTING_NO_LONGER_READ %s", told)
+    # SAY WHICH BUILD ANSWERS HERE, where the other halves can read it (#135). Symmetric with
     # the worker: whichever half was not rebuilt is the stale one, and the deployment can only name
     # it if both announce. Here rather than at import — a library that writes files when it is
     # merely imported has bitten this project before — and before uvicorn takes the process.
@@ -4626,7 +4611,7 @@ def serve(
     namespace.announce_build(PANEL_ROLE)
     # Printed for a person, as it always was — or, with JSON log lines, logged, so stdout carries
     # JSON too (#681): said once the log is set up, which is why it is no longer the first line.
-    logs.announce(log, f"panel: http://{host}:{port}")
+    logs.announce(log, f"core: http://{host}:{port}")
     # A BOUNDED SHUTDOWN (#136). The engine stream is an open response for as long as a tab is, and
     # uvicorn otherwise waits for every open response before it exits — so a SIGTERM left the panel
     # running with no port and no end. Five seconds is longer than any request this panel serves

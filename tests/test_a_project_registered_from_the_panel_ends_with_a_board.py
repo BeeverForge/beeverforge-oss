@@ -267,22 +267,3 @@ def test_a_projects_rounds_that_are_off_are_said_and_not_left(panel, tmp_path, s
     assert scheduled == []
     assert "schedules" not in answer["left"], answer
     assert "completes what is left" not in answer["message"], answer["message"]
-
-
-def _panel_code() -> str:
-    import pathlib
-
-    return (pathlib.Path(__file__).parent.parent / "beeverforge/api/panel.html").read_text()
-
-
-def test_the_form_shows_the_sentence_when_a_step_is_left():
-    """The finding of #815's review: a skipped step left `ok` true and the toast read 'project
-    registered', so a panel that cannot see the checkout pointed nobody to `project init`."""
-    code = _panel_code()
-    handler = code[code.index('const r=await mfetch("/api/projects"'):code.index('"project registered","ok")')]
-    assert 'd.left' in handler and 'd.message' in handler.split("d.left", 1)[1], handler[-400:]
-
-
-def test_the_board_page_renders_the_columnless_sentence():
-    code = _panel_code()
-    assert "(d && d.why)" in code and "esc(d.why)" in code
