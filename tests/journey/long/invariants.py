@@ -47,10 +47,11 @@ def heard(run: Run) -> list[str]:
     return [t["text"] for t in (*door.turns(), *door.room()) if t["role"] == "agent"]
 
 
-def owe(run: Run, what: str, needles: list[str]) -> None:
-    """A stage says a message is now owed: one naming every one of `needles`. It is waited for
-    here; `every_owed_message_arrives` judges whether it did, and in which language."""
-    owed = {"what": what, "needles": [n for n in needles if n],
+def owe(run: Run, what: str, needles: list[str], *, or_said: str = "") -> None:
+    """A stage says a message is now owed: one naming every one of `needles`, or one that matches
+    `or_said`. It is waited for here; `every_owed_message_arrives` judges whether it did, and in
+    which language."""
+    owed = {"what": what, "needles": [n for n in needles if n], "or_said": or_said,
             "heard_before": run.state.get("answered", [])}
     run.state.setdefault("owed", []).append(owed)
 
@@ -74,6 +75,8 @@ def _said_of(run: Run, owed: dict) -> list[str]:
     def names(text: str, needle: str) -> bool:  # `#1` is not named by `#10`
         return re.search(re.escape(needle) + r"(?!\d)", text) is not None
 
+    if owed["or_said"] and (other := [t for t in new if re.search(owed["or_said"], t, re.I)]):
+        return other
     named = [t for t in new if any(names(t, n) for n in owed["needles"])]
     every = owed["needles"] and all(any(names(t, n) for t in named) for n in owed["needles"])
     return named if every else []

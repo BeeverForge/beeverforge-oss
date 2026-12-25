@@ -7,7 +7,9 @@ The runner is the real one, over the local box; the reviewer is scripted. No mod
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -183,6 +185,7 @@ def test_with_no_override_the_default_is_used_and_recorded(repo, tmp_path):
     assert reviewer.shown[0].rubric.id == "delivery-review"
     line = [e for e in events.seen if e.kind == "review"][-1]
     assert line.data["rubric"]["hash"] == review.rubric_hash
+    assert line.data["rubric"]["model_score"] == review.model_score is not None
     assert line.data["rubric"]["levels"] == dict(zip(IDS, (4, 3, 2, 4), strict=True))
 
 
@@ -382,6 +385,15 @@ def test_the_words_of_an_override_reach_the_reviewer_only_as_fenced_data():
     assert rubric_sections(None) == []
 
 
+def test_the_shape_the_prompt_ends_with_names_the_levels_when_there_is_a_rubric():
+    ticket = calibration.load_cases()[0].ticket
+    for ask in (build_review_prompt, ClaudeCodeReviewer()._prompt):
+        for given, named in ((rubric.default().rubric, 1), (None, 0)):
+            shape = ask(ReviewInput(ticket=ticket, diff="", rubric=given)).split(
+                "Return ONLY a JSON object")[-1]
+            assert shape.count('"dimensions": [{"id": str') == named and '"summary": str' in shape
+
+
 def test_what_the_model_writes_of_the_rubric_is_replaced():
     got = rubric.applied(ReviewResult(decision="approved", score=1, rubric_id="mine",
                                       rubric_source="default", score_source="rubric",
@@ -403,7 +415,23 @@ def test_the_rubric_is_shown_with_the_verdict():
         assert "delivery-review 1.0.0" in text and review.rubric_hash[:12] in text
         assert "scope_adherence 2/4" in text
     assert "rubric: delivery-review 1.0.0" in verdict.line(seen)
-    assert "r.rubric" in (ROOT / "beeverforge" / "api" / "panel.html").read_text()
+
+
+def test_the_panel_draws_the_rubric_of_a_verdict_that_has_one():
+    """Executed, not read: the page's own `reviewHtml`."""
+    if not (node := shutil.which("node")):
+        pytest.skip("node is not on PATH")
+    page = (ROOT / "beeverforge" / "api" / "panel.html").read_text()
+    body = page[page.index("function reviewHtml("):]
+    body = body[:body.index("\n}\n") + 3]
+    seen = [{"word": "Approved", "level": "ok", "rubric": "delivery-review 1.0.0"},
+            {"word": "Approved", "level": "ok"}]
+    got = subprocess.run([node, "-e", "const esc=s=>String(s);\n" + body + "\nconsole.log("
+                          f"JSON.stringify({json.dumps(seen)}.map(reviewHtml)));"],
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr[:400]
+    with_one, without = json.loads(got.stdout)
+    assert "rubric: delivery-review 1.0.0" in with_one and "rubric" not in without
 
 
 def test_a_verdict_from_before_rubrics_reads_as_before_and_says_unavailable():
@@ -432,6 +460,7 @@ def test_a_correct_reading_of_each_example_gets_the_expected_outcome():
     assert [(c["id"], c["got"]) for c in report.cases] == [
         (c.id, c.expected) for c in cases.values()]
     assert report.mistaken_approvals == report.mistaken_rejections == []
+    assert calibration.as_expected(report)
     assert report.rubric["version"] == "1.0.0" and report.reviewer == {"model": "scripted"}
 
 
@@ -448,6 +477,7 @@ def test_the_three_outcomes_are_reported_apart():
     assert lax.mistaken_approvals == ["unmet-requirement", "out-of-scope-change",
                                       "ambiguous-requirement"]
     assert "valid-delivery" in harsh.mistaken_rejections and harsh.mistaken_approvals == []
+    assert not calibration.as_expected(lax) and not calibration.as_expected(harsh)
     for title in ("Mistaken approvals: 3", "Mistaken rejections: 0", "Inconclusive: 2"):
         assert title in calibration.markdown(lax)
 
@@ -460,6 +490,45 @@ def test_the_live_run_refuses_inside_pytest_and_nothing_but_its_target_runs_it(c
     for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
         assert "eval-review" not in workflow.read_text()
         assert "review.calibration" not in workflow.read_text()
+
+
+@pytest.mark.parametrize("unread", [
+    {"did_not_complete": True}, {"pause_reason": "auth"},
+    {"summary": "The reviewer's output could not be parsed."},
+    {"summary": "THE REVIEW NEVER RAN: the harness ended with 1"}])
+def test_a_calibration_nobody_answered_is_not_as_expected(unread):
+    cases = calibration.load_cases()
+    silent = calibration.calibrate(cases, lambda ri: ReviewResult(
+        decision="rejected", score=0, **unread), rubric.default())
+
+    assert silent.inconclusive == [c.id for c in cases]
+    assert silent.mistaken_approvals == silent.mistaken_rejections == []
+    assert not calibration.as_expected(silent)
+
+
+def test_the_command_succeeds_only_when_every_example_is_as_expected(monkeypatch, tmp_path):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    cases = {c.id: c for c in calibration.load_cases()}
+
+    def ends(ask, name):
+        monkeypatch.setattr(calibration, "_live_reviewer", lambda: (ask, {}))
+        code = calibration.main(["--out", str(tmp_path / name)])
+        assert len(list((tmp_path / name).iterdir())) == 2, "the record is written either way"
+        return code
+
+    assert ends(lambda ri: ReviewResult(**cases[ri.ticket.id].answer), "right") == 0
+    assert ends(lambda ri: ReviewResult(decision="rejected", score=0, did_not_complete=True),
+                "silent") == 1
+
+
+def test_a_rubric_file_that_cannot_be_read_is_said_in_a_sentence(monkeypatch, capsys, tmp_path):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    monkeypatch.setattr(calibration, "_live_reviewer", lambda: pytest.fail("a model was asked"))
+    (tmp_path / "latin.yaml").write_bytes(b"\xff\xfe")
+
+    for name in ("none.yaml", "latin.yaml"):
+        assert calibration.main(["--rubric", str(tmp_path / name)]) == 2
+        assert name in (said := capsys.readouterr().err) and "UTF-8 file" in said
 
 
 def test_a_gate_that_failed_is_not_outweighed():

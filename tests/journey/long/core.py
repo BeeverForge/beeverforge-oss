@@ -16,6 +16,9 @@ from tests.journey.long.world import World
 
 #: the owner's decision of 2026-10-11 (#21): a run that passes six hours fails, with its evidence
 BUDGET_SECONDS = 6 * 3600
+#: the whole clean-up, whatever hangs in it: less than the workflow's `timeout --kill-after`, with
+#: room left for the report
+CLEANUP_SECONDS = 20 * 60
 PASSED, FAILED, NOT_RUN = "passed", "failed", "not run"
 
 
@@ -88,6 +91,8 @@ class Run:
     #: values that no page and no file of the report may carry
     secrets: set[str] = field(default_factory=set)
     interrupted: bool = False
+    #: when the clean-up ends, once it has started
+    cleanup_until: float | None = None
 
     def __post_init__(self) -> None:
         self.started = self.world.stamp()
@@ -100,6 +105,16 @@ class Run:
         if left <= 0:
             raise BudgetExceeded(f"the run passed its budget of {self.budget / 3600:g} hours")
         return left
+
+    def start_cleanup(self) -> None:
+        self.cleanup_until = self.world.now() + CLEANUP_SECONDS
+
+    def within(self, cap: float) -> float:
+        """The timeout of one call of the clean-up: its own cap, or what is left of the whole."""
+        left = self.cleanup_until - self.world.now()
+        if left <= 0:
+            raise BudgetExceeded(f"the clean-up's {CLEANUP_SECONDS // 60} minutes are spent")
+        return min(cap, left)
 
     def wait_for(self, what: str, probe: Callable[[], object], *, within: float,
                  every: float = 10) -> object:
@@ -204,8 +219,12 @@ def _ask_invariants(run: Run, result: StageResult, invariants: Sequence[Invarian
 
 @contextmanager
 def interruptible() -> Iterator[None]:
-    """SIGINT and SIGTERM raise `Interrupted`, so both reach the teardown."""
+    """The first SIGINT or SIGTERM raises `Interrupted`, so both reach the teardown; the next
+    ones are ignored. `timeout` signals the whole group and `make` passes its own on, and a second
+    one raised while the first unwinds would get past the teardown."""
     def stop(signum, frame):
+        for s in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(s, signal.SIG_IGN)
         raise Interrupted(signal.Signals(signum).name)
 
     before = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM)}

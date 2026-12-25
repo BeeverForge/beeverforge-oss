@@ -12,6 +12,8 @@ import importlib.util
 from tests.journey import product as synthetic
 from tests.journey.long.core import Run
 
+#: seconds the take-down of one environment may take, inside `core.CLEANUP_SECONDS` for all
+TAKE_DOWN_WITHIN = 180
 #: the manifest's name of an environment → the product's
 STAGE_NAMES = {"staging": "staging", "prod": "production"}
 
@@ -63,6 +65,6 @@ def deploy(run: Run, environment: str, commits: dict[str, str]) -> None:
 def take_down(run: Run) -> None:
     for environment in run.state.get("environments", []):
         try:
-            run.state["product"].take_down(environment)
+            run.state["product"].take_down(environment, timeout=run.within(TAKE_DOWN_WITHIN))
         except BaseException as exc:  # noqa: BLE001 — the other one is still taken down
             run.left_behind.append(f"{environment}: {exc}")
