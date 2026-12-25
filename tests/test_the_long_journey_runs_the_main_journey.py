@@ -83,6 +83,7 @@ class FakeWorld(World):
         #: repository → the commit the preview was built from
         self.built: dict[str, str] = {}
         self.released: set[str] = set()
+        self.opened = 0
 
     # ── the change ──
     def agent(self, text):
@@ -97,6 +98,9 @@ class FakeWorld(World):
             self.agent(f"Your change is ready to try: {LINK}")
 
     def browse(self, url, *, timeout):
+        self.opened += 1
+        if self.wrong.get("moved_after_the_last_preview") and self.opened == 3:
+            self.jobs["1"]["head"] = "f" * 40
         return self.wrong.get("page", (200, "<h1>Harbourline bookings</h1>"))
 
     # ── the clock ──
@@ -196,8 +200,9 @@ class FakeWorld(World):
             return Done(0, "a banner\n" + json.dumps(
                 {"ok": True, "checks": [{"id": "box", "result": "ok", "remedy": ""}]}))
         if said.startswith("certify verify"):
-            marks = "".join(f"✓ {n}  held\n" for n in ("contents", "schema", "checksums"))
-            return Done(1, self.wrong.get("verified", marks) + "✗ T-01  not met\n")
+            marks = "".join(f"{'✗' if n == self.wrong.get('unverified') else '✓'} {n}  said\n"
+                            for n in ("contents", "schema", "checksums"))
+            return Done(1, marks + "✗ T-01  not met\n")
         if args[0] != "act":
             return Done(0, "ok")
         return Done(0, json.dumps({"ok": True, "data": self.act(
@@ -732,7 +737,10 @@ def test_the_page_is_opened_through_redirects_with_each_hosts_cookie():
      "offers another pass"),
     (8, {"accept": {"offered": True, "head": "0" * 40}}, "about the head that was tried"),
     (10, {"zombies": ["12 (git)"]}, "no zombie process"),
-    (10, {"verified": "✗ checksums  differ\\n"}, "the pack validates")])
+    (8, {"moved_after_the_last_preview": True}, "about the head that was tried"),
+    (10, {"unverified": "contents"}, "the pack validates"),
+    (10, {"unverified": "schema"}, "the pack validates"),
+    (10, {"unverified": "checksums"}, "the pack validates")])
 def test_each_stage_fails_for_its_own_reason(tmp_path, stage, wrong, said):
     code, folder, result = _play(tmp_path, FakeWorld(**wrong))
 
