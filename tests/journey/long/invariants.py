@@ -48,7 +48,7 @@ def heard(run: Run) -> list[str]:
 
 
 def owe(run: Run, what: str, needles: list[str], *, judged: str = "") -> None:
-    """A stage says a message is now owed: one naming every one of `needles`, or, where the role
+    """A stage says a message is now owed: one naming any of `needles`, or, where the role
     words it with nothing in it to look for, one of which the judge says every statement of the
     rubric's section `judged`. It is waited for here; `every_owed_message_arrives` judges whether
     it did, and in which language."""
@@ -68,7 +68,7 @@ def owe(run: Run, what: str, needles: list[str], *, judged: str = "") -> None:
 
 
 def _said_of(run: Run, owed: dict) -> list[str]:
-    """The messages newer than the debt that name what it is about; [] until all are named."""
+    """The messages newer than the debt that are the one it is about."""
     said = collections.Counter(heard(run))
     for old in owed.get("heard_before", []):
         said[old] -= 1
@@ -83,9 +83,7 @@ def _said_of(run: Run, owed: dict) -> list[str]:
                 read[text] = all(r["holds"] for r in run.state["platform"].ruled(
                     f"whether this is the message {owed['what']}", owed["section"], PROJECT, text))
         return [t for t in new if read[t]]
-    named = [t for t in new if any(names(t, n) for n in owed["needles"])]
-    every = owed["needles"] and all(any(names(t, n) for t in named) for n in owed["needles"])
-    return named if every else []
+    return [t for t in new if any(names(t, n) for n in owed["needles"])]
 
 
 def no_machinery_in_what_a_person_reads(run: Run) -> list[str]:
@@ -179,7 +177,7 @@ def every_owed_message_arrives(run: Run) -> list[str]:
         owed["judged"] = True
         if not owed.get("said"):
             breaches.append(f"owed and never said: {owed['what']} ("
-                            + (f"a message naming {owed['needles']}" if owed["needles"] else
+                            + (f"a message naming one of {owed['needles']}" if owed["needles"] else
                                f"{len(owed['read'])} other messages were said") + ")")
             continue
         wrong = run.state["platform"].ruled(

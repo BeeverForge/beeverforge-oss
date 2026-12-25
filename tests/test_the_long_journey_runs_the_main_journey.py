@@ -44,7 +44,8 @@ CREDENTIAL = "not-a-shape-7f3a9c1e55aa"
 GENERATED = "init-made-this-one-4c1d"
 FOREIGN = "an-operators-own-container"
 STAGE_COUNT = len(delivery.STAGES)
-LINK = "http://panel/card/1"
+#: one preview, opened from the page of each card that is in it
+LINK = "http://panel/card/"
 #: the breakdown the double files unless a test says otherwise: `(ref, title, repository)`
 CARDS = [("#1", "api", "harbourline"), ("#2", "button", "harbourline-web")]
 
@@ -143,7 +144,7 @@ class FakeWorld(World):
         self.built |= {self.repo_of(i): self.jobs[i]["head"] for i in waiting}
         self.previewed = [self.pr(i) for i in waiting]
         if not self.wrong.get("preview_untold"):
-            self.agent(f"Your change is ready to try: {LINK}")
+            self.agent(f"Your change is ready to try: {LINK}{waiting[-1]}")
 
     def browse(self, url, *, timeout):
         self.opened += 1
@@ -351,7 +352,8 @@ class FakeWorld(World):
         if path.startswith("/api/preview/"):
             if why := self.wrong.get("preview_fails") or self.preview_refused:
                 return 200, {"state": "failed", "why": why}
-            return 200, {"state": "live", "live": True, "unit": "req0001", "link": LINK,
+            return 200, {"state": "live", "live": True, "unit": "req0001",
+                         "link": LINK + path.rsplit("/", 1)[1],
                          "commits": dict(self.built), "pr_urls": list(self.previewed),
                          "services": [{"name": "web", "url": "http://web.preview.localhost/"}]}
         if path.endswith("/system"):

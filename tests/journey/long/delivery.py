@@ -173,6 +173,14 @@ def preview(run: Run) -> dict:
                         every=30)
 
 
+def links(run: Run) -> list[str]:
+    """Where the preview is opened from each card of the wave: one preview, a page for each card."""
+    platform: Platform = run.state["platform"]
+    read = [platform.get(f"/api/preview/{PROJECT}/{c['issue']}", who=REQUESTER)
+            for c in run.state["wave"]]
+    return [str(body.get("link") or "").rstrip("/") for body in read]
+
+
 def open_it(run: Run, body: dict) -> None:
     """The requester opens it from the card, over HTTP: there is no browser here."""
     run.check("one preview holds the changes that wait",
@@ -190,7 +198,7 @@ class Preview:
     def run(self, run: Run) -> None:
         body = preview(run)
         open_it(run, body)
-        owe(run, "that the preview is ready", [str(body.get("link") or "").rstrip("/")])
+        owe(run, "that the preview is ready", links(run))
 
 
 class Adjust:
@@ -219,8 +227,7 @@ class Adjust:
                          within=PASS_WITHIN, every=30)
             body = preview(run)
             open_it(run, body)
-            owe(run, f"that adjustment {nth + 1} is ready to try",
-                [str(body.get("link") or "").rstrip("/")])
+            owe(run, f"that adjustment {nth + 1} is ready to try", links(run))
 
 
 def accept(run: Run) -> None:
