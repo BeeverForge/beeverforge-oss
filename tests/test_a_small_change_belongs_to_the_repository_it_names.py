@@ -158,3 +158,16 @@ def test_the_fault_of_a_no_goes_to_the_repository_of_the_delivered_card(shelf, m
 
     [made] = [t for t in shelf.tracker().list_tickets() if t.ref.lstrip("#") != card]
     assert shelf.tracker().repository_of(made.ref.lstrip("#")) == goes_to
+
+
+def test_a_delivery_in_two_repositories_or_one_that_cannot_be_read_names_none(shelf, monkeypatch):
+    module = ProductModule(shelf.project, via="api")
+    monkeypatch.setattr(module, "_repository_of_card", lambda n: {"1": API, "2": ""}[n])
+    assert door_acts._delivered_in(module, ["1"]) == API
+    assert door_acts._delivered_in(module, ["1", "2"]) == ""
+
+    def unread():
+        raise OSError("the product's sources could not be read")
+
+    monkeypatch.setattr(module, "_sources", unread)
+    assert door_acts._delivered_in(module, ["1"]) == ""

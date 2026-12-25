@@ -395,9 +395,15 @@ def _its_fault(project, module, loop, entry, user: str, lang) -> tuple[str, list
 
 def _delivered_in(module, cards: list) -> str:
     """The repository of the delivered cards, when they are all in one that is not the project's
-    own; `""` otherwise, and the Tech Lead names it from what it finds."""
-    homes = {module._home_of(SimpleNamespace(target_repo=module._repository_of_card(n)))
-             for n in cards}
+    own; `""` otherwise, and the Tech Lead names it from what it finds. Never raises: their "no"
+    is handed over whatever could be read of the product."""
+    try:
+        homes = {module._home_of(SimpleNamespace(target_repo=module._repository_of_card(n)))
+                 for n in cards}
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.warning("the repository of a delivery that did not work could not be read (%s): the "
+                    "fault is handed over without it", str(exc)[:160])
+        return ""
     return homes.pop() if len(homes) == 1 else ""
 
 
