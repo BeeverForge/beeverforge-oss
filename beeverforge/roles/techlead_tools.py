@@ -678,8 +678,9 @@ def correct_card(desk: Desk, number: str, why: str, objective: str = "",
                  title: str = "", waits_for: list | None = None, context: str = "",
                  repository: str = "") -> Done:
     """The card's text, when the card itself is what is wrong. It never takes away a criterion that
-    stands on the requirement the card cites (`limits.criteria_left_out`): it may reword what the
-    requirement does not name, split, add; a promise to a client is a question for a person."""
+    stands on the requirement the card cites (`limits.criteria_left_out`), unless another card of
+    that requirement already carries it: it may reword what the requirement does not name, split,
+    add; a promise to a client is a question for a person."""
 
     ref = _ref(desk, number)
     limits.check(desk, ref, "correct_card")
@@ -716,9 +717,11 @@ def correct_card(desk: Desk, number: str, why: str, objective: str = "",
 
 def promise_kept(desk: Desk, ref: str, card, criteria: list) -> None:
     """Refuse new criteria that drop or reword what the requirement the card cites promises, word
-    for word: that is the person's to change, not the Tech Lead's. Nothing is written here."""
+    for word: that is the person's to change, not the Tech Lead's. One that another card of the
+    requirement already carries only moves, and may leave this one. Nothing is written here."""
     from beeverforge.adapters.tracker.parse import parse_ticket_body
-    from beeverforge.product.authoring import must_be_true
+    from beeverforge.product.authoring import must_be_true, norm_criterion
+    from beeverforge.product.module import carried_by_the_other_cards
 
     cited = limits.requirement_of(getattr(card, "body", ""))
     if cited:
@@ -733,6 +736,9 @@ def promise_kept(desk: Desk, ref: str, card, criteria: list) -> None:
         lost = limits.criteria_left_out(
             must_be_true(getattr(found, "body", "")), old,
             [str((c or {}).get("must", "")) for c in criteria])
+        if lost:    # one that another card of the requirement carries is moved, not taken away
+            held = carried_by_the_other_cards(int(cited), product._board(desk), ref)
+            lost = [c for c in lost if norm_criterion(c) not in held]
         if lost:
             raise Refused(
                 f"Nothing was changed: the new criteria drop or reword "
@@ -740,7 +746,9 @@ def promise_kept(desk: Desk, ref: str, card, criteria: list) -> None:
                 f"word for word. What the product promises is the person's to change, not "
                 f"yours: keep those criteria as they are (reword, split or add only the "
                 f"others), or ask the person with the question and the answer you would pick "
-                f"(`ask_person`, or `no_card_for` with `question` in a hand-over).")
+                f"(`ask_person`, or `no_card_for` with `question` in a hand-over). To move one "
+                f"to the card that builds it, first write it there (`correct_card` on that "
+                f"card), then take it from this one.")
 
 
 def _the_wait_may_be_written(desk: Desk, ref: str, waits_for: list, why: str = ""):
@@ -1787,7 +1795,8 @@ TOOLS: tuple[Tool, ...] = (
     _tool("correct_card", "Correct the text of a stopped or waiting card when the card is what is "
           "wrong: it contradicts the code, asks for what another card does, or has a criterion "
           "nothing can prove. Only the parts you give change. A criterion that the requirement "
-          "the card cites promises is never taken away or reworded here: that is `ask_person`. "
+          "the card cites promises is never taken away or reworded here: that is `ask_person` "
+          "(it may leave this card once another card of that requirement carries it). "
           "`waits_for` is every card it waits for from now on (an empty list: nothing). "
           "`repository` is which of the product's repositories the card's change is made in.",
           arguments({"number": NUMBER_OF_CARD, "why": WHY, "title": TEXT, "objective": TEXT,

@@ -130,7 +130,8 @@ class _Order:
                 "correct_card",
                 "Correct a card nobody started (`card`, or the one this is about): only the parts "
                 "you give change, and the answer says which were left. A criterion the requirement "
-                "it cites promises is never taken away or reworded. `repository` is which of the "
+                "it cites promises is never reworded, and leaves a card only once another card of "
+                "that requirement carries it. `repository` is which of the "
                 "product's repositories the card's change is made in.",
                 arguments({"card": TEXT, "title": TEXT, "objective": TEXT,
                            **{k: card["properties"][k] for k in ("context", "criteria")},
