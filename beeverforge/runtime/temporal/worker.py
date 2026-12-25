@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
@@ -410,6 +411,16 @@ def _workers(client, queues: tuple[str, ...]) -> list:
     ) for queue in (*queues, *KIND_QUEUES)]
 
 
+def _a_thread_for_every_slot(queues: tuple[str, ...]) -> None:
+    """Size the pool the activities share. `asyncio.to_thread` runs nearly all of each one, and
+    its own pool is the machine's CPUs plus four: on two CPUs, six builds held every conversation
+    whatever its queue (#1297). Two for each slot, because an activity may ask for a second
+    thread while the first one works."""
+    slots = sum(max_concurrent_activities(queue) for queue in (*queues, *KIND_QUEUES))
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=2 * slots, thread_name_prefix="activity"))
+
+
 #: The longest a first sentence may be and still be preferred to the fixed slice. A "sentence"
 #: this long is not one — it is a paragraph that happens to contain `". "` — and printing it
 #: whole is the unbounded log line this helper exists to prevent.
@@ -707,6 +718,7 @@ async def main() -> None:
     # ONLY THIS DEPLOYMENT'S OWN 0.7 INSTALL (#739): with another install's schedules on the engine,
     # or none of them listed, the former queue is that install's and gets no worker here.
     queues = _queues(former.poll_former)
+    _a_thread_for_every_slot(queues)
     workers = _workers(client, queues)
     # Printed for a person, as it always was — or, with JSON log lines, logged, so stdout carries
     # JSON too: a container's log is stdout and stderr together (review of #818).

@@ -4,6 +4,8 @@ each kind go to a queue of their own with a limit of its own; workflows stay whe
 from __future__ import annotations
 
 import asyncio
+import os
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -141,6 +143,20 @@ def test_the_worker_serves_every_queue_with_its_own_limit(monkeypatch):
         assert one["activities"] is worker_module.WORKER_ACTIVITIES
         assert ByKind in [type(i) for i in one["interceptors"]]
         assert one["graceful_shutdown_timeout"] == timedelta(seconds=worker_module.DRAIN_SECONDS)
+
+
+async def test_every_slot_has_a_thread_whatever_the_machine(monkeypatch):
+    """Activities do their work in `asyncio.to_thread`, whose own pool on two CPUs is six
+    threads: a full builds queue then held every conversation in spite of the queues."""
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 2, raising=False)
+    slots = sum(max_concurrent_activities(queue) for queue in (TASK_QUEUE, *KIND_QUEUES))
+    all_at_once = threading.Barrier(slots)
+
+    worker_module._a_thread_for_every_slot((TASK_QUEUE,))
+
+    # each waits until every slot's thread is running; a smaller pool breaks the barrier
+    await asyncio.gather(*(asyncio.to_thread(all_at_once.wait, 10) for _ in range(slots)))
 
 
 def test_every_activity_that_is_sent_to_a_queue_is_one_the_worker_runs():
