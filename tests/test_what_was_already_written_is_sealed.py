@@ -409,11 +409,13 @@ def test_the_run_shows_the_key_it_seals_with(books, monkeypatch):  # noqa: F811
     assert now.folder_id and f"key id {now.key_id}, keys folder id {now.folder_id}" in first
 
 
-@pytest.mark.parametrize("key", ["the factory's own", "a named one"])
+@pytest.mark.parametrize("key", ["the factory's own", "a named one", "another command's"])
 def test_it_refuses_beside_a_keys_folder_the_worker_never_used(books, tmp_path, monkeypatch, key):  # noqa: F811
     _written_before(books, monkeypatch)
     if key == "a named one":
         monkeypatch.setenv(sealed.SECRET_NAME, "an operator's own secret, long enough")
+    if key == "another command's":
+        sealed.derived(b"what a command sends to the engine")
     before, rows = _state(tmp_path), _counts(books)
 
     ran = _run("--apply", started=False)
