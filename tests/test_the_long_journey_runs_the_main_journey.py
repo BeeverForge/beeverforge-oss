@@ -24,6 +24,7 @@ import yaml
 
 from beeverforge.memory.ledger import Loop
 from beeverforge.product import followup
+from beeverforge.runtime import lane_places, lanes
 from tests.journey import product as synthetic
 from tests.journey.long import __main__ as long_journey
 from tests.journey.long import (
@@ -91,6 +92,8 @@ class FakeWorld(World):
         #: what the role proposed and they have not agreed to yet
         self.kept: list[str] = []
         self.accepted = False
+        #: when the deployment's one place was last given: it is counted for some minutes
+        self.place_given = 0.0
         #: whether the intake takes cards from the queue
         self.pickup = True
         self.rounds: set[str] = set()
@@ -322,6 +325,7 @@ class FakeWorld(World):
         return {}
 
     def begin(self, issue):
+        self.place_given = self.clock
         head = _moves(self.checkout(issue), f"card {issue}")
         synthetic.git(self.checkout(issue), "reset", "-q", "--hard", "HEAD~1")
         self.jobs[issue] = {"state": self.wrong.get("stops", "awaiting_your_merge"),
@@ -400,6 +404,9 @@ class FakeWorld(World):
             data = {"pending": [{"kind": "requirement", "since": s} for s in self.kept]}
         elif action == "start":
             issue = params["issue"].lstrip("#")
+            if self.jobs and self.clock < self.place_given + lane_places.GIVEN_FOR:
+                return 409, {"ok": False, "message": lanes.said_the_floor_is_full(
+                    issue, 1, 1, language=self.wrong.get("floor_in", "en"))}
             if issue in self.jobs:
                 return 409, {"ok": False, "message": f"a job for #{issue} is already running."}
             self.begin(issue)
@@ -749,9 +756,19 @@ def test_the_admin_starts_every_card_and_the_queue_none(tmp_path):
     world = FakeWorld(cards=[*CARDS, ("#3", "totals", "harbourline")])
     code, _, result = _play(tmp_path, world)
     assert code == 0, result
-    assert [b["params"]["issue"] for _, path, _, b in world.requests
-            if path.endswith("/act/start")] == ["1", "2", "3"]
+    assert list(dict.fromkeys(b["params"]["issue"] for _, path, _, b in world.requests
+                              if path.endswith("/act/start"))) == ["1", "2", "3"]
     assert world.pickup, "the project was left with its pickup off"
+
+
+def test_a_place_that_is_still_counted_is_waited_for_and_is_no_refusal(tmp_path):
+    world = FakeWorld(floor_in="pt-BR")
+    code, _, result = _play(tmp_path, world)
+    assert code == 0, result
+    asked = [b["params"]["issue"] for _, path, _, b in world.requests
+             if path.endswith("/act/start")]
+    assert asked[0] == "1" and asked.count("2") > 1 and set(asked) == {"1", "2"}
+    assert not any("vaga" in str(said) for said in world.stdins), "a passing state was judged"
 
 
 def test_a_requirement_they_dictated_is_followed_with_no_yes_asked_for(tmp_path):
@@ -1063,6 +1080,7 @@ def test_a_second_card_of_a_repository_is_started_once_the_first_is_merged(tmp_p
                                                  or body["params"].get("number"))
              for _, path, _, body in world.requests
              if path.endswith(("/start", "/product_accept_change"))]
+    order = list(dict.fromkeys(order))      # a start is asked again while the place is counted
     assert order == ["start 1", "start 3", "product_accept_change 1", "product_accept_change 3",
                      "start 2", "product_accept_change 2"], order
     assert world.released == {"1", "2", "3"}

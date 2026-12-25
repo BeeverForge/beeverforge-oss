@@ -98,7 +98,10 @@ def start(run: Run, cards: list[str]) -> None:
         repo = run.state["repositories"][issue]
         # a later card may build on one that is not in yet: the admin starts it anyway, so the
         # changes of both repositories wait together and one preview holds them
-        admin.act("start", issue=issue, durable=True, **({"force": "yes"} if changes else {}))
+        beyond = {"force": "yes"} if changes else {}
+        run.wait_for(f"a place for card {issue}",
+                     lambda issue=issue, beyond=beyond: admin.start(issue, **beyond),
+                     within=SOON, every=30)
         job = run.wait_for(f"card {issue}'s pull request waiting on a person",
                            lambda issue=issue: at(run, issue, ("awaiting_your_merge",)),
                            within=PASS_WITHIN, every=30)

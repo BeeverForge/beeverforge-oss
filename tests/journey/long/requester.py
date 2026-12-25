@@ -7,9 +7,11 @@ the stages changing."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from beeverforge.runtime import lanes
 from tests.journey.long.core import Run, StageFailed
 from tests.journey.long.install import REQUESTER, Installation
 
@@ -76,15 +78,33 @@ class PanelDoor:
         return self._pressed(action, f"/api/act/{action}",
                              {"params": {"project": self.project, **params}})
 
+    def start(self, issue: str, **params: object) -> bool:
+        """The start of a card. False while the deployment's places are all taken, which it says
+        and which passes by itself: a place just given is counted for some minutes."""
+        status, body = self._post("/api/act/start", {"params": {
+            "project": self.project, "issue": issue, "durable": True, **params}})
+        said = str(body.get("message") if isinstance(body, dict) else body)
+        if status == 409 and re.sub(r"\d+", "#", said) in {
+                re.sub(r"\d+", "#", lanes.said_the_floor_is_full(issue, 1, 1, language=spoken))
+                for spoken in SCENARIOS}:
+            return False
+        self._answered("start", status, body)
+        return True
+
     def rebuild(self, unit: str) -> None:
         # the page's own address for it: `/api/act/` opens to a product credential for the rows
         # named `product_…` alone
         self._pressed("preview_rebuild", f"/api/preview/{self.project}/{unit}/rebuild", {})
 
     def _pressed(self, action: str, path: str, body: dict) -> tuple[str, dict]:
-        status, body = self.run.world.http(
+        return self._answered(action, *self._post(path, body))
+
+    def _post(self, path: str, body: dict) -> tuple[int, object]:
+        return self.run.world.http(
             "POST", self.installation.url + path, token=self.installation.tokens[self.who],
             body=body, timeout=min(1800, self.run.remaining()))
+
+    def _answered(self, action: str, status: int, body: object) -> tuple[str, dict]:
         if status != 200 or not isinstance(body, dict) or not body.get("ok"):
             said = body.get("message") or body.get("detail") if isinstance(body, dict) else body
             self.run.refused(f"{self.who}'s {action}", str(said))

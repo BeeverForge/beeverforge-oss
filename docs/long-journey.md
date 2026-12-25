@@ -48,7 +48,8 @@ no browser. A card that builds on one not yet merged is started with `force=yes`
 both repositories wait together.
 
 The platform assembles no preview of two open changes to one repository, so a second card of a
-repository is started only once the first is merged (stage 8). A card in `harbourline-pricing` or
+repository is started only once the first is merged (stage 8). A start that is refused
+because the deployment's places are all taken is asked again until one is free. A card in `harbourline-pricing` or
 `harbourline-tracking`, which neither the preview nor the environments are built from, is a
 breakdown this run cannot drive: stage 5 ends it, saying which card.
 
