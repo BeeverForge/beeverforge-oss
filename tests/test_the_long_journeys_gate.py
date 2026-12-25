@@ -486,6 +486,21 @@ def test_the_harness_s_time_limit_and_the_steps_around_it_fit_in_the_job_s_cap()
 # ── whoever gives a hotfix's go is told ──────────────────────────────────────
 
 
+def test_a_notice_that_cannot_be_posted_says_why_the_hotfix_stopped(tmp_path, monkeypatch):
+    def down(argv, **_):
+        raise gate.Stop("GitHub did not\nanswer")
+
+    monkeypatch.setattr(gate.nightly, "_command", down)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    assert gate.main(["notice", "--gate", "true", "--kind", "patch",
+                      "--without", "data loss", "--issue", "7"]) == 1
+    assert (tmp_path / "out").read_text() == "stopped=GitHub did not answer\n"
+    plan = load("nightly-release.yml")["jobs"]["plan"]
+    told = _step("nightly-release.yml", "plan", name="the go is told of a hotfix without the "
+                                                     "long journey")
+    assert f"steps.{told['id']}.outputs.stopped" in plan["outputs"]["stopped"]
+
+
 def test_the_go_of_a_hotfix_without_the_journey_is_told_before_it_is_given(tmp_path):
     jobs = load("nightly-release.yml")["jobs"]
     # `go` waits for the whole of `plan`, so what `plan` writes is there before the approval
@@ -499,7 +514,9 @@ def test_the_go_of_a_hotfix_without_the_journey_is_told_before_it_is_given(tmp_p
     values = {"vars.LONG_JOURNEY_GATE": "true", "steps.kind.outputs.kind": "patch",
               "inputs.without_journey": "data loss", "steps.track.outputs.issue": "7"}
 
-    said, calls = _as_the_runner(tmp_path, step, values)
+    said, calls = _as_the_runner(tmp_path, step, values,
+                                 more={"GITHUB_STEP_SUMMARY": str(tmp_path / "summary")})
+    assert "data loss" in (tmp_path / "summary").read_text()
     [comment] = [c for c in calls if c.startswith("gh [issue] [comment] [7]")]
     assert "without a green long journey:** data loss" in "\n".join(calls) and comment
     assert "data loss" in said

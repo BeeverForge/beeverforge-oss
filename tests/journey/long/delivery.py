@@ -60,15 +60,20 @@ def heads(run: Run) -> dict[str, str]:
     return {c["repo"]: read[c["pr"]]["head"] for c in run.state["wave"]}
 
 
-def waves(cards: list[str], repositories: dict[str, str]) -> list[list[str]]:
+def waves(cards: list[str], repositories: dict[str, str],
+          waits: dict[str, list[str]]) -> list[list[str]]:
     """The cards in number order, cut so that no cut holds two of one repository: the platform
     assembles no preview of two open changes to one repository (`preview/steps.py::materialise`),
-    so a later card of a repository is started once the earlier one is merged."""
+    so a later card of a repository is started once the earlier one is merged. None is cut before
+    a card it builds on: that one has at least an open change when it starts."""
     cut: list[list[str]] = []
     seen: dict[str, int] = {}
+    placed: dict[str, int] = {}
     for issue in sorted(cards, key=stages._number):
-        nth = seen[repositories[issue]] = seen.get(repositories[issue], -1) + 1
-        if nth == len(cut):
+        nth = max([seen.get(repositories[issue], -1) + 1,
+                   *(placed[base] for base in waits.get(issue, []) if base in placed)])
+        placed[issue] = seen[repositories[issue]] = nth
+        while nth >= len(cut):
             cut.append([])
         cut[nth].append(issue)
     return cut
@@ -132,7 +137,8 @@ class Start:
                     "preview is built from", set(synthetic.BUILT) <= set(repositories.values()),
                     repositories)
         run.state["changes"] = []
-        first, *run.state["later"] = waves(list(repositories), repositories)
+        first, *run.state["later"] = waves(list(repositories), repositories,
+                                            run.state["waits"])
         start(run, first)
 
 
@@ -296,9 +302,11 @@ class Release:
         pipeline.deploy(run, "production", merged)
         self._runs(run, "production", merged)
         # the platform says it once, of the whole requirement and by its number
-        # (`product/followup.py::delivered_text`)
+        # (`product/followup.py::delivered_text`). The question of the release, or a reminder of it,
+        # names the requirement too, and the test environment, which is not the news
         owe(run, "that it is delivered", [f"#{c['issue']}" for c in changes],
-            or_said=rf"\b(?:requirement|requisito|req)\s*[-#nº°.]*\s*0*{run.state['requirement']}\b")
+            or_said=r"(?s)\A(?!.*(?:test environment|ambiente de testes))"
+                    rf".*\b(?:requirement|requisito|req)\s*[-#nº°.]*\s*0*{run.state['requirement']}\b")
 
     def _runs(self, run: Run, environment: str, merged: dict[str, str]) -> None:
         running = run.state["product"].running(environment)

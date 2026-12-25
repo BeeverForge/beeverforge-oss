@@ -372,6 +372,8 @@ def main(argv: list[str] | None = None) -> int:
     except Stop as stop:
         print(f"::error::{stop}", file=sys.stderr)
         _write("GITHUB_STEP_SUMMARY", f"\n**Stopped**: {stop}\n")
+        if args.command == "notice":        # what the run says in the issue of a release not started
+            _write("GITHUB_OUTPUT", f"stopped={' '.join(str(stop).split())}\n")
         return 1
     except (KeyError, TypeError, ValueError) as unreadable:
         # an answer of a shape nobody expected is not a green run

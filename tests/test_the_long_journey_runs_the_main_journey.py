@@ -359,6 +359,8 @@ class FakeWorld(World):
             self.jobs[issue]["state"] = "done"
             self.released.add(issue)
             synthetic.git(self.checkout(issue), "tag", f"v0.{issue}")
+            if len(self.released) == len(self.cards) and self.wrong.get("reminded"):
+                self.agent(followup.release_question(requirement="1", language="en"))
             if len(self.released) == len(self.cards) and not self.wrong.get("delivery_untold"):
                 # the platform's own sentence: it names the requirement and no card
                 self.agent(followup.delivered_text(
@@ -885,6 +887,15 @@ TWO_IN_ONE = [("#1", "api", "harbourline"), ("#2", "csv", "harbourline"),
               ("#3", "button", "harbourline-web")]
 
 
+def test_no_card_is_started_before_the_one_it_builds_on():
+    homes = {"1": "a", "2": "a", "3": "b"}
+    assert delivery.waves(["1", "2", "3"], homes, {}) == [["1", "3"], ["2"]]
+    # 3 builds on 2, which waits for 1's merge: they are open together
+    assert delivery.waves(["1", "2", "3"], homes, {"3": ["2"]}) == [["1"], ["2", "3"]]
+    # a card on the board before this breakdown is no part of the cut
+    assert delivery.waves(["1", "2", "3"], homes, {"3": ["900"]}) == [["1", "3"], ["2"]]
+
+
 def test_a_second_card_of_a_repository_is_started_once_the_first_is_merged(tmp_path):
     """The platform assembles no preview of two open changes to one repository."""
     world = FakeWorld(cards=TWO_IN_ONE)
@@ -1020,7 +1031,8 @@ def test_stage_nine_fails_when_staging_does_not_run_the_merged_commits(tmp_path,
     ({"broken": [["#1", "in progress with no job"]]}, "in progress with no job"),
     ({"logged": "2026-12-25T10:00:00Z ERROR x: boom\\n"},
      "an ERROR line with no known code"),
-    ({"delivery_untold": True}, "owed and never said: that it is delivered")])
+    ({"delivery_untold": True}, "owed and never said: that it is delivered"),
+    ({"delivery_untold": True, "reminded": True}, "owed and never said: that it is delivered")])
 def test_each_invariant_breached_fails_the_run_with_its_evidence(tmp_path, wrong, evidence):
     code, folder, result = _play(tmp_path, FakeWorld(**wrong))
 

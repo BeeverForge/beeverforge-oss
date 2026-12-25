@@ -229,6 +229,8 @@ class AcceptAndBreakDown:
             homes[canonical_ref(card["ref"])] = named or PROJECT
         run.state["repositories"] = run.records["where each card's change goes"] = homes
         run.records["what each card waits for"] = waits
+        run.state["waits"] = {canonical_ref(ref): [canonical_ref(b) for b in bases]
+                              for ref, bases in waits.items()}
         early = [f"{ref} was filed before {base}" for ref, bases in waits.items()
                  for base in bases
                  if canonical_ref(base) in spelled and _number(base) > _number(ref)]

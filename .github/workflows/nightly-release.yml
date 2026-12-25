@@ -207,7 +207,7 @@ jobs:
       started: ${{ steps.go.outputs.started }}
       ci: ${{ steps.ci.outputs.url }}
       attempt: ${{ steps.go.outputs.attempt }}
-      stopped: ${{ steps.kind.outputs.stopped || steps.due.outputs.stopped || steps.merge.outputs.stopped || steps.plan.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}
+      stopped: ${{ steps.kind.outputs.stopped || steps.due.outputs.stopped || steps.merge.outputs.stopped || steps.plan.outputs.stopped || steps.told.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}
     env:
       GH_TOKEN: ${{ github.token }}
       # THE NIGHT'S TRIGGER (#1136, #1155): the login of the GitHub App's bot a function outside
@@ -314,6 +314,7 @@ jobs:
       # BEFORE THE GO (#35): with the long journey's gate on, a hotfix that asks to skip it says so
       # where the go is given, the run's summary and the tracking issue.
       - name: the go is told of a hotfix without the long journey
+        id: told
         if: steps.plan.outputs.release == 'true' && vars.LONG_JOURNEY_GATE == 'true' && inputs.without_journey != ''
         env:
           GATE: ${{ vars.LONG_JOURNEY_GATE }}
