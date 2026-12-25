@@ -49,9 +49,9 @@ def at(run: Run, issue: str, states: tuple[str, ...]) -> dict | None:
 
 
 def forge(run: Run) -> dict[str, dict]:
-    """Each change's pull request: `{head, status}`."""
+    """Each change's pull request: `{head, status, repo}`."""
     platform: Platform = run.state["platform"]
-    return platform.pull_requests([(c["repo"], c["pr"]) for c in run.state["changes"]])
+    return platform.pull_requests([(PROJECT, c["pr"]) for c in run.state["changes"]])
 
 
 def heads(run: Run) -> dict[str, str]:
@@ -103,10 +103,10 @@ def start(run: Run, cards: list[str]) -> None:
                            lambda issue=issue: at(run, issue, ("awaiting_your_merge",)),
                            within=PASS_WITHIN, every=30)
         pr = (job.get("action") or {}).get("pr_url") or job.get("pr_url") or ""
-        found = re.search(r"/p/([^/]+)/pr/", pr)
-        run.require(f"card {issue} opened a pull request", found, job)
-        run.require(f"card {issue}'s pull request is in its repository", found.group(1) == repo,
-                    f"{pr}, where the card says {repo}")
+        run.require(f"card {issue} opened a pull request", f"/p/{PROJECT}/pr/" in pr, job)
+        found = platform.pull_requests([(PROJECT, pr)])[pr]["repo"]
+        run.require(f"card {issue}'s pull request is in its repository", found == repo,
+                    f"{pr} is in {found}, where the card says {repo}")
         change = {"issue": issue, "repo": repo, "pr": pr}
         changes.append(change)
         wave.append(change)

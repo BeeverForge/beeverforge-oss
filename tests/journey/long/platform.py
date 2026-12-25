@@ -43,13 +43,15 @@ print(json.dumps({"merged": True}))
 
 PULL_REQUESTS = """
 import json, sys
+from beeverforge.adapters.forge.base import repository_of_change
 from beeverforge.adapters.forge.registry import build_forge
 from beeverforge.registry import ProjectRegistry
 
 found = {}
 for project, pr in json.load(sys.stdin)["prs"]:
     forge = build_forge(ProjectRegistry().get(project))
-    found[pr] = {"head": forge.pr_head_sha(pr=pr), "status": forge.pr_status(pr=pr)}
+    found[pr] = {"head": forge.pr_head_sha(pr=pr), "status": forge.pr_status(pr=pr),
+                 "repo": repository_of_change(forge, pr) or project}
 print(json.dumps(found))
 """
 
@@ -111,7 +113,9 @@ class Platform:
         self._python(MERGE, {"project": project, "pr": pr})
 
     def pull_requests(self, prs: list[tuple[str, str]]) -> dict[str, dict]:
-        """Each `(project, address)` pull request as the forge has it: `{head, status}`."""
+        """Each `(project, address)` pull request as the forge has it: `{head, status, repo}`. The
+        project is the one whose board holds the card, and the local forge's address names it
+        whatever repository the change is in: `repo` is where that is."""
         return self._python(PULL_REQUESTS, {"prs": prs})
 
     def records(self, project: str, requirements: dict[str, str]) -> dict[str, dict]:

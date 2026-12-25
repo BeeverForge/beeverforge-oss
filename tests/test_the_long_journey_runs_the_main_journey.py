@@ -100,7 +100,7 @@ class FakeWorld(World):
         return next(repo for ref, _, repo in self.cards if ref == f"#{issue}")
 
     def pr(self, issue):
-        return f"http://panel/p/{self.repo_of(issue)}/pr/{issue}"
+        return f"http://panel/p/harbourline/pr/{issue}"
 
     def checkout(self, issue):
         return self.root / "repos" / "product" / "work" / self.repo_of(issue)
@@ -207,8 +207,10 @@ class FakeWorld(World):
 
     def python(self, script, asked):
         if "pr_head_sha" in script:
-            return Done(0, json.dumps({self.pr(i): {"head": j["head"], "status": j["status"]}
-                                       for i, j in self.jobs.items()}))
+            return Done(0, json.dumps({self.pr(i): {
+                "head": j["head"], "status": j["status"],
+                "repo": self.wrong.get("change_in") or self.repo_of(i)}
+                for i, j in self.jobs.items()}))
         if "RULES" in script:
             broken = self.wrong.get("broken", [])
             return Done(0, json.dumps({"I1": {"looked": 2, "broken": broken}}))
