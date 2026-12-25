@@ -1485,37 +1485,6 @@ def defect_filed(*, ref: str, violates: int | None, language: str | None = None,
     return text
 
 
-# ── a delivery that did not work (#448 slice 5) ─────────────────────────────────────────────────
-#
-# "DID IT WORK?" ANSWERED "NO" WAS A DEAD END. The acceptance closed as `did-not-work` and the
-# reply asked the person to say it all again so it could be registered "against the promise" — in
-# Portuguese whatever the project spoke, and against nothing: whatever was filed next named no
-# card. What they said IS the report, and the cards the delivery was about are known, so the
-# defect is staged for their yes with both.
-
-
-#: The defect's title on the board: what it is about, and the card — so two cards' reports never
-#: share one title, which is how a filing finds an existing card (`file_defect`'s `find_ticket`).
-_DEFECT_AFTER_DELIVERY_TITLE = {
-    "pt-BR": "Não funcionou depois da entrega: {what}",
-    "en": "Did not work after delivery: {what}",
-}
-
-
-def defect_after_delivery_title(*, ref: str, title: str = "", language: str | None = None,
-                                limit: int = 80) -> str:
-    """The title a defect filed after a delivery is opened under — within the board's `limit`
-    (`cards.TITLE_LIMIT`), its card's ref always whole at the end."""
-    ref = ref_label(str(ref).strip())
-    title = (title or "").strip()
-    suffix = f" ({ref})" if title else ""
-    text = _pick(_DEFECT_AFTER_DELIVERY_TITLE, language).format(what=title or ref)
-    room = limit - len(suffix)
-    if len(text) > room:
-        text = text[:room - 1].rstrip() + "…"
-    return text + suffix
-
-
 def reading_caveat(*, language: str | None = None) -> str:
     return _pick(_READING_CAVEAT, language)
 
@@ -4069,27 +4038,6 @@ def parts_not_kept(*, number: int, language: str | None = None) -> str:
 
 def breakdown_not_begun(*, number: int, language: str | None = None) -> str:
     return _pick(_BREAKDOWN_NOT_BEGUN, language).format(number=number)
-
-
-#: A BREAKDOWN THAT DID NOT FINISH (review of #619): it raised, its worker died, or its heartbeat
-#: stopped — and it may have filed some of its cards before that. "Nothing was filed" would be
-#: false then, so this says what is known: some may be on the board, and asking again does not file
-#: twice what is already there. After an acceptance, the agreement stands, and is said to.
-_BREAKDOWN_DID_NOT_FINISH = {
-    "pt-BR": ("A quebra do requisito {number} em tarefas não terminou. Alguns cards podem já estar "
-              "no quadro; se pedir a quebra de novo, o que já está lá não é registrado duas "
-              "vezes.{agreed}"),
-    "en": ("Breaking requirement {number} into tasks did not finish. Some cards may already be on "
-           "the board; if you ask for the breakdown again, what is already there is not filed "
-           "twice.{agreed}"),
-}
-_AGREEMENT_STANDS = {"pt-BR": " O acordo continua registrado.", "en": " The agreement stands."}
-
-
-def breakdown_did_not_finish(*, number: int, agreed: bool = False,
-                             language: str | None = None) -> str:
-    return _pick(_BREAKDOWN_DID_NOT_FINISH, language).format(
-        number=number, agreed=_pick(_AGREEMENT_STANDS, language) if agreed else "")
 
 
 #: A REQUESTED CARD FOR AN ACCEPTED REQUIREMENT, HELD (#563 slice 18c, ADR-0051 D18 item 4). The

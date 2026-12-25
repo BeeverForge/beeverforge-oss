@@ -51,7 +51,7 @@ from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.manifest import PostMergeDeploy
 from beeverforge.memory.ledger import DELIVERY, open_loop
-from beeverforge.product import events, followup, voice
+from beeverforge.product import events, followup
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import (
     DeployNotifyInput,
@@ -744,9 +744,3 @@ def test_two_cards_reports_in_the_same_words_are_two_proposals():
     other = {**one, "linked": "501"}
 
     assert proposal_token(KEY, one) != proposal_token(KEY, other)
-
-
-def test_a_long_title_is_cut_and_its_card_kept_whole():
-    title = voice.defect_after_delivery_title(ref="1234", title="x" * 200, language="en")
-
-    assert len(title) == 80 and title.endswith("… (#1234)")

@@ -102,7 +102,9 @@ Re-running the installer with `--force` is the upgrade path: it resolves the new
 it, and restarts the stack. Every value in your `.env.compose` survives it, credentials included,
 and only the pinned version moves. Your data lives in named volumes, which only `--uninstall`
 removes. A running worker is not cut: the new one starts beside it and the old one
-[finishes what it holds](docs/operations.md#an-upgrade-of-a-compose-installation).
+[finishes what it holds](docs/operations.md#an-upgrade-of-a-compose-installation). The worker is
+restarted as before, which cuts what it runs, on the first upgrade from a release whose worker cannot
+do this, when a step fails, and with a Compose older than 2.17.
 
 **A specific version, or a release candidate.** `--version <tag>` installs that release instead of
 the newest (`… | sh -s -- --version v0.1.0`). A release candidate (`v0.1.0-rc.1`), sometimes

@@ -1,21 +1,7 @@
-"""The role sees what the panel sees — except what `EXCLUDED` names, and never spend (#267 slice 1).
+"""The role's read model never carries spend or a credential (#267 slice 1).
 
-THE GUARD. It finds the panel's project routes in `app.routes` — every GET under `/api/` that
-takes a project, in its path or as a query parameter — calls each one on a bed that stands a
-product up in process (`tests/the_product_bed.py`), and walks every field the answers carry. Each
-field is then held to one of two things:
-
-  * `EXCLUDED` covers it — and then nothing planted under it may reach the role's files;
-  * or its value is in the role's files, as the pack a turn writes them.
-
-"In the files" means: a string's text is there (whitespace aside), with the people of other
-conversations, the spend and the credentials the bed planted cut out of it — those three must NOT
-be there, and each is checked on its own below; a number is there as written; a yes/no is there
-under its own key (`readable: yes`); an absence (`None`, `[]`, `{}`) carries no value to find.
-
-NOTHING HERE LISTS A PANEL FIELD. A field a route grows tomorrow is walked tomorrow, and it turns
-this red until the model carries it or `EXCLUDED` names it with a reason. That is proven below by
-planting one, and by planting spend into the files.
+What is held here: the writers that put spend into words are built by their own code, so that a
+reworded one does not slip past the scrub; and a credential is withheld whichever store holds it.
 """
 
 from __future__ import annotations
@@ -23,177 +9,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
-
-from beeverforge.api import app as panel
-from beeverforge.product import facts
 from beeverforge.product import model as read_model
-from tests import the_product_bed as bed
 
-MEMBERS = ("acme-web", "acme-api")
-
-
-# ── the discovery ───────────────────────────────────────────────────────────────────────────────
-
-def project_routes() -> list[APIRoute]:
-    """Every panel route that answers something about ONE project — found, never listed. A read
-    under `/api/v1/` served by the same handler as its unversioned alias (#678) answers the same
-    body, so it is read once, at the alias `EXCLUDED` names; one with no such alias is read too."""
-    routes = [r for r in panel.app.routes
-              if isinstance(r, APIRoute) and "GET" in r.methods and r.path.startswith("/api/")
-              and ("{project}" in r.path
-                   or any(q.name == "project" for q in r.dependant.query_params))]
-    aliased = {(r.path, r.endpoint) for r in routes}
-    return [r for r in routes
-            if not (r.path.startswith(f"{panel.API_V1}/")
-                    and ("/api" + r.path.removeprefix(panel.API_V1), r.endpoint) in aliased)]
-
-
-def _unfilled(route: APIRoute) -> set[str]:
-    return set(re.findall(r"{(\w+)(?::\w+)?}", route.path)) - {"project", "issue", "ref"}
-
-
-def _passed_over(route: APIRoute) -> bool:
-    """A route the guard does not read on purpose: one whose path the bed cannot fill, which
-    EXCLUDED withholds whole."""
-    return bool(_unfilled(route)) and read_model.excluded(f"{route.path}:x") \
-        and read_model.excluded(f"{route.path}:a.b[].c")
-
-
-def _is_stream(route: APIRoute) -> bool:
-    """A route that answers a stream, which a request cannot read to its end — by its own
-    declaration (`-> StreamingResponse`), not by its name."""
-    return "StreamingResponse" in str(route.endpoint.__annotations__.get("return", ""))
-
-
-#: How the bed fills each query parameter a project route declares, per member. A parameter the
-#: bed cannot fill turns the guard red by name — a new one is a new way to ask for a fact.
-def _fill(name: str, member: str) -> list[str]:
-    if name == "project":
-        return [member]
-    if name == "card":
-        return [ref for ref, *_ in bed.CARDS[member]]
-    if name == "pr":
-        return [bed.PR_141] if member == "acme-web" else [""]
-    if name == "q":
-        # THE PRODUCT'S SEARCH (#988) asked for what the member's own board holds — its first
-        # card's title — so the read runs its pipeline, not the blank query's empty answer
-        return [bed.CARDS[member][0][1]]
-    if name == "limit":
-        # as many hits as the search ever answers, so every one it could show is read
-        from beeverforge.product.index.retrieval import KNOWLEDGE_MAX
-
-        return [str(KNOWLEDGE_MAX)]
-    if name == "done":
-        # THE BOARD'S DONE, its window and every delivered card (T5)
-        return ["", "all"]
-    if name == "done_offset":
-        return ["0"]
-    if name in ("actor", "action", "outcome", "since", "until"):
-        # THE AUDIT READ'S FILTERS (#203): each is optional, and the empty value asks for every
-        # record — the bed plants no audit row, so the route answers its empty list and is walked.
-        return [""]
-    if name == "cursor":
-        # THE CARD'S THREAD: the first page; its next page has the same shape
-        return [""]
-    raise LookupError(f"the bed cannot fill the query parameter {name!r}")
-
-
-def _calls(route: APIRoute, member: str) -> list[tuple[str, dict]]:
-    issues = [i for p, i, *_ in bed.JOBS if p == member] if "{issue}" in route.path else [""]
-    refs = [r for r, *_ in bed.CARDS[member]] if "{ref}" in route.path else [""]
-    names = [q.name for q in route.dependant.query_params]
-    combos: list[dict] = [{}]
-    for name in names:
-        combos = [{**c, name: v} for c in combos for v in _fill(name, member)]
-    # ONE CALL PER CARD, NOT PER CARD AND PULL REQUEST: the drawer opens one of each at a time.
-    seen, out = set(), []
-    for issue in issues:
-        for ref in refs:
-            path = (route.path.replace("{project}", member)
-                    .replace("{issue}", issue).replace("{ref}", ref))
-            for params in combos:
-                key = (path, tuple(sorted(params.items())))
-                if key not in seen:
-                    seen.add(key)
-                    out.append((path, params))
-    return out
-
-
-def panel_fields(client) -> tuple[list[tuple[str, object]], list[str]]:
-    """`(fields, problems)` — every `(route:path, value)` the project routes answer about the
-    product's members, and what the guard could not read."""
-    found: list[tuple[str, object]] = []
-    problems: list[str] = []
-    for route in project_routes():
-        if _is_stream(route):
-            # A STREAM THE GUARD CANNOT READ MUST BE WITHHELD WHOLE, or the guard is blind to it.
-            if not (read_model.excluded(f"{route.path}:x")
-                    and read_model.excluded(f"{route.path}:a.b[].c")):
-                problems.append(f"{route.path} is a stream this guard cannot read, and EXCLUDED "
-                                f"does not withhold it whole")
-            continue
-        for member in MEMBERS:
-            try:
-                calls = _calls(route, member)
-            except LookupError as exc:
-                problems.append(f"{route.path}: {exc}")
-                continue
-            for path, params in calls:
-                answer = client.get(path, params=params)
-                if answer.status_code != 200 and _passed_over(route):
-                    # A PATH PARAMETER THE BED CANNOT FILL — a file's id — read with the
-                    # placeholder spelled out: "no such item" is the right answer, and a route
-                    # EXCLUDED withholds whole has nothing to prove here
-                    continue
-                if answer.status_code != 200:
-                    problems.append(f"GET {path} {params} → {answer.status_code}: "
-                                    f"{answer.text[:160]}")
-                    continue
-                found += [(f"{route.path}:{leaf}", value)
-                          for leaf, value in read_model.fields(answer.json())]
-    return found, problems
-
-
-# ── the comparison ──────────────────────────────────────────────────────────────────────────────
-
-def _flat(text) -> str:
-    return " ".join(str(text).split())
-
-
-# ── the bed and the pack ────────────────────────────────────────────────────────────────────────
-
-@pytest.fixture
-def made(tmp_path, monkeypatch):
-    return bed.stand_up(tmp_path, monkeypatch)
-
-
-def pack(made, root: Path, *, speaker: str = bed.YURI) -> str:
-    """The pack a turn in acme-web writes, read back from disk — every file, the README too."""
-    model = bed.the_model(made["acme-web"], corpus=bed.corpus())
-    files, gaps = facts.gather("acme-web", None, model=model, speaker=speaker)
-    into = facts.write_facts(root, files=files, gaps=gaps)
-    assert into is not None
-    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(into.rglob("*.md")))
-
-
-@pytest.fixture
-def seen(made, tmp_path, a_remote_that_never_answers):
-    """`(fields, problems, text)`: what the panel shows, what the guard could not read, and the
-    role's files."""
-    fields, problems = panel_fields(TestClient(panel.app, raise_server_exceptions=False))
-    root = tmp_path / "workspace"
-    root.mkdir()
-    return fields, problems, pack(made, root)
-
-
-# ── the invariant ───────────────────────────────────────────────────────────────────────────────
-
-# ── the guard is proven able to fail ────────────────────────────────────────────────────────────
-
-# ── the exclusion list ──────────────────────────────────────────────────────────────────────────
 
 def test_the_factory_s_own_sentences_about_spend_are_withheld_as_their_writers_write_them():
     """Three writers put spend into WORDS that travel as a park note, a job's `why` or a pull
@@ -220,17 +37,6 @@ def test_the_factory_s_own_sentences_about_spend_are_withheld_as_their_writers_w
         assert not re.search(r"\$\s?\d", withheld), withheld
     assert "12 events read" in read_model.scrub_spend(billed), "the rest of the note is kept"
 
-
-# ── the three layers ────────────────────────────────────────────────────────────────────────────
-
-@pytest.fixture
-def text(made, tmp_path):
-    root = tmp_path / "pack"
-    root.mkdir()
-    return _flat(pack(made, root))
-
-
-# ── one product ─────────────────────────────────────────────────────────────────────────────────
 
 # ── names, credentials ──────────────────────────────────────────────────────────────────────────
 
@@ -399,10 +205,3 @@ def test_a_scrub_over_a_store_that_fails_says_so_at_debug_never_as_a_warning(mon
     with caplog.at_level(logging.WARNING, logger=store.log.name):
         assert store.resolve("vaultx:acme-jira") is None
     assert any(r.levelno == logging.WARNING and r.exc_info for r in caplog.records), caplog.text
-
-
-# ── what could not be read is said ──────────────────────────────────────────────────────────────
-
-# ── the whole board ─────────────────────────────────────────────────────────────────────────────
-
-# ── the pack and the turn ───────────────────────────────────────────────────────────────────────

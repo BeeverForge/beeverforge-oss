@@ -75,7 +75,7 @@ children than listed (at most 100). The tracker is asked in bulk, never once per
 | Tracker | Where the relations come from | Cost of a board read |
 |---|---|---|
 | GitHub Issues | `parent`, `subIssues` and `blockedBy` of each issue | one GraphQL query (2 points) per 100 cards and repository |
-| Jira | the list's `parent`, `subtasks` and `issuelinks` (`Blocks`, "is blocked by"); a `parent in (…)` search for children | one search per 100 cards, more when the answer has more than one page |
+| Jira | the list's `parent`; a `parent in (…) OR key in (…)` search for the children and each card's `issuelinks` (`Blocks`, "is blocked by") | one search per 100 cards, more when the answer has more than one page |
 | Azure DevOps | `Parent`, `Child` and `Predecessor` links of the work items | one batch read per 200 cards; with several repositories, one more per 200 linked items outside the board |
 | local board | its own links and the card's front matter | none |
 

@@ -225,29 +225,6 @@ def _drafted(entry):
         supersedes=[int(entry["replaces"])] if entry.get("replaces") else []))
 
 
-def _checked_by_hand(module, refs: list[str], user: str,
-                     lang) -> tuple[set[str], list[tuple[dict, str]], list[str]]:
-    """Of `refs`: the cards that do not start until whoever asked for them accepts that a person
-    checks them by hand; the question for each that is this person's to answer; and what is said of
-    the ones that are somebody else's."""
-    from beeverforge.product import readiness
-    from beeverforge.product.voice import manual_verify_question
-
-    held, theirs, waits, tracker = set(), [], [], module._tracker()
-    for ref in refs:
-        if not readiness.awaits_acceptance(tracker.get_ticket(ref)):
-            continue
-        held.add(ref)
-        entry, why = module.prepare_manual_verify(ref, actor=user, language=lang)
-        if entry is None:
-            waits.append(why)
-            continue
-        entry = {**entry, "number": ref}
-        theirs.append((entry, manual_verify_question(ref=ref, criteria=entry["criteria"],
-                                                     language=lang)))
-    return held, theirs, waits
-
-
 def ways_here(desk, refs) -> dict[str, list[str]]:
     """`ways_told` for this turn's person here, with the pass they are shown: a card that is
     nobody's to be told of is theirs once their yes sends it back (`_do_another_pass`)."""
@@ -260,17 +237,10 @@ def said_of(ways: dict[str, list[str]], lang) -> str:
                     for way, cards in ways.items())
 
 
-def told_when_delivered(project, refs, user: str, conversation: str, lang) -> list[str]:
-    """WHO THE PLATFORM WILL TELL when each of these cards is delivered, READ FROM THE RECORD that
-    makes it happen (`events.requester_of`): here, where somebody else asked, or nobody. A role
-    promised "I will tell you when it is done" for cards nobody's conversation was recorded on."""
-    ways = ways_told(project, refs, user, conversation)
-    return [said_of({way: cards}, lang) for way, cards in ways.items()]
-
-
 def ways_told(project, refs, user: str, conversation: str) -> dict[str, list[str]]:
-    """`{the sentence that says it: the cards}`: `told` (this person, here), `told.others`,
-    `told.nobody`."""
+    """WHO THE PLATFORM WILL TELL when each card is delivered, read from the record that makes it
+    happen (`events.requester_of`): `{the sentence that says it: the cards}`: `told` (this person,
+    here), `told.others`, `told.nobody`."""
     from beeverforge.product import events
     from beeverforge.product.speaker import sealed
 

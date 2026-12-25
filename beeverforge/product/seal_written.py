@@ -72,10 +72,10 @@ def refuse_unless_sealing() -> None:
         raise Refused(f"sealing is switched off here ({sealed.SWITCH_ENV}=off): switch it on "
                       f"first, or nothing can be sealed")
     try:
-        # A KEYS FOLDER NO WORKER STARTED WITH IS NOT THE WORKER'S. A key made for this run would
-        # seal every conversation where the worker cannot read them, and the readable copies would
-        # be gone. Asked by the folder's id, which only a start makes: any other command that
-        # talks to the engine makes a key
+        # A KEYS FOLDER THAT NEITHER THE WORKER NOR THE PANEL STARTED WITH IS NOT THE WORKER'S. A
+        # key made for this run would seal every conversation where the worker cannot read them,
+        # and the readable copies would be gone. Asked by the folder's id, which only those two
+        # starts make: any other command that talks to the engine makes a key
         now = sealed.state()
         if not now.problem and not (sealed._mark() and now.folder_id):
             raise Refused(f"the keys folder {sealed.keys_dir()} was never used by the worker: "

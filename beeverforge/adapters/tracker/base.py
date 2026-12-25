@@ -344,7 +344,9 @@ class ReadsRelations(Protocol):
     cards at once (#510). A SEPARATE PROTOCOL, like `HistoryReadable`: a row without it is one
     whose list already says all there is (the local board).
 
-    ONE BULK READ A BOARD READ, paged as the service pages it, and NEVER A REQUEST PER CARD. IT
+    ASKED IN BULK, paged as the service pages it, and NEVER A REQUEST PER CARD: once a board read,
+    or twice where the tracker's whole read is not cheap (`whole_read_is_cheap`) — the cards the
+    board showed last, beside the list, and then the ones it shows for the first time. IT
     NEVER RAISES for a read that failed: `None` is "none of them could be read" (the token or the
     server does not answer relations) and a ref MISSING from the answer is that card's alone.
     Neither is "it has none"."""

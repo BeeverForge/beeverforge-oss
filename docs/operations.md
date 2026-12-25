@@ -147,7 +147,10 @@ file/in-memory now, Postgres later — behind one `EventSink` Protocol.
 ### Exporting telemetry to OpenTelemetry
 
 `BEEVERFORGE_EVENT_SINK=otel` and/or `BEEVERFORGE_METRICS_SINK=otel` select the `otel` rows; nothing
-set keeps the journal and metrics store as before. `BEEVERFORGE_OTEL_ENDPOINT` is the collector's
+set keeps the journal and metrics store as before. A selected `otel` sink REPLACES them: the file
+journal (`event`) and the metrics store (`metrics`) are what the panel reads, so it has nothing new to
+show from the one that was replaced, and people registered by invitation need
+`BEEVERFORGE_METRICS_SINK=sqlite`. `BEEVERFORGE_OTEL_ENDPOINT` is the collector's
 base URL and `BEEVERFORGE_OTEL_HEADERS` comma-separated `Header=credential-reference` pairs resolved
 through the credential store (never logged). Over OTLP/HTTP JSON, `event.otel` POSTs each
 `JobEvent` to `/v1/logs` (message body; `ts`/`job_id`/`ticket_id`/`kind`/`data` attributes;

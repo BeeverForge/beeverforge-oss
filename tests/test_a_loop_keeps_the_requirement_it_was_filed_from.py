@@ -99,20 +99,6 @@ def test_a_loop_filed_from_the_old_requirement_does_not_resolve_to_a_new_one_und
                                     context={"defect": "1"}), new) is None
 
 
-def test_did_not_work_on_the_old_requirements_delivery_does_not_cite_the_new_requirement(
-        tmp_path, monkeypatch):
-    """THE HEADLINE: the fault filed for the "no" to the old REQ-0001's card breaks no promise of
-    the new REQ-0001; a delivery still at its path breaks its own."""
-    from beeverforge.product.engine import _violated_promise
-
-    module = a_module(tmp_path, monkeypatch, corpus=the_new_corpus())
-    old = followup.acceptance_of(_old_delivery(), ts="t")
-    kept = followup.acceptance_of(_old_delivery(requirement_path=f"requirements/{NEW}"), ts="t")
-
-    assert _violated_promise(old, module) is None
-    assert _violated_promise(kept, module) == 1
-
-
 def test_a_card_filed_from_the_old_requirement_is_not_one_of_the_new_requirements_cards(
         tmp_path, monkeypatch):
     from beeverforge.product.module import _cited_identity, _executing
