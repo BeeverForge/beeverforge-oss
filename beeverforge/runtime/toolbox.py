@@ -34,12 +34,16 @@ ever runs.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import platform
 import shutil
+import uuid
 from pathlib import Path
+
+from beeverforge.locks import Waited, lock_for
 
 log = logging.getLogger("beeverforge.toolbox")
 
@@ -186,8 +190,16 @@ def populate(*, source: Path | None = None, live: Path | None = None,
     # were, so the boxes keep a harness that runs and the next boot tries again; it does not leave
     # them with none.
     for debris in dst.glob(f"{_STAGING}*"):  # what a boot killed mid-copy or mid-swap left
-        _remove(debris)
-    staging = dst / f"{_STAGING}{os.getpid()}"
+        if not debris.name.endswith(_LOCK):
+            _remove_if_abandoned(debris)
+    # not the process id: two containers on one volume can have the same one
+    staging = dst / f"{_STAGING}{uuid.uuid4().hex}"
+    with _filling(staging):
+        return _copy_and_swap(src, dst, staging, harnesses, was)
+
+
+def _copy_and_swap(src: Path, dst: Path, staging: Path, harnesses: list[str], was: dict) -> dict:
+    """The toolbox of `src` copied into `staging` and swapped into `dst`; returns the stamp."""
     try:
         for entry in src.iterdir():
             if entry.name != STAMP:
@@ -238,6 +250,36 @@ def populate(*, source: Path | None = None, live: Path | None = None,
 #: the old toolbox is moved aside during the swap. Hidden, so it is never taken for a harness.
 _STAGING = ".toolbox-staging-"
 _OLD = ".old"
+#: Beside a staging directory, the lock whoever fills it holds.
+_LOCK = ".lock"
+
+
+@contextlib.contextmanager
+def _filling(staging: Path):
+    """`staging` held as being filled, from before it exists, so another boot leaves it alone; the
+    kernel lets go of a holder that dies."""
+    lock = lock_for(f"{staging}{_LOCK}")
+    lock.acquire(timeout=0)
+    try:
+        yield
+    finally:
+        if not staging.exists():  # one left behind keeps its lock file for the next boot
+            Path(lock.path).unlink(missing_ok=True)
+        lock.release()
+
+
+def _remove_if_abandoned(staging: Path) -> None:
+    """Remove a staging directory nobody is filling."""
+    lock = lock_for(f"{staging}{_LOCK}")
+    try:
+        lock.acquire(timeout=0)
+    except Waited:
+        return
+    try:
+        _remove(staging)
+        Path(lock.path).unlink(missing_ok=True)
+    finally:
+        lock.release()
 
 
 def _put_back(dst: Path, staging: Path, old: Path, moved: list[str], aside: list[str],
