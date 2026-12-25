@@ -54,6 +54,10 @@ class Door(Protocol):
         """A button of the product's pages: `(what it said, its data)`."""
         ...
 
+    def rebuild(self, unit: str) -> None:
+        """The card's button that builds its preview again."""
+        ...
+
     def turns(self) -> list[dict]:
         """The person's conversation as the platform records it: `{role, actor, text}`."""
         ...
@@ -72,11 +76,18 @@ class PanelDoor:
         self.run, self.installation, self.project, self.who = run, installation, project, who
 
     def act(self, action: str, **params: object) -> tuple[str, dict]:
+        return self._pressed(action, f"/api/act/{action}",
+                             {"params": {"project": self.project, **params}})
+
+    def rebuild(self, unit: str) -> None:
+        # the page's own address for it: `/api/act/` opens to a product credential for the rows
+        # named `product_…` alone
+        self._pressed("preview_rebuild", f"/api/preview/{self.project}/{unit}/rebuild", {})
+
+    def _pressed(self, action: str, path: str, body: dict) -> tuple[str, dict]:
         status, body = self.run.world.http(
-            "POST", f"{self.installation.url}/api/act/{action}",
-            token=self.installation.tokens[self.who],
-            body={"params": {"project": self.project, **params}},
-            timeout=min(1800, self.run.remaining()))
+            "POST", self.installation.url + path, token=self.installation.tokens[self.who],
+            body=body, timeout=min(1800, self.run.remaining()))
         if status != 200 or not isinstance(body, dict) or not body.get("ok"):
             said = body.get("message") or body.get("detail") if isinstance(body, dict) else body
             self.run.refused(f"{self.who}'s {action}", str(said))

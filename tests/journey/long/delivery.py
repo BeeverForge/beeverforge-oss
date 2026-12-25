@@ -164,7 +164,7 @@ def preview(run: Run) -> dict:
         if (body.get("state") in ("live", "offered", "ended") and not current
                 and run.state.get("rebuilt") != wanted):
             run.state["rebuilt"] = wanted
-            door.act("preview_rebuild", unit=body["unit"])
+            door.rebuild(body["unit"])
         return None
 
     return run.wait_for("a preview of the changes at their heads", up, within=BUILD_WITHIN,

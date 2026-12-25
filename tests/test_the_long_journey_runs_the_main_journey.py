@@ -305,6 +305,9 @@ class FakeWorld(World):
         if path.endswith("/events"):
             return 200, [{"kind": "note", "message": "box image: `box`"},
                          {"kind": "validation", "message": self.wrong.get("tests", "test: PASS")}]
+        if path.startswith("/api/preview/") and path.endswith("/rebuild"):
+            self.build()
+            return 200, {"ok": True, "message": "", "data": {}}
         if path.startswith("/api/preview/"):
             if why := self.wrong.get("preview_fails") or self.preview_refused:
                 return 200, {"state": "failed", "why": why}
@@ -356,8 +359,6 @@ class FakeWorld(World):
             job = self.jobs[params["number"]]
             job["head"] = hashlib.sha1((job["head"] + params["instruction"]).encode()).hexdigest()
             message = "On it."
-        elif action == "preview_rebuild":
-            self.build()
         elif action == "product_accept_change":
             job = self.jobs[params["number"]]
             job["status"], job["state"] = "merged", "awaiting_prod_approval"
@@ -747,6 +748,20 @@ def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
     routes = {re.sub(r"\{[^}]+\}", "[^/]+", r.path) for r in panel.routes}
     for _, path, _, _ in world.requests:
         assert any(re.fullmatch(route, path.split("?")[0]) for route in routes), path
+
+
+def test_every_address_the_requester_uses_is_open_to_their_credential(tmp_path):
+    """The panel's own gate, asked of each: a product credential is refused the rest."""
+    from beeverforge.actions import PRODUCT
+    from beeverforge.api.app import _scope_of_path
+
+    world = FakeWorld()
+    code, _, _ = _play(tmp_path, world)
+    assert code == 0
+    [theirs] = {token for _, path, token, _ in world.requests if path.endswith("/product_accept")}
+    used = {path.split("?")[0] for _, path, token, _ in world.requests if token == theirs}
+    assert any(path.endswith("/rebuild") for path in used)
+    assert {path for path in used if _scope_of_path(path) not in (PRODUCT, None)} == set()
 
 
 @pytest.mark.parametrize("handed", sorted(install.CREDENTIALS))
