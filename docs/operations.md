@@ -1022,8 +1022,9 @@ marked as awaiting refinement and nobody is asked to rewrite it.
 **A job's passes are named what a search matches with the card.** A job's box has no search tool.
 Where the project names a context repository, the worker searches the product's index with the
 card's title, objective and criteria before a pass, and the brief and the review name up to five of
-the files the job was lent, each with the words that matched. Only documents and requirements that
-are in the lent copy are named: no card, no conversation, nothing the lending left out. The search
+the files the job was lent, each with the words that matched where the file still says them. When
+the search did not run whole by meaning, they say that files may be missing. Only documents and
+requirements that are in the lent copy are named: no card, no conversation, nothing the lending left out. The search
 is given 20 seconds, never stops a job, and writes one `BEEVERFORGE_JOB_SEARCH` line to the log of
 whatever runs the job: how many files it named, or why none. A machine that holds no index of the
 product, a remote box included, names none.

@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from beeverforge.adapters.agent.base import AgentContext, ticket_brief
+from beeverforge.adapters.reviewer.base import found_sections
 from beeverforge.memory.recall import CONVERSATION, Said
 from beeverforge.product.corpus import load_corpus
 from beeverforge.product.documents.ingest import ingest
@@ -143,16 +144,32 @@ def test_only_a_document_or_a_requirement_in_the_lent_tree_is_named(indexed, tmp
                                                                     monkeypatch):
     """The filter itself, whatever a search answers: every kind, and every way out of the tree."""
     text = "When the file arrives, check its total."
-    material = _lent(tmp_path, **{"a.md": text, "conversations/room.md": text, "card.md": text})
+    material = _lent(tmp_path, **{"a.md": text, "conversations/room.md": text, "card.md": text,
+                                  "requirements/REQ-0001.md": text})
     (tmp_path / "outside.md").write_text(text)
     _answers(monkeypatch, _hit("card", "card.md"), _hit("turn", "a.md"),
              _hit("distillate", "a.md"), _hit("memory", "a.md"), _hit("decision", "a.md"),
              _hit("document", "conversations/room.md"), _hit("document", "../outside.md"),
-             _hit("document", "not-there.md"), _hit("document", "a.md"))
+             _hit("document", "not-there.md"), _hit("document", "a.md"),
+             _hit("requirement", "requirements/REQ-0001.md"))
 
     found = product_found.found_for(indexed, _ticket(), material)
 
-    assert [one.path for one in found.files] == ["a.md"]
+    assert [one.path for one in found.files] == ["a.md", "requirements/REQ-0001.md"]
+
+
+def test_a_search_that_did_not_run_whole_and_names_no_file_says_files_may_be_missing(
+        indexed, tmp_path, monkeypatch):
+    material = _lent(tmp_path)
+    _answers(monkeypatch, degraded="no model")
+
+    material.found = product_found.found_for(indexed, _ticket(), material)
+
+    lent = material.for_the_brief()
+    for said in (ticket_brief(AgentContext(ticket=_ticket(), product=lent)),
+                 "\n".join(found_sections(lent.found))):
+        assert "names no file" in said and "files may well be missing" in said
+        assert "Pass no criterion" not in said
 
 
 def test_an_older_indexs_words_are_not_quoted_and_the_file_is_still_named(indexed, tmp_path,
