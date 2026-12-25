@@ -113,6 +113,12 @@ journey: ## the fixed journey: the check a release relies on (LEGS="road red": t
 journey-product: ## generate the long journey's synthetic product into DIR=<an empty folder>
 	python -m tests.journey.product "$(DIR)"
 
+# The long journey (#21, docs/long-journey.md): installs CANDIDATE (a release tag or a commit) for
+# itself and drives it with a REAL MODEL, which costs money and hours. Never part of the suite.
+.PHONY: e2e-journey
+e2e-journey: ## the long journey against CANDIDATE=<tag or commit> (spends on a real model)
+	python -m tests.journey.long "$(CANDIDATE)"
+
 # ── shellcheck, and why it is not a CI-only step ─────────────────────────────
 # `install.sh` is the first thing a stranger runs and the one artefact in this repository that no
 # Python test can execute. It belongs in `make lint` rather than in a job of its own, because

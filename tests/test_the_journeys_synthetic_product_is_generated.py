@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -45,6 +46,24 @@ def test_one_command_generates_the_product_into_a_scratch_forge(tmp_path):
                            capture_output=True, text=True, timeout=120)
     assert again.returncode == 1 and "is not empty" in again.stderr
     assert "Traceback" not in again.stderr
+
+    a_file = tmp_path / "a-file"
+    a_file.write_text("")
+    refused = subprocess.run([sys.executable, "-m", "tests.journey.product", str(a_file)], cwd=ROOT,
+                             capture_output=True, text=True, timeout=120)
+    assert refused.returncode == 1 and "is a file" in refused.stderr
+    assert "Traceback" not in refused.stderr
+
+
+@pytest.mark.parametrize("name, said", [("harbourline-pricing", '"freight": 69.93'),
+                                        ("harbourline-tracking", '"sailing": "LIS-SSZ-01"')])
+def test_the_command_a_readme_gives_runs(product, name, said):
+    where = product.repositories[name].checkout
+    line = next(text for text in (where / "README.md").read_text().splitlines()
+                if text.startswith("    python3 -m "))
+    done = subprocess.run([sys.executable, *line.split("#")[0].split()[1:]], cwd=where,
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and said in done.stdout, done.stdout + done.stderr
 
 
 @pytest.mark.parametrize("name", synthetic.REPOSITORIES)
@@ -106,6 +125,15 @@ def test_a_deploy_records_the_commit_each_environment_runs(product, tmp_path, mo
     with pytest.raises(RuntimeError, match="no room left"):
         product.deploy("staging")
     assert product.record("staging") is None, "a failed deploy still says what it runs"
+
+    # taken down by this checkout's own files, never one of the folder it is called from
+    product.take_down("production")
+    down = asked.read_text().splitlines()[-1]
+    assert " down --volumes " in down and product.record("production") is None
+    given = re.findall(r"-f (\S+)", down)
+    assert [Path(f).relative_to(product.context.checkout.resolve()).as_posix() for f in given] == [
+        ".beeverforge/preview.compose.yml", "deploy/environment.compose.yml"]
+    assert all(Path(f).is_file() for f in given)
 
 
 # ── a preview of a change across two repositories ──
