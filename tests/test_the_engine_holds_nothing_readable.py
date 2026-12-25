@@ -133,7 +133,9 @@ async def _shown(client, ack, conversation="sala") -> str:
 
 @pytest.mark.parametrize("converter", ["the conversation's key alone", "the factory's converter"])
 async def test_a_conversation_is_nowhere_readable_in_its_history_and_still_answers(
-        env, registry, role, converter):  # noqa: F811
+        env, registry, role, converter, monkeypatch, tmp_path):  # noqa: F811
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
     client = env.client if converter.startswith("the conversation") else _client(env, _converter())
     report = {"id": "f1", "name": "kohlrabi-salaries.xlsx", "type": "text/csv", "size": 3}
     async with _conversing(client):
@@ -154,6 +156,11 @@ async def test_a_conversation_is_nowhere_readable_in_its_history_and_still_answe
             history = await client.get_workflow_handle(ack.workflow_id).fetch_history()
         raw = await _raw(client, aside.workflow_id)
 
+    from beeverforge.memory import transcript
+
+    assert "the turnip memo stays with us" in [
+        turn.text for turn in transcript.of_conversation(registry["books"], "sala",
+                                                          overheard=True)]
     assert role.heard == [ASKED] and role.files == [[report]]
     assert said == [f"{ANSWERED}: {ASKED}"]
     assert ASKED in shown and ANSWERED in shown and "kohlrabi-salaries.xlsx" in shown
@@ -254,7 +261,7 @@ async def test_a_conversation_deleted_while_it_is_answered_keeps_nothing_of_the_
     client = _client(env, _converter())
     async with _conversing(client):
         if not sealed_when_said:            # as the version before handed it to the engine
-            monkeypatch.setattr(door, "_sealed_words", lambda arrival, product: arrival)
+            monkeypatch.setattr(door, "_sealed_words", lambda arrival, product, **_: arrival)
         ack = await _send(client, _message(ASKED, speaker=ALICE, conversation="gone"),
                           registry["books"])
         assert await _wait(client, ack) == []
@@ -262,6 +269,53 @@ async def test_a_conversation_deleted_while_it_is_answered_keeps_nothing_of_the_
 
     assert role.heard == [ASKED]
     assert not sealed._key_path(sealed._scope(product), "gone").exists()
+
+
+@pytest.mark.parametrize("sent", ["a message", "a long message", "a burst", "a file alone"])
+def test_a_turn_makes_no_key_for_a_conversation_deleted_since_it_was_opened(registry, sent):  # noqa: F811
+    from beeverforge.product import engine_words
+    from beeverforge.runtime.temporal import activities
+    from beeverforge.runtime.temporal.io import TurnInput
+
+    product = product_key(registry["books"])
+    text = engine_words.seal_text(product, "gone", ASKED * (200 if sent == "a long message" else 1))
+    files = engine_words.seal_attachments(product, "gone", [{"id": "f", "name": "f.pdf"}])
+    if sent == "a burst":
+        text = f"{text}\n\n{text}"
+    turn = TurnInput(product=product, project="books", conversation="gone", id="m", speaker=ALICE,
+                     text="" if sent == "a file alone" else text,
+                     attachments=files if sent == "a file alone" else [])
+    assert sealed.forget(product, "gone")
+
+    assert activities._keyed(turn)
+
+    assert not sealed._key_path(product, "gone").exists()
+
+
+async def test_a_late_answer_makes_no_key_for_a_conversation_deleted_as_it_is_reported(
+        registry, monkeypatch):  # noqa: F811
+    from beeverforge.product import engine_words
+    from beeverforge.runtime.temporal import activities
+    from beeverforge.runtime.temporal.io import ReportInput
+
+    product, opened = product_key(registry["books"]), engine_words.open_replies
+    late = ReportInput(project="books", conversation="gone", id="m:late", in_reply_to="m",
+                       replies=engine_words.seal_replies(product, "gone", [
+                           Reply(text=ANSWERED, conversation="gone").model_dump(mode="json")]))
+
+    def deleted_meanwhile(opener, replies):
+        found = opened(opener, replies)
+        sealed.forget(product, "gone")
+        return found
+
+    monkeypatch.setattr(engine_words, "open_replies", deleted_meanwhile)
+    monkeypatch.setattr(activities, "engine_client", lambda: None)
+
+    with pytest.raises(RuntimeError, match="refused the late answer"):
+        await conversation_report(late)
+
+    assert not sealed._key_path(product, "gone").exists()
+    assert (await conversation_report(late))["accepted"]    # tried again: nothing is left to say
 
 
 async def test_a_conversation_started_before_the_upgrade_goes_on_after_it(

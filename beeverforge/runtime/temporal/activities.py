@@ -11216,9 +11216,11 @@ def _keyed(inp: TurnInput) -> bool:
     nothing sealed. What the turn says is then sealed with that key or not at all: a conversation
     deleted while it is answered would otherwise be given a new one, and its answer kept."""
     from beeverforge.memory import sealed
+    from beeverforge.product import engine_words
 
     # what came in sealed was just opened with the key, and one deleted since gets no other
-    return sealed.is_sealed(inp.text) or sealed.key_ready(inp.product, inp.conversation)
+    return engine_words.came_sealed(inp.text, inp.attachments) \
+        or sealed.key_ready(inp.product, inp.conversation)
 
 
 def _answered(inp: TurnInput, replies, keyed: bool) -> dict:
@@ -11551,7 +11553,8 @@ async def conversation_report(inp: ReportInput) -> dict:
     replies = tuple(Reply.model_validate(r) for r in opened)
     ack = await door.report(project, id=inp.id, conversation=inp.conversation, room=inp.room,
                             in_reply_to=inp.in_reply_to, replies=replies,
-                            client=engine_client())
+                            client=engine_client(),
+                            keyed=any("sealed" in reply for reply in inp.replies))
     if not ack.accepted:
         raise RuntimeError(f"the door refused the late answer: {ack.reason}")
     return {"accepted": True, "duplicate": ack.duplicate}

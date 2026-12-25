@@ -40,7 +40,14 @@ _PARTS = re.compile(rf"{_TOKEN}(?:\.{_TOKEN})*")
 _PLAIN = ("kind", "addressed_to", "in_reply_to", "conversation", "took_s")
 
 
-def seal_text(project, conversation: str, text: str) -> str:
+def came_sealed(text: str, files=()) -> bool:
+    """Whether a turn was handed something sealed, in any of the forms the workflow makes of it."""
+    return any(_PARTS.fullmatch(piece) for piece in text.split(_JOIN)) \
+        or any(sealed.is_sealed(f.get("name")) for f in files or ())
+
+
+def seal_text(project, conversation: str, text: str, *, make: bool = True) -> str:
+    """`make` as `sealed.seal` says."""
     if not text.strip():
         return text
     if not sealed.sealing_on():
@@ -49,7 +56,7 @@ def seal_text(project, conversation: str, text: str) -> str:
     head = text[:HEAD_BYTES]
     while len(head.encode("utf-8", "surrogatepass")) > HEAD_BYTES:
         head = head[:-1]
-    return _PART.join(sealed.seal(project, conversation, part, place=TEXT)
+    return _PART.join(sealed.seal(project, conversation, part, place=TEXT, make=make)
                       for part in (head, text[len(head):]) if part)
 
 
