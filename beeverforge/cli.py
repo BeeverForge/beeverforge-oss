@@ -111,7 +111,7 @@ def _refuse_refused_gate_overlay(ctx: typer.Context | None = None) -> None:
 
 
 @app.callback()
-def _main(ctx: typer.Context | None = None) -> None:
+def _main(ctx: typer.Context) -> None:
     """Runs before every command (including subcommands), so every entry loads the same way."""
     _load_environment()
     _refuse_refused_gate_overlay(ctx)
