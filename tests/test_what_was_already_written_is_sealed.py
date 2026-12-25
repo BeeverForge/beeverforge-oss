@@ -5,6 +5,7 @@ The stores are the real ones: a sqlite file, the product's folder, the index, th
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -92,7 +93,9 @@ def _state(tmp_path) -> dict:
             and not p.name.endswith(("-wal", "-shm"))}
 
 
-def _run(*args: str):
+def _run(*args: str, started: bool = True):
+    if started and "--apply" in args:
+        sealed.say_at_start(logging.getLogger("the worker"))    # as every start of it does
     return CliRunner().invoke(app, ["seal", *args])
 
 
@@ -257,7 +260,7 @@ def test_it_refuses_before_touching_anything(books, tmp_path, monkeypatch, why):
     else:
         monkeypatch.setenv(sealed.SECRET_NAME, "short")
 
-    ran = _run("--apply")
+    ran = _run("--apply", started=False)
 
     assert ran.exit_code == 1, ran.output
     assert _state(tmp_path) == before and _counts(books) == rows
@@ -402,4 +405,32 @@ def test_the_run_shows_the_key_it_seals_with(books, monkeypatch):  # noqa: F811
 
     ran = _run("--apply")
 
-    assert f"key id {sealed.state().key_id}" in ran.output.splitlines()[0]
+    now, first = sealed.state(), ran.output.splitlines()[0]
+    assert now.folder_id and f"key id {now.key_id}, keys folder id {now.folder_id}" in first
+
+
+@pytest.mark.parametrize("key", ["the factory's own", "a named one"])
+def test_it_refuses_beside_a_keys_folder_the_worker_never_used(books, tmp_path, monkeypatch, key):  # noqa: F811
+    _written_before(books, monkeypatch)
+    if key == "a named one":
+        monkeypatch.setenv(sealed.SECRET_NAME, "an operator's own secret, long enough")
+    before, rows = _state(tmp_path), _counts(books)
+
+    ran = _run("--apply", started=False)
+
+    assert ran.exit_code == 1 and "was never used" in ran.output
+    assert _state(tmp_path) == before and _counts(books) == rows
+
+
+def test_a_keys_folder_that_cannot_be_written_is_said_in_a_sentence(books, monkeypatch):  # noqa: F811
+    _written_before(books, monkeypatch)
+    sealed.say_at_start(logging.getLogger("the worker"))
+
+    def denied(*_a, **_kw):
+        raise PermissionError(13, "Permission denied", "/keys/installation.id")
+
+    monkeypatch.setattr(sealed, "derived", denied)
+
+    ran = _run("--apply", started=False)
+
+    assert ran.exit_code == 1 and "could not be read or written (Permission denied)" in ran.output

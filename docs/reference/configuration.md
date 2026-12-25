@@ -744,7 +744,8 @@ beeverforge seal --apply    # seals, removes the readable copies, counts before 
 
 `beeverforge seal <project>` looks at that project's product alone; with no name, at every
 registered project. Stop the worker and the panel for the run, and give the command the same key and
-keys folder they have: with `--apply` its first line shows the key id and the keys folder id, which
+keys folder they have. The worker has to have started once since the upgrade: `--apply` refuses beside a
+keys folder that was never used, because the worker could not read what it sealed there. Its first line shows the key id and the keys folder id, which
 must be those of the worker's `BEEVERFORGE_SEALING` line. In a compose deployment, where `exec` needs
 a worker that is running, use a container of the worker's own for the run:
 
@@ -762,7 +763,8 @@ files an earlier version left beside a session, conversation lines in the search
 recorded with their words, `recall-index.json` files and intake cases. The last three of search only
 remove: nothing is sealed there, except in the cases.
 
-A thing is removed only after its sealed copy was read back. What cannot be sealed stays as it is, is
+A thing is removed only after its sealed copy was read back, except what nothing reads any more: a
+line of a proposal that a crash cut in half is deleted. What cannot be sealed stays as it is, is
 named, and the command exits 1; run it again once the cause is gone. A file or a session whose
 conversation the installation no longer knows cannot be sealed, because there is no key to seal it
 with: it stays readable until you delete it. With `BEEVERFORGE_SEAL=off`, or with the key not

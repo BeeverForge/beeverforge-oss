@@ -72,9 +72,19 @@ def refuse_unless_sealing() -> None:
         raise Refused(f"sealing is switched off here ({sealed.SWITCH_ENV}=off): switch it on "
                       f"first, or nothing can be sealed")
     try:
+        # A KEYS FOLDER NOTHING WAS EVER SEALED WITH IS NOT THE WORKER'S. A key made for this run
+        # would seal every conversation where the worker cannot read them, and the readable copies
+        # would be gone
+        if not sealed.state().problem and not sealed._mark():
+            raise Refused(f"the keys folder {sealed.keys_dir()} was never used: start the worker "
+                          f"once, so that it is ready, or give this command the worker's own "
+                          f"({sealed.KEYS_ENV})")
         sealed.derived(b"seal what was written")
     except sealed.SealError as exc:
         raise Refused(f"the installation's key is not available: {exc}") from None
+    except OSError as exc:
+        raise Refused(f"the keys folder {sealed.keys_dir()} could not be read or written "
+                      f"({exc.strerror or type(exc).__name__})") from None
 
 
 class _Product:
