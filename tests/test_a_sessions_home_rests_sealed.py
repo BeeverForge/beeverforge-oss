@@ -609,3 +609,47 @@ def test_at_start_a_folder_whose_turn_died_while_opening_is_removed(tmp_path, mo
 
     assert not old.exists()
     assert (young / "home" / "said.txt").exists()       # another process may be opening it now
+
+
+def test_a_marker_in_a_named_folder_that_is_not_ours_empties_nothing(world, tmp_path, monkeypatch):
+    """The marker names the home to write to and to empty, so whoever can write one there could
+    have the worker empty any folder."""
+    import json
+
+    from beeverforge.memory import in_memory
+    from beeverforge.roles import at_rest
+
+    theirs, link, victim = tmp_path / "theirs", tmp_path / "link", tmp_path / "victim"
+    box = theirs / f"{'a' * 16}-{'b' * 12}"
+    (box / victim.name).mkdir(parents=True)
+    victim.mkdir()
+    (victim / "kept.txt").write_text("somebody's work")
+    (box / at_rest._MARKER).write_text(json.dumps(
+        {"home": str(victim), "taken": "kept.txt", "scope": "p", "conversation": "c"}))
+    link.symlink_to(theirs)
+    monkeypatch.setenv(in_memory.OPEN_ENV, str(link))
+
+    at_rest.sweep()
+
+    assert (victim / "kept.txt").read_text() == "somebody's work"
+    assert (box / at_rest._MARKER).exists()
+    assert theirs not in in_memory.roots() and link not in in_memory.roots()
+
+
+@pytest.mark.parametrize("phase", ["product_distil", "product_remember", "product_thread_summary",
+                                   "documents_record", "documents_vision"])
+def test_a_one_shot_call_that_carries_what_people_said_keeps_no_transcript(phase, monkeypatch):
+    from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
+
+    agent = ClaudeCodeAdapter.__new__(ClaudeCodeAdapter)
+    agent.max_turns = 5
+
+    def command(phase):
+        return agent._cli("hi", harness="/bin/claude", tools=["Read"], model=None,
+                          prompt_path="/box/p.txt", phase=phase, resume_session="abc")
+
+    monkeypatch.delenv("BEEVERFORGE_SEAL", raising=False)
+    assert "--no-session-persistence" in command(phase) and "--resume" not in command(phase)
+    assert "--no-session-persistence" not in command("plan") and "--resume abc" in command("plan")
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")
+    assert "--no-session-persistence" not in command(phase)

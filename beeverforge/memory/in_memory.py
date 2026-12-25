@@ -84,11 +84,9 @@ def memory_root() -> Path | None:
 
 
 def roots() -> list[Path]:
-    """Every folder an open home may have been left in."""
-    named = (os.environ.get(OPEN_ENV) or "").strip()
-    found = [memory_root(), disk_root()]
-    if named and named.lower() != "disk":
-        found.append(Path(named).expanduser())
+    """Every folder an open home may have been left in. A named one that is not this user's alone is
+    not among them: what is found here says which home to write to and to empty."""
+    found = [memory_root(), disk_root(), _named_on_disk()]
     return list(dict.fromkeys(r for r in found if r is not None))
 
 
