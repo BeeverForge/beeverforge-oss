@@ -209,10 +209,11 @@ class Adjust:
         door: Door = run.state["door"]
         scenario = run.state["scenario"]
         changes = run.state["wave"]
-        run.require("two adjustments are scripted", len(scenario.adjustments) == 2)
-        for nth, instruction in enumerate(scenario.adjustments):
+        # one pass on each card; both on the card that is alone in its wave
+        for nth in range(2):
             change = changes[nth % len(changes)]
             issue, pr = change["issue"], change["pr"]
+            instruction = scenario.adjustments[change["repo"]][nth // len(changes)]
             offered = card_view(run, issue).get("adjust") or {}
             run.require(f"card {issue} offers another pass", offered.get("offered"), offered)
             before = forge(run)[pr]["head"]
