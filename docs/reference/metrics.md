@@ -124,6 +124,8 @@ Content-Type: application/json
   the collector answers; accept it with a `2xx`.
 - Any `2xx` takes the whole batch. Anything else keeps all of it, to be sent again after 5 s,
   doubling to 300 s. A redirect is not followed. Each request has a 5 s timeout.
+- A row of the outbox that cannot be decoded is not sent and holds back no other: it stays in the
+  file, and each process that meets it says so once (`BEEVERFORGE_FORWARD_ROW_SET_ASIDE`).
 - Delivery is **at least once**: the worker and the panel may both send a waiting row, and a reply
   lost on the way repeats a batch. A row keeps its `id` every time, so drop duplicates by it.
 - Only a row the deployment's metrics store accepted is forwarded, so with the `null` sink nothing
