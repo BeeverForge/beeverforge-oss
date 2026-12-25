@@ -251,13 +251,37 @@ def test_a_context_repository_that_cannot_be_read_is_reviewed_by_the_default_and
     assert any(e.kind == "warning" and "rubric" in e.message for e in events.seen)
 
 
-def test_a_corrected_override_is_used_by_the_next_run(repo, context, tmp_path):
-    _commit(context, "dimensions: [")
-    _runner(tmp_path, repo, _Reviews()).run("#31")
-    _commit(context, _override())
+def _times_out(*_args, **_kw):
+    raise subprocess.TimeoutExpired("git", 1)
 
-    assert _runner(tmp_path, repo, _Reviews()).review_pr(
-        "#31", pr_url="https://forge/pr/1").review is not None
+
+@pytest.mark.parametrize("name, answer", [
+    ("_rubric_at", _times_out), ("_tree_to_lend", _times_out), ("_tree_to_lend", lambda _s: "")])
+def test_a_checkout_git_cannot_answer_for_is_unread_and_never_said_to_have_no_override(
+        repo, context, tmp_path, monkeypatch, name, answer):
+    from beeverforge.runtime import product_material
+
+    _commit(context, _override())
+    monkeypatch.setattr(product_material, name, answer)
+    events = _Events()
+
+    review = _runner(tmp_path, repo, _Reviews(), events=events).run("#31").review
+
+    assert review.rubric_source == "default (acme/shop-context unread)"
+    assert any(e.kind == "warning" and "review rubric could not" in e.message for e in events.seen)
+
+
+@pytest.mark.parametrize("more", [{}, {"resume_handle": "abc"}], ids=["a new run", "a resume"])
+def test_a_corrected_override_is_used_by_the_next_run(repo, context, tmp_path, more):
+    _commit(context, "dimensions: [")
+    assert _runner(tmp_path, repo, _Reviews()).run("#31").review.did_not_complete
+    _commit(context, _override())
+    reviewer = _Reviews()
+
+    review = _runner(tmp_path, repo, reviewer).run("#31", **more).review
+
+    assert (review.rubric_id, review.rubric_version) == ("shop-review", "2.1.0")
+    assert reviewer.shown[-1].rubric.version == "2.1.0"
 
 
 # ── the pin ───────────────────────────────────────────────────────────────────────────────────

@@ -508,7 +508,7 @@ def lend(project, ticket, *, cache=None, for_a_run: bool = True, at: str = "",
     if served is None:
         material.rubric_unread = why
         return _unread(material, name, card, why)
-    commit, dest = "", None
+    commit, dest, rubric_asked = "", None, False
     try:
         commit = _tree_to_lend(served)
         if at and (the_runs := _commit_of(served, at)):
@@ -526,11 +526,12 @@ def lend(project, ticket, *, cache=None, for_a_run: bool = True, at: str = "",
             log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNPINNED project=%s card=%s — %s", name, card,
                         material.note)
         if not commit:
-            return _unread(material, name, card,
-                           f"the checkout of `{docs}` has no commit to lend")
+            material.rubric_unread = f"the checkout of `{docs}` has no commit to lend"
+            return _unread(material, name, card, material.rubric_unread)
         material.commit = commit
         (material.rubric_text, material.rubric_problem,
          material.rubric_unread) = _rubric_at(served, commit)
+        rubric_asked = True
         dest = Path(tempfile.mkdtemp(prefix=PREFIX, dir=_lending_root()))
         material.left_out, material.left_out_count = _export(served, commit, dest)
         material.records_dir = records_dir_in(dest, project=name)
@@ -542,8 +543,11 @@ def lend(project, ticket, *, cache=None, for_a_run: bool = True, at: str = "",
     except Exception as exc:  # noqa: BLE001 — whatever it was, the run is told, and nothing is left
         if dest is not None:
             _remove(dest)
-        return _unread(material, name, card, f"`{docs}` could not be exported at "
-                                             f"{commit[:12] or 'its head'} ({str(exc)[:160]})")
+        why = (f"`{docs}` could not be exported at {commit[:12] or 'its head'} "
+               f"({str(exc)[:160]})")
+        if not rubric_asked:    # "it has none" is an answer nobody gave
+            material.rubric_unread = why
+        return _unread(material, name, card, why)
     material.host_dir = dest
     if material.left_out_count:
         log.warning("BEEVERFORGE_PRODUCT_MATERIAL_BOUNDED project=%s card=%s — %d file(s) of %s "
