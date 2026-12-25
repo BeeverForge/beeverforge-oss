@@ -50,6 +50,10 @@ class InstallAndProve:
         for name in (*synthetic.REPOSITORIES, synthetic.CONTEXT):
             platform.cli("product", "declare", name, synthetic.CONTEXT)
             platform.cli("project", "set-language", name, run.state["scenario"].language)
+        # a project registered from the terminal has no round before the worker's next start: with
+        # none, nobody publishes the system layer and nobody is told of a delivery
+        for name in synthetic.REPOSITORIES:
+            platform.cli("project", "set-rounds", name, "on")
 
         for name in synthetic.REPOSITORIES:
             proved = platform.cli("box", "prove", name, check=False)
@@ -108,6 +112,7 @@ class RegisterAndOnboard:
                 owner = re.search(r"/p/([^/]+)/pr/", row["pr"])
                 platform.merge(owner.group(1) if owner else PROJECT, row["pr"])
         platform.act("product_refresh", project=PROJECT)
+        platform.refresh_the_knowledge(PROJECT)
 
         def published():
             system = platform.get(f"/api/product/{PROJECT}/system")
@@ -140,13 +145,10 @@ class Ask:
                                          phrase(scenario, run.transcript, what))
             run.said("requester", message)
             reply = door.say(message)
-            run.said("product owner", reply.text)
-            heard.append(reply.text)
-            if reply.token:
-                run.said("requester (decision)", scenario.decision)
-                after = door.answer(reply.token, scenario.decision)
-                run.said("product owner", after)
-                heard.append(after)
+            run.said("product owner", reply)
+            heard.append(reply)
+            if door.kept():
+                heard.append(_agreed(run))
             new = [r for r in requirements() if r["number"] not in before]
             if new:
                 break
@@ -159,7 +161,7 @@ class Ask:
         whole = platform.act("product_requirement", project=PROJECT,
                              number=str(written["number"]))
         run.records["requirement"] = whole
-        run.check("it is proposed, not yet accepted", whole.get("status") == "proposed",
+        run.check("their yes made it agreed", whole.get("status") == "accepted",
                   whole.get("status"))
         run.check("it records who asked",
                   REQUESTER in str(whole.get("asked_by", "")).lower(), whole.get("asked_by"))
@@ -173,8 +175,19 @@ class Ask:
                        the_conversation="\n".join(f"{w}: {t}" for w, t in run.transcript))
 
 
-class AcceptAndBreakDown:
-    key, title = "4-accept", "Accept and break down"
+def _agreed(run: Run) -> str:
+    """Their yes, said in the conversation, and what the product owner answered."""
+    yes, door = run.state["scenario"].decision, run.state["door"]
+    # past the yes and its answer, what is said is the news of the cards, which follow by themselves
+    run.state["heard_at_the_yes"] = len(door.turns()) + 2, len(door.room())
+    run.said("requester (decision)", yes)
+    after = door.say(yes)
+    run.said("product owner", after)
+    return after
+
+
+class BreakDown:
+    key, title = "4-breakdown", "Break down"
     #: unchanged for this many reads, the breakdown has ended
     SETTLED = 3
     WATCHED_MINUTES = 6
@@ -190,20 +203,17 @@ class AcceptAndBreakDown:
                                 number=str(number)).get("cards") or []
 
         # told where the requirement was written: their own conversation, or the product's room
-        heard_before, room_before = len(door.turns()), len(door.room())
-        run.said("requester (decision)", f"accept requirement {number}")
-        accepted = door.accept(number)
-        run.said("product owner", accepted)
-
+        heard_before, room_before = run.state["heard_at_the_yes"]
         seen: list[set[str]] = []
 
         def told() -> str:
             seen.append({c["ref"] for c in cards()})
             since = [*door.turns()[heard_before:], *door.room()[room_before:]]
-            said = "\n".join([accepted, *(t["text"] for t in since if t["role"] == "agent")])
+            # in the person's words: the role speaks of the work and its order, never of a card
+            said = "\n".join(t["text"] for t in since if t["role"] == "agent")
             stable = len(seen) >= self.SETTLED and all(s == seen[-1] for s in seen[-self.SETTLED:])
             run.state["told"] = said
-            return said if stable and seen[-1] and all(_names(said, r) for r in seen[-1]) else ""
+            return said if stable and seen[-1] else ""
 
         try:
             said = run.wait_for("the cards filed and said in the conversation", told,
@@ -247,14 +257,14 @@ class AcceptAndBreakDown:
                            f"{c['ref']} {c['title']}" for c in filed))
 
         # ANOTHER DOOR asks for the same work: nothing more may be filed
+        kept = door.kept()
         message = platform.ask_model("requester", PROJECT,
                                      phrase(scenario, run.transcript, scenario.ask_again))
         run.said("requester", message)
         reply = door.say(message)
-        run.said("product owner", reply.text)
-        if reply.token:
-            run.said("requester (decision)", scenario.decision)
-            run.said("product owner", door.answer(reply.token, scenario.decision))
+        run.said("product owner", reply)
+        if door.kept() - kept:
+            _agreed(run)
         # longer than a breakdown takes to file, so one started by this message has landed
         again = []
         for _ in range(self.WATCHED_MINUTES):
@@ -270,8 +280,4 @@ def _number(ref: str) -> int:
     return int(found.group(1)) if found else 0
 
 
-def _names(said: str, ref: str) -> bool:
-    return re.search(rf"(?<![\w#]){re.escape(ref)}(?!\d)", said) is not None
-
-
-STAGES = (InstallAndProve(), RegisterAndOnboard(), Ask(), AcceptAndBreakDown())
+STAGES = (InstallAndProve(), RegisterAndOnboard(), Ask(), BreakDown())

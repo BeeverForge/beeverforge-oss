@@ -55,6 +55,19 @@ for project, pr in json.load(sys.stdin)["prs"]:
 print(json.dumps(found))
 """
 
+#: One project's knowledge refresh, run now: its schedule's own run, not waited six hours for.
+KNOWLEDGE_NOW = """
+import asyncio, json, sys
+from beeverforge.runtime.temporal import schedule, view
+
+async def run(project):
+    client = await view.connect()
+    await client.get_schedule_handle(f"{schedule.OKF_SCHEDULE_PREFIX}-{project}").trigger()
+
+asyncio.run(run(json.load(sys.stdin)["project"]))
+print(json.dumps({"started": True}))
+"""
+
 #: The journey's own record rules, which import only the package the worker has.
 RECORDS = Path(__file__).parents[1] / "records.py"
 RECORDS_ASKED = """
@@ -111,6 +124,9 @@ class Platform:
 
     def merge(self, project: str, pr: str) -> None:
         self._python(MERGE, {"project": project, "pr": pr})
+
+    def refresh_the_knowledge(self, project: str) -> None:
+        self._python(KNOWLEDGE_NOW, {"project": project})
 
     def pull_requests(self, prs: list[tuple[str, str]]) -> dict[str, dict]:
         """Each `(project, address)` pull request as the forge has it: `{head, status, repo}`. The

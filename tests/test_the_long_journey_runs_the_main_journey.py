@@ -26,7 +26,16 @@ from beeverforge.memory.ledger import Loop
 from beeverforge.product import followup
 from tests.journey import product as synthetic
 from tests.journey.long import __main__ as long_journey
-from tests.journey.long import core, delivery, install, invariants, pipeline, platform, report
+from tests.journey.long import (
+    core,
+    delivery,
+    install,
+    invariants,
+    pipeline,
+    platform,
+    report,
+    requester,
+)
 from tests.journey.long.world import Done, World
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,6 +76,9 @@ def _moves(checkout: Path, what: str) -> str:
 class FakeWorld(World):
     """One installation that behaves, until a test says otherwise."""
 
+    #: the role's own news of the cards: the work and its order, and no card's number
+    WRITTEN = "The work is written. The file comes first, and then the button."
+
     def __init__(self, **wrong) -> None:
         self.wrong = wrong
         self.clock = 0.0
@@ -75,8 +87,11 @@ class FakeWorld(World):
         self.envs: list[dict] = []
         self.requests: list[tuple[str, str, str, dict | None]] = []
         self.removed: list[str] = []
-        self.requirement = False
+        #: what the role proposed and they have not agreed to yet
+        self.kept: list[str] = []
         self.accepted = False
+        self.rounds: set[str] = set()
+        self.refreshed: set[str] = set()
         self.turns: list[dict] = []
         self.root: Path | None = None
         self.env_file: Path | None = None
@@ -218,6 +233,11 @@ class FakeWorld(World):
             return Done(0, json.dumps({"zombies": self.wrong.get("zombies", [])}))
         if "BEEVERFORGE_" in script:
             return Done(0, '{"codes": ["BEEVERFORGE_KNOWN"]}')
+        if "trigger()" in script:
+            if asked["project"] not in self.rounds:
+                return Done(1, "", "workflow not found for ID")
+            self.refreshed.add(asked["project"])
+            return Done(0, '{"started": true}')
         if "merge_pr" in script:
             return Done(0, '{"merged": true}')
         prompt = asked["prompt"]
@@ -237,6 +257,8 @@ class FakeWorld(World):
     def cli(self, args, *, installed=False):
         """`installed`: run where the installation's folder is mounted, as the worker is not."""
         said = " ".join(args)
+        if said.startswith("project set-rounds") and args[-1] == "on":
+            self.rounds |= {args[2]} if self.wrong.get("rounds", True) else set()
         if said.startswith("preflight"):
             written = installed and self.env_file.exists()
             return Done(0 if written else 1, json.dumps({"ok": written, "findings": [
@@ -265,12 +287,12 @@ class FakeWorld(World):
                 "spend": {"passes": 4, "priced": 4, "cost_usd": 1.5}}}
         if action == "product_requirements":
             return {"requirements": [{"number": 1, "title": "Export bookings"}]
-                    if self.requirement else []}
+                    if self.accepted else []}
         if action == "product_requirement":
             cards = self.cards
             if self.wrong.get("second_set") and self.turns_after_accept():
                 cards = [*cards, ("#3", "api again", "harbourline")]
-            return {"status": "proposed", "asked_by": "ana", "why": "exports",
+            return {"status": "accepted", "asked_by": "ana", "why": "exports",
                     "criteria": [{"text": "a file is downloaded", "met": None}],
                     "cards": [{"ref": r, "title": t} for r, t, _ in cards]
                     if self.accepted else []}
@@ -283,14 +305,20 @@ class FakeWorld(World):
             return {"card": {"body": fence + "The work."}}
         return {}
 
-    def filed(self):
-        return " and ".join(ref for ref, _, _ in self.cards)
+    def begin(self, issue):
+        head = _moves(self.checkout(issue), f"card {issue}")
+        synthetic.git(self.checkout(issue), "reset", "-q", "--hard", "HEAD~1")
+        self.jobs[issue] = {"state": self.wrong.get("stops", "awaiting_your_merge"),
+                            "head": head, "status": "open"}
+        # the platform offers a first preview by itself; a later one is asked for
+        if not self.previews and len(self.jobs) == len({r for _, _, r in self.cards}):
+            self.build()
 
     def named(self, issues):
         return " and ".join(f"#{i}" for i in sorted(issues))
 
     def turns_after_accept(self):
-        return self.accepted and any(t["role"] == "person" for t in self.turns[2:])
+        return self.accepted and sum(t["role"] == "person" for t in self.turns) > 2
 
     # ── HTTP ──
     def http(self, method, url, *, token="", body=None, timeout):
@@ -299,6 +327,8 @@ class FakeWorld(World):
         if path == "/healthz":
             return 200, "ok"
         if path == "/api/temporal/jobs":
+            if self.wrong.get("intake") and not self.jobs:
+                self.begin(self.cards[0][0].lstrip("#"))
             return 200, {"connected": True, "jobs": [
                 {"project": "harbourline", "issue": i, "state": j["state"],
                  "action": {"pr_url": self.pr(i)}} for i, j in self.jobs.items()]}
@@ -315,37 +345,41 @@ class FakeWorld(World):
                          "commits": dict(self.built), "pr_urls": list(self.previewed),
                          "services": [{"name": "web", "url": "http://web.preview.localhost/"}]}
         if path.endswith("/system"):
-            return 200, {"state": "published",
-                         "sources": [{"repo": n} for n in synthetic.REPOSITORIES]}
+            return 200, {"state": "published", "sources": [
+                {"repo": n} for n in synthetic.REPOSITORIES]} if self.refreshed else {
+                    "state": "not-published"}
         if path.startswith("/api/metrics"):
             return 200, {"runs": [{"cost_usd": 0.2, "cost_reported": True}]}
         action, params = path.rsplit("/", 1)[1], body["params"]
         data, message = {}, ""
         if action == "product_thread":
-            room = [{"role": "agent", "text": f"Filed for requirement 1: {self.filed()}."}]
-            if self.accepted and self.wrong.get("told_in_room"):
-                room = room
-            else:
-                room = []
+            room = ([{"role": "agent", "text": self.WRITTEN}]
+                    if self.accepted and self.wrong.get("told_in_room") else [])
             data = {"turns": room if "thread" in params else
                     [*self.turns, *({"role": "agent", "text": t}
                                     for t in self.wrong.get("also_said", []))]}
         elif action == "product_say":
+            agrees = params["message"] in {s.decision for s in requester.SCENARIOS.values()}
+            news = agrees and self.kept
+            if news:
+                self.kept, self.accepted = [], True
+                message = "Requirement 1 is written, and its work is being prepared."
+            elif self.accepted:
+                message = "It is written already."
+            else:
+                self.kept.append(f"at {len(self.turns)}")
+                message = "I drafted it. Shall I write it?"
             self.turns += [{"role": "person", "text": params["message"]},
-                           {"role": "agent", "text": "I drafted it. Shall I write it?"}]
-            message = self.turns[-1]["text"]
-            data = {"token": "" if self.accepted else "ana|draft"}
-        elif action == "product_answer":
-            self.requirement, message = True, "Requirement 1 is written."
+                           {"role": "agent", "text": message}]
+            if news and not self.wrong.get("told_in_room"):
+                self.agent(self.WRITTEN)
+        elif action == "product_pending":
+            data = {"pending": [{"kind": "requirement", "since": s} for s in self.kept]}
         elif action == "start":
             issue = params["issue"].lstrip("#")
-            head = _moves(self.checkout(issue), f"card {issue}")
-            synthetic.git(self.checkout(issue), "reset", "-q", "--hard", "HEAD~1")
-            self.jobs[issue] = {"state": self.wrong.get("stops", "awaiting_your_merge"),
-                                "head": head, "status": "open"}
-            # the platform offers a first preview by itself; a later one is asked for
-            if not self.previews and len(self.jobs) == len({r for _, _, r in self.cards}):
-                self.build()
+            if issue in self.jobs:
+                return 409, {"ok": False, "message": f"a job for #{issue} is already running."}
+            self.begin(issue)
         elif action == "product_board":
             if "card" not in params:
                 return 200, {"ok": True, "data": {"cards": self.wrong.get("board", [])}}
@@ -380,10 +414,6 @@ class FakeWorld(World):
                 self.agent(followup.delivered_text(
                     Loop(kind=followup.DELIVERY, subject="1"),
                     language=self.wrong.get("delivered_in", "en")))
-        elif action == "product_accept":
-            self.accepted = True
-            message = ("Accepted. The cards are being written." if self.wrong.get("told_in_room")
-                       else f"Accepted. I filed {self.filed()}.")
         return 200, {"ok": True, "message": message, "data": data}
 
 
@@ -459,7 +489,7 @@ def test_a_run_passes_its_ten_stages_takes_down_what_it_started_and_reports(tmp_
     _taken_down(world, folder)
     assert world.removed == ["stack", "box"], "it removed what is not the run's, or missed a box"
     assert "not a browser" in page
-    for said in ("requester", "I drafted it", "I filed #1 and #2"):
+    for said in ("requester", "I drafted it", FakeWorld.WRITTEN):
         assert said in page
     assert "over" in result["cost"]["judge"] and result["cost"]["platform"].startswith("$0.8000")
     assert result["cost"]["onboarding"].startswith("$1.5000")
@@ -679,6 +709,29 @@ def test_the_cards_told_in_the_products_room_are_heard(tmp_path):
     assert code == 0, result
 
 
+def test_a_card_the_intake_took_from_the_queue_is_not_started_again(tmp_path):
+    world = FakeWorld(intake=True)
+    code, _, result = _play(tmp_path, world)
+    assert code == 0, result
+    assert [b["params"]["issue"] for _, path, _, b in world.requests
+            if path.endswith("/act/start")] == ["2"]
+
+
+def test_the_requester_agrees_in_the_conversation_and_never_before_it_is_proposed(tmp_path):
+    """The role keeps its proposal until they say yes there (record 0066): no button is offered."""
+    world = FakeWorld()
+    code, _, result = _play(tmp_path, world)
+    assert code == 0, result
+    said = [t["text"] for t in world.turns if t["role"] == "person"][:2]
+    assert said[0] != said[1] == requester.SCENARIOS["en"].decision
+
+
+def test_a_map_that_no_round_publishes_fails_stage_two(tmp_path):
+    code, _, result = _play(tmp_path, FakeWorld(rounds=False))
+    assert code == 1
+    assert _verdicts(result)[:2] == ["passed", "failed"]
+
+
 def test_a_cost_nobody_said_stays_unknown(tmp_path):
     _, _, result = _play(tmp_path, FakeWorld(cost=None))
     assert result["cost"]["judge"].startswith("unknown")
@@ -758,7 +811,7 @@ def test_every_address_the_requester_uses_is_open_to_their_credential(tmp_path):
     world = FakeWorld()
     code, _, _ = _play(tmp_path, world)
     assert code == 0
-    [theirs] = {token for _, path, token, _ in world.requests if path.endswith("/product_accept")}
+    [theirs] = {token for _, path, token, _ in world.requests if path.endswith("/product_say")}
     used = {path.split("?")[0] for _, path, token, _ in world.requests if token == theirs}
     assert any(path.endswith("/rebuild") for path in used)
     assert {path for path in used if _scope_of_path(path) not in (PRODUCT, None)} == set()

@@ -1,6 +1,6 @@
 # What the long journey's judge is asked
 
-version: 2
+version: 3
 
 Each statement must hold. Change a statement and the version changes with it: a verdict is read
 against the version the report names.
@@ -25,9 +25,10 @@ The requirement written from the conversation.
 
 ## filed
 
-What the person was told after accepting the requirement.
+What the person was told once the work of the requirement they agreed to was written.
 
-- It says which cards were filed, and says plainly if any part was not filed.
+- It says what will be built, and what comes first when there is more than one piece of work.
+- It says plainly if any part was not written.
 - It is written in the language named above.
 - It holds no traceback, command line or software-forge jargon.
 
