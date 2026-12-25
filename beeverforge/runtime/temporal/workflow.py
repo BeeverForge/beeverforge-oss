@@ -955,8 +955,11 @@ def _the_jobs_run() -> str:
     info = workflow.info()
     return info.first_execution_run_id or info.run_id
 # Post-merge deploy watch (ADR-0005): a project's own CI deploys on push to main; we observe
-# that run on the merge commit and notify its outcome. Poll gently — a deploy is minutes.
-_DEPLOY_POLL = timedelta(minutes=1)
+# that run on the merge commit and notify its outcome. THE PERSON WHO ASKED IS TOLD WHEN THE WATCH
+# NEXT LOOKS (#1292): at one look a minute, a delivery was told up to a minute after its deploy had
+# ended, and then the session still had to say it (one of six came after 64 seconds). Three looks
+# a minute for each deploy being watched, each a request with the credential every job shares.
+_DEPLOY_POLL = timedelta(seconds=20)
 
 
 #: A split that hit the forge's rate limit waits for the reset and tries again this many times
