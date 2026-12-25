@@ -212,10 +212,11 @@ def delete(project, *, conversation: str) -> Deleted:
                 "complete=%s",
                 key, lines, summaries, remembered, indexed, searches, files, planned, dropped,
                 memories, complete)
-    summarised = _its_summaries_go(project, conversation)
-    # ITS KEY, LAST (ADR-0070): the stores were asked to forget, and what any copy of them still
-    # holds opens nowhere once the key is gone
+    # ITS KEY, LAST OF ITS STORES (ADR-0070): they were asked to forget, and what any copy of them
+    # still holds opens nowhere once the key is gone
     sealed.forget(key, conversation)
+    # AFTER THE KEY: a note that cannot be written raises, and must not keep the key from going
+    summarised = _its_summaries_go(project, conversation)
     if memory_failed is not None:
         raise memory_failed
     if session_failed is not None:
@@ -373,12 +374,12 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
         forget_searches(key, conversation)
         places.forget(project, conversation)    # the private session: it held every word of it
         _drop_what_waits(project, conversation)  # what ended in it is told nowhere
-        _its_summaries_go(project, conversation)  # they were made for its person alone
         owner = owner_of(conversation)
         names = titles(key, owner)
         if names.pop(session_of(conversation), None) is not None:
             _write(key, owner, names)
-        sealed.forget(key, conversation)    # last: everything of it lives under the new one now
+        sealed.forget(key, conversation)    # everything of it lives under the new one now
+        _its_summaries_go(project, conversation)  # they were made for its person alone
     except Exception:  # noqa: BLE001 — the share stands; the log says what stayed behind
         erased = False
         log.warning("BEEVERFORGE_PRODUCT_PRIVATE_LINES_NOT_ERASED product=%s shared=%s", key,

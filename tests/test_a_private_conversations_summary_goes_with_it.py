@@ -171,3 +171,22 @@ def test_a_shared_conversations_own_summary_is_the_projects_and_stays(product):
     gone = sessions.delete(product, conversation="shared:abc123")
 
     assert not gone.summarised and gone.stays == sessions.STAYS
+
+
+def test_a_note_that_cannot_be_written_does_not_keep_the_conversations_key(product, monkeypatch):
+    """The person is told it did not all go, and asks again; what they said opens nowhere."""
+    from beeverforge.product.key import product_key
+
+    noted = sessions._summaries_file(product_key(product))
+    noted.parent.mkdir(parents=True, exist_ok=True)
+    noted.write_text("not a list")
+    gone: list[str] = []
+    real = sealed.forget
+    monkeypatch.setattr(sealed, "forget",
+                        lambda key, conversation: gone.append(conversation) or real(
+                            key, conversation))
+
+    with pytest.raises(ValueError):
+        sessions.delete(product, conversation=BRUNO)
+
+    assert gone == [BRUNO]
