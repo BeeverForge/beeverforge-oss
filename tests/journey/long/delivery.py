@@ -187,7 +187,9 @@ class Accept:
 
     def run(self, run: Run) -> None:
         door: Door = run.state["door"]
-        tried = heads(run)
+        # WHAT THE LAST PREVIEW WAS BUILT FROM, not the forge's heads now: one that moved since is
+        # a head nobody tried
+        tried = run.records["preview"]["commits"]
         for change in run.state["changes"]:
             issue = change["issue"]
             offered = card_view(run, issue).get("accept") or {}

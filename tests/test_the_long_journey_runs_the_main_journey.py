@@ -83,6 +83,7 @@ class FakeWorld(World):
         #: repository → the commit the preview was built from
         self.built: dict[str, str] = {}
         self.released: set[str] = set()
+        self.opened = 0
 
     # ── the change ──
     def agent(self, text):
@@ -97,6 +98,9 @@ class FakeWorld(World):
             self.agent(f"Your change is ready to try: {LINK}")
 
     def browse(self, url, *, timeout):
+        self.opened += 1
+        if self.wrong.get("moved_after_the_last_preview") and self.opened == 3:
+            self.jobs["1"]["head"] = "f" * 40
         return self.wrong.get("page", (200, "<h1>Harbourline bookings</h1>"))
 
     # ── the clock ──
@@ -196,8 +200,9 @@ class FakeWorld(World):
             return Done(0, "a banner\n" + json.dumps(
                 {"ok": True, "checks": [{"id": "box", "result": "ok", "remedy": ""}]}))
         if said.startswith("certify verify"):
-            marks = "".join(f"✓ {n}  held\n" for n in ("contents", "schema", "checksums"))
-            return Done(1, self.wrong.get("verified", marks) + "✗ T-01  not met\n")
+            marks = "".join(f"{'✗' if n == self.wrong.get('unverified') else '✓'} {n}  said\n"
+                            for n in ("contents", "schema", "checksums"))
+            return Done(1, marks + "✗ T-01  not met\n")
         if args[0] != "act":
             return Done(0, "ok")
         return Done(0, json.dumps({"ok": True, "data": self.act(
@@ -631,11 +636,14 @@ def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
         assert any(re.fullmatch(route, path.split("?")[0]) for route in routes), path
 
 
-def test_the_init_answers_the_installer_is_handed_are_ones_init_takes(tmp_path):
+@pytest.mark.parametrize("handed", sorted(install.CREDENTIALS))
+def test_the_init_answers_the_installer_is_handed_are_ones_init_takes(tmp_path, handed):
     world = FakeWorld()
-    _play(tmp_path, world)
+    _play(tmp_path, world, **({"JOURNEY_CLAUDE_CODE_OAUTH_TOKEN": ""} | {handed: CREDENTIAL}))
     [installer] = [c for c in world.calls if c[0] == "sh"]
-    _parses(["init", "--out", "x", "--runtime", "compose", *installer[installer.index("--") + 1:]])
+    answers = installer[installer.index("--") + 1:]
+    assert answers[answers.index("--claude-auth") + 1] == install.CREDENTIALS[handed][1]
+    _parses(["init", "--out", "x", "--runtime", "compose", *answers])
 
 
 def test_the_scripts_the_worker_runs_call_what_the_package_has(monkeypatch, capsys):
@@ -732,7 +740,10 @@ def test_the_page_is_opened_through_redirects_with_each_hosts_cookie():
      "offers another pass"),
     (8, {"accept": {"offered": True, "head": "0" * 40}}, "about the head that was tried"),
     (10, {"zombies": ["12 (git)"]}, "no zombie process"),
-    (10, {"verified": "✗ checksums  differ\\n"}, "the pack validates")])
+    (8, {"moved_after_the_last_preview": True}, "about the head that was tried"),
+    (10, {"unverified": "contents"}, "the pack validates"),
+    (10, {"unverified": "schema"}, "the pack validates"),
+    (10, {"unverified": "checksums"}, "the pack validates")])
 def test_each_stage_fails_for_its_own_reason(tmp_path, stage, wrong, said):
     code, folder, result = _play(tmp_path, FakeWorld(**wrong))
 
