@@ -110,7 +110,14 @@ def _open(project, conversation: str, home: Path) -> tuple[Path, str]:
         return left
     pack = home / PACK
     data = _plain(project, conversation, pack)
-    size = sum(m.size for m in data.getmembers()) if data is not None else 0
+    if data is not None:
+        size = sum(m.size for m in data.getmembers())
+    elif pack.exists():
+        size = 0
+    else:       # a home from before the packs is copied whole: counted, or it fails at every turn
+        size = sum(f.stat().st_size for one in _readable(home)
+                   for f in ([one] if one.is_file() else one.rglob("*"))
+                   if f.is_file() and not f.is_symlink())
     root, _memory = in_memory.root_for(2 * size)
     box = root / _digest(home)
     shutil.rmtree(box, ignore_errors=True)

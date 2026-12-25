@@ -291,6 +291,21 @@ def test_a_home_written_before_is_opened_as_it_is_and_packed(world, monkeypatch)
     assert _holding(world) == []
 
 
+def test_a_home_written_before_is_counted_when_the_room_for_it_is_asked(world, monkeypatch):
+    """Not counted, one larger than the memory left would fail at every message."""
+    from beeverforge.memory import in_memory
+    from beeverforge.roles import at_rest
+
+    (world.home / ".claude" / "projects").mkdir(parents=True)
+    (world.home / ".claude" / "projects" / "a.jsonl").write_bytes(b"x" * 5000)
+    asked, real = [], in_memory.root_for
+    monkeypatch.setattr(in_memory, "root_for", lambda size=0: (asked.append(size), real(size))[1])
+
+    at_rest._open(world.project, ANA, world.home)
+
+    assert asked[0] >= 2 * 5000
+
+
 def test_with_sealing_off_the_home_is_readable_files_again(world, monkeypatch):
     world.plans({"say": "One."}, {"say": "Two."})
     world.asks(f"Remember that {PHRASE}.", ident="m1")
