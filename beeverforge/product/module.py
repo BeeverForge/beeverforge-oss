@@ -4045,7 +4045,7 @@ class ProductModule:
         said = _pick(_FILING, lang)
         ctx = self.context()
         tracker = tracker or self._tracker()
-        where, belongs_to = self._where_it_goes(repository, tracker)[:2]
+        where, belongs_to, runs_there, _ = self._where_it_goes(repository, tracker)
         # the role's words, with its paths as the repository reads them (journey 0, #640)
         name = _in_repository_terms(self, title.strip().rstrip("."), where)
         described = _in_repository_terms(self, described, where)
@@ -4073,6 +4073,7 @@ class ProductModule:
                                  docs_repo=ctx.link.docs_repo, card=card,
                                  language=recorded(self.project),
                                  filing_key=filing_key, belongs_to=belongs_to,
+                                 runs_there=runs_there,
                                  requester_forge=forge_identity_for(
                                      getattr(self, "project", None), reported_by, tracker)),
                 **({"repo": where} if where else {}))
@@ -4158,7 +4159,7 @@ class ProductModule:
         else:
             title = restated.strip().rstrip(".")[:80]
         tracker = tracker or self._tracker()
-        where, belongs_to = self._where_it_goes(repository, tracker)[:2]
+        where, belongs_to, runs_there, _ = self._where_it_goes(repository, tracker)
         # the role's words, with its paths as the repository reads them (journey 0, #640)
         title, restated = _in_repository_terms(self, [title, restated], where)
         # WHERE THE DEFECT WOULD BE BORN IS ASKED BEFORE IT IS WRITTEN (#536)
@@ -4183,6 +4184,7 @@ class ProductModule:
                                  severity=severity, source=source, card=card,
                                  language=recorded(getattr(self, "project", None)),
                                  linked=linked, filing_key=filing_key, belongs_to=belongs_to,
+                                 runs_there=runs_there,
                                  requester_forge=forge_identity_for(
                                      getattr(self, "project", None), reported_by, tracker),
                                  requirement=cited,

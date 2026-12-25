@@ -1863,8 +1863,7 @@ CARD = arguments({
                             "`after-merge`, or `manual-verify` only when the person asked to "
                             "check it by hand")}, ["must", "proof"])},
     "out_of_scope": TEXTS,
-    "repository": said(TEXT, "the source repository it changes; empty when the product has only "
-                             "one"),
+    "repository": said(TEXT, "the source repository it changes; empty for the project's own"),
     "builds_on": {"type": "array", "items": NUMBER, "description":
                   "positions (1 = first) of cards in this same list that must be delivered first"},
     "waits_for": said(TEXTS, "cards already on the board that must be delivered first, e.g. #12"),

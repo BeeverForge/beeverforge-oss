@@ -63,6 +63,7 @@ def test_it_is_filed_as_a_card_of_the_repository_it_names(shelf, fault):
     bare = card.id.lstrip("#")
     assert shelf.tracker().repository_of(bare) == API
     assert front_matter_of(card.raw)["belongs_to"] == API
+    assert f"Its change belongs to `{API}`." in card.raw
     assert _ref_repo(shelf.project, f"#{bare}") == (API, bare)
 
 
