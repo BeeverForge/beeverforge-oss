@@ -848,6 +848,8 @@ _A_STOP_OF_THE_RUN_HEARS_ADJUST = "a-stop-the-run-left-on-a-pull-request-hears-a
 #: THE MARKER OF WORDS CHECKED WHEN THEY ARE GIVEN: a seal is good for minutes, and a place in the
 #: lane or a whole run comes between a stop and the watch that makes the pass.
 _WORDS_ARE_CHECKED_AT_THE_PARK = "words-at-a-stop-are-checked-at-the-park"
+#: …and of those given while the stop is still the Tech Lead's session's, which never reach the park
+_THE_SESSIONS_WORDS_ARE_CHECKED = "words-at-a-stop-of-the-tech-leads-are-checked-when-given"
 #: …of a job that reads, as it watches its pull request, that its own time is nearly over.
 _ITS_TIME_IS_READ = "a-watch-reads-the-jobs-own-time"
 #: …and of a release that goes on waiting past its window, told once.
@@ -4310,27 +4312,37 @@ class JobWorkflow:
                      and workflow.patched(_WORDS_ARE_CHECKED_AT_THE_PARK))
             if not words and (act != "merge" or not hears.get("hears_merge")):
                 return act, choice, by_a_person
-            gate, self._gate = self._gate, None
             try:
-                sealed = bool(gate) and await self._gate_sealed(
-                    "human_merge_gate",
-                    [gate.get("answer") or "", gate.get("instruction") or "",
-                     gate.get("by") or "", *([gate["head"]] if gate.get("head") else [])],
-                    gate.get("seal") or "", keep_on_a_lost_worker=words)
+                sealed = await self._judged_at_the_park(words)
             except ActivityError:
-                self._gate = self._gate or gate     # the next worker checks the same words (#1125)
                 continue
             if sealed:
-                # A PERSON ANSWERED: what follows is theirs, not the Tech Lead's to precede
-                self._a_person_answered, self._lead, self._re_review_said = True, None, ""
-                if words:
-                    self._asks_here = ""
-                    self._it_is_theirs = self._it_is_theirs or not answers_for_itself(
-                        str(gate.get("by") or ""))
-                self._held_pass = dict(gate)
                 return act, choice, by_a_person
             if workflow.now() - began >= timeout:
                 return default, None, False
+
+    async def _judged_at_the_park(self, words: bool) -> bool:
+        """Check the stored answer's seal as it is received, and keep a good one as `_held_pass`.
+        Raises when the worker went away during the check of `words`, the answer still stored."""
+        gate, self._gate = self._gate, None
+        try:
+            sealed = bool(gate) and await self._gate_sealed(
+                "human_merge_gate",
+                [gate.get("answer") or "", gate.get("instruction") or "",
+                 gate.get("by") or "", *([gate["head"]] if gate.get("head") else [])],
+                gate.get("seal") or "", keep_on_a_lost_worker=words)
+        except ActivityError:
+            self._gate = self._gate or gate     # the next worker checks the same words (#1125)
+            raise
+        if sealed:
+            # A PERSON ANSWERED: what follows is theirs, not the Tech Lead's to precede
+            self._a_person_answered, self._lead, self._re_review_said = True, None, ""
+            if words:
+                self._asks_here = ""
+                self._it_is_theirs = self._it_is_theirs or not answers_for_itself(
+                    str(gate.get("by") or ""))
+            self._held_pass = dict(gate)
+        return sealed
 
     def _a_service_stop_is_tried_soon(self) -> bool:
         """The marker of one stop on a service that did not answer, asked once per such stop."""
@@ -8897,6 +8909,18 @@ class JobWorkflow:
                     self._refused_merge if parked.merge_refused else watched)
                 its_words = self._hears_adjust_at_a_stop(params, parked, open_at)
                 came = await self._the_lead_hears_first(parked, its_words)
+                # WORDS GIVEN IN THAT HOUR ARE CHECKED NOW TOO: a place in the lane or a run comes
+                # before the watch, and a seal is good for minutes. One refused leaves a stop
+                # nobody settled, so it is told to people as any other
+                if (came is not None and came[0] == "adjust" and self._gate is not None
+                        and workflow.patched(_THE_SESSIONS_WORDS_ARE_CHECKED)):
+                    while True:
+                        try:
+                            if not await self._judged_at_the_park(True):
+                                came = None
+                            break
+                        except ActivityError:
+                            continue
                 #
                 # A PARK THE BOX REACHED WAS APPLIED BY THE WORKER ALREADY (#414): its id goes with
                 # the reconcile, which the door answers from the card's record. Only the input
