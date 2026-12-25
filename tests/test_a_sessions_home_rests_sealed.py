@@ -8,6 +8,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -456,6 +458,29 @@ def test_at_start_the_scratch_folder_of_a_process_that_is_gone_is_removed(world)
         assert not Path(gone).exists() and Path(living.name).is_dir()
     finally:
         living.cleanup()
+
+
+def test_a_scratch_folder_another_container_made_is_left_alone(world, monkeypatch):
+    """Two containers may share the folder and count their processes apart: the id in the name
+    says nothing here, and its maker may be in the middle of a call."""
+    from beeverforge.memory import in_memory
+    from beeverforge.roles import at_rest
+
+    monkeypatch.setattr(in_memory, "_space", lambda: "7")
+    theirs = in_memory.scratch("beeverforge-card-")
+    monkeypatch.undo()
+    try:
+        gone = Path(theirs.name).with_name(
+            Path(theirs.name).name.replace(f".{os.getpid()}.", ".999999999."))
+        Path(theirs.name).rename(gone)       # an id nobody has here: its maker is not to be seen
+
+        at_rest.sweep()
+
+        assert gone.is_dir()
+    finally:
+        shutil.rmtree(gone, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            theirs.cleanup()
 
 
 def test_a_home_written_before_is_opened_as_it_is_and_packed(world, monkeypatch):

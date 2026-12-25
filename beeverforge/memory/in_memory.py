@@ -26,8 +26,9 @@ SHM = Path("/dev/shm")
 #: Room that must be left in memory beyond what is about to be written there.
 HEADROOM = 32 * 1024 * 1024
 
-#: What a scratch folder's name says of the process that made it: its id and when it started.
-_MADE_BY = re.compile(r"-of(\d+)\.(\d+)-")
+#: What a scratch folder's name says of the process that made it: the space its id counts in, its
+#: id and when it started.
+_MADE_BY = re.compile(r"-of(\d+)\.(\d+)\.(\d+)-")
 
 
 def is_memory(path: Path) -> bool:
@@ -117,7 +118,18 @@ def scratch(prefix: str, *, size: int = 0) -> tempfile.TemporaryDirectory:
         found, memory = root_for(size)
         root = found if memory else None
     pid = os.getpid()
-    return tempfile.TemporaryDirectory(prefix=f"{prefix}of{pid}.{_started(pid)}-", dir=root)
+    return tempfile.TemporaryDirectory(prefix=f"{prefix}of{_space()}.{pid}.{_started(pid)}-",
+                                       dir=root)
+
+
+def _space() -> str:
+    """The space this process's id counts in. Two containers that share a folder each count their
+    own processes from one, and an id of one says nothing in the other. "0" where the system
+    does not say."""
+    try:
+        return str(os.stat("/proc/self/ns/pid").st_ino)
+    except OSError:
+        return "0"
 
 
 def _started(pid: int) -> str:
@@ -132,12 +144,14 @@ def _started(pid: int) -> str:
 
 def sweep_scratch() -> int:
     """The scratch folders whose process is gone, removed: a worker that died in the middle of a
-    call left what people said readable there. How many."""
-    found = 0
+    call left what people said readable there. How many. ONLY THOSE MADE IN THIS PROCESS'S OWN
+    SPACE: of a folder another container made, nothing here can say whether its maker lives."""
+    found, here = 0, _space()
     for root in dict.fromkeys([*roots(), Path(tempfile.gettempdir())]):
         for one in root.glob("beeverforge-*-of*"):
             made = _MADE_BY.search(one.name)
-            if made and not one.is_symlink() and _started(int(made[1])) != made[2]:
+            if (made and made[1] == here and not one.is_symlink()
+                    and _started(int(made[2])) != made[3]):
                 shutil.rmtree(one, ignore_errors=True)
                 found += 1
     return found
