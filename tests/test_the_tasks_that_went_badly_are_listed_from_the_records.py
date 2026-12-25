@@ -7,7 +7,7 @@ real SQLite store and real journal files written by the writers the factory uses
     nothing, or a cost the caller asked about — and says which;
   · the list is one project's, inside a window, one bounded page at a time;
   · what nothing recorded is `null`, never zero, and the tasks it is so for are counted;
-  · a review's criteria are what that attempt recorded — none today — never today's configuration;
+  · a review's criteria are what that attempt recorded, or that it recorded none, never today's configuration;
   · the read is a floor read, confined like every other, and an unread store is a 503.
 """
 
@@ -18,7 +18,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from beeverforge.contracts.review import unread_words
+from beeverforge.contracts.review import ReviewResult, unread_words
+from beeverforge.contracts.rubric import record
+from beeverforge.observability import task_problems
 from beeverforge.observability.events import FileEventSink, JobEvent
 from beeverforge.observability.job_record import record_job
 from beeverforge.paths import events_file
@@ -268,3 +270,20 @@ def test_it_is_a_floor_read_behind_the_panels_gate(four, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_PANEL_TOKEN", "s3cret")
     get("/api/v1/tasks/acme", 401)
     get("/api/v1/tasks/acme/4", 401)
+
+
+def test_a_review_shows_the_rubric_its_own_attempt_recorded():
+    """Through the record a review writes (`contracts.rubric.record`), not a shape made up here."""
+    source = "acme/shop-context:review/rubric.yaml"
+    review = ReviewResult(decision="approved", score=80, rubric_id="payments",
+                          rubric_version="1.2.0", rubric_hash="ab" * 32,
+                          rubric_source=source, rubric_revision="c" * 40)
+    used = task_problems.review_criteria({"rubric": record(review)})
+    assert used == {"recorded": True, "id": "payments", "version": "1.2.0", "hash": "ab" * 32,
+                    "source": source, "said": used["said"]}
+    assert "payments 1.2.0" in used["said"] and source in used["said"]
+
+    refused = task_problems.review_criteria(
+        {"rubric": record(ReviewResult(decision="rejected", score=0, rubric_source=source))})
+    assert refused["recorded"] is False and "was refused" in refused["said"]
+    assert "recorded no review criteria" in task_problems.review_criteria({"rubric": None})["said"]
