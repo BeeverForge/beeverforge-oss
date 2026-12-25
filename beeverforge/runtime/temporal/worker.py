@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -515,6 +516,21 @@ def start_channel_listeners(projects) -> list:
     return held
 
 
+def stop_channel_listeners(adapters) -> None:
+    """Ask each held adapter that can to stop listening (`StoppableChannel`), so that a retiring
+    worker and the one that replaced it do not both answer a message. Never raises."""
+    for adapter in adapters:
+        stop = getattr(adapter, "stop_listeners", None)
+        if stop is None:
+            continue
+        try:
+            stop()
+        except Exception as exc:  # noqa: BLE001 — one channel's failure is a line, not a cut retire
+            log.error("the %r channel's listeners did not stop (%s) — this retiring worker may "
+                      "still answer there until it exits",
+                      getattr(adapter, "kind", None) or type(adapter).__name__, _readable(exc))
+
+
 #: How long a worker told to stop waits for what it is running before it cancels it. Short work (an
 #: answer, a merge, a write on a card) ends inside it. A build does not: it is cancelled as a
 #: shutdown, which ends its agent and lets its job go on from that step on the next worker.
@@ -523,17 +539,17 @@ def start_channel_listeners(projects) -> list:
 DRAIN_SECONDS = 60
 
 
-async def serve(workers) -> None:
+async def serve(workers, channels=()) -> None:
     """Run the workers until one ends, or until SIGTERM — and then stop taking work and wait for
     what runs (`DRAIN_SECONDS`). Without this the signal killed the process where it stood: every
     activity was found only by its heartbeat stopping, or by its ceiling.
 
     SIGUSR1 RETIRES THEM (#1297): the same, except that what runs is waited for as long as
-    `retire.seconds()`, while another worker takes the new work. A SIGTERM during a retire stops
-    as it always does."""
+    `retire.seconds()`, while another worker takes the new work, and `channels`' listeners are
+    stopped. A SIGTERM during a retire stops as it always does."""
     asked = asyncio.Event()
     loop = asyncio.get_running_loop()
-    retiring = False
+    retiring, short = False, retire.ended_short()
     cuts: list[asyncio.TimerHandle] = []
 
     def stop() -> None:
@@ -550,6 +566,9 @@ async def serve(workers) -> None:
         log.info("BEEVERFORGE_RETIRING: taking no new work; %s activities still running are let "
                  "finish, for at most %ss", retire.held(workers), retire.seconds())
         health.retiring()
+        # A THREAD OF ITS OWN: one that hangs must not hold the loop the running work is on
+        threading.Thread(target=stop_channel_listeners, args=(channels,), daemon=True,
+                         name="stop-listeners").start()
         asked.set()
 
     handlers = {signal.SIGTERM: stop}
@@ -563,7 +582,10 @@ async def serve(workers) -> None:
         return
     try:
         await run_together(workers, asked)
-        if retiring:
+        if retiring and (cut_short := retire.ended_short() - short):
+            log.warning("BEEVERFORGE_RETIRE_CUT: this worker ends, and %s activities it held were "
+                        "cut; their jobs go on, on another worker", cut_short)
+        elif retiring:
             log.info("BEEVERFORGE_RETIRED: nothing is left running, this worker ends")
     finally:
         for cut in cuts:
@@ -692,7 +714,7 @@ async def main() -> None:
         log.error("could not read the project registry to start the channel listeners (%s) — "
                   "only the panel will listen until it is fixed", str(exc)[:200])
         projects = []
-    _channels = start_channel_listeners(projects)  # noqa: F841 — held: they own the listeners
+    channels = start_channel_listeners(projects)  # held: they own the listeners
     # rows that waited through a restart are sent without waiting for the next job (#507)
     from beeverforge.observability import forward_sender
 
@@ -777,7 +799,7 @@ async def main() -> None:
     logs.announce(log, f"beeverforge worker up · {address()} · ns={namespace()} · "
                        f"queue={TASK_QUEUE}{_former_queue_said(queues)} · "
                        f"long work on {', '.join(KIND_QUEUES)}")
-    await serve(workers)
+    await serve(workers, channels)
 
 
 async def born() -> None:

@@ -26,7 +26,8 @@
 #   --dir <path>      where to install                     (default: ./beeverforge)
 #   --version <tag>   which release to install             (default: the latest one)
 #   --force           re-run over an install that has an .env.compose — the upgrade: every
-#                     value in it is kept, and its pinned version moves to this release
+#                     value in it is kept, and its pinned version moves to this release. A
+#                     running worker finishes what it holds beside the new one
 #   --dry-run         print what would happen; touch nothing
 #   --no-run          set everything up, do not start the stack
 #   --uninstall       stop the stack and remove its volumes, after asking
@@ -615,6 +616,9 @@ run_preflight() {
 BACK_TO_0_7='docker start $(docker ps -aq --filter label=com.docker.compose.project=openfactory)'
 CARRIED=0
 NAMED_REMOVAL=0
+#: The worker told to retire by this run, and the number compose gave the one that replaced it.
+RETIRED=""
+NEW_INDEX=""
 
 after_a_carry() {
     [ "$CARRIED" -eq 1 ] || return 0
@@ -740,6 +744,133 @@ run_init() {
                                   "Check the permissions under ${DIR}, then run this again with --force."; }
 }
 
+# ── an upgrade cuts no work (#1297) ─────────────────────────────────────────────────────────────
+#
+# The new worker starts BESIDE the running one, which is then sent SIGUSR1: it takes no new work,
+# finishes what it holds and exits. ANY STEP THAT DOES NOT HOLD ENDS IN THE PLAIN `up -d` this
+# script has always run, which converges on one worker: it stops the old one, whose work goes on,
+# on the new one.
+
+#: True only in a worker that would handle the signal NOW. It KILLS one that would not: an earlier
+#: release (the import fails), or one still booting.
+RETIRE_PROBE='from beeverforge.runtime.temporal.retire import listening; raise SystemExit(not listening())'
+#: Looks, 3 seconds apart, for the new worker to be up: a first boot copies the toolbox.
+READY_LOOKS=200
+
+compose_here() { ( cd "$DIR" && docker compose --env-file .env.compose "$@" ); }
+
+can_retire() { docker exec "$1" python -c "$RETIRE_PROBE" >/dev/null 2>&1; }
+
+# `no` marks a retired worker: it exits 0, and `unless-stopped` would start it again.
+restart_policy() { docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$1" 2>/dev/null || true; }
+
+as_before() {
+    say "  $1, so the worker is replaced as before: what it runs is cut and goes on, on the new one."
+    return 1
+}
+
+# BEFORE ANY `up`, which would START one of these again instead of creating a worker.
+remove_the_retired_that_ended() {
+    for id in $(compose_here ps -aq --status exited worker 2>/dev/null); do
+        [ "$(restart_policy "$id")" != no ] || docker rm "$id" >/dev/null 2>&1 || true
+    done
+}
+
+# COMPOSE'S OWN ANSWER to "would `up` replace this container?". `config --hash` is not it: it
+# differs from the container's label for a service with an `env_file`, changed or not.
+up_would_replace() {
+    name=$(docker inspect --format '{{.Name}}' "$1" 2>/dev/null) || return 2
+    plan=$(compose_here --dry-run up -d --no-deps worker 2>&1) || return 2
+    printf '%s\n' "$plan" | grep -Eq "Container ${name#/} +(Recreate|Stopping)"
+}
+
+# EVERY SERVICE BUT THE WORKER, AND `--no-deps`: several depend on it, and compose would follow.
+up_the_others() {
+    others=$(compose_here config --services 2>/dev/null | grep -vx worker) || return 1
+    # shellcheck disable=SC2086
+    compose_here up -d --no-deps $others
+}
+
+# 0: the stack is up and no running work was cut. 1: the caller's plain `up -d` is what is left.
+replace_the_worker_beside() {
+    remove_the_retired_that_ended
+    old=""
+    olds=0
+    retiring=0
+    for id in $(compose_here ps -q worker 2>/dev/null); do
+        if [ "$(restart_policy "$id")" = no ]; then
+            retiring=$((retiring + 1))
+        else
+            old="$id"
+            olds=$((olds + 1))
+        fi
+    done
+    [ "$((olds + retiring))" -gt 0 ] || return 1
+    [ "$olds" -le 1 ] || { as_before "More than one worker is running"; return 1; }
+    if [ -n "$old" ]; then
+        changed=0
+        up_would_replace "$old" || changed=$?
+        [ "$changed" -le 1 ] || { as_before "Compose did not say whether the worker changes"; return 1; }
+        if [ "$changed" -eq 1 ]; then
+            # Nothing to replace. A plain `up` would still stop one that is retiring.
+            [ "$retiring" -gt 0 ] || return 1
+            up_the_others || { as_before "The other services did not start"; return 1; }
+            return 0
+        fi
+        can_retire "$old" || { as_before "The worker running now cannot retire"; return 1; }
+    fi
+    up_the_others || { as_before "The other services did not start"; return 1; }
+    before=$(compose_here ps -aq worker 2>/dev/null)
+    total=$(printf '%s\n' "$before" | grep -c . || true)
+    compose_here up -d --no-deps --no-recreate --scale "worker=$((total + 1))" worker \
+        || { as_before "No worker could be started beside the running one"; return 1; }
+    new=""
+    for id in $(compose_here ps -q worker 2>/dev/null); do
+        printf '%s\n' "$before" | grep -qx "$id" || new="$id"
+    done
+    [ -n "$new" ] || { as_before "No worker could be started beside the running one"; return 1; }
+    say "  Waiting for the new worker to be up before the old one stops taking work"
+    looks=0
+    until can_retire "$new"; do
+        looks=$((looks + 1))
+        [ "$looks" -lt "$READY_LOOKS" ] || { as_before "The new worker was not up in time"; return 1; }
+        sleep 3
+    done
+    if [ -n "$old" ]; then
+        # ASKED AGAIN: the wait was long enough for it to have been restarted and be booting.
+        if ! can_retire "$old" || ! docker update --restart=no "$old" >/dev/null 2>&1; then
+            as_before "The worker running before cannot be retired"
+            return 1
+        fi
+        docker kill --signal=USR1 "$old" >/dev/null 2>&1 || {
+            docker update --restart=unless-stopped "$old" >/dev/null 2>&1 || true
+            as_before "The worker running before could not be told to retire"
+            return 1
+        }
+        RETIRED="$old"
+    fi
+    NEW_INDEX=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.container-number"}}' "$new" 2>/dev/null || true)
+}
+
+# NOTHING WAITS FOR IT, which can take hours. One that already ended (an idle one) goes now.
+say_what_the_old_worker_does() {
+    [ -n "$RETIRED" ] || return 0
+    if [ "$(docker inspect --format '{{.State.Running}}' "$RETIRED" 2>/dev/null)" != true ]; then
+        docker rm "$RETIRED" >/dev/null 2>&1 || true
+        NEW_INDEX=""
+        return 0
+    fi
+    held=$(docker logs "$RETIRED" 2>&1 \
+           | sed -n 's/.*BEEVERFORGE_RETIRING: taking no new work; \([0-9][0-9]*\) activities.*/\1/p' \
+           | tail -n 1)
+    short=$(printf '%.12s' "$RETIRED")
+    say "The worker that was running takes no new work. It finishes what it holds${held:+ (activities: ${held})} and ends:"
+    say "  docker logs -f ${short}        # BEEVERFORGE_RETIRED: all of it done"
+    say "Until then, do not run \`docker compose up -d\` in ${DIR}: it stops that worker, cutting what it runs."
+    say "Once it has ended, the next upgrade removes it, or: cd ${DIR} && docker compose --env-file .env.compose rm -f worker"
+    say ""
+}
+
 start_the_stack() {
     step "Starting the factory"
     # THE `cd` IS OUTSIDE `run`, so a dry run must not attempt it. It did, and the dry run ended
@@ -749,9 +880,12 @@ start_the_stack() {
     # that reports nothing.
     if [ "$DRY_RUN" -eq 1 ]; then
         say "  would run: (cd $DIR && docker compose --env-file .env.compose up -d)"
+        [ "$FORCE" -eq 0 ] \
+            || say "  (a running worker that changes and can retire is replaced beside itself, and finishes what it holds)"
         return 0
     fi
-    ( cd "$DIR" && docker compose --env-file .env.compose up -d ) \
+    if [ "$FORCE" -eq 1 ] && replace_the_worker_beside; then return 0; fi
+    compose_here up -d \
         || die "the stack did not start." \
                "Run \`cd $DIR && docker compose --env-file .env.compose logs\` to see why."
 }
@@ -795,7 +929,11 @@ finish() {
     say "BeeverForge ${VERSION} is installed in ${DIR}."
     say ""
     say "  the panel        http://localhost:${port}"
-    say "  what is left     cd ${DIR} && docker compose --env-file .env.compose exec worker beeverforge preflight"
+    say_what_the_old_worker_does
+    # `exec worker` alone takes the lowest number, which while one retires is the old one
+    index=""
+    [ -z "$NEW_INDEX" ] || index="--index ${NEW_INDEX} "
+    say "  what is left     cd ${DIR} && docker compose --env-file .env.compose exec ${index}worker beeverforge preflight"
     say ""
     if [ "$NAMED_REMOVAL" -eq 1 ]; then
         # SAID AGAIN HERE, after a long scroll of pulls and checks: the carry step printed how to
@@ -811,7 +949,7 @@ finish() {
         say "Next, register your first project:"
     fi
     say ""
-    say "  cd ${DIR} && docker compose --env-file .env.compose exec worker \\"
+    say "  cd ${DIR} && docker compose --env-file .env.compose exec ${index}worker \\"
     say "    beeverforge project init myapp https://github.com/<owner>/myapp.git"
     say ""
     say "To upgrade later, run this installer again from ${DIR} with --force."

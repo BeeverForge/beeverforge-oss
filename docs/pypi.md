@@ -78,6 +78,11 @@ resolves the newest release, pulls it and restarts the stack. Every value in you
 survives, credentials included, and only the pinned version moves. Your data lives in named
 volumes, which only `--uninstall` removes.
 
+Work that is running is not cut: the new worker starts beside the running one, which takes no new
+work, finishes what it holds and exits. Until it has, do not run `docker compose up -d` yourself,
+which stops it. The first upgrade from a release whose worker cannot do this restarts it as before
+([retiring a worker](https://github.com/BeeverForge/beeverforge-oss/blob/main/docs/operations.md#an-upgrade-of-a-compose-installation)).
+
 ```bash
 curl -fsSL https://beeverforge.com/install.sh | sh -s -- --force
 ```

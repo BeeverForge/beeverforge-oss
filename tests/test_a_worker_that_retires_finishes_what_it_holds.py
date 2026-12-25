@@ -201,7 +201,8 @@ async def the_sdks_own_cut(env) -> tuple[list, list]:
 
 @pytest.mark.parametrize("how", ["sigterm", "sigterm during a retire", "the retire's bound",
                                  "ctrl-c"])
-async def test_what_is_cut_ends_as_under_the_sdks_own_shutdown(env, monkeypatch, how):
+async def test_what_is_cut_ends_as_under_the_sdks_own_shutdown(env, monkeypatch, caplog, how):
+    caplog.set_level(logging.INFO, logger="beeverforge.worker")
     seen, ends = await the_sdks_own_cut(env)
     assert (ends[0][0], ends[0][2]) == ("failed", "WorkerShutdown")
     SEEN.clear()
@@ -228,6 +229,9 @@ async def test_what_is_cut_ends_as_under_the_sdks_own_shutdown(env, monkeypatch,
             await asyncio.wait_for(handle.result(), 20)
     assert SEEN == seen
     assert await ends_of(handle) == ends
+    # whoever watches the old worker of an upgrade reads this line, and it must not say all is done
+    assert "BEEVERFORGE_RETIRED:" not in caplog.text
+    assert ("BEEVERFORGE_RETIRE_CUT: this worker ends, and 1 " in caplog.text) == ("retire" in how)
 
 
 async def test_one_worker_failing_gives_what_runs_a_stops_time_not_the_retires(env):
