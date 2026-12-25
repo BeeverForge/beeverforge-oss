@@ -43,14 +43,29 @@ print(json.dumps({"merged": True}))
 
 PULL_REQUESTS = """
 import json, sys
+from beeverforge.adapters.forge.base import repository_of_change
 from beeverforge.adapters.forge.registry import build_forge
 from beeverforge.registry import ProjectRegistry
 
 found = {}
 for project, pr in json.load(sys.stdin)["prs"]:
     forge = build_forge(ProjectRegistry().get(project))
-    found[pr] = {"head": forge.pr_head_sha(pr=pr), "status": forge.pr_status(pr=pr)}
+    found[pr] = {"head": forge.pr_head_sha(pr=pr), "status": forge.pr_status(pr=pr),
+                 "repo": repository_of_change(forge, pr) or project}
 print(json.dumps(found))
+"""
+
+#: One project's knowledge refresh, run now: its schedule's own run, not waited six hours for.
+KNOWLEDGE_NOW = """
+import asyncio, json, sys
+from beeverforge.runtime.temporal import schedule, view
+
+async def run(project):
+    client = await view.connect()
+    await client.get_schedule_handle(f"{schedule.OKF_SCHEDULE_PREFIX}-{project}").trigger()
+
+asyncio.run(run(json.load(sys.stdin)["project"]))
+print(json.dumps({"started": True}))
 """
 
 #: The journey's own record rules, which import only the package the worker has.
@@ -110,8 +125,13 @@ class Platform:
     def merge(self, project: str, pr: str) -> None:
         self._python(MERGE, {"project": project, "pr": pr})
 
+    def refresh_the_knowledge(self, project: str) -> None:
+        self._python(KNOWLEDGE_NOW, {"project": project})
+
     def pull_requests(self, prs: list[tuple[str, str]]) -> dict[str, dict]:
-        """Each `(project, address)` pull request as the forge has it: `{head, status}`."""
+        """Each `(project, address)` pull request as the forge has it: `{head, status, repo}`. The
+        project is the one whose board holds the card, and the local forge's address names it
+        whatever repository the change is in: `repo` is where that is."""
         return self._python(PULL_REQUESTS, {"prs": prs})
 
     def records(self, project: str, requirements: dict[str, str]) -> dict[str, dict]:

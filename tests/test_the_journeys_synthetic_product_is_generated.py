@@ -196,6 +196,30 @@ def test_the_proof_brings_up_the_whole_product_its_context_repository_declares(
     assert not list((tmp_path / "work").glob("*/base")), "the proof left its checkout behind"
 
 
+def test_a_change_of_the_second_repository_is_read_where_the_platform_keeps_it(
+        product, tmp_path, monkeypatch, capsys):
+    """A card's job opens its pull request as this does: the project's forge, standing in the
+    card's repository. The address names the project, so the repository is asked of the forge."""
+    import io
+
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.runtime.card_repo import repository_view
+    from tests.journey.long import platform
+
+    project, _ = bed.a_change_across_two_repositories(product, tmp_path, monkeypatch)
+    tree = product.repositories["harbourline-web"]
+    synthetic.git(tree.checkout, "branch", "beeverforge/13", bed.BRANCH)
+    view, _ = repository_view(project, "harbourline-web")
+    pr = build_forge(view).open_pr(head="beeverforge/13", base="main", title="t", body="b")
+    assert "/p/harbourline/pr/" in pr
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"prs": [["harbourline", pr]]})))
+    exec(compile(platform.PULL_REQUESTS, "PULL_REQUESTS", "exec"), {})
+    assert json.loads(capsys.readouterr().out) == {pr: {
+        "head": synthetic.git(tree.checkout, "rev-parse", "beeverforge/13").strip(),
+        "status": "open", "repo": "harbourline-web"}}
+
+
 def test_the_recorded_document_is_of_the_services_the_product_declares(product):
     from beeverforge.util import yaml_io
 

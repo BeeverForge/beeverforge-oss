@@ -47,11 +47,12 @@ def heard(run: Run) -> list[str]:
     return [t["text"] for t in (*door.turns(), *door.room()) if t["role"] == "agent"]
 
 
-def owe(run: Run, what: str, needles: list[str], *, or_said: str = "") -> None:
-    """A stage says a message is now owed: one naming every one of `needles`, or one that matches
-    `or_said`. It is waited for here; `every_owed_message_arrives` judges whether it did, and in
-    which language."""
-    owed = {"what": what, "needles": [n for n in needles if n], "or_said": or_said,
+def owe(run: Run, what: str, needles: list[str], *, judged: str = "") -> None:
+    """A stage says a message is now owed: one naming any of `needles`, or, where the role
+    words it with nothing in it to look for, one of which the judge says every statement of the
+    rubric's section `judged`. It is waited for here; `every_owed_message_arrives` judges whether
+    it did, and in which language."""
+    owed = {"what": what, "needles": [n for n in needles if n], "section": judged, "read": {},
             "heard_before": run.state.get("answered", [])}
     run.state.setdefault("owed", []).append(owed)
 
@@ -67,7 +68,7 @@ def owe(run: Run, what: str, needles: list[str], *, or_said: str = "") -> None:
 
 
 def _said_of(run: Run, owed: dict) -> list[str]:
-    """The messages newer than the debt that name what it is about; [] until all are named."""
+    """The messages newer than the debt that are the one it is about."""
     said = collections.Counter(heard(run))
     for old in owed.get("heard_before", []):
         said[old] -= 1
@@ -75,11 +76,18 @@ def _said_of(run: Run, owed: dict) -> list[str]:
     def names(text: str, needle: str) -> bool:  # `#1` is not named by `#10`
         return re.search(re.escape(needle) + r"(?!\d)", text) is not None
 
-    if owed["or_said"] and (other := [t for t in new if re.search(owed["or_said"], t, re.I)]):
-        return other
-    named = [t for t in new if any(names(t, n) for n in owed["needles"])]
-    every = owed["needles"] and all(any(names(t, n) for t in named) for n in owed["needles"])
-    return named if every else []
+    if owed["section"]:
+        read = owed["read"]     # each message is judged once
+        for text in new:
+            if text not in read:
+                try:
+                    read[text] = all(r["holds"] for r in run.state["platform"].ruled(
+                        f"whether this is the message {owed['what']}", owed["section"], PROJECT,
+                        text))
+                except StageFailed:     # kept with the verdicts, and said in the breach
+                    read[text] = None
+        return [t for t in new if read[t]]
+    return [t for t in new if any(names(t, n) for n in owed["needles"])]
 
 
 def no_machinery_in_what_a_person_reads(run: Run) -> list[str]:
@@ -172,8 +180,11 @@ def every_owed_message_arrives(run: Run) -> list[str]:
             continue
         owed["judged"] = True
         if not owed.get("said"):
-            breaches.append(f"owed and never said: {owed['what']} (a message naming "
-                            f"{owed['needles']})")
+            breaches.append(f"owed and never said: {owed['what']} ("
+                            + (f"a message naming one of {owed['needles']}" if owed["needles"] else
+                               f"{len(owed['read'])} other messages were said, and the judge's "
+                               f"answer on {list(owed['read'].values()).count(None)} of them could "
+                               "not be read") + ")")
             continue
         wrong = run.state["platform"].ruled(
             f"the message {owed['what']}", "told", PROJECT, "\n\n".join(owed["said"]),

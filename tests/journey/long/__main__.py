@@ -47,7 +47,8 @@ def journey(candidate: str, *, environ: dict[str, str], world: World,
                       f"LONG_JOURNEY_RUNS to a folder you may write in") from exc
     run.state.update(installation=installation, scenario=SCENARIOS[language],
                      platform=Platform(run, installation),
-                     door=PanelDoor(run, installation, PROJECT))
+                     door=PanelDoor(run, installation, PROJECT),
+                     model=(environ.get("JOURNEY_MODEL") or "").strip())
     print(f"the run is in {folder}", flush=True)
     with interruptible():
         try:

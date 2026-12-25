@@ -49,9 +49,9 @@ def at(run: Run, issue: str, states: tuple[str, ...]) -> dict | None:
 
 
 def forge(run: Run) -> dict[str, dict]:
-    """Each change's pull request: `{head, status}`."""
+    """Each change's pull request: `{head, status, repo}`."""
     platform: Platform = run.state["platform"]
-    return platform.pull_requests([(c["repo"], c["pr"]) for c in run.state["changes"]])
+    return platform.pull_requests([(PROJECT, c["pr"]) for c in run.state["changes"]])
 
 
 def heads(run: Run) -> dict[str, str]:
@@ -98,15 +98,18 @@ def start(run: Run, cards: list[str]) -> None:
         repo = run.state["repositories"][issue]
         # a later card may build on one that is not in yet: the admin starts it anyway, so the
         # changes of both repositories wait together and one preview holds them
-        admin.act("start", issue=issue, durable=True, **({"force": "yes"} if changes else {}))
+        beyond = {"force": "yes"} if changes else {}
+        run.wait_for(f"a place for card {issue}",
+                     lambda issue=issue, beyond=beyond: admin.start(issue, **beyond),
+                     within=SOON, every=30)
         job = run.wait_for(f"card {issue}'s pull request waiting on a person",
                            lambda issue=issue: at(run, issue, ("awaiting_your_merge",)),
                            within=PASS_WITHIN, every=30)
         pr = (job.get("action") or {}).get("pr_url") or job.get("pr_url") or ""
-        found = re.search(r"/p/([^/]+)/pr/", pr)
-        run.require(f"card {issue} opened a pull request", found, job)
-        run.require(f"card {issue}'s pull request is in its repository", found.group(1) == repo,
-                    f"{pr}, where the card says {repo}")
+        run.require(f"card {issue} opened a pull request", f"/p/{PROJECT}/pr/" in pr, job)
+        found = platform.pull_requests([(PROJECT, pr)])[pr]["repo"]
+        run.require(f"card {issue}'s pull request is in its repository", found == repo,
+                    f"{pr} is in {found}, where the card says {repo}")
         change = {"issue": issue, "repo": repo, "pr": pr}
         changes.append(change)
         wave.append(change)
@@ -164,11 +167,19 @@ def preview(run: Run) -> dict:
         if (body.get("state") in ("live", "offered", "ended") and not current
                 and run.state.get("rebuilt") != wanted):
             run.state["rebuilt"] = wanted
-            door.act("preview_rebuild", unit=body["unit"])
+            door.rebuild(body["unit"])
         return None
 
     return run.wait_for("a preview of the changes at their heads", up, within=BUILD_WITHIN,
                         every=30)
+
+
+def links(run: Run) -> list[str]:
+    """Where the preview is opened from each card of the wave: one preview, a page for each card."""
+    platform: Platform = run.state["platform"]
+    read = [platform.get(f"/api/preview/{PROJECT}/{c['issue']}", who=REQUESTER)
+            for c in run.state["wave"]]
+    return [str(body.get("link") or "").rstrip("/") for body in read]
 
 
 def open_it(run: Run, body: dict) -> None:
@@ -188,7 +199,7 @@ class Preview:
     def run(self, run: Run) -> None:
         body = preview(run)
         open_it(run, body)
-        owe(run, "that the preview is ready", [str(body.get("link") or "").rstrip("/")])
+        owe(run, "that the preview is ready", links(run))
 
 
 class Adjust:
@@ -217,8 +228,7 @@ class Adjust:
                          within=PASS_WITHIN, every=30)
             body = preview(run)
             open_it(run, body)
-            owe(run, f"that adjustment {nth + 1} is ready to try",
-                [str(body.get("link") or "").rstrip("/")])
+            owe(run, f"that adjustment {nth + 1} is ready to try", links(run))
 
 
 def accept(run: Run) -> None:
@@ -253,6 +263,7 @@ class Accept:
             start(run, cards)
             open_it(run, preview(run))
             accept(run)
+        run.state["platform"].act("enable", project=PROJECT, enabled="true")
 
 
 def _tagged(repo, commit: str) -> bool:
@@ -301,12 +312,9 @@ class Release:
         # …and on the release's tag, to production
         pipeline.deploy(run, "production", merged)
         self._runs(run, "production", merged)
-        # the platform says it once, of the whole requirement and by its number
-        # (`product/followup.py::delivered_text`). The question of the release, or a reminder of it,
-        # names the requirement too, and the test environment, which is not the news
-        owe(run, "that it is delivered", [f"#{c['issue']}" for c in changes],
-            or_said=r"(?s)\A(?!.*(?:test environment|ambiente de testes))"
-                    rf".*\b(?:requirement|requisito|req)\s*[-#nº°.]*\s*0*{run.state['requirement']}\b")
+        # said once, of the whole requirement, in the role's own words: they name no card, and the
+        # question of the release, or a reminder of it, is not the news
+        owe(run, "that it is delivered", [], judged="delivered")
 
     def _runs(self, run: Run, environment: str, merged: dict[str, str]) -> None:
         running = run.state["product"].running(environment)

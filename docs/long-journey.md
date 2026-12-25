@@ -8,10 +8,10 @@ are written and pass against doubles; none of 5 to 10 has run on a real model ye
 
 | stage | what happens | what is asserted |
 |---|---|---|
-| 1 install, configure, prove | the candidate's `install.sh`, the stack up, `preflight`, the five repositories registered, `box prove` for each source, the product's staging and production stood up, `preview prove`, `doctor` | preflight, both proofs and doctor are green; every failing finding has a remedy |
+| 1 install, configure, prove | the candidate's `install.sh`, the stack up, `preflight`, the five repositories registered and their rounds turned on, `box prove` for each source, the product's staging and production stood up, `preview prove`, `doctor` | preflight, both proofs and doctor are green; every failing finding has a remedy |
 | 2 register and onboard | the product's people, `onboard --with-preview`, the proposed pull requests merged, the knowledge refreshed | every source onboarded; the system layer published and reading every source |
-| 3 ask | the requester asks; a proposal staged for them is confirmed | one requirement written, proposed, recording who asked |
-| 4 accept and break down | the requester accepts, then asks again for the card | cards filed once, each after the ones it builds on, each named in the conversation; no second set |
+| 3 ask | the project's pickup is turned off; the requester asks, and says yes in the conversation to what is proposed | one requirement written, agreed by that yes, recording who asked |
+| 4 break down | the cards follow the yes; the requester asks again for them | cards filed once, each after the ones it builds on; their work and its order told in the conversation; no second set |
 | 5 start | the admin starts the first card of the web front end and of the booking service; where that card builds on a later card of the other repository it waits for it, so one repository may start alone | every card is in one of those two, and each has one, or the run ends before a card is started; each ran in the box, its tests passed, its pull request is in its repository |
 | 6 preview | the requester opens the preview from the card | one preview holds the waiting changes at their heads; the web front end answers; they are told it is ready |
 | 7 adjust | two changes asked for, one after the other | each is a new head and a rebuilt preview, and they are told |
@@ -48,7 +48,8 @@ no browser. A card that builds on one not yet merged is started with `force=yes`
 both repositories wait together.
 
 The platform assembles no preview of two open changes to one repository, so a second card of a
-repository is started only once the first is merged (stage 8). A card in `harbourline-pricing` or
+repository is started only once the first is merged (stage 8). A start that is refused
+because the deployment's places are all taken is asked again until one is free. A card in `harbourline-pricing` or
 `harbourline-tracking`, which neither the preview nor the environments are built from, is a
 breakdown this run cannot drive: stage 5 ends it, saying which card.
 
@@ -73,6 +74,7 @@ installation's worker.
 | `JOURNEY_CLAUDE_CODE_OAUTH_TOKEN` | a subscription token (`claude setup-token`). Set this one or the next, not both |
 | `JOURNEY_ANTHROPIC_API_KEY` | an API key, billed per token |
 | `JOURNEY_LANGUAGE` | `en` (the default) or `pt-BR` |
+| `JOURNEY_MODEL` | the model of every role, as `project set-model` takes it. Unset: the harness's own default for the credential. The report names it |
 | `LONG_JOURNEY_RUNS` | where runs are kept. Default `~/.cache/beeverforge-journey`; Docker must be able to mount it |
 
 The run reads no other credential, and passes nothing else of your shell to the installation.

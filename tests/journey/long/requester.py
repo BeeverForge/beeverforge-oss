@@ -7,9 +7,11 @@ the stages changing."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from beeverforge.runtime import lanes
 from tests.journey.long.core import Run, StageFailed
 from tests.journey.long.install import REQUESTER, Installation
 
@@ -18,8 +20,9 @@ from tests.journey.long.install import REQUESTER, Installation
 class Scenario:
     goal: str
     language: str
-    #: what the person answers to each thing the role stages for their yes
-    decision: str = "approve"
+    #: their yes to what the role proposes: said in the conversation, where it is asked for
+    #: (record 0066)
+    decision: str = "Yes, I agree. Please go ahead."
     #: what they say after accepting, to check that no second door files the same work
     ask_again: str = "Ask the product owner to write the card for the requirement just accepted."
     #: what they ask to be changed after trying it, one pass each
@@ -34,24 +37,24 @@ SCENARIOS = {
                                 "Put the shipper in the first column of the file.")),
     "pt-BR": Scenario("Quero que os clientes exportem suas reservas em um arquivo que abra numa "
                       "planilha, por um botão na página de reservas.", "pt-BR",
+                      decision="Sim, concordo. Pode seguir.",
                       adjustments=("O arquivo baixado deve se chamar reservas.csv.",
                                    "A primeira coluna do arquivo deve ser o embarcador.")),
 }
 
 
-@dataclass(frozen=True)
-class Reply:
-    text: str
-    #: non-empty when the reply asks for a yes on something staged
-    token: str = ""
-
-
 class Door(Protocol):
-    def say(self, message: str) -> Reply: ...
-    def answer(self, token: str, decision: str) -> str: ...
-    def accept(self, number: int) -> str: ...
+    def say(self, message: str) -> str: ...
+    def kept(self) -> set[str]:
+        """What the role keeps until they agree to it in the conversation."""
+        ...
+
     def act(self, action: str, **params: object) -> tuple[str, dict]:
         """A button of the product's pages: `(what it said, its data)`."""
+        ...
+
+    def rebuild(self, unit: str) -> None:
+        """The card's button that builds its preview again."""
         ...
 
     def turns(self) -> list[dict]:
@@ -72,11 +75,36 @@ class PanelDoor:
         self.run, self.installation, self.project, self.who = run, installation, project, who
 
     def act(self, action: str, **params: object) -> tuple[str, dict]:
-        status, body = self.run.world.http(
-            "POST", f"{self.installation.url}/api/act/{action}",
-            token=self.installation.tokens[self.who],
-            body={"params": {"project": self.project, **params}},
-            timeout=min(1800, self.run.remaining()))
+        return self._pressed(action, f"/api/act/{action}",
+                             {"params": {"project": self.project, **params}})
+
+    def start(self, issue: str, **params: object) -> bool:
+        """The start of a card. False while the deployment's places are all taken, which it says
+        and which passes by itself: a place just given is counted for some minutes."""
+        status, body = self._post("/api/act/start", {"params": {
+            "project": self.project, "issue": issue, "durable": True, **params}})
+        said = str(body.get("message") if isinstance(body, dict) else body)
+        if status == 409 and re.sub(r"\d+", "#", said) in {
+                re.sub(r"\d+", "#", lanes.said_the_floor_is_full(issue, 1, 1, language=spoken))
+                for spoken in SCENARIOS}:
+            return False
+        self._answered("start", status, body)
+        return True
+
+    def rebuild(self, unit: str) -> None:
+        # the page's own address for it: `/api/act/` opens to a product credential for the rows
+        # named `product_…` alone
+        self._pressed("preview_rebuild", f"/api/preview/{self.project}/{unit}/rebuild", {})
+
+    def _pressed(self, action: str, path: str, body: dict) -> tuple[str, dict]:
+        return self._answered(action, *self._post(path, body))
+
+    def _post(self, path: str, body: dict) -> tuple[int, object]:
+        return self.run.world.http(
+            "POST", self.installation.url + path, token=self.installation.tokens[self.who],
+            body=body, timeout=min(1800, self.run.remaining()))
+
+    def _answered(self, action: str, status: int, body: object) -> tuple[str, dict]:
         if status != 200 or not isinstance(body, dict) or not body.get("ok"):
             said = body.get("message") or body.get("detail") if isinstance(body, dict) else body
             self.run.refused(f"{self.who}'s {action}", str(said))
@@ -89,26 +117,22 @@ class PanelDoor:
     def room(self) -> list[dict]:
         return self.act("product_thread", thread=self.project)[1].get("turns") or []
 
-    def say(self, message: str) -> Reply:
+    def say(self, message: str) -> str:
         before = len([t for t in self.turns() if t["role"] == "agent"])
         text, data = self.act("product_say", message=message)
         if not data.get("pending"):
-            return Reply(text, data.get("token") or "")
+            return text
 
         def answered():
             said = [t for t in self.turns() if t["role"] == "agent"]
             return said[before:]
 
         late = self.run.wait_for("the product role's answer", answered, within=self.ANSWER_WITHIN)
-        waiting = self.act("product_pending")[1]
-        tokens = [r.get("token") for r in waiting.get("pending") or [] if r.get("token")]
-        return Reply(late[-1]["text"], tokens[-1] if tokens else "")
+        return late[-1]["text"]
 
-    def answer(self, token: str, decision: str) -> str:
-        return self.act("product_answer", token=token, answer=decision, yes=True)[0]
-
-    def accept(self, number: int) -> str:
-        return self.act("product_accept", number=str(number), yes=True)[0]
+    def kept(self) -> set[str]:
+        waiting = self.act("product_pending")[1].get("pending") or []
+        return {r["since"] for r in waiting if r["kind"] == "requirement"}
 
 
 def phrase(scenario: Scenario, turns: list[tuple[str, str]], what: str) -> str:
