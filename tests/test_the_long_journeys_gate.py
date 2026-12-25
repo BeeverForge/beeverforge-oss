@@ -182,6 +182,21 @@ def test_an_answer_of_another_shape_is_asked_again_and_ends_as_a_stop(answer):
         released(odd)
 
 
+def test_a_start_that_failed_is_tried_again_after_another_grace():
+    github, clock, tried = GitHub(), Clock(), []
+
+    def flaky(command):
+        if command[1:3] == ["workflow", "run"]:
+            tried.append(clock.now)
+            if len(tried) == 1:
+                raise gate.Stop("gh: the network is down")
+        return github(command)
+
+    with pytest.raises(gate.Stop, match="within 60 minutes"):
+        waited(flaky, clock)
+    assert len(tried) == 2 and tried[1] - tried[0] >= 300
+
+
 def test_a_red_run_stops_the_night_and_is_not_tried_again():
     github = GitHub([journey_run(conclusion="failure")])
     with pytest.raises(gate.Stop, match="not green.*https://run/1"):
@@ -311,16 +326,19 @@ def test_nothing_is_published_before_the_gate():
     assert any("journey_gate release" in s.get("run", "") for s in jobs["contract"]["steps"])
 
 
-def _as_the_runner(tmp_path: Path, step: dict, values: dict) -> tuple[str, list[str]]:
+def _as_the_runner(tmp_path: Path, step: dict, values: dict, *, answer: str = "",
+                   code: int = 0) -> tuple[str, list[str]]:
     """A step's `run`, under bash, with every expression of its `env` answered from `values` ("" as
-    GitHub answers an unset variable) and `gh` and `git` that only write down what they are asked."""
+    GitHub answers an unset variable) and `gh` and `git` that write down what they are asked and say
+    `answer`."""
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     log = tmp_path / "calls"
     log.write_text("")
     for name in ("gh", "git"):
         (tools / name).write_text(f'#!/bin/sh\nprintf "{name}"  >> "{log}"\n'
-                                  f'printf " [%s]" "$@" >> "{log}"\necho >> "{log}"\n')
+                                  f'printf " [%s]" "$@" >> "{log}"\necho >> "{log}"\n'
+                                  f"printf '%s' '{answer}'\n")
         (tools / name).chmod(0o755)
     if not (tools / "python3").exists():
         (tools / "python3").symlink_to(sys.executable)
@@ -331,7 +349,7 @@ def _as_the_runner(tmp_path: Path, step: dict, values: dict) -> tuple[str, list[
             "GITHUB_OUTPUT": str(tmp_path / "out")}
     done = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=ROOT, env=env,
                           capture_output=True, text=True)
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == code, done.stderr
     return done.stdout, log.read_text().splitlines()
 
 
@@ -345,6 +363,26 @@ def test_with_both_variables_unset_each_gate_step_says_one_line_and_asks_nothing
         said, calls = _as_the_runner(tmp_path, step, {})
         assert len(said.strip().splitlines()) == 1 and "gate is off" in said
         assert calls == []
+
+
+def test_with_the_gate_on_the_nights_step_writes_the_override_and_says_it(tmp_path):
+    """The step as the workflow has it: its expressions, its output and the tracking issue."""
+    step = load("nightly-release.yml")["jobs"]["long_journey"]["steps"][1]
+    none = json.dumps({"artifacts": [], "workflow_runs": []})
+    on = {"vars.LONG_JOURNEY_GATE": "true", "needs.version.outputs.sha": SHA,
+          "needs.plan.outputs.issue": "7"}
+    _, calls = _as_the_runner(tmp_path, step, on | {
+        "needs.plan.outputs.kind": "patch", "inputs.without_journey": "data loss"}, answer=none)
+    assert "override=data loss\n" in (tmp_path / "out").read_text()
+    [said] = [c for c in calls if c.startswith("gh [issue] [comment] [7]")]
+    assert "hotfix by override:** data loss" in said and any(SHA in c for c in calls)
+
+    (tmp_path / "out").unlink()
+    _, calls = _as_the_runner(tmp_path, step, on | {"needs.plan.outputs.kind": "nightly"},
+                              answer=none, code=1)
+    assert not (tmp_path / "out").exists()
+    assert any(c.startswith("gh [issue] [comment] [7]") and "Nothing was tagged" in c
+               for c in calls)
 
 
 def test_with_no_override_the_tag_is_made_as_before(tmp_path):

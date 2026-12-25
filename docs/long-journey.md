@@ -99,7 +99,7 @@ account can download that artifact**: credentials are withheld from it, and the 
 synthetic. Whether a release is held on a green run is
 [RELEASING.md](RELEASING.md#the-long-journeys-gate).
 
-GitHub-hosted jobs stop at six hours and so does this one. The workflow ends the harness at 330
+GitHub-hosted jobs stop at six hours and so does this one. The workflow ends the harness at 315
 minutes, so that it takes its installation down and writes the report inside the job's 360; such a
 run is red.
 

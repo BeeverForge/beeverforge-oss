@@ -108,7 +108,7 @@ jobs:
           CANDIDATE: ${{ needs.plan.outputs.sha }}
         run: |
           . "$RUNNER_TEMP/venv/bin/activate"
-          LONG_JOURNEY_RUNS="$RUNNER_TEMP/long-journey" timeout --kill-after=10m 330m make e2e-journey CANDIDATE="$CANDIDATE"
+          LONG_JOURNEY_RUNS="$RUNNER_TEMP/long-journey" timeout --kill-after=25m 315m make e2e-journey CANDIDATE="$CANDIDATE"
       # the gate finds a commit's runs by this name
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

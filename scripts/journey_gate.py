@@ -199,9 +199,14 @@ def wait(sha: str, *, repo: str, runner: str, run: Run = nightly._command,
                            f"one: the repository variable `LONG_JOURNEY_RUNNER` is not `true`. "
                            f"Turn it on, or the gate (`LONG_JOURNEY_GATE`) off")
             if not going and not started and clock() >= after:
-                run(["gh", "workflow", "run", WORKFLOW, "--repo", repo, "--ref", nightly.MAIN,
-                     "-f", f"candidate={sha}"])
                 started = True
+                try:
+                    run(["gh", "workflow", "run", WORKFLOW, "--repo", repo, "--ref", nightly.MAIN,
+                         "-f", f"candidate={sha}"])
+                except Stop as failed:
+                    # asked again after another grace: GitHub may have started it all the same
+                    print(f"::warning::{failed}", file=sys.stderr)
+                    started, after = False, clock() + grace
         if clock() >= deadline:
             where = going[0]["html_url"] if going else f"`{_start(sha)}`"
             raise Stop(f"no green long journey run on {sha} within {int(timeout / 60)} minutes: "

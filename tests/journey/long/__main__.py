@@ -40,7 +40,11 @@ def journey(candidate: str, *, environ: dict[str, str], world: World,
     run = Run(world, candidate.strip())
     folder = runs / f"{run.started.replace(':', '')}-{os.urandom(3).hex()}"
     installation = Installation(run, folder, environ)
-    folder.mkdir(parents=True)
+    try:
+        folder.mkdir(parents=True)
+    except OSError as exc:
+        raise Refused(f"the run's folder cannot be made under {runs} ({exc.strerror}): set "
+                      f"LONG_JOURNEY_RUNS to a folder you may write in") from exc
     run.state.update(installation=installation, scenario=SCENARIOS[language],
                      platform=Platform(run, installation),
                      door=PanelDoor(run, installation, PROJECT))

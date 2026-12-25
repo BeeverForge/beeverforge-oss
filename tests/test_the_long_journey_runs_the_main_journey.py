@@ -412,6 +412,23 @@ def test_a_run_that_cannot_start_touches_nothing(tmp_path, environ):
     assert world.calls == [] and not (tmp_path / "runs").exists()
 
 
+def test_a_runs_folder_that_cannot_be_made_is_said_in_a_sentence(tmp_path):
+    (tmp_path / "a-file").write_text("")
+    world = FakeWorld()
+    with pytest.raises(install.Refused, match="LONG_JOURNEY_RUNS"):
+        _play(tmp_path, world, LONG_JOURNEY_RUNS=str(tmp_path / "a-file"))
+    assert world.calls == []
+
+
+def test_the_judge_of_what_was_said_of_the_cards_is_given_the_requirement(tmp_path):
+    """The rubric asks whether a part left out was said, which the cards alone cannot tell."""
+    world = FakeWorld()
+    _play(tmp_path, world)
+    [prompt] = [json.loads(s)["prompt"] for s in world.stdins
+                if s and "cards on the board: " in s]
+    assert "## the requirement\nexports\na file is downloaded" in prompt
+
+
 def test_a_failed_stage_ends_the_run_and_nothing_is_tried_twice(tmp_path):
     def broken(world, line):
         return Done(1, "setup: failed") if "box prove harbourline-web" in line else None

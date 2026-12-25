@@ -229,8 +229,12 @@ class AcceptAndBreakDown:
                  for base in bases
                  if canonical_ref(base) in spelled and _number(base) > _number(ref)]
         run.check("each front was filed after the ones it builds on", not early, early)
+        asked = run.records["requirement"]
         platform.judge("what was said of the cards", "filed", PROJECT, said,
                        language=scenario.language,
+                       # or nobody could tell a part of it that was left out
+                       the_requirement="\n".join([asked.get("why", ""), *(
+                           c["text"] for c in asked.get("criteria") or [])]),
                        facts="cards on the board: " + ", ".join(
                            f"{c['ref']} {c['title']}" for c in filed))
 
