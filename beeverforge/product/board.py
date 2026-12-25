@@ -54,6 +54,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, field_validator
@@ -65,6 +66,7 @@ from beeverforge.contracts.in_part import list_of, why_in_part
 from beeverforge.contracts.refs import canonical_ref, ref_sort_key
 from beeverforge.observability import limits
 from beeverforge.product.triage import Ticket
+from beeverforge.util.beside import beside
 
 log = logging.getLogger("beeverforge.product")
 
@@ -285,11 +287,12 @@ def _list(tracker, repo: str, **kw) -> list | None:
 def _sweep(*, project, tracker, repo: str, token, name: str,
            limit: int) -> tuple[list[Ticket], str]:
     """Read everything: the first look, and the backstop for what incremental cannot see."""
+    columns_of = _asked_beside(project, tracker, token)
     summaries = _list(tracker, repo, state="all", limit=limit)
     if summaries is None:
         return [], f"could not list the tickets of {repo}"
 
-    columns = _columns(project, _credential(project, token))
+    columns = columns_of()
     if columns is None:
         # A board whose columns cannot be read is an UNREADABLE board, not a column-less one:
         # every downstream judgement (idle floor, stalled work, closing questions) keys on where
@@ -320,6 +323,7 @@ def _refresh(snapshot, *, project, tracker, repo: str, token,
         return [], "no watermark"
     part = why_in_part(known)      # a part stays a part until a sweep reads the board to its end
 
+    columns_of = _asked_beside(project, tracker, token)
     changed = _list(tracker, repo, state="all", updated_since=since, limit=_REFRESH_LIMIT)
     if changed is None:
         return [], "could not read the updates"
@@ -343,7 +347,7 @@ def _refresh(snapshot, *, project, tracker, repo: str, token,
             _SNAPSHOT[name] = (snapshot[0], since, known)
         return list_of(known, part), ""
 
-    columns = _columns(project, _credential(project, token))
+    columns = columns_of()
     by_number = {t.number: t for t in known}
     if columns is None:
         # The columns could not be read THIS refresh. Stale beats blank: the previous column is
@@ -471,6 +475,13 @@ def _remember(name: str, tickets: list[Ticket], *, swept_at: float | None = None
     seen = max((t.updated_at for t in tickets if t.updated_at), default="")
     with _LOCK:
         _SNAPSHOT[name] = (swept_at if swept_at is not None else time.monotonic(), seen, tickets)
+
+
+def _asked_beside(project, tracker, token: str | None) -> Callable[[], dict[str, str] | None]:
+    """`_columns`, asked now, while the caller lists the cards, where each is a question to a hosted
+    service (#948); where a whole read is cheap, asked when the answer is wanted."""
+    ask = functools.partial(_columns, project, _credential(project, token))
+    return ask if whole_read_is_cheap(tracker) else beside(ask).result
 
 
 def _columns(project, token: str | None) -> dict[str, str] | None:

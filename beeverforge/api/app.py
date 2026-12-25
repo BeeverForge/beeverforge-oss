@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import contextvars
 import copy
 import json
 import logging
@@ -17,7 +16,7 @@ import os
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from html import escape as _h
@@ -66,6 +65,8 @@ from beeverforge.observability.panel_models import PanelPublisher
 from beeverforge.paths import events_file, project_log_dir
 from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.temporal.vocabulary import EngineUnreachable
+from beeverforge.util.beside import beside
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.panel")
 #: The gate's confinement refusals are logged on the API logger, as the module's audit lines.
@@ -2982,6 +2983,7 @@ def _no_such_project(project: str) -> HTTPException:
 from beeverforge.floor.delivered import (  # noqa: E402, F401 — re-exported where they always were
     DELIVERED_SHOWN_AT_MOST,
     DELIVERED_SHOWN_DAYS,
+    closed_beside,
     delivered_in_all,
     done_of,
     done_window,
@@ -3040,16 +3042,21 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
     # two more requests to a hosted tracker, and nothing in either list depends on them
     reading = None
     if (wanted := (card or "").strip()):
-        beside, context = ThreadPoolExecutor(max_workers=1), contextvars.copy_context()
-        reading = beside.submit(context.run, lambda: _card_detail(
-            tracker, wanted, project=proj, board=board, placed=placed))
-        beside.shutdown(wait=False)  # what was submitted still runs
-    summaries = tracker.list_tickets(state="open")
-
+        reading = beside(lambda: _card_detail(tracker, wanted, project=proj, board=board,
+                                              placed=placed))
     # A BOARD READ THAT FOUND NO COLUMNS IS NOT AN EMPTY BOARD (#689): nothing can be placed on it,
     # and a page that drew it drew nothing to say why. It answers as a board that could not be
     # read does — `columns`/`cards` `None` — with the sentence that says what makes the columns.
     columnless = names == []
+    # DONE SAYS ITS WINDOW AND THE TOTAL (T5): "19 delivered in the last 14 days, 53 in
+    # all", and `done=all` pages through every delivered card, newest first
+    everything = (done or "").strip().lower() == "all"
+    offset = max(0, int(done_offset or 0))
+    # SO ARE THE CLOSED CARDS, AND THE RELATIONS OF THE CARDS SHOWN HERE LAST TIME (#948)
+    drawn = placed is not None and not columnless
+    closed = closed_beside(tracker, everything=everything, offset=offset) if drawn else None
+    related = _relations_beside(proj.name, tracker) if drawn else None
+    summaries = tracker.list_tickets(state="open")
     # A BOARD READ IN PART IS DRAWN AND SAYS IT IS ONE (`contracts/in_part.py`)
     from beeverforge.contracts.in_part import why_in_part
 
@@ -3079,18 +3086,16 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
         # after the ones it does.
         order = {ref: at for at, ref in enumerate(placed)}
         cards.sort(key=lambda c: order.get(c["ref"], len(order)))
-        # DONE SAYS ITS WINDOW AND THE TOTAL (T5): "19 delivered in the last 14 days, 53 in
-        # all", and `done=all` pages through every delivered card, newest first
-        everything = (done or "").strip().lower() == "all"
-        offset = max(0, int(done_offset or 0))
         # ONE READ FOR BOTH BOARDS (`floor/delivered.done_of`), the product area's too; a list that
         # could not be read gives no window for Done, never a zero
         delivered, window = done_of(proj, board, tracker, placed=placed, names=names,
                                     shown={c["ref"] for c in cards}, everything=everything,
-                                    offset=offset)
+                                    offset=offset, asked=closed)
         cards += delivered
         windows = {} if window is None else {"done": window}
-        _with_relations(cards, tracker)
+        _with_relations(cards, tracker, related)
+        if not everything:
+            _SHOWN[proj.name] = [c["ref"] for c in cards]
 
     detail = None if reading is None else reading.result()
 
@@ -3120,21 +3125,52 @@ def board_view(project: str, card: str = "", pr: str = "", done: str = "",
 CHILDREN_SHOWN_AT_MOST = 100
 
 
-def _with_relations(cards: list[dict], tracker) -> None:
+#: The cards each project's board showed last: only which cards to ask the relations of, ahead of the
+#: lists that say which are there now.
+_SHOWN: BoundedDict[str, list[str]] = BoundedDict(256)
+
+
+def _bulk_relations(tracker, refs: list[str]) -> dict | None:
+    from beeverforge.adapters.abilities import TRACKER
+
+    try:
+        return TRACKER.ask(tracker, "relations_of")(refs)
+    except Exception:  # noqa: BLE001 — the port promises not to raise; the cards stand
+        log.warning("a tracker raised reading its cards' relations", exc_info=True)
+        return None
+
+
+def _relations_beside(name: str, tracker) -> tuple[list[str], Future] | None:
+    """The relations of the cards this board showed last time, asked while it lists the ones it has
+    now: on a hosted tracker that read is as long as the lists, and what it needed of them is nearly
+    always what it already knew. A tracker whose whole read is cheap is asked once, at the end."""
+    from beeverforge.adapters.abilities import TRACKER
+    from beeverforge.adapters.tracker.base import whole_read_is_cheap
+
+    refs = _SHOWN.get(name)
+    if (not refs or whole_read_is_cheap(tracker)
+            or not callable(TRACKER.ask(tracker, "relations_of"))):
+        return None
+    return refs, beside(lambda: _bulk_relations(tracker, refs))
+
+
+def _with_relations(cards: list[dict], tracker, asked: tuple[list[str], Future] | None = None
+                    ) -> None:
     """Complete each card's relations from the tracker's one bulk relation read (#510), where its
     row has one (`ReadsRelations`). `relations_read: false` says the tracker could not answer for
-    the card: what the list did not carry is then `null`, unknown, never "none"."""
+    the card: what the list did not carry is then `null`, unknown, never "none". `asked` is what
+    `_relations_beside` began: only the cards it did not name are asked for here."""
     from beeverforge.adapters.abilities import TRACKER
     from beeverforge.contracts.refs import canonical_ref
 
     ask = TRACKER.ask(tracker, "relations_of")
     found: dict | None = {}
     if callable(ask) and cards:
-        try:
-            found = ask([card["ref"] for card in cards])
-        except Exception:  # noqa: BLE001 — the port promises not to raise; the cards stand
-            log.warning("a tracker raised reading its cards' relations", exc_info=True)
-            found = None
+        known = asked[1].result() if asked else None
+        named = set(asked[0]) if known is not None else set()
+        left = [card["ref"] for card in cards if card["ref"] not in named]
+        more = _bulk_relations(tracker, left) if left else {}
+        found = None if known is None and more is None else {**(known or {}), **(more or {})}
     for card in cards:
         more = (found or {}).get(card["ref"])
         card["relations_read"] = not callable(ask) or more is not None
@@ -3265,13 +3301,14 @@ def _card_detail(tracker, ref: str, *, project=None, board=None,
     "Close card", "Remove from the board", their confirmations and the sentence under the card.
     Asked of `catalog.card_view`, which the product view's read asks too, so the two surfaces
     describe one card the same way."""
+    reading = beside(lambda: _card_thread(tracker, ref))
     try:
         ticket = tracker.get_ticket(ref)
     except Exception:  # noqa: BLE001 — a card that cannot be read is an answer, not a 500
         log.info("the board could not read card %r — the page says so", ref, exc_info=True)
         return {"ref": ref, "readable": False, "body": "", "title": "",
                 "comments" if with_comments else "comments_count": None}
-    thread = _card_thread(tracker, ref)
+    thread = reading.result()
     controls = {}
     if project is not None:
         from beeverforge.actions.catalog import card_view
