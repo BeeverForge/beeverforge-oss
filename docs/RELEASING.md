@@ -385,7 +385,8 @@ What a run does, each step being the one [Making a release](#making-a-release) d
   BeeverForge/beeverforge-website#45.
 - A candidate, and a patch on a release branch. The fixed journey is not left to a person: it is
   the job `journey` of CI, and the tracking issue links the run the release relied on.
-- A journey with a real model on a real forge (#21), which does not exist yet.
+- The journey with a real model (#21). Its first four stages are run by hand (`make e2e-journey`,
+  [long-journey.md](long-journey.md)); no release is held on it yet, and it has no real forge leg.
 
 **It does not lock `main`.** A pull request that merges after the version pull request is not in
 the release. One that merged beside it with a fragment stops the tag (step 3).
@@ -521,8 +522,9 @@ tracking issue.
   Never start the stack, and never touch a live installation.
 - **The fixed journey** (`tests/journey/`, `make journey`) is green on the commit about to be
   tagged: the job `journey` of its CI run, whose link goes in the tracking issue. It runs the
-  platform on a real engine with scripted models, so it asks no model and reaches no forge. A
-  journey with a real model on a real forge (#21) does not exist yet.
+  platform on a real engine with scripted models, so it asks no model and reaches no forge. The
+  journey with a real model (#21) is run by hand and covers its first four stages
+  ([long-journey.md](long-journey.md)); it has no real forge leg.
 
 ### 4. The tag
 
