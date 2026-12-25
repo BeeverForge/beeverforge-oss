@@ -90,6 +90,9 @@ class Report:
     mistaken_approvals: list[str] = field(default_factory=list)
     mistaken_rejections: list[str] = field(default_factory=list)
     inconclusive: list[str] = field(default_factory=list)
+    #: the ones no reviewer judged (a limit, a refused credential, an unreadable answer): counted
+    #: as inconclusive too, and never as the inconclusive an example is there for
+    never_judged: list[str] = field(default_factory=list)
 
 
 def calibrate(cases: list[Case], ask: Callable[[ReviewInput], ReviewResult],
@@ -105,6 +108,8 @@ def calibrate(cases: list[Case], ask: Callable[[ReviewInput], ReviewResult],
             report.mistaken_rejections.append(case.id)
         if got == INCONCLUSIVE:
             report.inconclusive.append(case.id)
+        if unread := not_a_verdict(review):
+            report.never_judged.append(case.id)
         seen = record(settled)
         report.rubric = {k: seen[k] for k in ("id", "version", "hash", "source", "revision")}
         report.reviewer.update({k: v for k, v in (("harness", settled.harness),
@@ -113,13 +118,17 @@ def calibrate(cases: list[Case], ask: Callable[[ReviewInput], ReviewResult],
                              "got": got, "score": settled.score,
                              "score_source": settled.score_source,
                              "decision": settled.decision, "levels": seen["levels"],
-                             "summary": settled.summary[:300]})
+                             "judged": not unread, "summary": settled.summary[:300],
+                             "acceptance": [a.model_dump(mode="json")
+                                            for a in settled.acceptance],
+                             "findings": [f.model_dump(mode="json") for f in settled.findings],
+                             "cost_usd": settled.cost_usd})
     return report
 
 
 def as_expected(report: Report) -> bool:
     """Whether every example got the outcome it is there for. One nobody judged did not."""
-    return all(c["got"] == c["expected"] for c in report.cases)
+    return not report.never_judged and all(c["got"] == c["expected"] for c in report.cases)
 
 
 def markdown(report: Report) -> str:
@@ -132,7 +141,8 @@ def markdown(report: Report) -> str:
              for c in report.cases), ""]
     for title, ids in (("Mistaken approvals", report.mistaken_approvals),
                        ("Mistaken rejections", report.mistaken_rejections),
-                       ("Inconclusive", report.inconclusive)):
+                       ("Inconclusive", report.inconclusive),
+                       ("Never judged", report.never_judged)):
         out.append(f"{title}: {len(ids)}" + (f" ({', '.join(ids)})" if ids else ""))
     return "\n".join(out) + "\n"
 
@@ -140,11 +150,13 @@ def markdown(report: Report) -> str:
 def _live_reviewer() -> tuple[Callable[[ReviewInput], ReviewResult], dict]:
     from beeverforge.adapters.agent.registry import build_reviewer, harness_kind, model_for
     from beeverforge.adapters.sandbox.base import Workspace
-    from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
+    from beeverforge.adapters.sandbox.registry import judging_worktree
 
     reviewer = build_reviewer(None)
-    box = WorktreeSandbox()
-    where = Path(tempfile.mkdtemp(prefix="beeverforge-calibration-"))
+    # the box stages the prompt beside the checkout, never in it
+    room = Path(tempfile.mkdtemp(prefix="beeverforge-calibration-"))
+    box = judging_worktree(None, root=room)
+    where = room / "checkout"
     subprocess.run(["git", "init", "-q", str(where)], check=True)
     workspace = Workspace(path=where, host_path=where, branch="main", base_branch="main")
     who = {"harness": harness_kind(None, "reviewer"), "model": model_for(None, "reviewer")}
