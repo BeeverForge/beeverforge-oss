@@ -2261,11 +2261,14 @@ def _whose_change_on(body: str, belongs_to: str, runs_there: bool) -> str:
     looked at, where this module writes it."""
     head, mark, rest = body.partition("\n## ")
     said = "".join(f"{line}\n" for line in _whose_change(belongs_to, runs_there))
-    if _WHOSE_LINE.search(head):
+    there = _WHOSE_LINE.search(head)
+    if not said and not there:
+        return body
+    if there:
         head = _WHOSE_LINE.sub(lambda _: said, head, count=1)
-    elif said and body.startswith("## "):
+    elif body.startswith("## "):
         return said + body
-    elif said:
+    else:
         head = head.rstrip("\n") + "\n\n" + said
     return head.rstrip("\n") + "\n" + mark + rest if mark else head
 
