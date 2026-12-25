@@ -144,12 +144,12 @@ def test_what_the_product_does_not_declare_is_told_to_the_operators(world):
     assert [c for c in world.shelf.tracker().comments(ref) if "cannot do this" in c.body]
 
 
-def test_a_bare_name_is_given_as_the_product_spells_it(world):
+def test_a_name_in_another_spelling_is_given_as_the_product_writes_it(world):
     from beeverforge.runtime.temporal import activities as acts
 
     project = world.shelf.project
 
-    assert acts._the_products(project, API.rsplit("/", 1)[-1]) == API
+    assert acts._the_products(project, f"acme/{API}") == API
     assert acts._the_products(project, API) == API
     assert acts._the_products(project, "acme/elsewhere") == ""
     assert acts._the_products(project, "elsewhere") == ""

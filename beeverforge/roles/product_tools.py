@@ -1167,6 +1167,8 @@ class OneCard:
     #: what the pen answered for it (`WriteResult`), whole; None for one it was never handed
     made: object = None
     labels: tuple[str, ...] = ()
+    #: the repository it was recorded in, when the product writes it otherwise than it was given
+    recorded_in: str = ""
 
 
 @dataclass(frozen=True)
@@ -1261,7 +1263,8 @@ def file_cards(project, module, drafts: list, requirement, *, by: str, requester
             if lost:
                 unsaid.append(f"{_ref(made.ref)}: the labels {', '.join(lost)}")
         done.append(OneCard(draft.title, on=_ref(made.ref), ok=True, existed=bool(made.existed),
-                            after=base, made=made, labels=labelled))
+                            after=base, made=made, labels=labelled,
+                            recorded_in=_as_the_product_writes_it(module, draft)))
     if of_it and results:
         try:
             module._open_delivery(requirement, results, by=by, tracker=tracker,
@@ -1277,6 +1280,15 @@ def file_cards(project, module, drafts: list, requirement, *, by: str, requester
     return Filed(tuple(done), tuple(unsaid), missing)
 
 
+def _as_the_product_writes_it(module, draft) -> str:
+    """The repository a card was recorded in, when that is spelled otherwise than the card named
+    it: said with the write, so that nobody takes the product's spelling for another repository.
+    `""` when it names none, or is recorded as it was named."""
+    named = str(getattr(draft, "target_repo", "") or "").strip().strip("/")
+    home = module._home_of(draft) if named else ""
+    return home if home and home.casefold() != named.casefold() else ""
+
+
 def _what_was_filed(filed: Filed, asked: int, fault: bool, requirement,
                     warnings: list[str], *, by_the_tech_lead: bool = False) -> Done:
     """What became of the cards, as the role is told it and as the platform keeps it."""
@@ -1289,6 +1301,8 @@ def _what_was_filed(filed: Filed, asked: int, fault: bool, requirement,
                             why=one.why))
             continue
         lines.append(f"- {one.on} {one.title}"
+                     + (f" (in `{one.recorded_in}`: the repository you named, as the product "
+                        f"writes it)" if one.recorded_in else "")
                      + (f" (after {', '.join(one.after)})" if one.after else "")
                      + (f" [{', '.join(one.labels)}]" if one.labels else "")
                      + (" (it was already on the board)" if one.existed else ""))

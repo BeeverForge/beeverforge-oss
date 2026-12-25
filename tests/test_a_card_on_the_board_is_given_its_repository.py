@@ -174,3 +174,15 @@ def test_the_record_of_the_cards_changes_says_the_repository_changed(shelf, role
     assert f"Repository: {API}" in said, said
     [row] = card_changes._rows(shelf.project, ref)
     assert row["new"] == {"the repository it belongs to": [API]} and row["gone"] == {}
+
+
+def test_a_card_named_in_another_spelling_says_how_it_was_recorded(shelf, roles):
+    text, refused = roles.lead("write_cards", cards=[{**CARD, "repository": f"acme/{API}"}])
+
+    assert not refused, text
+    ref = max((r.ref for r in shelf.tracker().list_tickets()), key=int)
+    assert shelf.tracker().repository_of(ref) == API
+    assert f"`{API}`" in text, text
+    again, refused = roles.lead("write_cards", cards=[{**CARD, "title": "Another list",
+                                                       "repository": API}])
+    assert not refused and f"`{API}`" not in again, again
