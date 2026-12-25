@@ -2041,8 +2041,12 @@ def _in_flight(jobs: list[dict]) -> list[dict]:
 
 #: WHETHER A RESTART IS SAFE FOR WHAT IS IN FLIGHT, said on its line. A job waiting on a person
 #: runs nothing until they answer, and the engine resumes it where it stopped; a running build is
-#: cut off. A deploy watch is a durable workflow that only reads and waits: it resumes by itself.
+#: cut off. A card held by a red main line runs nothing either: the engine's own clock looks at
+#: that line again. A deploy watch is a durable workflow that only reads and waits: it resumes by
+#: itself.
 _RESTART_SAFE_PARKED = "restart: safe — it waits on a person, and resumes where it stopped"
+_RESTART_SAFE_MAIN = ("restart: safe — it waits for the main line to be green, and looks again by "
+                      "itself")
 _RESTART_NOT_SAFE = "restart: NOT safe — a running build is cut off by a restart"
 _RESTART_SAFE_WATCH = "restart: safe — the watch resumes by itself"
 
@@ -2097,6 +2101,22 @@ def _say_flight(jobs: list[dict] | None, watches: list[dict] | None,
     _say_other(other)
 
 
+def _restart_for_a_job(job: dict) -> str:
+    """Whether a restart is safe for one running job.
+
+    WAITING ON A PERSON is the engine's own flag (`floor.ladder.waits_on_a_person`'s first half): a
+    live run at a gate or parked. A wedged run is not: it may be inside its build. A card that
+    WAITS FOR THE MAIN LINE has nobody to wait on, so that flag is off, and nothing of it runs
+    until the line moves; `working` is set while its work is run on that line, and that is a build
+    (`JobWorkflow._it_is_run_on_main`)."""
+    if job.get("attention") is True:
+        return _RESTART_SAFE_PARKED
+    action = job.get("action") or {}
+    if action.get("waits_for_main") and not action.get("working"):
+        return _RESTART_SAFE_MAIN
+    return _RESTART_NOT_SAFE
+
+
 def _say_jobs(jobs: list[dict] | None, breakdowns: list[dict] | None = _NOT_ASKED,
               turns: list[dict] | None = _NOT_ASKED,
               other: list[dict] | None = _NOT_ASKED, *, after_pause: bool = False) -> None:
@@ -2126,11 +2146,8 @@ def _say_jobs(jobs: list[dict] | None, breakdowns: list[dict] | None = _NOT_ASKE
         return
     typer.echo(f"in flight: {', '.join(counted)}")
     for job in running:
-        # WAITING ON A PERSON is the engine's own flag (`floor.ladder.waits_on_a_person`'s first
-        # half): a live run at a gate or parked. A wedged run is not: it may be inside its build
-        restart = _RESTART_SAFE_PARKED if job.get("attention") is True else _RESTART_NOT_SAFE
         typer.echo(f"    {job.get('project') or '?'} #{job.get('issue') or '?'}"
-                   f"  {job.get('state') or job.get('status') or ''}  {restart}")
+                   f"  {job.get('state') or job.get('status') or ''}  {_restart_for_a_job(job)}")
     if after_pause:
         # THE SENTENCE THIS COMMAND EXISTS TO PRINT. An operator pauses in order to roll the
         # deployment, and a pause that reads as "drained" is how a job is interrupted by somebody
