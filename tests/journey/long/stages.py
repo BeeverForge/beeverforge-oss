@@ -140,17 +140,17 @@ class Ask:
         def requirements() -> list[dict]:
             return platform.act("product_requirements", project=PROJECT).get("requirements") or []
 
+        # THE ADMIN STARTS EACH CARD. The queue begins the next one while a change waits for a person,
+        # and the platform assembles no preview of two open changes to one repository
+        platform.act("enable", project=PROJECT, enabled="false")
         before = {r["number"] for r in requirements()}
         what, new, heard = "Ask for what you want.", [], []
         for _ in range(scenario.max_turns):
             message = platform.ask_model("requester", PROJECT,
                                          phrase(scenario, run.transcript, what))
-            run.said("requester", message)
-            reply = door.say(message)
-            run.said("product owner", reply)
-            heard.append(reply)
+            heard.append(_say(run, "requester", message))
             if door.kept():
-                heard.append(_agreed(run))
+                heard.append(_say(run, "requester (decision)", scenario.decision))
             new = [r for r in requirements() if r["number"] not in before]
             if new:
                 break
@@ -163,13 +163,14 @@ class Ask:
         whole = platform.act("product_requirement", project=PROJECT,
                              number=str(written["number"]))
         run.records["requirement"] = whole
-        run.check("their yes made it agreed", whole.get("status") == "accepted",
+        run.check("it is agreed, by their word", whole.get("status") == "accepted",
                   whole.get("status"))
         run.check("it records who asked",
                   REQUESTER in str(whole.get("asked_by", "")).lower(), whole.get("asked_by"))
         platform.judge("the conversation", "conversation", PROJECT, "\n\n".join(heard),
                        language=scenario.language, the_person_s_goal=scenario.goal,
-                       facts=f"requirement {written['number']} was written; no card was filed")
+                       facts=f"requirement {written['number']} was written and is agreed; the work for "
+                             "it is being prepared, no card was filed yet")
         platform.judge("the requirement", "requirement", PROJECT,
                        "\n".join([written.get("title", ""), whole.get("why", ""),
                                   *(c["text"] for c in whole.get("criteria") or [])]),
@@ -177,15 +178,16 @@ class Ask:
                        the_conversation="\n".join(f"{w}: {t}" for w, t in run.transcript))
 
 
-def _agreed(run: Run) -> str:
-    """Their yes, said in the conversation, and what the product owner answered."""
-    yes, door = run.state["scenario"].decision, run.state["door"]
-    # past the yes and its answer, what is said is the news of the cards, which follow by themselves
-    run.state["heard_at_the_yes"] = len(door.turns()) + 2, len(door.room())
-    run.said("requester (decision)", yes)
-    after = door.say(yes)
-    run.said("product owner", after)
-    return after
+def _say(run: Run, who: str, text: str) -> str:
+    """A message of theirs in the conversation, and what the product owner answered."""
+    door: Door = run.state["door"]
+    # past this message and its answer, what is said is the news of the cards, which follow the
+    # requirement by themselves; what they dictate is written at once, with no yes asked for
+    run.state["heard_before_the_cards"] = len(door.turns()) + 2, len(door.room())
+    run.said(who, text)
+    answered = door.say(text)
+    run.said("product owner", answered)
+    return answered
 
 
 class BreakDown:
@@ -205,7 +207,7 @@ class BreakDown:
                                 number=str(number)).get("cards") or []
 
         # told where the requirement was written: their own conversation, or the product's room
-        heard_before, room_before = run.state["heard_at_the_yes"]
+        heard_before, room_before = run.state["heard_before_the_cards"]
         seen: list[set[str]] = []
 
         def told() -> str:
@@ -262,11 +264,9 @@ class BreakDown:
         kept = door.kept()
         message = platform.ask_model("requester", PROJECT,
                                      phrase(scenario, run.transcript, scenario.ask_again))
-        run.said("requester", message)
-        reply = door.say(message)
-        run.said("product owner", reply)
+        _say(run, "requester", message)
         if door.kept() - kept:
-            _agreed(run)
+            _say(run, "requester (decision)", scenario.decision)
         # longer than a breakdown takes to file, so one started by this message has landed
         again = []
         for _ in range(self.WATCHED_MINUTES):

@@ -91,6 +91,8 @@ class FakeWorld(World):
         #: what the role proposed and they have not agreed to yet
         self.kept: list[str] = []
         self.accepted = False
+        #: whether the intake takes cards from the queue
+        self.pickup = True
         self.rounds: set[str] = set()
         self.refreshed: set[str] = set()
         self.turns: list[dict] = []
@@ -159,6 +161,13 @@ class FakeWorld(World):
 
     def sleep(self, seconds):
         self.clock += seconds
+        if self.pickup and self.accepted:       # the intake's round: one card, none that waits
+            waits = self.wrong.get("waits", {"#2": "#1"})
+            merged = {f"#{i}" for i, j in self.jobs.items() if j["status"] == "merged"}
+            free = [ref for ref, _, _ in self.cards if ref.lstrip("#") not in self.jobs
+                    and waits.get(ref) in (None, *merged)]
+            if free:
+                self.begin(free[0].lstrip("#"))
 
     def free_port(self):
         return 40000 + len(self.calls)
@@ -246,6 +255,8 @@ class FakeWorld(World):
             answer = "Please let customers export their bookings."
         elif self.wrong.get("judge_says") is not None:
             answer = self.wrong["judge_says"]
+        elif self.wrong.get("delivery_unread") and "is done and in the product" in prompt:
+            answer = "I would rather not say."
         else:
             count = len(re.findall(r"^\d+\. ", prompt.split("## Statements")[1], re.M))
             holds = not (self.wrong.get("judge_refuses")
@@ -281,6 +292,8 @@ class FakeWorld(World):
             args[1], dict(a.split("=", 1) for a in args[4::2]))}))
 
     def act(self, action, params):
+        if action == "enable":
+            self.pickup = params["enabled"] == "true"
         if action == "onboard_status":
             return {"onboarding": {
                 "repos": [{"repo": name, "state": "done",
@@ -338,8 +351,6 @@ class FakeWorld(World):
         if path == "/healthz":
             return 200, "ok"
         if path == "/api/temporal/jobs":
-            if self.wrong.get("intake") and not self.jobs:
-                self.begin(self.cards[0][0].lstrip("#"))
             return 200, {"connected": True, "jobs": [
                 {"project": "harbourline", "issue": i, "state": j["state"],
                  "action": {"pr_url": self.pr(i)}} for i, j in self.jobs.items()]}
@@ -372,7 +383,7 @@ class FakeWorld(World):
                                     for t in self.wrong.get("also_said", []))]}
         elif action == "product_say":
             agrees = params["message"] in {s.decision for s in requester.SCENARIOS.values()}
-            news = agrees and self.kept
+            news = (agrees and self.kept) or (self.wrong.get("dictated") and not self.accepted)
             if news:
                 self.kept, self.accepted = [], True
                 message = "Requirement 1 is written, and its work is being prepared."
@@ -514,6 +525,8 @@ def test_the_model_named_is_every_projects_and_is_on_the_report(tmp_path, named,
     asked = [c[c.index("set-model") + 1:] for c in world.calls if "set-model" in c]
     assert asked == ([[name, said] for name in (*synthetic.REPOSITORIES, synthetic.CONTEXT)]
                      if named else [])
+    for args in asked:
+        _parses(["project", "set-model", *args])
 
 
 def test_neither_the_report_nor_a_log_beside_it_carries_a_credential(tmp_path):
@@ -730,12 +743,22 @@ def test_the_cards_told_in_the_products_room_are_heard(tmp_path):
     assert code == 0, result
 
 
-def test_a_card_the_intake_took_from_the_queue_is_not_started_again(tmp_path):
-    world = FakeWorld(intake=True)
+def test_the_admin_starts_every_card_and_the_queue_none(tmp_path):
+    """Left on, it begins the third card while the first waits for a person: two open changes to
+    one repository, of which the platform assembles no preview."""
+    world = FakeWorld(cards=[*CARDS, ("#3", "totals", "harbourline")])
     code, _, result = _play(tmp_path, world)
     assert code == 0, result
     assert [b["params"]["issue"] for _, path, _, b in world.requests
-            if path.endswith("/act/start")] == ["2"]
+            if path.endswith("/act/start")] == ["1", "2", "3"]
+    assert world.pickup, "the project was left with its pickup off"
+
+
+def test_a_requirement_they_dictated_is_followed_with_no_yes_asked_for(tmp_path):
+    world = FakeWorld(dictated=True)
+    code, _, result = _play(tmp_path, world)
+    assert code == 0, result
+    assert requester.SCENARIOS["en"].decision not in [t["text"] for t in world.turns]
 
 
 def test_the_requester_agrees_in_the_conversation_and_never_before_it_is_proposed(tmp_path):
@@ -1166,7 +1189,8 @@ def test_stage_nine_fails_when_staging_does_not_run_the_merged_commits(tmp_path,
     ({"logged": "2026-12-25T10:00:00Z ERROR x: boom\\n"},
      "an ERROR line with no known code"),
     ({"delivery_untold": True}, "owed and never said: that it is delivered"),
-    ({"delivery_untold": True, "reminded": True}, "owed and never said: that it is delivered")])
+    ({"delivery_untold": True, "reminded": True}, "owed and never said: that it is delivered"),
+    ({"delivery_unread": True}, "the judge's answer on 1 of them could not be read")])
 def test_each_invariant_breached_fails_the_run_with_its_evidence(tmp_path, wrong, evidence):
     code, folder, result = _play(tmp_path, FakeWorld(**wrong))
 

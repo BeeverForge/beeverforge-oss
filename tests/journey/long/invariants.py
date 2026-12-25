@@ -80,8 +80,12 @@ def _said_of(run: Run, owed: dict) -> list[str]:
         read = owed["read"]     # each message is judged once
         for text in new:
             if text not in read:
-                read[text] = all(r["holds"] for r in run.state["platform"].ruled(
-                    f"whether this is the message {owed['what']}", owed["section"], PROJECT, text))
+                try:
+                    read[text] = all(r["holds"] for r in run.state["platform"].ruled(
+                        f"whether this is the message {owed['what']}", owed["section"], PROJECT,
+                        text))
+                except StageFailed:     # kept with the verdicts, and said in the breach
+                    read[text] = None
         return [t for t in new if read[t]]
     return [t for t in new if any(names(t, n) for n in owed["needles"])]
 
@@ -178,7 +182,9 @@ def every_owed_message_arrives(run: Run) -> list[str]:
         if not owed.get("said"):
             breaches.append(f"owed and never said: {owed['what']} ("
                             + (f"a message naming one of {owed['needles']}" if owed["needles"] else
-                               f"{len(owed['read'])} other messages were said") + ")")
+                               f"{len(owed['read'])} other messages were said, and the judge's "
+                               f"answer on {list(owed['read'].values()).count(None)} of them could "
+                               "not be read") + ")")
             continue
         wrong = run.state["platform"].ruled(
             f"the message {owed['what']}", "told", PROJECT, "\n\n".join(owed["said"]),

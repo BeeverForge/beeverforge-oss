@@ -89,8 +89,7 @@ def card_view(run: Run, issue: str) -> dict:
 
 
 def start(run: Run, cards: list[str]) -> None:
-    """Each card is started and its pull request is waited for; they are the wave. The yes put the
-    cards in the queue, so the intake may have begun one already: the admin starts the others."""
+    """The admin starts each card and its pull request is waited for; they are the wave."""
     platform: Platform = run.state["platform"]
     admin = PanelDoor(run, run.state["installation"], PROJECT, who=ADMIN)
     changes, wave = run.state["changes"], []
@@ -99,8 +98,7 @@ def start(run: Run, cards: list[str]) -> None:
         repo = run.state["repositories"][issue]
         # a later card may build on one that is not in yet: the admin starts it anyway, so the
         # changes of both repositories wait together and one preview holds them
-        if issue not in jobs(run):
-            admin.act("start", issue=issue, durable=True, **({"force": "yes"} if changes else {}))
+        admin.act("start", issue=issue, durable=True, **({"force": "yes"} if changes else {}))
         job = run.wait_for(f"card {issue}'s pull request waiting on a person",
                            lambda issue=issue: at(run, issue, ("awaiting_your_merge",)),
                            within=PASS_WITHIN, every=30)
@@ -262,6 +260,7 @@ class Accept:
             start(run, cards)
             open_it(run, preview(run))
             accept(run)
+        run.state["platform"].act("enable", project=PROJECT, enabled="true")
 
 
 def _tagged(repo, commit: str) -> bool:
