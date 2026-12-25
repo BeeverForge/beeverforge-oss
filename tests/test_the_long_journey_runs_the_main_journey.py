@@ -15,6 +15,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -769,6 +770,47 @@ def test_a_place_that_is_still_counted_is_waited_for_and_is_no_refusal(tmp_path)
              if path.endswith("/act/start")]
     assert asked[0] == "1" and asked.count("2") > 1 and set(asked) == {"1", "2"}
     assert not any("vaga" in str(said) for said in world.stdins), "a passing state was judged"
+
+
+def _adjusted(world):
+    return [(b["params"]["number"], b["params"]["instruction"]) for _, path, _, b in world.requests
+            if path.endswith("/act/product_adjust")]
+
+
+def test_each_adjustment_is_asked_on_the_card_whose_repository_can_make_it(tmp_path):
+    asked = requester.SCENARIOS["en"].adjustments
+    together = FakeWorld()
+    assert _play(tmp_path / "a", together)[0] == 0
+    assert _adjusted(together) == [("1", asked["harbourline"][0]),
+                                   ("2", asked["harbourline-web"][0])]
+    # the first card alone in its wave: the page's card builds on a later one of the service
+    alone = FakeWorld(cards=TWO_IN_ONE, waits={"#3": "#2"})
+    assert _play(tmp_path / "b", alone)[0] == 0
+    assert _adjusted(alone) == [("1", asked["harbourline"][0]), ("1", asked["harbourline"][1])]
+
+
+def test_every_language_has_two_adjustments_for_each_repository_of_the_preview():
+    for scenario in requester.SCENARIOS.values():
+        assert set(scenario.adjustments) == set(synthetic.BUILT)
+        assert all(len(set(two)) == 2 for two in scenario.adjustments.values())
+
+
+def test_the_goal_is_one_the_page_cannot_reach_alone(tmp_path):
+    """The service drops what it does not know, so a number of the shipper's own is lost today:
+    a page that sends it is not enough, and the breakdown has a card in both repositories."""
+    product = synthetic.generate(tmp_path / "product")
+    said = subprocess.run(
+        [sys.executable, "-c",
+         "import json\nfrom harbourline.server import post\n"
+         "from harbourline.store import MemoryStore\nstore = MemoryStore()\n"
+         "_, quote = post(store, '/quotes', {'shipper': 'ines', 'kilograms': 1})\n"
+         "post(store, '/quotes/accept', {'quote': quote['id']})\n"
+         "print(post(store, '/bookings', {'quote': quote['id'], 'sailing': 'LIS-SSZ-01',\n"
+         "                                'order_number': 'PO-77'})[0], store.bookings())"],
+        cwd=product.repository("harbourline").checkout, capture_output=True, text=True,
+        timeout=60)
+    assert said.stdout.startswith("201 "), said.stderr
+    assert "PO-77" not in said.stdout
 
 
 def test_a_requirement_they_dictated_is_followed_with_no_yes_asked_for(tmp_path):

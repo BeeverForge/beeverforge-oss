@@ -8,7 +8,8 @@ the stages changing."""
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from beeverforge.runtime import lanes
@@ -25,21 +26,44 @@ class Scenario:
     decision: str = "Yes, I agree. Please go ahead."
     #: what they say after accepting, to check that no second door files the same work
     ask_again: str = "Ask the product owner to write the card for the requirement just accepted."
-    #: what they ask to be changed after trying it, one pass each
-    adjustments: tuple[str, ...] = ()
+    #: what they ask to be changed after trying it, by the repository of the card it is asked on:
+    #: two for each, because a wave may hold one repository alone. Each adds to what was agreed and
+    #: contradicts none of it, whatever the role wrote the criteria as
+    adjustments: Mapping[str, tuple[str, str]] = field(default_factory=dict)
     max_turns: int = 12
 
 
+#: THE GOAL NEEDS BOTH REPOSITORIES THE PREVIEW IS BUILT FROM: the service keeps no such number
+#: today and the page asks for none. One the page could reach alone is rightly cut into one card,
+#: and then there is no preview of two repositories to try.
 SCENARIOS = {
-    "en": Scenario("I want customers to export their bookings as a file they can open in a "
-                   "spreadsheet, from a button on the bookings page.", "en",
-                   adjustments=("Name the downloaded file bookings.csv.",
-                                "Put the shipper in the first column of the file.")),
-    "pt-BR": Scenario("Quero que os clientes exportem suas reservas em um arquivo que abra numa "
-                      "planilha, por um botão na página de reservas.", "pt-BR",
-                      decision="Sim, concordo. Pode seguir.",
-                      adjustments=("O arquivo baixado deve se chamar reservas.csv.",
-                                   "A primeira coluna do arquivo deve ser o embarcador.")),
+    "en": Scenario(
+        "When I make a booking I want to write my own purchase order number on it, of at most 20 "
+        "characters, and see that number with the booking in the list of bookings.", "en",
+        adjustments={
+            "harbourline": (
+                "When my order number is refused for being too long, tell me how many characters "
+                "it has.",
+                "When my order number is refused for being too long, say too that the booking was "
+                "not made."),
+            "harbourline-web": (
+                "Write my order number in bold in the list of bookings.",
+                "Under the field for the order number, write: the number on your own purchase "
+                "order.")}),
+    "pt-BR": Scenario(
+        "Quando eu faço uma reserva, quero escrever nela o número do meu pedido de compra, com no "
+        "máximo 20 caracteres, e ver esse número junto da reserva na lista de reservas.", "pt-BR",
+        decision="Sim, concordo. Pode seguir.",
+        adjustments={
+            "harbourline": (
+                "Quando o número do meu pedido for recusado por ser longo demais, diga quantos "
+                "caracteres ele tem.",
+                "Quando o número do meu pedido for recusado por ser longo demais, diga também que "
+                "a reserva não foi feita."),
+            "harbourline-web": (
+                "Escreva o número do meu pedido em negrito na lista de reservas.",
+                "Embaixo do campo do número do pedido, escreva: o número do seu pedido de "
+                "compra.")}),
 }
 
 
