@@ -133,13 +133,39 @@ def test_a_repository_that_is_away_keeps_nothing_of_it_from_being_erased_and_is_
         away.setattr(ProductModule, "_clone_url", lambda self, repo: str(tmp_path / "away.git"))
         sessions.delete(product, conversation=BRUNO)
         assert transcript.of_conversation(product, BRUNO) == []
-        assert rounds() == "failed"
+        assert rounds() != "off"
     assert _whose(base) == {HIS, THE_ROOM}
 
     rounds()
 
     assert _whose(base) == {THE_ROOM}
     assert sessions.take_summaries_out(product, module=None) == 0, "done, and asked no more"
+
+
+@pytest.mark.parametrize("why", ["the push is refused", "the note is damaged"])
+def test_what_cannot_be_taken_out_stops_nothing_else_of_the_round(
+        product, base, monkeypatch, caplog, rounds, why):
+    """The role's memory is read in the same round, and it needs nothing of that repository."""
+    from beeverforge.product.key import product_key
+    from beeverforge.runtime.temporal import activities
+
+    remembered: list[str] = []
+    monkeypatch.setattr(activities, "_remember_conversations",
+                        lambda project: remembered.append(project.name) or "memory: read")
+    sessions.delete(product, conversation=BRUNO)
+    if why == "the push is refused":
+        hook = base / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+    else:
+        sessions._summaries_file(product_key(product)).write_text("not a list")
+
+    said = rounds()
+
+    assert remembered == [product.name] and "memory: read" in said
+    assert "BEEVERFORGE_PRODUCT_SUMMARIES_NOT_TAKEN_OUT" in caplog.text
+    assert _whose(base) == {HIS, THE_ROOM}
 
 
 def test_one_written_by_a_round_that_was_running_goes_at_the_next(product, base, tmp_path, rounds):

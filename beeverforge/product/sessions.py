@@ -276,7 +276,7 @@ def take_summaries_out(project, *, module) -> int:
     repository; how many went. RUN BY THE ROUND THAT WRITES THEM, BEFORE IT WRITES ANY
     (`activities._do_distil_conversations`): one deleted while a model was reading it is noted, and
     what that round still wrote goes at the next. RAISES when the repository could not be written:
-    what is noted stays noted, nothing is written in that round, and the next asks again."""
+    what is noted stays noted, the round says so and goes on, and the next asks again."""
     from beeverforge.product.key import product_key
 
     key = product_key(project)
