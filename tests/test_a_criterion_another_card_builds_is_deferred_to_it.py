@@ -222,6 +222,23 @@ def test_a_rejected_new_review_writes_nothing_on_the_other_card(
         assert [x.why for x in got.left_to_a_person] == ["not-approved"]
 
 
+def test_a_corrected_change_measured_at_another_commit_writes_nothing_on_the_other_card(
+        repo, tmp_path, queued, monkeypatch):
+    runner, tracker, held = _read_again(repo, tmp_path)
+    decide = runner._a_corrected_change_is_decided
+
+    def after_the_head_moved(*args, **more):
+        runner._read_commit = "0" * 40
+        return decide(*args, **more)
+
+    monkeypatch.setattr(runner, "_a_corrected_change_is_decided", after_the_head_moved)
+
+    got = _asked_again(runner, held, first=held.validated_head)
+
+    assert not got.auto_merge and "commit" in [x.why for x in got.left_to_a_person]
+    assert tracker.body == THERE and not any("#51" in said for said in tracker.said)
+
+
 def test_a_change_held_for_something_else_writes_nothing_on_the_other_card(
         repo, tmp_path, queued):
     result, forge, tracker = _walk(repo, tmp_path, needs_card="#51", protected=["*.py"])
