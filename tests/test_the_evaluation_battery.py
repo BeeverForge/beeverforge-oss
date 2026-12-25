@@ -469,6 +469,10 @@ def test_the_fixture_loads_as_a_product_the_module_accepts(tmp_path):
 
 def test_the_run_leaves_this_process_s_stores_as_it_found_them(tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_METRICS_TABLE", "a-real-table")
+    from beeverforge import namespace
+    from beeverforge.product import parked
+
+    stands = namespace.operator_dir, parked._jobs
     before = {k: os.environ.get(k) for k in ("BEEVERFORGE_METRICS_SINK", "BEEVERFORGE_REPO_CACHE",
                                               "BEEVERFORGE_LOG_DIR", "BEEVERFORGE_BOARD_DB",
                                               "BEEVERFORGE_METRICS_TABLE")}
@@ -477,8 +481,11 @@ def test_the_run_leaves_this_process_s_stores_as_it_found_them(tmp_path, monkeyp
         assert os.environ["BEEVERFORGE_METRICS_SINK"] == "null"
         assert "BEEVERFORGE_METRICS_TABLE" not in os.environ, "the run would write a real table"
         assert os.environ["BEEVERFORGE_REPO_CACHE"].startswith(str(tmp_path))
+        assert namespace.operator_path("approvers.json").is_relative_to(tmp_path)
+        assert parked._jobs() == []
 
     assert {k: os.environ.get(k) for k in before} == before
+    assert (namespace.operator_dir, parked._jobs) == stands
 
 
 # ══ 4. the runner, with the model scripted, through the one door ═══════════════════════════════
@@ -699,6 +706,37 @@ def test_the_shipped_suite_runs_through_a_session_with_a_scripted_harness(tmp_pa
                  judge=_Harness(lambda p: "{}"))
 
     assert len(role.runs) == 10 and not [a.id for a in record.answers if a.failed]
+
+
+def test_the_role_reads_the_fixture_through_its_tools_and_never_the_operators_folder(
+        tmp_path, monkeypatch, caplog):
+    """Every read of the turn, not the first one alone: a role that looked was told that the product
+    has no requirement, and that what waits could not be read."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    told = {}
+
+    def looks(turn, call):
+        told["message"] = turn.message
+        told["overview"], _ = call("look", do="overview")
+        told["requirement"], _ = call("look", do="requirement", number=9)
+        told["found"], _ = call("find", do="documents", text="invoice numbers")
+        return "No: one sequence (REQ-0009)."
+
+    run(_suite().model_copy(update={"questions": _suite().questions[:1]}),
+        fixture=DEFAULT_FIXTURE, workdir=tmp_path / "run", agent=Scripted(looks),
+        judge=_Harness(lambda p: "{}"))
+
+    assert "# Requirements: 9 in all" in told["overview"]
+    assert "0 open card(s)" in told["overview"] and "0 of its cards are at work" in told["overview"]
+    assert "invoice numbers never restart" in told["requirement"]
+    assert "REQ-0009" in told["found"]
+    assert not [k for k, text in told.items() if "not known this turn" in text
+                or "could not be read" in text or "Not read just now" in text]
+    assert not [r.message for r in caplog.records
+                if "UNREAD" in r.message or "clone failed" in r.message]
+    assert list(home.iterdir()) == [], "the run wrote in the operator's home"
 
 
 # ══ 7. what a later comparison needs ═══════════════════════════════════════════════════════════
