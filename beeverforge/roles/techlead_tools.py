@@ -39,8 +39,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge import gitpin
+from beeverforge.adapters.tracker.base import CardInWork
 from beeverforge.observability.limits import cut
-from beeverforge.product import card_changes, card_text
+from beeverforge.product import card_changes, card_home, card_text
 from beeverforge.roles import limits
 from beeverforge.roles import product_tools as product
 from beeverforge.roles.desk import Desk
@@ -674,7 +675,8 @@ def _no_section_in(*fields: object) -> None:
 
 def correct_card(desk: Desk, number: str, why: str, objective: str = "",
                  criteria: list | None = None, out_of_scope: list | None = None,
-                 title: str = "", waits_for: list | None = None, context: str = "") -> Done:
+                 title: str = "", waits_for: list | None = None, context: str = "",
+                 repository: str = "") -> Done:
     """The card's text, when the card itself is what is wrong. It never takes away a criterion that
     stands on the requirement the card cites (`limits.criteria_left_out`): it may reword what the
     requirement does not name, split, add; a promise to a client is a question for a person."""
@@ -686,7 +688,7 @@ def correct_card(desk: Desk, number: str, why: str, objective: str = "",
     if card is None:
         raise Refused(f"There is no card #{ref} on this board. Nothing was changed.")
     if waits_for is not None and not (title or objective or context or criteria is not None
-                                      or out_of_scope is not None):
+                                      or out_of_scope is not None or repository):
         return _its_waits_changed(desk, ref, waits_for, why)
     job = _job(desk, ref)
     if job.get("status") == "running" and (
@@ -699,7 +701,8 @@ def correct_card(desk: Desk, number: str, why: str, objective: str = "",
         _the_wait_may_be_written(desk, ref, waits_for)     # BEFORE any of the text is written
     # WRITTEN HERE AND NOT THROUGH THE PERSON'S DOOR (`roles/door.py`): nobody's word is claimed. A
     # STOPPED CARD IS CORRECTED TOO: no builder runs on it, and the resumed run reads it again.
-    told, _parts, new = _corrected(desk, card, title, objective, context, criteria, out_of_scope)
+    told, _parts, new = _corrected(desk, card, title, objective, context, criteria, out_of_scope,
+                                   repository=repository)
     if waits_for is not None:
         try:
             told, new = told + "\n\n" + _its_waits_changed(desk, ref, waits_for, why).text, True
@@ -777,26 +780,40 @@ def _its_waits_changed(desk: Desk, ref: str, waits_for: list, why: str) -> Done:
 
 
 def _corrected(desk: Desk, card, title: str, objective: str, context: str, criteria: list | None,
-               out_of_scope: list | None, asked: dict | None = None) -> tuple[str, str, bool]:
+               out_of_scope: list | None, asked: dict | None = None,
+               repository: str = "") -> tuple[str, str, bool]:
     """The card's text written over: what it reads now, what changed (`parts_told`), if any did."""
     from beeverforge.product.existing_cards import only_over_what_it_read
     from beeverforge.product.module import card_with_parts, parts_told
 
-    if not (title or objective or context or criteria is not None or out_of_scope is not None):
+    repository = str(repository or "").strip()
+    if not (title or objective or context or criteria is not None or out_of_scope is not None
+            or repository):
         raise Refused("Say what changes on the card. Nothing was changed.")
     product._each_with_its_proof(criteria)
     module, ref = desk.module(fresh=True), str(card.number)
+    if repository and (no := module._not_declared_said(repository)):
+        raise Refused(f"{no}. Nothing was changed.")
+    if repository and (no := card_home.refused(module, ref, repository)):
+        raise Refused(no)
     with only_over_what_it_read(desk, ref, asked) as card:
         old = getattr(card, "body", "") or ""
         try:
             body = card_with_parts(module, old, {k: v for k, v in (
                 ("objective", objective), ("context", context), ("criteria", criteria),
                 ("out_of_scope", out_of_scope)) if v not in (None, "")}, card.title or "")
+            if repository:
+                body = card_home.given(module, ref, body, repository)
         except ValueError as exc:
             raise Refused(f"#{ref} could not be changed: {exc}. Nothing was changed.") from exc
         tracker = module._tracker()
         if body != old:
-            card_text.write(tracker, ref, old, body)
+            try:
+                (card_home.take if repository else card_text.write)(tracker, ref, old, body)
+            except CardInWork as exc:    # its job cloned the repository it has
+                raise Refused(f"{exc} Nothing was changed.") from exc
+            except card_text.CardChanged as exc:
+                raise Refused(f"#{ref} could not be changed: {exc}. Nothing was changed.") from exc
         named = product._keeps_its_split(card.title or "", title)
         if named:
             tracker.update_title(ref, named.strip())
@@ -1768,10 +1785,12 @@ TOOLS: tuple[Tool, ...] = (
           "wrong: it contradicts the code, asks for what another card does, or has a criterion "
           "nothing can prove. Only the parts you give change. A criterion that the requirement "
           "the card cites promises is never taken away or reworded here: that is `ask_person`. "
-          "`waits_for` is every card it waits for from now on (an empty list: nothing).",
+          "`waits_for` is every card it waits for from now on (an empty list: nothing). "
+          "`repository` is which of the product's repositories the card's change is made in.",
           arguments({"number": NUMBER_OF_CARD, "why": WHY, "title": TEXT, "objective": TEXT,
                      "criteria": product.CARD["properties"]["criteria"], "out_of_scope": TEXTS,
-                     "context": product.CARD["properties"]["context"], "waits_for": TEXTS},
+                     "context": product.CARD["properties"]["context"], "waits_for": TEXTS,
+                     "repository": TEXT},
                     ["number", "why"]), correct_card, writes=True),
     _tool("merge", "Let a finished change in. Refused unless every check is green NOW, it can be "
           "merged, it touches no pipeline, no `.beeverforge/project.yaml` (the project's own file "

@@ -1027,7 +1027,6 @@ def checked_cards(project, module, cards: list, requirement, *,
     from beeverforge.product.module import _records_home
     from beeverforge.product.role import IssueDraft
     from beeverforge.runtime import builders_reach, product_material
-    from beeverforge.runtime.card_repo import coordinate
 
     tracker, rows, context, gates = (module._tracker(), _board_of(module), module.context(),
                                      _gates(module))
@@ -1068,10 +1067,8 @@ def checked_cards(project, module, cards: list, requirement, *,
             waits=bool(draft.builds_on or draft.depends_on))
         refuses, warns = _what_stops_a_card(
             found, tech_lead=who_writes_cards.the_tech_lead(project))
-        if declared := module._not_declared(draft.target_repo):
-            refuses.append(f"`repository` ({coordinate(draft.target_repo)}) is not one of this "
-                           f"product's repositories: give one of {', '.join(declared)}, or leave "
-                           f"it out for the default one")
+        if undeclared := module._not_declared_said(draft.target_repo):
+            refuses.append(undeclared)
         bad = [p for p in draft.builds_on if not isinstance(p, int) or p >= position or p < 1]
         if bad:
             refuses.append(f"builds_on {bad}: a card can only build on one listed before it "
@@ -1170,6 +1167,8 @@ class OneCard:
     #: what the pen answered for it (`WriteResult`), whole; None for one it was never handed
     made: object = None
     labels: tuple[str, ...] = ()
+    #: the repository it was recorded in, when the product writes it otherwise than it was given
+    recorded_in: str = ""
 
 
 @dataclass(frozen=True)
@@ -1264,7 +1263,8 @@ def file_cards(project, module, drafts: list, requirement, *, by: str, requester
             if lost:
                 unsaid.append(f"{_ref(made.ref)}: the labels {', '.join(lost)}")
         done.append(OneCard(draft.title, on=_ref(made.ref), ok=True, existed=bool(made.existed),
-                            after=base, made=made, labels=labelled))
+                            after=base, made=made, labels=labelled,
+                            recorded_in=_as_the_product_writes_it(module, draft)))
     if of_it and results:
         try:
             module._open_delivery(requirement, results, by=by, tracker=tracker,
@@ -1280,6 +1280,15 @@ def file_cards(project, module, drafts: list, requirement, *, by: str, requester
     return Filed(tuple(done), tuple(unsaid), missing)
 
 
+def _as_the_product_writes_it(module, draft) -> str:
+    """The repository a card was recorded in, when that is spelled otherwise than the card named
+    it: said with the write, so that nobody takes the product's spelling for another repository.
+    `""` when it names none, or is recorded as it was named."""
+    named = str(getattr(draft, "target_repo", "") or "").strip().strip("/")
+    home = module._home_of(draft) if named else ""
+    return home if home and home.casefold() != named.casefold() else ""
+
+
 def _what_was_filed(filed: Filed, asked: int, fault: bool, requirement,
                     warnings: list[str], *, by_the_tech_lead: bool = False) -> Done:
     """What became of the cards, as the role is told it and as the platform keeps it."""
@@ -1292,6 +1301,8 @@ def _what_was_filed(filed: Filed, asked: int, fault: bool, requirement,
                             why=one.why))
             continue
         lines.append(f"- {one.on} {one.title}"
+                     + (f" (in `{one.recorded_in}`: the repository you named, as the product "
+                        f"writes it)" if one.recorded_in else "")
                      + (f" (after {', '.join(one.after)})" if one.after else "")
                      + (f" [{', '.join(one.labels)}]" if one.labels else "")
                      + (" (it was already on the board)" if one.existed else ""))
@@ -1359,7 +1370,7 @@ def _file_plain(module, tracker, draft, base: tuple, violates: int, fault: bool,
 def change_card(desk: Desk, number: str, title: str = "", objective: str = "",
                 criteria: list | None = None, out_of_scope: list | None = None,
                 waits_for: list | None = None, why: str = "", requirement: int = 0,
-                their_words: str = "", context: str = "") -> Done:
+                their_words: str = "", context: str = "", repository: str = "") -> Done:
     """A card corrected in place, through the one writer of a card's text (`correct_card`), the one
     of what it waits for (`correct_split`), and the one that writes it again from the requirement
     it should follow (`align_card`). What was asked of each is refused before ANY is written, and
@@ -1385,18 +1396,26 @@ def change_card(desk: Desk, number: str, title: str = "", objective: str = "",
     if waits_for is not None and waits_for != [] and not [
             w for w in waits_for if str(w or "").strip().lstrip("#")]:
         waits_for = None
+    repository = str(repository or "").strip()
+    if repository and (no := module._not_declared_said(repository)):
+        raise Refused(f"{no}. Nothing was changed.")
+    if repository:
+        from beeverforge.product import card_home
+
+        if no := card_home.refused(module, str(card.number), repository):
+            raise Refused(no)
     asks = []
     if waits_for is not None:
         asks.append(_its_waits(desk, module, card, waits_for, why))
     text = _its_text(desk, module, card, _keeps_its_split(card.title or "", title), objective,
-                     context, criteria, out_of_scope)
+                     context, criteria, out_of_scope, repository)
     asks += [text] if text else []
     if requirement:
         asks.append(_its_requirement(desk, module, card, int(requirement)))
     if not asks:
         raise Refused("Say what changes on the card: its title, objective, criteria, what is out "
-                      "of scope, what it waits for, or the requirement it follows. Nothing was "
-                      "changed.")
+                      "of scope, its repository, what it waits for, or the requirement it follows. "
+                      "Nothing was changed.")
     return _each(desk, asks)
 
 
@@ -1446,12 +1465,14 @@ def _where_it_stands(desk: Desk, ref: str, before: str) -> str:
 
 
 def _its_text(desk: Desk, module, card, title: str, objective: str, context: str,
-              criteria: list | None, out_of_scope: list | None) -> dict | None:
+              criteria: list | None, out_of_scope: list | None,
+              repository: str = "") -> dict | None:
     """A card's text, as the door is asked for it; None when none of it changes. A CARD IS THE
     ROLE'S DOCUMENT: a title they gave, word for word, is done on their order, and any other part
     of the text they read first."""
     ref = str(card.number)
-    if not (title or objective or context or criteria is not None or out_of_scope is not None):
+    if not (title or objective or context or criteria is not None or out_of_scope is not None
+            or repository):
         return None
     _each_with_its_proof(criteria)
     # A FIELD IS TEXT UNDER ITS OWN HEADING, never a heading of its own: one that carried a
@@ -1479,7 +1500,10 @@ def _its_text(desk: Desk, module, card, title: str, objective: str, context: str
     entry = {"kind": "correct", "number": ref, "text": "", "new_title": str(title).strip(),
              "parts": parts}
     # WHAT TELLS ONE CORRECTION FROM ANOTHER ON A BUTTON (`staging._proposal_summary`)
-    entry["body"] = json.dumps([entry["new_title"], parts], ensure_ascii=False)
+    if repository:
+        entry["repository"] = repository
+    entry["body"] = json.dumps([entry["new_title"], parts, *([repository] if repository else [])],
+                               ensure_ascii=False)
     return {"entry": entry, "on": _ref(ref)}
 
 
@@ -1956,7 +1980,8 @@ def for_the_tech_lead(tools: tuple[Tool, ...]) -> tuple[Tool, ...]:
         elif tool.name == "write_cards":
             out.append(next(t for t in PARTS if t.name == "hand_to_the_tech_lead"))
         elif tool.name == "change_card":
-            for gone in ("title", "objective", "context", "criteria", "out_of_scope"):
+            for gone in ("title", "objective", "context", "criteria", "out_of_scope",
+                         "repository"):
                 props.pop(gone, None)
             out.append(replace(
                 tool, does=("Change what a person decides about a card: what it waits for "

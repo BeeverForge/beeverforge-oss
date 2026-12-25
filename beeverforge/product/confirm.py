@@ -1000,7 +1000,9 @@ def _confirm_correct(project, entry, *, module, user, lang) -> str:
     """the act that changes what somebody asked for, in the words they confirm (#156)."""
     result = module.correct_card(entry["number"], actor=user, text=entry.get("text", ""),
                                  title=entry.get("new_title", ""),
-                                 **({"parts": entry["parts"]} if entry.get("parts") else {}))
+                                 **({"parts": entry["parts"]} if entry.get("parts") else {}),
+                                 **({"repository": entry["repository"]}
+                                    if entry.get("repository") else {}))
     if not result.ok:
         # SAID FIRST THAT NOTHING WAS APPLIED: the refusal's own sentence ("it carries out a
         # requirement") does not say what happened to the correction the person just confirmed

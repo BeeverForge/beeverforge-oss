@@ -4568,11 +4568,13 @@ _CORRECTION_WHAT = {
               "bar": "os critérios de aceite", "objective": "o objetivo",
               "context": "o que ele diz que já existe hoje",
               "out_of_scope": "o que fica de fora", "proofs": "como cada critério é provado",
+              "repository": "o repositório dele", "own": "o repositório do próprio projeto",
               "and": " e "},
     "en": {"title": "the title", "request": "the request", "defect": "the description of the "
            "problem", "bar": "the acceptance criteria", "objective": "the objective",
            "context": "what it says exists today",
            "out_of_scope": "what is out of scope", "proofs": "how each criterion is proven",
+           "repository": "the repository it belongs to", "own": "the project's own repository",
            "and": " and "},
 }
 _CORRECTION_BEFORE = {
@@ -4585,6 +4587,7 @@ _CORRECTION_BEFORE = {
               "context": "\n\nSobre o que já existe hoje dizia antes:\n{text}",
               "out_of_scope": "\n\nFora do escopo dizia antes:\n{text}",
               # #448: the bar moved at the merge gate, and the pass that builds to it is why
+              "repository": "\n\nO repositório dele era antes: {text}",
               "with_a_pass": (" Junto com isso, a mudança dele voltou para mais uma passada no "
                               "mesmo pull request, que é revisada contra estes critérios.")},
     "en": {"text": "\n\nIt said before:\n{text}", "title": "\n\nPrevious title: “{title}”",
@@ -4595,6 +4598,7 @@ _CORRECTION_BEFORE = {
            "objective": "\n\nThe objective said before:\n{text}",
            "context": "\n\nOf what exists today it said before:\n{text}",
            "out_of_scope": "\n\nOut of scope said before:\n{text}",
+           "repository": "\n\nBefore, its repository was: {text}",
            "with_a_pass": (" With it, its change went back for another pass on the same pull "
                            "request, which is reviewed against these criteria.")},
 }
@@ -4638,6 +4642,7 @@ def correction_note(*, kind: str, actor: str, old_text: str = "", old_title: str
     parts = (([words["title"]] if title_changed else []) + ([words[kind]] if text_changed else [])
              + [words[name] for name in ("objective", "context", "out_of_scope")
                 if name in (parts_were or {})]
+             + ([words["repository"]] if "repository" in (parts_were or {}) else [])
              + ([words["bar"]] if bar_changed else
                 [words["proofs"]] if "proofs" in (parts_were or {}) else []))
     before = _pick(_CORRECTION_BEFORE, language)
@@ -4654,6 +4659,8 @@ def correction_note(*, kind: str, actor: str, old_text: str = "", old_title: str
         if name in (parts_were or {}):
             was = str(parts_were[name])
             note += before[name].format(text=_quoted(was) if was.strip() else ">")
+    if "repository" in (parts_were or {}):
+        note += before["repository"].format(text=parts_were["repository"] or words["own"])
     if criteria_removed:
         note += before["criteria"]
     if bar_changed:
@@ -6496,6 +6503,46 @@ def card_repositories_unread(door: str, *, ref: str, home: str,
     """Why card `ref` is not run now: what its product declares could not be read."""
     words = _pick(_CARD_REPOSITORY, language)
     return words["unread"].format(ref=ref_label(ref), home=home, what=words[door])
+
+
+#: Why a card is not given another repository (#1609), one sentence each.
+_REPOSITORY_REFUSED = {
+    "board": {
+        "en": "This board keeps no repository of a card, so {ref} was not changed: write the card "
+              "in that repository instead.",
+        "pt-BR": "Este quadro não guarda o repositório de um cartão, por isso o {ref} não foi "
+                 "alterado: escreva o cartão nesse repositório."},
+    "open_change": {
+        "en": "{ref} has an open pull request ({detail}), so nothing was changed: merge or close "
+              "it, then change the card's repository.",
+        "pt-BR": "O {ref} tem um pull request aberto ({detail}), por isso nada foi alterado: faça "
+                 "o merge ou feche-o e depois mude o repositório do cartão."},
+    "unread_change": {
+        "en": "Whether {ref} has an open pull request could not be read, so nothing was changed: "
+              "try again once the forge answers.",
+        "pt-BR": "Não foi possível ler se o {ref} tem um pull request aberto, por isso nada foi "
+                 "alterado: tente de novo quando o forge responder."},
+    "held": {
+        "en": "A job holds {ref}, so nothing was changed: end the job, or wait until it is over, "
+              "then change the card's repository.",
+        "pt-BR": "Há um trabalho com o {ref}, por isso nada foi alterado: encerre o trabalho, ou "
+                 "espere que termine, e depois mude o repositório do cartão."},
+    "unread_job": {
+        "en": "Whether a job holds {ref} could not be read, so nothing was changed: try again in "
+              "a moment.",
+        "pt-BR": "Não foi possível ler se há um trabalho com o {ref}, por isso nada foi alterado: "
+                 "tente de novo daqui a pouco."},
+    "unread_record": {
+        "en": "The repository of {ref} could not be read, so nothing was changed: try again in a "
+              "moment.",
+        "pt-BR": "Não foi possível ler o repositório do {ref}, por isso nada foi alterado: tente "
+                 "de novo daqui a pouco."},
+}
+
+
+def card_repository_refused(why: str, *, ref: str, detail: str = "",
+                            language: str | None = None) -> str:
+    return _pick(_REPOSITORY_REFUSED[why], language).format(ref=ref_label(ref), detail=detail)
 
 
 def card_stays_in_its_repository(*, ref: str, here: str, there: str,

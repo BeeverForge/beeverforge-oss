@@ -140,6 +140,22 @@ def open_change_of(project, card: str) -> str:
     return ""
 
 
+def change_still_open(project, card: str) -> str | None:
+    """`open_change_of` for a caller that may not take "not known" for "none" (#1609): the pull
+    request of `card`'s branch that is still open, `""` for none, None when it could not be read.
+    The forge is asked whatever the card's record says, which may not have been readable."""
+    try:
+        forge = _forge_of(project)
+        url, _branch = pull_request_of(project, card, forge)
+        if not url:
+            return url
+        return url if str(forge.pr_status(pr=url) or "") == "open" else ""
+    except Exception as exc:  # noqa: BLE001 — not known, said
+        log.info("whether %s %s has an open pull request could not be read (%s)",
+                 getattr(project, "name", "?"), card, str(exc)[:160])
+        return None
+
+
 def _prefixes(project, card: str) -> list[str]:
     try:
         configured = namespace.job_branch_prefix()

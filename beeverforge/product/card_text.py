@@ -100,9 +100,10 @@ def over(read: str, made: str, now: str) -> str:
     return "".join(out.values())
 
 
-def write(tracker, ref: str, read: str, made: str) -> str:
+def write(tracker, ref: str, read: str, made: str, *, put=None) -> str:
     """Put what a writer made of the text it `read` on the card as it is now: what the card says
-    after it. RAISES `CardChanged` with nothing written, and whatever the board raises."""
+    after it. RAISES `CardChanged` with nothing written, and whatever the board raises. `put` is
+    the board's write, when the text goes with something else (`card_home.take`)."""
     from beeverforge.adapters.abilities import TRACKER
 
     for _ in range(TRIES):
@@ -113,7 +114,7 @@ def write(tracker, ref: str, read: str, made: str) -> str:
         whole = over(read or "", made or "", now)
         if whole == now:
             return now
-        only_over = TRACKER.ask(tracker, "update_body_over")
+        only_over = put or TRACKER.ask(tracker, "update_body_over")
         if only_over is None:
             tracker.update_body(ref, whole)
             return whole

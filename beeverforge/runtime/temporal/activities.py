@@ -2830,12 +2830,14 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
 
     versions = [version_said(p) for p in _what_it_waited_for_published(
         project, inp.issue, tracker, ticket=ticket)]
+    others = _other_repositories(project, repo)
     try:
         res = rehearsal.ask(project, ticket, checkout=checkout, manifest=manifest,
                             material=material, waits_to_judge=[r for r, _ in to_judge(ticket)],
                             **({"waits_unread": words} if words else {}),
                             **({"waits_not_looked_up": more} if more else {}),
                             **({"published": versions} if versions else {}),
+                            **({"other_repositories": others} if others else {}),
                             explore=bool(manifest.preflight.code_check) and checkout is not None,
                             said_since=said)
         if not res.ok:
@@ -2989,6 +2991,8 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                             "missing": verdict.missing if verdict.planned else None},
                            project=project.name)
     checked = rehearsal.verify(plan, ticket, reach)
+    checked = replace(checked, missing=rehearsal.in_another_repository(
+        checked.missing, here=repo, declared=lambda other: _the_products(project, other)))
     if would_hold or not checked.ok:
         # ROUTED BY WHAT THE CARD NEEDS, when it needs anything; else by the rehearsal's own
         # failures, which are the factory's and never the product owner's (`Verified.routed`).
@@ -3018,6 +3022,43 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     # the run is the run it would have been
     return verdict.model_copy(update={"plan": ready.handed(project, rendered),
                                       "kind": ready.REHEARSED})
+
+
+def _other_repositories(project, here: str) -> tuple[str, ...]:
+    """The repositories the product declares besides `here`, which the rehearsal is told of
+    (#1609); `()` from a board that cannot take one for a card. NEVER RAISES."""
+    from beeverforge.adapters.tracker.registry import holds_the_repository
+    from beeverforge.product.config import repo_match
+    from beeverforge.product.sources import declared_by
+
+    try:
+        if not holds_the_repository(project):
+            return ()
+        return tuple(r for _, r in declared_by(project).sources if not repo_match(r, here))
+    except Exception as exc:  # noqa: BLE001 — unread: the prompt is as it was
+        activity.logger.info("the other repositories of %s's product could not be read (%s)",
+                             project.name, str(exc)[:160])
+        return ()
+
+
+def _the_products(project, repo: str) -> str:
+    """The product's own spelling of the repository `repo` names, when a card given it would run
+    there from this board: the project's own, one the product declares as it is written, or the
+    only one it declares under that name. `""` otherwise: a card is never given a spelling the
+    product did not write, and a board that keeps every card in one place runs none of them."""
+    from beeverforge.adapters.tracker.registry import holds_the_repository
+    from beeverforge.product.config import MATCH_EXACT, repo_match
+    from beeverforge.product.sources import declared_by
+    from beeverforge.runtime import card_repo
+
+    if not holds_the_repository(project):
+        return ""
+    if card_repo._is_default_repo(project, repo):
+        return card_repo.coordinate(card_repo._default_repo(project))
+    declared = declared_by(project).sources
+    named = ([spelled for one, spelled in declared if repo_match(repo, one) == MATCH_EXACT]
+             or [spelled for one, spelled in declared if repo_match(repo, one)])
+    return named[0] if len(named) == 1 else ""
 
 
 def _a_wait_it_was_held_for_is_delivered(had, reach) -> bool:

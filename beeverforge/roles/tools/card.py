@@ -14,11 +14,13 @@ from beeverforge.roles.product_tools import CARD, change_card, start_work, unque
 from beeverforge.roles.tool import NUMBER, TEXT, TEXTS, YES_OR_NO, Tool, arguments, said  # noqa: F401
 
 PARTS = (
-    Tool("change_card", "Correct a card in place: only the parts you give change. Not for a card "
+    Tool("change_card", "Correct a card in place: only the parts you give change. `repository` is "
+                        "which of the product's repositories its change is made in. Not for a card "
                         "already taken up by the factory. `look` says what each wait is, as "
                         "the factory reads it.",
          arguments({"number": TEXT, "title": TEXT, "objective": TEXT, "out_of_scope": TEXTS,
                     **{k: CARD["properties"][k] for k in ("context", "criteria")},
+                    "repository": TEXT,
                     "waits_for": said(TEXTS, "every card it waits for from now on, e.g. #12; an "
                                              "empty list is nothing"),
                     "why": said(TEXT, "with `waits_for`: one sentence, written on the card"),

@@ -59,7 +59,7 @@ run changed (`ready.compared`), and the builder never sees it.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -68,6 +68,7 @@ from beeverforge.adapters.sandbox.timeouts import timed_out
 from beeverforge.contracts import criteria, refinement
 from beeverforge.observability import limits
 from beeverforge.product import contract
+from beeverforge.product.config import repo_match
 from beeverforge.product.contract import Missing, Reach
 
 log = logging.getLogger("beeverforge.rehearsal")
@@ -239,6 +240,12 @@ def _number(value: object) -> int:
     return int(number) if number.is_integer() and number > 0 else 0
 
 
+#: The needs that another repository of the product may hold: what the answer calls `capability`,
+#: `material`, or work no card is named for. A wait for a card, and a criterion nothing can prove,
+#: are what they are wherever the code is.
+_MAY_BE_ELSEWHERE = (contract.NEED_OUT_OF_REACH, contract.NEED_UNRESOLVED)
+
+
 def _missing_said(raw: dict) -> Missing | Note | None:
     """One `missing` entry of the answer: a `Missing` when its category holds the card
     (`category_of`, one of `HOLDS`), with the cause it is routed by and who can supply it; a `Note`
@@ -268,7 +275,40 @@ def _missing_said(raw: dict) -> Missing | Note | None:
         kind = contract.NEED_UNPROVABLE
     return Missing(needed=needed, looked=_items(raw.get("looked"))[:8], who=who, cause=cause,
                    kind=kind, criterion=criterion, proposed=_text(raw.get("proposed")),
-                   card=card if cause == refinement.WAIT else "")
+                   card=card if cause == refinement.WAIT else "",
+                   # whatever the answer called it: the page asks for the repository of any need
+                   repository=(_text(raw.get("repository"), 200)
+                               if kind in _MAY_BE_ELSEWHERE else ""))
+
+
+def in_another_repository(missing: Iterable[Missing], *, here: str,
+                          declared: Callable[[str], str]) -> tuple[Missing, ...]:
+    """WHAT IS IN A REPOSITORY OF THE PRODUCT IS NOT OUT OF THE FACTORY'S REACH (#1609). In ANOTHER
+    one than the card was rehearsed in: the card does not say where it belongs, so it is the card's
+    content, its writer's, with the repository to give it. In THE VERY ONE it was rehearsed in:
+    nothing is out of reach at all, and what stood in the way is what the card says, its writer's
+    too, with what was found. `here` is the repository the card was rehearsed in; `declared` gives
+    the product's own spelling of the repository a name means, `""` when a card given it would not
+    run there. Read from the `repository` the answer gave, never from its sentences: an entry with
+    none, or with one the product does not declare, is as it was."""
+    out = []
+    for item in missing:
+        there = (declared(item.repository)
+                 if item.kind in _MAY_BE_ELSEWHERE and item.repository else "")
+        here_too = bool(there and repo_match(there, here))
+        # what a person must supply is not found by reading again the repository it was missed in
+        if there and (item.kind == contract.NEED_OUT_OF_REACH or not here_too):
+            found = replace(item, repository=there, cause=refinement.CARD_CONTENT,
+                            who=contract.TECH_LEAD,
+                            kind=(contract.NEED_WHERE_IT_WAS_READ if here_too
+                                  else contract.NEED_IN_ANOTHER_REPOSITORY),
+                            what=(("repository", there), ("found", item.needed)),
+                            proposed=(f"The card has `{there}` and was read in it. Correct on the "
+                                      f"card what the check found in the way." if here_too
+                                      else f"Give the card the repository `{there}`."))
+            item = replace(found, needed=contract.in_words(found))
+        out.append(item)
+    return tuple(out)
 
 
 def _within(entries: list, most: int, limit: str, project: str, what: str) -> tuple[tuple, str]:
@@ -679,7 +719,7 @@ def _each_document_once(ctx, size_rule: str | None) -> list:
 
 def ask(project, ticket, *, checkout: Path | None, manifest, material=None, waits_to_judge=(),
         waits_unread=None, waits_not_looked_up=(), explore: bool = True, said_since=(),
-        published=()):
+        published=(), other_repositories=()):
     """THE ONE PRE-FLIGHT MODEL CALL: the sizing, the waits question and the plan, read only, with
     exactly the builder's reach — the code `checkout` (the tree a run checks out), the product's
     documents `material` lent read only at the commit the run would be lent (None: the project
@@ -744,6 +784,7 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
     ctx.said_since = [c if isinstance(c, CardComment) else CardComment.of(c)
                       for c in said_since or () if isinstance(c, (dict, CardComment))]
     ctx.published = [str(x) for x in published or ()]
+    ctx.other_repositories = [str(x) for x in other_repositories or ()]
     # WHERE A CARD THAT DELIVERS DOCUMENTS INTO THE PRODUCT'S CONTEXT REPOSITORY WRITES THEM is in
     # the builder's brief (its outbox), so it is in the rehearsal's: decided by the one rule
     # (`delivery.delivery_of`) from the card and from what the run is lent. A plan that put the

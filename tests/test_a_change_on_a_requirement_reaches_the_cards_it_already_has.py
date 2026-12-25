@@ -207,6 +207,22 @@ def test_a_card_of_another_requirement_is_not_the_steps_to_change(world, facts):
     assert "last 5" in body_of(world, ref) and column_of(world, ref) != "Backlog"
 
 
+def test_the_handed_correction_refuses_a_repository_the_product_does_not_declare(world, facts):
+    (ref,) = existing(world, n=1)
+    answers = []
+
+    def plan(_turn, call):
+        call("look", do="card", number=ref)
+        answers.append(call("correct_card", card=ref, repository="acme/elsewhere"))
+        return writes(card("Suggest titles: only 3"))(_turn, call)
+
+    world.lead.plans.append(plan)
+    _run_order(world, order=CHANGE)
+    [(text, refused)] = answers
+    assert refused and "acme/elsewhere" in text, text
+    assert "last 5" in body_of(world, ref)
+
+
 def test_the_turn_is_told_which_cards_exist_and_where_they_stand(world, facts):
     first, second = existing(world)
     world.lead.plans.append(writes(card("Suggest titles: only 3")))

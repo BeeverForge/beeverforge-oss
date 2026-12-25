@@ -654,6 +654,10 @@ TRACKER = Abilities(
         needless=dict.fromkeys(("github", "azure_devops"),
                                "the card's own reference names its repository there")),
     Ability(
+        "take_repository",
+        instead={"en": "as without `repository_of`", "pt-BR": "como sem `repository_of`"},
+        lacks=dict.fromkeys(("github", "azure_devops", "jira"), "as `repository_of`")),
+    Ability(
         "repositories",
         instead={"en": "as without `repository_of`", "pt-BR": "como sem `repository_of`"},
         lacks=dict.fromkeys(("github", "azure_devops", "jira"), "as `repository_of`")),

@@ -43,10 +43,10 @@ RECENT = timedelta(days=1)
 _NOTE = {
     "en": {"asked": "Corrected at the request of {by}.", "change": "Corrected for a change asked "
            "on its requirement.", "gone": "It said before:", "new": "It says now:",
-           "at": "Asked at {at} UTC."},
+           "at": "Asked at {at} UTC.", "repository": "Repository: {name}"},
     "pt": {"asked": "Corrigido a pedido de {by}.", "change": "Corrigido por uma mudança pedida no "
            "requisito dele.", "gone": "Antes dizia:", "new": "Agora diz:",
-           "at": "Pedido às {at} UTC."},
+           "at": "Pedido às {at} UTC.", "repository": "Repositório: {name}"},
 }
 
 
@@ -90,7 +90,8 @@ def keep(desk, ref: str, was, now, asked: dict | None = None) -> None:
     try:
         path, before, after = _file(desk.project, ref), _lines(was), _lines(now)
         at, last = datetime.now(UTC).isoformat(), (_rows(desk.project, ref) or [None])[-1]
-        if last is not None and any(gone_new := _apart(last["says"], before)):
+        # a part a row written before it was read never said is not a change made by hand
+        if last is not None and any(gone_new := _apart({**before, **last["says"]}, before)):
             _append(path, {"at": at, "id": "", "by": "", "whose": BOARD, "conversation": "",
                            "gone": gone_new[0], "new": gone_new[1], "says": before})
         gone, new = _apart(before, after)
@@ -183,10 +184,15 @@ def _words(project) -> dict[str, str]:
 def before_and_now(project, ref: str, order: str) -> str:
     """The lines that the correction `order` took off the card and put on it, for its note. NEVER
     RAISES: the card is written, and a note that says less is still its note."""
+    from beeverforge.product.module import REPOSITORY
+
     try:
         lines = _net([r for r in _rows(project, ref) if r["id"] == order])
-        return "".join(f"\n\n{_words(project)[what]}\n\n" + "\n".join(f"- {x}" for _p, x in said)
-                       for what, said in zip(("gone", "new"), lines, strict=True) if said)
+        words = _words(project)
+        return "".join(f"\n\n{words[what]}\n\n" + "\n".join(
+            "- " + (words["repository"].format(name=x) if part == REPOSITORY else x)
+            for part, x in said)
+            for what, said in zip(("gone", "new"), lines, strict=True) if said)
     except Exception as exc:  # noqa: BLE001
         log.warning("BEEVERFORGE_CARD_CHANGES_UNREAD card=%s (%s)", ref, str(exc)[:160])
         return ""

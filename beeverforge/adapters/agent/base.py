@@ -266,6 +266,9 @@ class AgentContext(BaseModel):
     #: sentence each. A run's own names are in them, so the brief fences them as DATA. Empty for a
     #: card that waited for none.
     published: list[str] = Field(default_factory=list)
+    #: THE PRODUCT'S OTHER REPOSITORIES, which the checkout does not hold (#1609): the rehearsal is
+    #: told them, so that a need in one of them names it. Empty on every other pass.
+    other_repositories: list[str] = Field(default_factory=list)
     #: THE COMMITS A PERSON LEFT ON THIS CARD'S BRANCH after the factory's last, one line each
     #: (`orchestrator/a_persons_mend.py`): the workspace IS the branch as they left it, and the
     #: builder completes it against the criteria instead of building the card again. The commits'
@@ -318,8 +321,10 @@ class AgentContext(BaseModel):
         """The context as it always was written for a card that waited for nothing in another
         repository."""
         written = handler(self)
-        if isinstance(written, dict) and not written.get("published", True):
-            written.pop("published")
+        if isinstance(written, dict):
+            for name in ("published", "other_repositories"):
+                if not written.get(name, True):
+                    written.pop(name)
         return written
 
     def document_texts(self, source: str | None = None) -> list[str]:
@@ -1482,6 +1487,18 @@ def published_section(lines: list[str], nonce: str) -> list[str]:
             "", *_fenced(nonce, *(f"- {_one_line(x, 800)}" for x in lines))]
 
 
+def other_repositories_section(names: list[str], nonce: str) -> list[str]:
+    """THE REPOSITORIES THE CHECKOUT DOES NOT HOLD (#1609): a need in one of them is the card's to
+    name, not a capability the factory lacks. Nothing for a product with no other."""
+    if not names:
+        return []
+    return ["", f"## The product's other repositories — {_DATA}", "",
+            "The product also declares these repositories, which are not in this checkout. When "
+            "what a criterion needs is in one of them, put its name, spelled as here, in that "
+            "missing item's `repository`.",
+            "", *_fenced(nonce, *(f"- {_one_line(x, 200)}" for x in names))]
+
+
 def a_mend_section(lines: list[str], nonce: str) -> list[str]:
     """THE COMMITS A PERSON MADE ON THIS CARD'S BRANCH, which this workspace already holds: they are
     the card's work as far as they go, to be kept and completed against the criteria — never
@@ -1800,7 +1817,7 @@ def _brief_nonce(context: AgentContext, failures: str) -> str:
     if product and product.found:
         lent += tuple(one.excerpt for one in product.found.files)
     said = [f"{c.author} {c.text}" for c in context.said_since]
-    said += [*context.published,
+    said += [*context.published, *context.other_repositories,
              *context.waits_unread, *context.waits_can_mean, *context.a_mend]
     return _marker_nonce([str(v) for v in (t.title, t.objective, t.context, context.knowledge_map,
                                            failures, context.another_pass, *said, *t.in_scope,

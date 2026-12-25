@@ -2244,9 +2244,39 @@ def _whose_change(belongs_to: str, runs_there: bool) -> list[str]:
     belongs_to = (belongs_to or "").strip()
     if not belongs_to:
         return []
-    return [f"Its change belongs to `{belongs_to}`."
-            + ("" if runs_there else " This board keeps every card in one place, and a card of "
-                                     "another repository is not run in this project's."), ""]
+    return [_BELONGS.format(belongs_to) + ("" if runs_there else _NOT_RUN), ""]
+
+
+#: The two halves of that sentence, and how it is found again on a card (`_whose_change_on`).
+_BELONGS = "Its change belongs to `{}`."
+_NOT_RUN = (" This board keeps every card in one place, and a card of another repository is not "
+            "run in this project's.")
+_SOURCE = "\n## Source\n"
+_WHOSE_LINE = re.compile(r"^" + re.escape(_BELONGS).replace(re.escape("{}"), "[^`\n]*")
+                         + r"(?:" + re.escape(_NOT_RUN) + r")?[ \t]*\r?$\n?(?:[ \t]*\r?\n)?", re.M)
+
+
+def _whose_change_on(body: str, belongs_to: str, runs_there: bool) -> str:
+    """`body`, the sentence about whose change it is saying `belongs_to`: rewritten where it stands,
+    else before the first section; taken off for `""`. Only the two places where this module
+    writes it are looked at: before the sections, and `## Source`, on a card of a requirement."""
+    said = "".join(f"{line}\n" for line in _whose_change(belongs_to, runs_there))
+    before, source, after = body.rpartition(_SOURCE)
+    if source:
+        under, mark, rest = after.partition("\n## ")
+        if _WHOSE_LINE.search(under):
+            return before + source + _WHOSE_LINE.sub(lambda _: said, under, count=1) + mark + rest
+    head, mark, rest = body.partition("\n## ")
+    there = _WHOSE_LINE.search(head)
+    if not said and not there:
+        return body
+    if there:
+        head = _WHOSE_LINE.sub(lambda _: said, head, count=1)
+    elif body.startswith("## "):
+        return said + body
+    else:
+        head = head.rstrip("\n") + "\n\n" + said
+    return head.rstrip("\n") + "\n" + mark + rest if mark else head
 
 
 def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
@@ -2321,7 +2351,7 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
                   f"proposal, not a promise of the product; the acceptance is recorded here, as a "
                   f"comment in the name of whoever gives it.", ""]
     parts += [
-        "## Source",
+        _SOURCE.strip(),
         "",
         f"Executes **{cite}** in {where} — {ref}.",
         "",
