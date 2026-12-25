@@ -464,7 +464,8 @@ class LocalTracker:
         had, and its branch is in that one."""
         self._write_body(ref, body)
 
-    def _write_body(self, ref: str, body: str, instead_of: str | None = None) -> bool:
+    def _write_body(self, ref: str, body: str, instead_of: str | None = None, *,
+                    own: bool = False) -> bool:
         with connect(self._db, write=True) as conn:
             row = conn.execute("SELECT ref, repo, body, column_key FROM cards WHERE project = ? "
                                "AND ref = ?", (self.project, _number(ref))).fetchone()
@@ -474,6 +475,13 @@ class LocalTracker:
                 return False
             body = body or ""
             had = _repository_of(row, self.project)
+            if own:
+                if had and row["column_key"] in _A_JOB_HAS_IT and not self._is_home(had):
+                    raise self._kept_where_it_is(row["ref"], had, self.home)
+                conn.execute("UPDATE cards SET body = ?, repo = NULL, updated_at = ? "
+                             "WHERE project = ? AND ref = ?",
+                             (without_repository(body), now_iso(), self.project, _number(ref)))
+                return True
             said = repository_named(body, card_label(f"#{row['ref']}", self.project))
             if said and self._stays(said, had):
                 said = had
@@ -485,22 +493,12 @@ class LocalTracker:
                          (_says(body, kept), kept or None, now_iso(), self.project, _number(ref)))
         return True
 
-    def take_repository(self, ref: str) -> None:
-        """Card `ref` is the project's own again: nothing recorded beside it, nothing in its front
-        matter. A text written without the key keeps the repository (`update_body`), so taking it
-        away is said here. Refused (`CardInWork`) while a job has the card."""
-        with connect(self._db, write=True) as conn:
-            row = conn.execute("SELECT ref, repo, body, column_key FROM cards WHERE project = ? "
-                               "AND ref = ?", (self.project, _number(ref))).fetchone()
-            had = _repository_of(row, self.project) if row is not None else ""
-            if not had:
-                return
-            if row["column_key"] in _A_JOB_HAS_IT and not self._is_home(had):
-                raise self._kept_where_it_is(row["ref"], had, self.home)
-            conn.execute("UPDATE cards SET body = ?, repo = NULL, updated_at = ? "
-                         "WHERE project = ? AND ref = ?",
-                         (without_repository(row["body"] or ""), now_iso(), self.project,
-                          _number(ref)))
+    def take_repository(self, ref: str, body: str, *, instead_of: str) -> bool:
+        """`update_body_over`, and card `ref` is the project's own again: nothing recorded beside
+        it, nothing in its front matter. A text written without the key keeps the repository
+        (`update_body`), so taking it away is said here. Refused (`CardInWork`) while a job has
+        the card."""
+        return self._write_body(ref, body, instead_of, own=True)
 
     def _kept_where_it_is(self, ref, here: str, there: str) -> CardInWork:
         from beeverforge.product.voice import card_stays_in_its_repository

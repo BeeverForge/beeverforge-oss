@@ -15,7 +15,7 @@ import pytest
 from beeverforge.contracts import refinement
 from beeverforge.product import contract
 from beeverforge.runtime import endings, ready, rehearsal
-from tests.several_repositories import API, LIB, OWN
+from tests.several_repositories import API, BODY, LIB, OWN
 from tests.several_repositories import shelf as _shelf
 from tests.the_git_bed import git_bed  # noqa: F401 — the fixture, by name
 
@@ -62,9 +62,12 @@ def test_an_answer_without_the_field_reads_as_it_did():
 class _Model:
     def __init__(self):
         self.repository = API
+        self.prompts: list[str] = []
 
     def ask(self, *, sandbox, workspace, prompt, phase="ask"):
         from beeverforge.contracts import AgentRunResult
+
+        self.prompts.append(prompt)
 
         here = (workspace.path / "README.md").read_text()
         missing = [{**OUT, "repository": self.repository}] if here == f"the code of {OWN}\n" else []
@@ -162,3 +165,54 @@ def test_a_board_that_keeps_every_card_in_one_place_is_told_as_before(world, mon
                         lambda project: False)
 
     assert acts._the_products(world.shelf.project, API) == ""
+
+
+def test_the_sizer_is_told_the_other_repositories(world):
+    _checked(world.shelf.card("List the books", column="todo"))
+
+    [prompt] = world.model.prompts
+    _before, _, listed = prompt.partition("## The product's other repositories")
+    assert f"- {API}\n- {LIB}\n<<<end " in listed, prompt
+    assert f"- {OWN}\n" not in listed
+
+
+def test_a_product_of_one_repository_is_asked_as_before(world):
+    world.shelf.declares(OWN)
+    world.model.repository = "acme/elsewhere"
+
+    _checked(world.shelf.card("List the books", column="todo"))
+
+    assert "other repositories" not in world.model.prompts[0]
+
+
+@pytest.mark.the_door
+def test_where_the_product_role_writes_the_cards_a_corrected_card_is_checked_again(world,
+                                                                                   monkeypatch):
+    """The start check leaves the card in the backlog with the product owner; giving it its
+    repository lifts the hold, and queued again it is rehearsed there."""
+    from beeverforge.product.authoring import _FROM_A_REQUEST
+    from beeverforge.product.module import ProductModule
+
+    monkeypatch.setattr("beeverforge.roles.who_writes_cards.the_tech_lead", lambda project: False)
+    monkeypatch.setattr("beeverforge.product.module.may_act", lambda *a, **kw: True)
+    shelf = world.shelf
+    asked_for = next(iter(_FROM_A_REQUEST.values()))        # a card the role itself opened
+    ref = shelf.card("List the books", column="todo", body=f"{asked_for}\n\n{BODY}")
+    assert _checked(ref).verdict == "not_ready"
+    assert shelf.board().columns()[ref] == "Backlog" and world.asked
+    held = endings.held_for(shelf.project, shelf.tracker().get_ticket(ref),
+                            tracker=shelf.tracker())
+    assert held is not None
+
+    written = ProductModule(shelf.project, via="api").correct_card(ref, actor="ana",
+                                                                   repository=API)
+    assert written.ok, written
+
+    assert endings.held_for(shelf.project, shelf.tracker().get_ticket(ref),
+                            tracker=shelf.tracker()) is None
+    assert shelf.board().columns()[ref] == "Backlog", "nothing queues it by itself"
+    assert shelf.board().set_column(issue=ref, issue_url="", name="TO-DO")
+    after = ready.before_the_lane(shelf.project, ref)
+    assert after.ok, after
+    assert len(world.model.prompts) == 2, "rehearsed again, in the repository given"
+    assert ready.latest(shelf.project, ref).ready

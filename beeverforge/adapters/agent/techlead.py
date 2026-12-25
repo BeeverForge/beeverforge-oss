@@ -27,6 +27,7 @@ from beeverforge.adapters.agent.base import (
     fit_documents,
     is_project_guideline,
     numbered_criterion,
+    other_repositories_section,
     product_section,
     published_section,
     said_since_section,
@@ -165,6 +166,7 @@ def _rendered(context: AgentContext, kept: list[InlinedDocument],
     parts += said_since_section(context.said_since, _brief_nonce(context, ""))
     # …AND WHICH VERSION IT IS TO USE of what another repository published for it
     parts += published_section(context.published, _brief_nonce(context, ""))
+    parts += other_repositories_section(context.other_repositories, _brief_nonce(context, ""))
     # …AND WHERE A CARD THAT DELIVERS DOCUMENTS WRITES THEM, as the builder's brief says it
     parts += delivery_section(context.delivery)
     # …AND THE PROJECT'S EFFORT BUDGET, the base the size buckets are shares of (#509)

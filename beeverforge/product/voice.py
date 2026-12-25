@@ -6505,6 +6505,46 @@ def card_repositories_unread(door: str, *, ref: str, home: str,
     return words["unread"].format(ref=ref_label(ref), home=home, what=words[door])
 
 
+#: Why a card is not given another repository (#1609), one sentence each.
+_REPOSITORY_REFUSED = {
+    "board": {
+        "en": "This board keeps no repository of a card, so {ref} was not changed: write the card "
+              "in that repository instead.",
+        "pt-BR": "Este quadro não guarda o repositório de um cartão, por isso o {ref} não foi "
+                 "alterado: escreva o cartão nesse repositório."},
+    "open_change": {
+        "en": "{ref} has an open pull request ({detail}), so nothing was changed: merge or close "
+              "it, then change the card's repository.",
+        "pt-BR": "O {ref} tem um pull request aberto ({detail}), por isso nada foi alterado: faça "
+                 "o merge ou feche-o e depois mude o repositório do cartão."},
+    "unread_change": {
+        "en": "Whether {ref} has an open pull request could not be read, so nothing was changed: "
+              "try again once the forge answers.",
+        "pt-BR": "Não foi possível ler se o {ref} tem um pull request aberto, por isso nada foi "
+                 "alterado: tente de novo quando o forge responder."},
+    "held": {
+        "en": "A job holds {ref}, so nothing was changed: end the job, or wait until it is over, "
+              "then change the card's repository.",
+        "pt-BR": "Há um trabalho com o {ref}, por isso nada foi alterado: encerre o trabalho, ou "
+                 "espere que termine, e depois mude o repositório do cartão."},
+    "unread_job": {
+        "en": "Whether a job holds {ref} could not be read, so nothing was changed: try again in "
+              "a moment.",
+        "pt-BR": "Não foi possível ler se há um trabalho com o {ref}, por isso nada foi alterado: "
+                 "tente de novo daqui a pouco."},
+    "unread_record": {
+        "en": "The repository of {ref} could not be read, so nothing was changed: try again in a "
+              "moment.",
+        "pt-BR": "Não foi possível ler o repositório do {ref}, por isso nada foi alterado: tente "
+                 "de novo daqui a pouco."},
+}
+
+
+def card_repository_refused(why: str, *, ref: str, detail: str = "",
+                            language: str | None = None) -> str:
+    return _pick(_REPOSITORY_REFUSED[why], language).format(ref=ref_label(ref), detail=detail)
+
+
 def card_stays_in_its_repository(*, ref: str, here: str, there: str,
                                  language: str | None = None) -> str:
     """Why a card a job has is not moved from `here` to `there`, and when it may be."""

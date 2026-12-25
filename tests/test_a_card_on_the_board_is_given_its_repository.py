@@ -7,16 +7,21 @@ board and real git."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from beeverforge.adapters.tracker.parse import front_matter_of
 from beeverforge.memory import transcript
-from beeverforge.product import card_changes
+from beeverforge.product import card_changes, card_home, card_text
+from beeverforge.product.module import ProductModule
+from beeverforge.roles import techlead_tools
 from beeverforge.roles.hands import Hands
 from beeverforge.roles.product_tools import for_the_tech_lead
 from beeverforge.roles.techlead_tools import TOOLS
-from beeverforge.roles.tool import fit
+from beeverforge.roles.tool import Refused, fit
 from beeverforge.roles.tools import PARTS
+from beeverforge.runtime import card_state, job_branch
 from beeverforge.runtime.card_repo import _ref_repo
 from tests.a_product_session import Session, a_requirement_agreed
 from tests.several_repositories import API, CONTEXT, LIB, OWN, commit
@@ -174,3 +179,80 @@ def test_the_record_of_the_cards_changes_says_the_repository_changed(shelf, role
     assert f"Repository: {API}" in said, said
     [row] = card_changes._rows(shelf.project, ref)
     assert row["new"] == {"the repository it belongs to": [API]} and row["gone"] == {}
+
+
+def _asked(roles, who: str, ref: str, repository: str) -> tuple[str, bool]:
+    """Through each of the three ways a repository is given: the Tech Lead's correction, the one it
+    was handed as an order, and the product role's."""
+    if who == "lead":
+        return roles.correct(ref, repository)
+    if who == "owner":
+        return roles.owner("change_card", number=ref, title="Another", repository=repository)
+    desk = roles._desk(ADMIN)
+    card = roles.shelf.tracker().get_ticket(ref)
+    try:
+        techlead_tools._corrected(desk, SimpleNamespace(number=ref, title=card.title), "Another",
+                                  "", "", None, None, repository=repository)
+    except Refused as no:
+        return str(no), True
+    return "", False
+
+
+def _untouched(shelf, ref: str, before) -> None:
+    after = shelf.tracker().get_ticket(ref)
+    assert (after.raw, after.title) == (before.raw, before.title)
+    assert shelf.tracker().repository_of(ref) == API
+
+
+@pytest.mark.parametrize("who", ["lead", "handed", "owner"])
+@pytest.mark.parametrize("case", ["open", "unread", "job", "board"])
+def test_a_card_is_not_moved_from_under_its_change(shelf, roles, monkeypatch, who, case):
+    ref = roles.a_card(repository=API)
+    before = shelf.tracker().get_ticket(ref)
+    if case in ("open", "unread"):
+        found = "http://forge/pr/1" if case == "open" else None
+        monkeypatch.setattr(job_branch, "change_still_open", lambda project, card: found,
+                            raising=False)
+    elif case == "job":
+        monkeypatch.setattr(card_state, "running_jobs", lambda: [
+            {"project": OWN, "issue": ref, "status": "running", "state": "coding"}])
+    else:
+        monkeypatch.setattr(card_home, "holds_the_repository", lambda project: False)
+
+    text, refused = _asked(roles, who, ref, LIB)
+
+    assert refused, text
+    said = {"open": "open pull request (http://forge/pr/1)", "unread": "could not be read",
+            "job": "job", "board": "keeps no repository"}[case]
+    assert said in text, text
+    _untouched(shelf, ref, before)
+
+
+@pytest.mark.parametrize("who", ["lead", "owner"])
+def test_a_write_that_fails_leaves_record_text_and_line_as_they_were(shelf, roles, monkeypatch,
+                                                                    who):
+    ref = roles.a_card(repository=API)
+    before = shelf.tracker().get_ticket(ref)
+
+    def changed(*a):
+        raise card_text.CardChanged("changed by somebody else")
+
+    monkeypatch.setattr(card_text, "over", changed)
+
+    text, refused = (roles.correct(ref, OWN) if who == "lead" else
+                     roles.owner("change_card", number=ref, repository=OWN))
+
+    assert refused or "IT WAS NOT DONE" in text, text      # the role's door says it in words
+    assert "Nothing" in text and "not known" not in text, text
+    _untouched(shelf, ref, before)
+
+
+def test_a_name_two_repositories_share_is_refused_with_both(shelf):
+    shelf.declares("acme/api", "other/api")
+    module = ProductModule(shelf.project, via="api")
+
+    said = module._not_declared_said("api")
+
+    assert "more than one" in said and "acme/api" in said and "other/api" in said, said
+    assert module._home_of(SimpleNamespace(target_repo="api")) == ""
+    assert module._not_declared_said("other/api") == ""

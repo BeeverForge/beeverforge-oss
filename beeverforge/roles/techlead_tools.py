@@ -40,7 +40,6 @@ from pathlib import Path
 
 from beeverforge import gitpin
 from beeverforge.adapters.tracker.base import CardInWork
-from beeverforge.adapters.tracker.parse import repository_named
 from beeverforge.observability.limits import cut
 from beeverforge.product import card_changes, card_home, card_text
 from beeverforge.roles import limits
@@ -795,6 +794,8 @@ def _corrected(desk: Desk, card, title: str, objective: str, context: str, crite
     module, ref = desk.module(fresh=True), str(card.number)
     if repository and (no := module._not_declared_said(repository)):
         raise Refused(f"{no}. Nothing was changed.")
+    if repository and (no := card_home.refused(module, ref, repository)):
+        raise Refused(no)
     with only_over_what_it_read(desk, ref, asked) as card:
         old = getattr(card, "body", "") or ""
         try:
@@ -808,11 +809,11 @@ def _corrected(desk: Desk, card, title: str, objective: str, context: str, crite
         tracker = module._tracker()
         if body != old:
             try:
-                if repository:
-                    card_home.take(tracker, ref, repository_named(body))
-                card_text.write(tracker, ref, old, body)
+                (card_home.take if repository else card_text.write)(tracker, ref, old, body)
             except CardInWork as exc:    # its job cloned the repository it has
                 raise Refused(f"{exc} Nothing was changed.") from exc
+            except card_text.CardChanged as exc:
+                raise Refused(f"#{ref} could not be changed: {exc}. Nothing was changed.") from exc
         named = product._keeps_its_split(card.title or "", title)
         if named:
             tracker.update_title(ref, named.strip())

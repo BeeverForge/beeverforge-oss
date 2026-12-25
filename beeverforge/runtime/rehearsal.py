@@ -705,7 +705,7 @@ def _each_document_once(ctx, size_rule: str | None) -> list:
 
 def ask(project, ticket, *, checkout: Path | None, manifest, material=None, waits_to_judge=(),
         waits_unread=None, waits_not_looked_up=(), explore: bool = True, said_since=(),
-        published=()):
+        published=(), other_repositories=()):
     """THE ONE PRE-FLIGHT MODEL CALL: the sizing, the waits question and the plan, read only, with
     exactly the builder's reach — the code `checkout` (the tree a run checks out), the product's
     documents `material` lent read only at the commit the run would be lent (None: the project
@@ -770,6 +770,7 @@ def ask(project, ticket, *, checkout: Path | None, manifest, material=None, wait
     ctx.said_since = [c if isinstance(c, CardComment) else CardComment.of(c)
                       for c in said_since or () if isinstance(c, (dict, CardComment))]
     ctx.published = [str(x) for x in published or ()]
+    ctx.other_repositories = [str(x) for x in other_repositories or ()]
     # WHERE A CARD THAT DELIVERS DOCUMENTS INTO THE PRODUCT'S CONTEXT REPOSITORY WRITES THEM is in
     # the builder's brief (its outbox), so it is in the rehearsal's: decided by the one rule
     # (`delivery.delivery_of`) from the card and from what the run is lent. A plan that put the

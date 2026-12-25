@@ -1385,6 +1385,11 @@ def change_card(desk: Desk, number: str, title: str = "", objective: str = "",
     repository = str(repository or "").strip()
     if repository and (no := module._not_declared_said(repository)):
         raise Refused(f"{no}. Nothing was changed.")
+    if repository:
+        from beeverforge.product import card_home
+
+        if no := card_home.refused(module, str(card.number), repository):
+            raise Refused(no)
     asks = []
     if waits_for is not None:
         asks.append(_its_waits(desk, module, card, waits_for, why))

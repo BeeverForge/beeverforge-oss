@@ -2830,12 +2830,14 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
 
     versions = [version_said(p) for p in _what_it_waited_for_published(
         project, inp.issue, tracker, ticket=ticket)]
+    others = _other_repositories(project, repo)
     try:
         res = rehearsal.ask(project, ticket, checkout=checkout, manifest=manifest,
                             material=material, waits_to_judge=[r for r, _ in to_judge(ticket)],
                             **({"waits_unread": words} if words else {}),
                             **({"waits_not_looked_up": more} if more else {}),
                             **({"published": versions} if versions else {}),
+                            **({"other_repositories": others} if others else {}),
                             explore=bool(manifest.preflight.code_check) and checkout is not None,
                             said_since=said)
         if not res.ok:
@@ -3020,6 +3022,23 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     # the run is the run it would have been
     return verdict.model_copy(update={"plan": ready.handed(project, rendered),
                                       "kind": ready.REHEARSED})
+
+
+def _other_repositories(project, here: str) -> tuple[str, ...]:
+    """The repositories the product declares besides `here`, which the rehearsal is told of
+    (#1609); `()` from a board that cannot take one for a card. NEVER RAISES."""
+    from beeverforge.adapters.tracker.registry import holds_the_repository
+    from beeverforge.product.config import repo_match
+    from beeverforge.product.sources import declared_by
+
+    try:
+        if not holds_the_repository(project):
+            return ()
+        return tuple(r for r in declared_by(project).repos if not repo_match(r, here))
+    except Exception as exc:  # noqa: BLE001 — unread: the prompt is as it was
+        activity.logger.info("the other repositories of %s's product could not be read (%s)",
+                             project.name, str(exc)[:160])
+        return ()
 
 
 def _the_products(project, repo: str) -> str:

@@ -5440,12 +5440,11 @@ class ProductModule:
         this product's board — so a name outside `sources:` is filed where every card was filed
         before this existed, and said."""
         from beeverforge.adapters.tracker.base import files_elsewhere
-        from beeverforge.product.config import repo_match
         from beeverforge.product.voice import breakdown_said
 
         target = str(getattr(draft, "target_repo", "") or "").strip().strip("/")
         default = self._source_repo()
-        if not target or (default and repo_match(target, default)):
+        if not target or (default and self._sources_named(target) == [default]):
             return "", ""
         home = self._home_of(draft)
         if not home:
@@ -5484,27 +5483,48 @@ class ProductModule:
             return tracker.find_ticket(title=title, repo=where)
         return tracker.find_ticket(title=title) or self._titled_in(where, title)
 
+    def _sources_named(self, target: str) -> list[str]:
+        """The repositories of the product `target` names: the one written exactly so, else every
+        one of that name — the project's own among them. More than one is a name that does not say
+        which (#1609)."""
+        from beeverforge.product.config import MATCH_EXACT, normalize_repo, repo_match
+
+        every = [s for s in (self._source_repo(), *self._sources()) if s]
+        for found in ([s for s in every if repo_match(target, s) == MATCH_EXACT],
+                      [s for s in every if repo_match(target, s)]):
+            if found:
+                once: dict[str, str] = {}
+                for s in found:
+                    once.setdefault(normalize_repo(s).casefold(), s)
+                return list(once.values())
+        return []
+
     def _not_declared(self, target: str) -> list[str]:
-        """The product's repositories when `target` names none of them and not the project's own;
-        `[]` when a card may name it."""
-        from beeverforge.product.config import repo_match
+        """The product's repositories to choose from when `target` names none of them and not the
+        project's own, or more than one; `[]` when a card may name it."""
         from beeverforge.runtime.card_repo import coordinate
 
         target = str(target or "").strip().strip("/")
-        default = self._source_repo()
-        if (not target or (default and repo_match(target, default))
-                or self._source_named(SimpleNamespace(target_repo=target))):
+        found = self._sources_named(target) if target else []
+        if not target or len(found) == 1:
             return []
-        return list(dict.fromkeys(coordinate(s) for s in (default, *self._sources()) if s))
+        default = self._source_repo()
+        return list(dict.fromkeys(
+            coordinate(s) for s in (found or (default, *self._sources())) if s))
 
     def _not_declared_said(self, target: str) -> str:
         """Why a card may not name `target`, with the names it may; `""` when it may."""
         from beeverforge.runtime.card_repo import coordinate
 
         declared = self._not_declared(target)
-        return (f"`repository` ({coordinate(target)}) is not one of this product's repositories: "
-                f"give one of {', '.join(declared)}, or leave it out for the default one"
-                if declared else "")
+        if not declared:
+            return ""
+        named = coordinate(target)
+        if len(self._sources_named(str(target).strip().strip("/"))) > 1:
+            return (f"`repository` ({named}) names more than one of this product's repositories: "
+                    f"give one of {', '.join(declared)}")
+        return (f"`repository` ({named}) is not one of this product's repositories: give one of "
+                f"{', '.join(declared)}, or leave it out for the default one")
 
     def _home_of(self, draft) -> str:
         """`_source_named`, as a card may carry it: a source pasted as an address is reduced to the
@@ -5521,9 +5541,10 @@ class ProductModule:
 
         target = str(getattr(draft, "target_repo", "") or "").strip().strip("/")
         default = self._source_repo()
-        if not target or (default and repo_match(target, default)):
+        found = self._sources_named(target) if target else []
+        if len(found) != 1 or (default and repo_match(found[0], default)):
             return ""
-        return next((s for s in self._sources() if s and repo_match(target, s)), "")
+        return found[0]
 
     def _repository_of_card(self, number: str) -> str:
         """The repository card `number`'s change is in: the one its ref names, or its board keeps
@@ -6977,6 +6998,8 @@ class ProductModule:
             return WriteResult(ok=False, ref=f"#{number}", detail=correction_refused(
                 "requirement" if blocked == "requirement" else "board", number=number,
                 language=lang), refusal=NOT_VALID)
+        if repository and (no := card_home.refused(self, number, repository)):
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID, detail=no)
         kind = filed_by_the_product_role(card.body or "")
         column = (card.column or "").strip()
         if column:
@@ -7063,9 +7086,8 @@ class ProductModule:
             the bar this writes."""
             if text_changed or bar_changed or parts_were:
                 try:
-                    if "repository" in parts_were:
-                        card_home.take(tracker, f"#{number}", repository_named(after))
-                    card_text.write(tracker, f"#{number}", before, after)
+                    put = card_home.take if "repository" in parts_were else card_text.write
+                    put(tracker, f"#{number}", before, after)
                 except CardInWork as exc:    # its job cloned the repository it has
                     return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                        detail=str(exc))
