@@ -35,11 +35,18 @@ def shelf(tmp_path, monkeypatch, git_bed):
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
     monkeypatch.setattr("beeverforge.product.parked._jobs", lambda: [])
     monkeypatch.setattr("beeverforge.actions.catalog._LiveWorld.verdict", lambda self, card: None)
-    monkeypatch.setattr(transcript, "rows_of", lambda project, thread: [])
     monkeypatch.setattr("beeverforge.product.confirm._may_say_yes", lambda *a, **kw: "")
     monkeypatch.setattr("beeverforge.product.module.may_act", lambda *a, **kw: True)
     made = _shelf(tmp_path, monkeypatch, git_bed)
     commit(made.paths[CONTEXT], {"requirements/0001-seed.md": a_requirement_agreed()}, "agreed")
+    return made
+
+
+@pytest.fixture
+def roles(shelf, monkeypatch):
+    made = Roles(shelf)
+    monkeypatch.setattr(transcript, "rows_of", lambda project, thread: [
+        r for r in made.session.rows if r["ticket"] == thread])
     return made
 
 
@@ -48,11 +55,15 @@ class Roles:
 
     def __init__(self, shelf):
         self.shelf, self.turn = shelf, 0
+        self.session = Session(project=shelf.project, root=shelf.root / "session")
+
+    def _desk(self, person: str):
+        self.turn += 1
+        self.session.wrote("Do it.", person=person, conversation=person)
+        return self.session.desk(person=person, conversation=person, turn=f"m{self.turn}")
 
     def _call(self, tools, name: str, **given) -> tuple[str, bool]:
-        self.turn += 1
-        desk = Session(project=self.shelf.project, root=self.shelf.root / "session").desk(
-            person=ADMIN, conversation=ADMIN, turn=f"m{self.turn}")
+        desk = self._desk(ADMIN)
         return Hands(tools, desk).call(next(t for t in tools if t.name == name), given)
 
     def lead(self, name: str, **given) -> tuple[str, bool]:
@@ -68,18 +79,12 @@ class Roles:
 
     def correct(self, ref: str, repository: str) -> tuple[str, bool]:
         """As the Tech Lead: it reads the card as it is, then corrects it."""
-        self.lead("look", what="card", card=ref)
-        said = self.lead("correct_card", number=ref, why="It belongs there.",
-                         repository=repository)
-        if said[1] and "had not read" in said[0]:
-            said = self.lead("correct_card", number=ref, why="It belongs there.",
-                             repository=repository)
-        return said
-
-
-@pytest.fixture
-def roles(shelf):
-    return Roles(shelf)
+        desk = self._desk(ADMIN)
+        hands = Hands(TOOLS, desk)
+        look, write = (next(t for t in TOOLS if t.name == n) for n in ("look", "correct_card"))
+        hands.call(look, {"number": ref})
+        return hands.call(write, {"number": ref, "why": "It belongs there.",
+                                  "repository": repository})
 
 
 def _says_it_is_of(shelf, ref: str, repository: str) -> None:
