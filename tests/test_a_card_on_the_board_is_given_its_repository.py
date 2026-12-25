@@ -256,3 +256,15 @@ def test_a_name_two_repositories_share_is_refused_with_both(shelf):
     assert "more than one" in said and "acme/api" in said and "other/api" in said, said
     assert module._home_of(SimpleNamespace(target_repo="api")) == ""
     assert module._not_declared_said("other/api") == ""
+
+
+def test_a_card_named_in_another_spelling_says_how_it_was_recorded(shelf, roles):
+    text, refused = roles.lead("write_cards", cards=[{**CARD, "repository": f"acme/{API}"}])
+
+    assert not refused, text
+    ref = max((r.ref for r in shelf.tracker().list_tickets()), key=int)
+    assert shelf.tracker().repository_of(ref) == API
+    assert f"`{API}`" in text, text
+    again, refused = roles.lead("write_cards", cards=[{**CARD, "title": "Another list",
+                                                       "repository": API}])
+    assert not refused and f"`{API}`" not in again, again
