@@ -41,6 +41,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -92,6 +93,41 @@ VIA = "evaluation"
 #: can judge with another engine than the one being judged.
 JUDGE_ROLE = "reviewer"
 JUDGE_PHASE = "evaluation_judge"
+
+
+#: How the platform's log says that something could not be read. A role that was refused a read
+#: still answers, and a plausible score of it measures something else.
+_UNREAD = re.compile(r"UNREAD|clone failed|could not be read|is unavailable")
+
+
+class _Heard(logging.Handler):
+    """What the platform logged that it could not read, once each, with no path of this machine:
+    a record is committed."""
+
+    def __init__(self, workdir: Path) -> None:
+        super().__init__(logging.WARNING)
+        self.unread: list[str] = []
+        self._ours = ((str(workdir.resolve()), "<run>"), (str(workdir), "<run>"),
+                      (str(Path.home()), "~"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        text = " ".join(record.getMessage().split())
+        if not _UNREAD.search(text):
+            return
+        for path, name in self._ours:
+            text = text.replace(path, name)
+        if text[:240] not in self.unread:
+            self.unread.append(text[:240])
+
+
+@contextmanager
+def _listening(workdir: Path) -> Iterator[_Heard]:
+    ours, heard = logging.getLogger("beeverforge"), _Heard(workdir)
+    ours.addHandler(heard)
+    try:
+        yield heard
+    finally:
+        ours.removeHandler(heard)
 
 
 class FixtureRefused(ValueError):
@@ -271,6 +307,9 @@ class Record(BaseModel):
     judge_cost_usd: float | None = None
     totals: dict[str, Tally]
     answers: list[Answer]
+    #: what the platform could not read while the role answered: anything here and the run measured
+    #: a broken installation, not the role. None is unknown (a record written before this was kept)
+    unread: list[str] | None = None
 
 
 def checkout_state(root: Path = ROOT) -> tuple[str, bool | None]:
@@ -369,7 +408,7 @@ def run(battery: Battery, *, fixture: str | Path, workdir: Path, questions_file:
     source = Path(questions_file) if questions_file else Path(fixture) / QUESTIONS_FILE
     digest = hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() else ""
     answers: list[Answer] = []
-    with isolated(workdir):
+    with isolated(workdir), _listening(workdir) as heard:
         project, ctx = load_fixture(fixture, workdir)
         if not ctx.available:
             raise FixtureRefused(f"the fixture at {fixture} is not a product the module "
@@ -402,7 +441,7 @@ def run(battery: Battery, *, fixture: str | Path, workdir: Path, questions_file:
                   role=role, judge=judged_by, totals=totals(answers), answers=answers,
                   instructions=handed[0] if all(h == handed[0] for h in handed) else None,
                   fixture_sha256=files_sha256(Path(fixture), ("context", "source")),
-                  judging_sha256=judging_sha256(),
+                  judging_sha256=judging_sha256(), unread=heard.unread,
                   cost_usd=_sum([a.cost_usd for a in answers]),
                   judge_cost_usd=_sum([a.judge_cost_usd for a in answers]))
 
@@ -486,6 +525,7 @@ def summary(record: Record) -> str:
         f"{len(record.answers)}",
         f"- **questions:** {len(record.answers)}, from {record.questions_file} "
         f"(sha256 {record.questions_sha256[:12]})",
+        *_not_a_measure(record),
         "",
         "| verdict | passed | failed | undecided | not applicable |",
         "|---|---|---|---|---|",
@@ -501,6 +541,13 @@ def summary(record: Record) -> str:
     lines += ["", "Why each verdict went the way it did, and every answer in full, are in the "
                   "JSON record beside this file."]
     return "\n".join(lines) + "\n"
+
+
+def _not_a_measure(record: Record) -> list[str]:
+    if not record.unread:
+        return []
+    return ["", "**NOT A MEASURE OF THE ROLE.** While it answered, the platform could not read:",
+            "", *(f"- {what}" for what in record.unread)]
 
 
 def _instructed(handed: Instructions | None) -> str:

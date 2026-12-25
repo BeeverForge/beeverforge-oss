@@ -104,6 +104,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{name}: {t.passed} passed, {t.failed} failed, {t.undecided} undecided, "
               f"{t.not_applicable} not applicable")
     print(f"written: {as_json}\n         {as_md}")
+    if record.unread:
+        print("NOT A MEASURE OF THE ROLE: while it answered, the platform could not read "
+              "something, so this record is not a baseline:", file=sys.stderr)
+        print("\n".join(f"- {what}" for what in record.unread), file=sys.stderr)
+        return 2
     unanswered = sum(bool(a.failed) for a in record.answers)
     if unanswered:
         print(f"the role could not answer {unanswered} of {len(record.answers)} questions: this "

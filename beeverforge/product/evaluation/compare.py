@@ -113,6 +113,12 @@ def _flags(a: Record, b: Record) -> list[str]:
             flags.append(f"{what}: unknown in {'both records' if x == y else 'one record'}")
         elif x != y:
             flags.append(f"{what} differ")
+    for side, record in (("before", a), ("after", b)):
+        if record.unread is None:
+            flags.append(f"{side}: whether the role could read the product is unknown")
+        elif record.unread:
+            flags.append(f"{side}: the platform could not read something while the role answered "
+                         f"({record.unread[0]})")
     if a.judge != b.judge:
         flags.append(f"the judge differs ({_engine(a.judge)} / {_engine(b.judge)})")
     elif not a.judge.model:
