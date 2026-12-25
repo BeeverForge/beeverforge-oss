@@ -894,6 +894,22 @@ own, the other is stopped and the container exits with the status of the one tha
 restart policy sees it. With `TEMPORAL_ADDRESS` unset the command refuses to start, by name. It
 never starts an engine; `beeverforge up` is the one-machine command that does.
 
+## Retiring a worker (SIGUSR1)
+
+A worker sent SIGUSR1 takes no new workflow or activity task, on any of its queues. What it is
+running goes on until it ends, for at most `BEEVERFORGE_RETIRE_SECONDS`
+([configuration](reference/configuration.md#the-floor-the-limits-and-the-state-directory)), and the
+process then exits 0. A worker started beside it takes the new work. A cancel from a job still
+reaches what the retiring one runs. The log says `BEEVERFORGE_RETIRING`, with how many activities
+it holds, and `BEEVERFORGE_RETIRED` when it ends; `/readyz` says `"retiring": true`.
+
+SIGTERM means what it always did, during a retire too: 60 seconds, then what still runs is
+cancelled and goes on, on another worker. So `docker stop` and a supervisor's stop cut a retire
+short. Send SIGUSR1 to the worker's own process, once it has said `beeverforge worker up`: the
+compose image's `tini` hands the signal on, while `beeverforge up` and `worker --with-panel` run
+the worker as a child of a supervisor that does not. The chat listeners of a retiring worker keep
+listening until it exits.
+
 ## Web panel (observability + management)
 
 ```bash
