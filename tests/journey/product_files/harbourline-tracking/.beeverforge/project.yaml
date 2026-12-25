@@ -1,0 +1,9 @@
+version: 1
+base_branch: main
+docs_repo: harbourline-context
+setup:
+  - python3 -m venv --without-pip .venv
+  - .venv/bin/python install.py
+validate:
+  # -I: the checkout is not on the path by itself, so the tests run against what `setup` installed
+  test: .venv/bin/python -I -m unittest discover -s tests
