@@ -492,13 +492,33 @@ def test_the_live_run_refuses_inside_pytest_and_nothing_but_its_target_runs_it(c
         assert "review.calibration" not in workflow.read_text()
 
 
-def test_a_calibration_nobody_answered_is_not_as_expected():
+@pytest.mark.parametrize("unread", [
+    {"did_not_complete": True}, {"pause_reason": "auth"},
+    {"summary": "The reviewer's output could not be parsed."},
+    {"summary": "THE REVIEW NEVER RAN: the harness ended with 1"}])
+def test_a_calibration_nobody_answered_is_not_as_expected(unread):
     cases = calibration.load_cases()
     silent = calibration.calibrate(cases, lambda ri: ReviewResult(
-        decision="rejected", score=0, did_not_complete=True), rubric.default())
+        decision="rejected", score=0, **unread), rubric.default())
 
+    assert silent.inconclusive == [c.id for c in cases]
     assert silent.mistaken_approvals == silent.mistaken_rejections == []
     assert not calibration.as_expected(silent)
+
+
+def test_the_command_succeeds_only_when_every_example_is_as_expected(monkeypatch, tmp_path):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    cases = {c.id: c for c in calibration.load_cases()}
+
+    def ends(ask, name):
+        monkeypatch.setattr(calibration, "_live_reviewer", lambda: (ask, {}))
+        code = calibration.main(["--out", str(tmp_path / name)])
+        assert len(list((tmp_path / name).iterdir())) == 2, "the record is written either way"
+        return code
+
+    assert ends(lambda ri: ReviewResult(**cases[ri.ticket.id].answer), "right") == 0
+    assert ends(lambda ri: ReviewResult(decision="rejected", score=0, did_not_complete=True),
+                "silent") == 1
 
 
 def test_a_rubric_file_that_cannot_be_read_is_said_in_a_sentence(monkeypatch, capsys, tmp_path):

@@ -24,6 +24,7 @@ from types import SimpleNamespace
 
 from beeverforge.adapters.reviewer.base import ReviewInput
 from beeverforge.contracts import ReviewResult, Ticket, ValidationResult
+from beeverforge.contracts.review import not_a_verdict
 from beeverforge.contracts.rubric import record
 from beeverforge.contracts.ticket import AcceptanceCriterion
 from beeverforge.review import rubric, verdict
@@ -71,7 +72,9 @@ def judged(case: Case, review: ReviewResult, pinned: rubric.Pinned) -> tuple[str
     settled = settle(rubric.applied(review, pinned), case.validations)
     seen = verdict.of_result(SimpleNamespace(review=settled, validations=case.validations,
                                              added_suppressions=[], held_by=None))
-    if settled.did_not_complete:        # nobody judged it, whatever its `decision` says
+    # nobody judged it, whatever its `decision` says. Read of the answer too: settling may add a
+    # finding, and the older sentences for an unread review count only without one
+    if not_a_verdict(review) or not_a_verdict(settled):
         return INCONCLUSIVE, settled
     stance = verdict.headline(seen)["stance"]
     if stance in (verdict.APPROVED, verdict.FLAGGED):
