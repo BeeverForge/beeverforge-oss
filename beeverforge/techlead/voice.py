@@ -2535,6 +2535,13 @@ TASKS: dict[str, dict[str, str]] = {
     "reason.cost": {
         "en": "recorded cost of US$ {cost}, at or above the {floor} asked for",
         "pt-BR": "custo registrado de US$ {cost}, igual ou acima dos {floor} pedidos"},
+    "criteria.used": {
+        "en": "Reviewed against the rubric {id} {version}, from {source}.",
+        "pt-BR": "Revisado com os critérios {id} {version}, de {source}."},
+    "criteria.refused": {
+        "en": "The product's review rubric, {source}, was refused, so nothing was reviewed.",
+        "pt-BR": "Os critérios de revisão do produto, {source}, foram recusados; por isso nada "
+                 "foi revisado."},
     "criteria.none": {
         "en": "This attempt recorded no review criteria. The configuration in force now is not "
               "shown in its place.",

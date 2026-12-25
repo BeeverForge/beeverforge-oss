@@ -37,6 +37,7 @@ from beeverforge.adapters.reviewer.base import (
     document_sections,
     found_sections,
     guideline_sections,
+    rubric_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import ReviewResult
@@ -97,6 +98,7 @@ def build_review_prompt(ri: ReviewInput) -> str:
     parts.extend(document_sections(ri.documents, ri.documents_at))
     parts.extend(found_sections(ri.found))
     parts.extend(guideline_sections(ri.guidelines))
+    parts.extend(rubric_sections(ri.rubric))
     parts.append("\n## Diff\n```diff\n" + ri.diff + "\n```")
     parts.append("\n" + _SCHEMA)
     return "\n".join(parts)

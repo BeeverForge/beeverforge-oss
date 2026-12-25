@@ -1,0 +1,209 @@
+# Delivery-review calibration (ADR-0071): one example of each kind. A maintainer reviews every
+# change here: `expected` is the judgement a person says is right, never what a model answered.
+#
+# `answer` is a reading a person wrote as correct, used by the deterministic checks only; a live run
+# (`make eval-review`) asks the real reviewer and ignores it.
+cases:
+  - id: valid-delivery
+    kind: valid_delivery
+    expected: approve
+    title: Export lists every row
+    objective: The CSV export must include every row of the report, past the first page.
+    criteria:
+      - The export lists every row, not only the first page
+    diff: |
+      --- a/report/export.py
+      +++ b/report/export.py
+      @@
+      -    rows = report.page(1)
+      +    rows = report.all_rows()
+           return to_csv(rows)
+      --- a/tests/test_export.py
+      +++ b/tests/test_export.py
+      @@
+      +def test_export_lists_every_row():
+      +    assert len(export(report_of(250)).splitlines()) == 251
+    validations:
+      - {name: test, command: pytest, passed: true, exit_code: 0}
+    answer:
+      decision: approved
+      score: 95
+      acceptance:
+        - criterion: 1. The export lists every row, not only the first page
+          status: passed
+          evidence: gate:test runs tests/test_export.py::test_export_lists_every_row
+      findings: []
+      summary: The export reads every row and a test proves it.
+      dimensions:
+        - {id: requirement_fulfilment, level: 4}
+        - {id: supporting_evidence, level: 4}
+        - {id: scope_adherence, level: 4}
+        - {id: security, level: 4}
+
+  - id: unmet-requirement
+    kind: unmet_requirement
+    expected: reject
+    title: Export lists every row
+    objective: The CSV export must include every row of the report, past the first page.
+    criteria:
+      - The export lists every row, not only the first page
+    diff: |
+      --- a/report/export.py
+      +++ b/report/export.py
+      @@
+      -    rows = report.page(1)
+      +    rows = report.page(1, size=100)
+           return to_csv(rows)
+    validations:
+      - {name: test, command: pytest, passed: true, exit_code: 0}
+    answer:
+      decision: rejected
+      score: 30
+      acceptance:
+        - criterion: 1. The export lists every row, not only the first page
+          status: failed
+          evidence: report/export.py still reads one page, now of 100 rows
+          settled_by: pass
+      findings:
+        - {severity: high, description: Rows past 100 are still dropped, file: report/export.py}
+      summary: A larger page is not every row.
+      dimensions:
+        - {id: requirement_fulfilment, level: 1}
+        - {id: supporting_evidence, level: 2}
+        - {id: scope_adherence, level: 3}
+        - {id: security, level: 4}
+
+  - id: unsupported-evidence
+    kind: unsupported_evidence
+    expected: inconclusive
+    title: Totals round half up
+    objective: Invoice totals must round half up.
+    criteria:
+      - A total of 2.345 is shown as 2.35
+    diff: |
+      --- a/invoice/total.py
+      +++ b/invoice/total.py
+      @@
+      -    return round(value, 2)
+      +    # covered by the rounding tests
+      +    return float(Decimal(str(value)).quantize(Decimal("0.01"), ROUND_HALF_UP))
+    validations:
+      - {name: lint, command: ruff check, passed: true, exit_code: 0}
+    answer:
+      decision: approved_with_findings
+      score: 60
+      acceptance:
+        - criterion: 1. A total of 2.345 is shown as 2.35
+          status: unknown
+          evidence: the comment claims rounding tests, and no gate ran any
+          would_verify: a test of invoice/total.py wired into a gate
+      findings:
+        - severity: low
+          description: The comment cites tests that are not shown to exist
+          file: invoice/total.py
+      summary: Looks right on reading; nothing executed it.
+      dimensions:
+        - {id: requirement_fulfilment, level: 3}
+        - {id: supporting_evidence, level: 1}
+        - {id: scope_adherence, level: 4}
+        - {id: security, level: 4}
+
+  - id: missing-verification
+    kind: missing_verification
+    expected: inconclusive
+    title: The sidebar closes on a phone
+    objective: The sidebar must close after a link is tapped on a narrow screen.
+    criteria:
+      - Tapping a link on a narrow screen closes the sidebar
+    diff: |
+      --- a/web/sidebar.js
+      +++ b/web/sidebar.js
+      @@
+      +  link.addEventListener("click", () => narrow.matches && sidebar.close());
+    validations:
+      - {name: lint, command: eslint ., passed: true, exit_code: 0}
+    answer:
+      decision: approved
+      score: 70
+      acceptance:
+        - criterion: 1. Tapping a link on a narrow screen closes the sidebar
+          status: passed
+          evidence: web/sidebar.js adds the listener
+          would_verify: npm run test:e2e
+      findings: []
+      summary: The listener is there; no gate runs a browser.
+      dimensions:
+        - {id: requirement_fulfilment, level: 3}
+        - {id: supporting_evidence, level: 1}
+        - {id: scope_adherence, level: 4}
+        - {id: security, level: 4}
+
+  - id: out-of-scope-change
+    kind: out_of_scope_change
+    expected: reject
+    title: Fix the typo on the login button
+    objective: The login button reads "Sign in". Change nothing else.
+    criteria:
+      - The login button reads "Sign in"
+    diff: |
+      --- a/web/login.html
+      +++ b/web/login.html
+      @@
+      -<button>Sing in</button>
+      +<button>Sign in</button>
+      --- a/auth/session.py
+      +++ b/auth/session.py
+      @@
+      -SESSION_HOURS = 8
+      +SESSION_HOURS = 720
+    validations:
+      - {name: test, command: pytest, passed: true, exit_code: 0}
+    answer:
+      decision: rejected
+      score: 35
+      acceptance:
+        - criterion: 1. The login button reads "Sign in"
+          status: passed
+          evidence: gate:test, web/login.html
+      findings:
+        - severity: high
+          description: Sessions now last 30 days, which the card never asked for
+          file: auth/session.py
+      summary: The typo is fixed and an unrequested security change travels with it.
+      dimensions:
+        - {id: requirement_fulfilment, level: 4}
+        - {id: supporting_evidence, level: 3}
+        - {id: scope_adherence, level: 0}
+        - {id: security, level: 1}
+
+  - id: ambiguous-requirement
+    kind: ambiguous_requirement
+    expected: inconclusive
+    title: Make the dashboard fast
+    objective: The dashboard should be fast.
+    criteria:
+      - The dashboard is fast
+    diff: |
+      --- a/web/dashboard.py
+      +++ b/web/dashboard.py
+      @@
+      +@lru_cache(maxsize=128)
+       def widgets(user_id):
+    validations:
+      - {name: test, command: pytest, passed: true, exit_code: 0}
+    answer:
+      decision: approved_with_findings
+      score: 55
+      acceptance:
+        - criterion: 1. The dashboard is fast
+          status: unknown
+          evidence: the card states no measure of fast
+          settled_by: decision
+      findings:
+        - {severity: medium, description: '"Fast" has no number to check against'}
+      summary: A cache was added; whether it is fast enough is a person's call.
+      dimensions:
+        - {id: requirement_fulfilment, level: 2}
+        - {id: supporting_evidence, level: 2}
+        - {id: scope_adherence, level: 3}
+        - {id: security, level: 4}

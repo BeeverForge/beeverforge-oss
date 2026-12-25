@@ -7,6 +7,7 @@ gates: [{name, passed, advisory}], suppressions: [kinds], stale?, gates_note?}`.
 
 from __future__ import annotations
 
+from beeverforge.contracts import rubric
 from beeverforge.util.cut import line_of
 
 #: The severities that stop a person rather than inform them.
@@ -186,6 +187,8 @@ def line(verdict: dict, *, unread: bool = False) -> str:
         parts.append(f"{len(findings)} review finding(s), none high or critical")
     if verdict.get("summary") and not bad:
         parts.append(f"the reviewer said: {verdict['summary'][:200]}")
+    if seen := verdict.get("rubric"):
+        parts.append(f"rubric: {seen.get('id') or 'refused'} {seen.get('version') or ''}".rstrip())
     if verdict.get("stale") and len(parts) > 1:
         parts = parts[:1] + [f"was: {p}" for p in parts[1:]]
     return " · ".join(parts)
@@ -242,6 +245,11 @@ def still_admits_the_merge(verdict: dict | None, *, judged: str = "") -> bool:
 
 
 def headline(verdict: dict | None, *, unread: bool = False) -> dict:
+    """`_headline`, with the rubric it was judged by."""
+    return with_rubric(_headline(verdict, unread=unread), verdict)
+
+
+def _headline(verdict: dict | None, *, unread: bool = False) -> dict:
     """What somebody about to press Merge needs in one glance.
 
     `{level, word, clause, points: [...]}` — `level` is the panel's own vocabulary (`ok` / `warn`
@@ -332,6 +340,14 @@ def headline(verdict: dict | None, *, unread: bool = False) -> dict:
             "points": [], "criteria": tally}
 
 
+def with_rubric(headline_: dict, verdict: dict | None) -> dict:
+    """`headline_` with the rubric the verdict was read against, `unavailable` for a verdict from
+    before rubrics; nothing for no verdict."""
+    if not isinstance(verdict, dict) or not verdict.get("decision"):
+        return headline_
+    return {**headline_, "rubric": rubric.said(verdict.get("rubric") or {})}
+
+
 def of_result(result) -> dict | None:
     """The verdict a job's result carries, in the shape this module reads (see the module) — `None`
     when nothing was measured, which says nothing rather than an empty verdict.
@@ -394,6 +410,7 @@ def of_result(result) -> dict | None:
                            if c.status != "passed" else {})}
                        for c in (getattr(review, "acceptance", None) or [])[:12]],
         "evidence_checked": bool(getattr(review, "evidence_checked", False)),
+        **({"rubric": seen} if (seen := rubric.record(review)) else {}),
         # WHAT HOLDS ITS MERGE, as the policy named it (`review/holds.py` says it)
         **({"held_by": held.model_dump()} if (held := getattr(result, "held_by", None)) else {}),
     }

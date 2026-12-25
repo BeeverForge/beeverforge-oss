@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from beeverforge.contracts.rubric import TOP_LEVEL
+
 
 class AcceptanceCheck(BaseModel):
     criterion: str
@@ -79,6 +81,14 @@ class Finding(BaseModel):
         return data
 
 
+class DimensionScore(BaseModel):
+    """The level the reviewer gave one criterion of the rubric (ADR-0071)."""
+
+    id: str
+    level: int = Field(ge=0, le=TOP_LEVEL, strict=True)
+    evidence: str | None = None
+
+
 class ReviewResult(BaseModel):
     decision: Literal["approved", "approved_with_findings", "rejected"]
     #: THE MODEL'S OWN WORD, kept for the record when `settle` computed the decision from the
@@ -88,6 +98,34 @@ class ReviewResult(BaseModel):
     acceptance: list[AcceptanceCheck] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
     summary: str = ""
+    #: THE RUBRIC THIS REVIEW WAS READ AGAINST (ADR-0071), written by the platform and never read
+    #: from the model: its id, declared version, the sha256 of its file, `default` or
+    #: `<context repository>:review/rubric.yaml`, and the commit (the platform's version for the
+    #: default). All None on a review from before rubrics: unavailable.
+    rubric_id: str | None = None
+    rubric_version: str | None = None
+    rubric_hash: str | None = None
+    rubric_source: str | None = None
+    rubric_revision: str | None = None
+    #: the level given to each criterion of the rubric; empty unless every one was given
+    dimensions: list[DimensionScore] = Field(default_factory=list)
+    #: `rubric` when `score` was computed from the levels, `reviewer` when it is the model's own
+    score_source: Literal["rubric", "reviewer"] | None = None
+    #: the model's own number, kept when `score` was computed
+    model_score: int | None = None
+
+    @field_validator("dimensions", mode="before")
+    @classmethod
+    def _only_readable_levels(cls, v: object) -> list:
+        """A level that cannot be read is dropped, and never costs the whole verdict its reading."""
+        rows = []
+        for row in v if isinstance(v, list) else []:
+            try:
+                rows.append(DimensionScore.model_validate(row))
+            except ValueError:
+                continue
+        return rows
+
     #: WHETHER THE PLATFORM CHECKED THE EVIDENCE AGAINST THE GATES THAT RAN (#447). False on a
     #: verdict made before the check existed, or by a path that never settled it — and then the
     #: stance is read the old way, from `decision`, because a missing `executed_by` on such a

@@ -226,6 +226,8 @@ OUTSIDE_THE_LOG = {
         "main": "the extraction's child process, whose stdout is the pipe its parent reads"},
     "beeverforge/product/evaluation/__main__.py": {
         "*": "`make eval-product`, a battery run from a terminal"},
+    "beeverforge/review/calibration.py": {
+        "main": "`make eval-review`, a calibration run from a terminal"},
     "beeverforge/testing/local_flow.py": {
         "FlowRun.print_trace": "the local flow's trace, printed for a person at a terminal"},
     "beeverforge/policy/test_work.py": {

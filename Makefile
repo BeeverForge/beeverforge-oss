@@ -169,6 +169,12 @@ check: test lint ## test + lint (what deploy runs first)
 eval-product: ## ask the product role the evaluation battery — LIVE model, spends tokens
 	python -m beeverforge.product.evaluation
 
+# The delivery reviewer's calibration (ADR-0071): a LIVE model, so never a prerequisite of anything
+# and never run by CI. `make eval-review RUBRIC=path/to/rubric.yaml` grades a product's own.
+.PHONY: eval-review
+eval-review: ## ask the delivery reviewer the calibration cases — LIVE model, spends tokens
+	python -m beeverforge.review.calibration $(if $(RUBRIC),--rubric "$(RUBRIC)")
+
 .PHONY: eval-compare
 eval-compare: ## compare two records of the battery: make eval-compare A=a.json B=b.json (no model)
 	python -m beeverforge.product.evaluation compare "$(A)" "$(B)"

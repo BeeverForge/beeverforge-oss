@@ -98,3 +98,4 @@ tests/.identity-forbidden.txt
 
 # the local environment, a directory or a link to one
 .venv
+calibration-results/

@@ -1910,6 +1910,7 @@ function reviewHtml(r){
     <span class="pill ${tone}">${esc(r.word)}</span>
     <span class="rv-clause">${esc(r.clause||"")}</span>
     ${pts?`<ul class="rv-points">${pts}</ul>`:""}
+    ${r.rubric?`<div class="rv-clause">rubric: ${esc(r.rubric)}</div>`:""}
   </div>`;
 }
 function inboxRow(it,idx){
