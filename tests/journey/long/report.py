@@ -11,6 +11,9 @@ from pathlib import Path
 from beeverforge.product.model import scrub_credentials
 from tests.journey.long.core import PASSED, Run
 
+#: what a run that names no model was played on
+THE_DEFAULT = "the harness's default"
+
 
 def redact(text: str, secrets: set[str]) -> str:
     for secret in sorted((s for s in secrets if s), key=len, reverse=True):
@@ -41,7 +44,8 @@ def write(run: Run, folder: Path) -> Path:
         "td,th{border:1px solid #ccc;padding:.2em .6em;text-align:left;vertical-align:top}"
         ".failed{color:#b00}.passed{color:#070}</style>",
         f"<h1>Long journey: <span class='{verdict.lower()}'>{verdict}</span></h1>",
-        f"<p>Candidate <code>{e(run.candidate)}</code>, started {e(run.started)}.</p>",
+        f"<p>Candidate <code>{e(run.candidate)}</code>, started {e(run.started)}, model "
+        f"{e(run.state.get('model') or THE_DEFAULT)}.</p>",
         "<p>The requester drove the panel's API with their own credential, <b>not a browser</b>: "
         "what the panel draws was not looked at, and there are no screenshots.</p>",
         *(f"<p>{e(note)}</p>" for note in run.notes),
@@ -82,7 +86,8 @@ def write(run: Run, folder: Path) -> Path:
     page = folder / "index.html"
     page.write_text("\n".join(parts), encoding="utf-8")
     (folder / "result.json").write_text(dumped({
-        "candidate": run.candidate, "started": run.started, "passed": run.passed,
+        "candidate": run.candidate, "started": run.started,
+        "model": run.state.get("model") or THE_DEFAULT, "passed": run.passed,
         "interrupted": run.interrupted, "left_behind": run.left_behind, "cost": costs,
         "stages": [{"key": s.key, "verdict": s.verdict, "seconds": round(s.seconds),
                     "why": s.why} for s in run.stages]}), encoding="utf-8")

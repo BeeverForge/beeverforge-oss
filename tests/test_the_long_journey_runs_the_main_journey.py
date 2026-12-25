@@ -504,6 +504,18 @@ def test_a_run_passes_its_ten_stages_takes_down_what_it_started_and_reports(tmp_
     assert result["cost"]["onboarding"].startswith("$1.5000")
 
 
+@pytest.mark.parametrize("named, said", [
+    ({"JOURNEY_MODEL": "claude-opus-5-5"}, "claude-opus-5-5"), ({}, report.THE_DEFAULT)])
+def test_the_model_named_is_every_projects_and_is_on_the_report(tmp_path, named, said):
+    world = FakeWorld()
+    code, folder, result = _play(tmp_path, world, **named)
+    assert code == 0, result
+    assert result["model"] == said
+    asked = [c[c.index("set-model") + 1:] for c in world.calls if "set-model" in c]
+    assert asked == ([[name, said] for name in (*synthetic.REPOSITORIES, synthetic.CONTEXT)]
+                     if named else [])
+
+
 def test_neither_the_report_nor_a_log_beside_it_carries_a_credential(tmp_path):
     world = FakeWorld()
     _, folder, _ = _play(tmp_path, world)

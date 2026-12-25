@@ -50,6 +50,8 @@ class InstallAndProve:
         for name in (*synthetic.REPOSITORIES, synthetic.CONTEXT):
             platform.cli("product", "declare", name, synthetic.CONTEXT)
             platform.cli("project", "set-language", name, run.state["scenario"].language)
+            if model := run.state.get("model"):
+                platform.cli("project", "set-model", name, model)
         # a project registered from the terminal has no round before the worker's next start: with
         # none, nobody publishes the system layer and nobody is told of a delivery
         for name in synthetic.REPOSITORIES:

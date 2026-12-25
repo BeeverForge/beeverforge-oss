@@ -73,6 +73,7 @@ installation's worker.
 | `JOURNEY_CLAUDE_CODE_OAUTH_TOKEN` | a subscription token (`claude setup-token`). Set this one or the next, not both |
 | `JOURNEY_ANTHROPIC_API_KEY` | an API key, billed per token |
 | `JOURNEY_LANGUAGE` | `en` (the default) or `pt-BR` |
+| `JOURNEY_MODEL` | the model of every role, as `project set-model` takes it. Unset: the harness's own default for the credential. The report names it |
 | `LONG_JOURNEY_RUNS` | where runs are kept. Default `~/.cache/beeverforge-journey`; Docker must be able to mount it |
 
 The run reads no other credential, and passes nothing else of your shell to the installation.
