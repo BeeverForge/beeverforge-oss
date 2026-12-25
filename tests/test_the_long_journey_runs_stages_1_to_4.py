@@ -63,6 +63,7 @@ class FakeWorld(World):
         self.calls.append(argv)
         self.envs.append(env)
         self.stdins.append(stdin)
+        self.cwd = cwd
         assert timeout > 0
         line = " ".join(argv)
         if hook := self.wrong.get("on_command"):
@@ -189,6 +190,15 @@ class FakeWorld(World):
             message = ("Accepted. The cards are being written." if self.wrong.get("told_in_room")
                        else "Accepted. I filed #1 and #2.")
         return 200, {"ok": True, "message": message, "data": data}
+
+
+def _really(world, line):
+    """The commands that make a commit's candidate, run for real; its images' build is not."""
+    argv = world.calls[-1]
+    if argv[0] in ("git", "tar") or "collect-release-assets.sh" in line:
+        done = subprocess.run(argv, cwd=world.cwd, env=world.envs[-1], capture_output=True, text=True)
+        return Done(done.returncode, done.stdout, done.stderr)
+    return None
 
 
 def _play(tmp_path, world, *, candidate="v9.9.9", **environ):
@@ -334,6 +344,55 @@ def test_a_teardown_that_fails_fails_the_run_and_the_other_steps_still_run(tmp_p
     code, folder, result = _play(tmp_path, world)
     assert code == 1 and "busy" in result["left_behind"][0]
     assert world.removed and not (folder / "install" / ".env.compose").exists()
+
+
+@pytest.mark.skipif(not (shutil.which("sha256sum") and shutil.which("docker")),
+                    reason="needs sha256sum and the docker CLI on PATH")
+@pytest.mark.parametrize("fails", ["image rm", "network rm"])
+def test_an_image_or_a_previews_network_that_stays_is_said_and_fails_the_run(tmp_path, fails):
+    def answers(world, line):
+        if line.startswith("docker inspect"):
+            return Done(0, json.dumps([{"Id": "preview", "Config": {"Labels": {
+                "com.docker.compose.project": "preview-1",
+                "com.docker.compose.project.working_dir": f"{world.root}/work/p"}}}]))
+        if line.startswith(f"docker {fails}"):
+            return Done(1, "", "in use")
+        # each is there: an image of the build, and the preview's edge network alone
+        if line.startswith("docker image ls") or line.endswith("name=^preview-1-edge$"):
+            return Done(0, "abc\n")
+        return _really(world, line)
+
+    code, _, result = _play(tmp_path, FakeWorld(on_command=answers), candidate="HEAD")
+
+    assert _verdicts(result) == ["passed"] * 4
+    assert code == 1 and "in use" in " ".join(result["left_behind"])
+
+
+@pytest.mark.skipif(not (shutil.which("sha256sum") and shutil.which("docker")),
+                    reason="needs sha256sum and the docker CLI on PATH")
+def test_a_commit_is_built_installed_by_its_own_installer_and_its_images_removed(tmp_path):
+    def answers(world, line):
+        return Done(0, "abc\n") if line.startswith("docker image ls") else _really(world, line)
+
+    world = FakeWorld(on_command=answers)
+    code, folder, result = _play(tmp_path, world, candidate="HEAD")
+
+    assert code == 0, result
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                         check=True).stdout.strip()
+    [(build, version)] = [(n, env["BEEVERFORGE_VERSION"]) for n, (c, env) in enumerate(
+        zip(world.calls, world.envs, strict=True)) if c[-2:] == ["build", "build"]]
+    assert version.startswith(f"journey-{sha[:12]}-")
+    [(ran, installer)] = [(n, c) for n, c in enumerate(world.calls) if "--dir" in c]
+    assert build < ran and installer[installer.index("--version") + 1] == version
+    committed = subprocess.run(["git", "show", f"{sha}:install.sh"], cwd=ROOT, check=True,
+                               capture_output=True).stdout
+    assert Path(installer[1]) == folder / "source" / "install.sh"
+    assert Path(installer[1]).read_bytes() == committed
+    assert world.envs[ran]["PATH"].startswith(f"{folder / 'shims'}{os.pathsep}")
+    assert (folder / "assets" / "docker-compose.yml").is_file()
+    [removed] = [c for c in world.calls if c[:3] == ["docker", "image", "rm"]]
+    assert removed[3:] and all(image.endswith(f":{version}") for image in removed[3:])
 
 
 # ── what is judged, and what is asserted ──────────────────────────────────────────────────────
