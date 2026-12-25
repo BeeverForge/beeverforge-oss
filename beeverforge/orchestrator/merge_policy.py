@@ -561,6 +561,7 @@ def _not_verified(review: ReviewResult) -> bool:
 def format_review(review: ReviewResult) -> str:
     """The review posted on the pull request; the reviewer's words link nothing (#315) and carry
     no credential (#196)."""
+    from beeverforge.contracts import rubric
     from beeverforge.orchestrator.machine import _review_withheld
     from beeverforge.orchestrator.machine import _without_reviewer_mentions as quiet
 
@@ -575,6 +576,8 @@ def format_review(review: ReviewResult) -> str:
                "nothing here is a judgement about the code" if not_a_verdict(review)
                else f"**{review.decision}** — score {review.score}")
     lines = [heading, "", quiet(review.summary)]
+    if seen := rubric.record(review):
+        lines.append(f"Rubric: {rubric.said(seen)}")
     for f in review.findings:
         loc = f" (`{f.file}:{f.line}`)" if f.file else ""
         lines.append(f"- **{f.severity}**{loc}: {quiet(f.description)}")

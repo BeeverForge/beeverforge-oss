@@ -42,6 +42,7 @@ from beeverforge.adapters.reviewer.base import (
     criteria_for_the_reviewer,
     document_sections,
     guideline_sections,
+    rubric_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, TIMEOUT_EXIT
@@ -263,6 +264,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
         parts.extend(constraint_sections(ri.constraints))
         parts.extend(document_sections(ri.documents, ri.documents_at))
         parts.extend(guideline_sections(ri.guidelines))
+        parts.extend(rubric_sections(ri.rubric))
         parts.append("\n## Diff\n```diff\n" + ri.diff + "\n```")
         parts.append("\n" + _SCHEMA)
         return "\n".join(parts)

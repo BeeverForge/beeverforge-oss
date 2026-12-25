@@ -207,6 +207,12 @@ class ProductMaterial:
     records_dir: str = ""
     #: WHAT WAS LEFT OUT OF ITS KNOWLEDGE OF THE CODE, one line per source, said whole (#1460)
     knowledge: list[str] = field(default_factory=list)
+    #: the product's review rubric as the commit lent holds it (ADR-0071), None when it has none;
+    #: `rubric_problem` says why the one it has cannot be used; `rubric_unread` why nobody could
+    #: tell whether it has one
+    rubric_text: str | None = None
+    rubric_problem: str = ""
+    rubric_unread: str = ""
 
     def for_the_brief(self):
         """What the brief is handed (`AgentContext.product`): the box's path, never the host's."""
@@ -495,6 +501,7 @@ def lend(project, ticket, *, cache=None, for_a_run: bool = True, at: str = "",
                              f"repository, so the commit it pins is not the one lent")
     served, why = _served(project, cache)
     if served is None:
+        material.rubric_unread = why
         return _unread(material, name, card, why)
     commit, dest = "", None
     try:
@@ -517,6 +524,8 @@ def lend(project, ticket, *, cache=None, for_a_run: bool = True, at: str = "",
             return _unread(material, name, card,
                            f"the checkout of `{docs}` has no commit to lend")
         material.commit = commit
+        (material.rubric_text, material.rubric_problem,
+         material.rubric_unread) = _rubric_at(served, commit)
         dest = Path(tempfile.mkdtemp(prefix=PREFIX, dir=_lending_root()))
         material.left_out, material.left_out_count = _export(served, commit, dest)
         material.records_dir = records_dir_in(dest, project=name)
@@ -1276,6 +1285,32 @@ def _text_at(served: Path, commit: str, path: str) -> str | None:
     if done.returncode != 0:
         return None
     return done.stdout.decode("utf-8", "replace")
+
+
+def _rubric_at(served: Path, commit: str) -> tuple[str | None, str, str]:
+    """`(text, problem, unread)` of the product's review rubric at `commit` — all empty when it has
+    none; `problem` when the one it has cannot be used; `unread` when git could not say."""
+    from beeverforge.review.rubric import MAX_BYTES, OVERRIDE_PATH
+    from beeverforge.util import utf8
+
+    rc, out = _git(served, "ls-tree", commit, "--", OVERRIDE_PATH)
+    if rc != 0:
+        return None, "", f"the context repository could not be listed ({out.strip()[:160]})"
+    if not out.strip():
+        return None, "", ""
+    if out.split()[0] not in ("100644", "100755"):
+        return None, f"`{OVERRIDE_PATH}` is not a regular file", ""
+    size = _size_at(served, commit, OVERRIDE_PATH)
+    if size is None or size > MAX_BYTES:
+        return None, f"`{OVERRIDE_PATH}` is over {MAX_BYTES} bytes or could not be read", ""
+    done = subprocess.run(["git", *gitpin.HOOKLESS, "-C", str(served), "cat-file", "blob",
+                           f"{commit}:{OVERRIDE_PATH}"], capture_output=True,
+                          timeout=_GIT_TIMEOUT, check=False,
+                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if done.returncode != 0:
+        return None, f"`{OVERRIDE_PATH}` could not be read", ""
+    text, why = utf8.decode(done.stdout, OVERRIDE_PATH)
+    return text, why, ""
 
 
 def _requirement_at(served: Path, commit: str, source: CardSource) -> str | None:
