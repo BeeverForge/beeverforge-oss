@@ -10,11 +10,12 @@ NO WORD OF A PERSON'S IS IN ANY LINE THIS SAYS: a conversation is named by its d
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -133,15 +134,64 @@ def _stored(name: str, kind: str) -> list[dict]:
     return out
 
 
+class _Gone(sealed.SealError):
+    """The row was deleted since it was read."""
+
+
+def _same_row(one: dict, other: dict) -> bool:
+    return all(str(one.get(n, "")) == str(other.get(n, "")) for n in ("sk", "ts", "role"))
+
+
+def _as_it_is_now(row: dict) -> dict | None:
+    """The row read again, or None: it is no longer there, or a deletion blanked it."""
+    from beeverforge.observability.metrics import TicketReadingSink
+
+    sink = _sink()
+    project, kind = str(row.get("project") or row.get("pk")), str(row.get("kind", ""))
+    ticket = str(row.get("ticket", ""))
+    if isinstance(sink, TicketReadingSink):
+        rows, before = [], ""
+        while page := sink.records_of_ticket(project, kind, ticket, before=before,
+                                             limit=transcript.WHOLE_PAGE):
+            rows += page
+            if any(_same_row(one, row) for one in page) or str(page[0].get("sk", "")) == before:
+                break
+            before = str(page[0].get("sk", ""))
+    else:
+        rows = _stored(project, kind)
+    found = next((one for one in rows if _same_row(one, row)), None)
+    if found is None or (found.get("extra") or {}).get(transcript.ERASED_MARK):
+        return None
+    return found
+
+
+@contextlib.contextmanager
+def _keyed(scope: str, conversation: str) -> Iterator[None]:
+    """A row sealed in here. When it turns out to have been deleted meanwhile, a key made only for
+    it goes again: its conversation is gone, and nothing else would delete that key."""
+    new = not sealed._key_path(scope, conversation).exists()
+    try:
+        yield
+    except _Gone:
+        if new:
+            sealed.forget(scope, conversation)
+        raise
+
+
 def _rewrite(row: dict, extra: dict) -> None:
-    """One row written again with `extra`, where it is and only if it still says what was read."""
+    """One row written again with `extra`, where it is and only if it still says what was read. A
+    store that cannot do both in one step is asked just before the write; what is deleted between
+    the two is why the worker and the panel are stopped first."""
     sink = _sink()
     project = str(row.get("project") or row.get("pk"))
     in_place = getattr(sink, "rewrite_extra", None)
     if in_place is not None:
         if not in_place(project, str(row["sk"]), was=row.get("extra") or {}, now=extra):
-            raise sealed.SealError("the row changed or went while it was being sealed")
+            _refuse_the_changed(row)
         return
+    now = _as_it_is_now(row)
+    if now is None or (now.get("extra") or {}) != (row.get("extra") or {}):
+        _refuse_the_changed(row)
     # the way `transcript.erase` writes a line again: the same key replaces the row
     from beeverforge.observability.metrics import MetricRecord
 
@@ -150,6 +200,23 @@ def _rewrite(row: dict, extra: dict) -> None:
             kind=str(row.get("kind", "")), role=str(row.get("role", "")),
             expires_at=row.get("expires_at"), extra=extra)):
         raise sealed.SealError("the store did not take the sealed row")
+
+
+def _refuse_the_changed(row: dict) -> None:
+    if _as_it_is_now(row) is None:
+        raise _Gone("the row was deleted while it was being sealed")
+    raise sealed.SealError("the row changed while it was being sealed")
+
+
+def _why(exc: Exception) -> str:
+    """What failed, in words of ours. An error of somebody else's may quote what it was reading,
+    or a path that names a conversation, so of those only the kind is said."""
+    if isinstance(exc, TimeoutError):
+        return "it is in use now: stop the worker and the panel and run this again"
+    if isinstance(exc, sealed.SealError):
+        return str(exc)[:200]
+    said = exc.strerror if isinstance(exc, OSError) else None
+    return f"{type(exc).__name__}: {said}" if said else type(exc).__name__
 
 
 def _again(scope: str, conversation: str, value: str, place: str) -> str:
@@ -170,7 +237,7 @@ def _each(walked: Walked, place: str, what: str, act: Callable[[], None]) -> Non
     try:
         act()
     except Exception as exc:  # noqa: BLE001 - one item never stops the others
-        walked.failed.append(f"{place}: {what}: {type(exc).__name__}: {str(exc)[:200]}")
+        walked.failed.append(f"{place}: {what}: {_why(exc)}")
 
 
 # ── the metrics store ───────────────────────────────────────────────────────────────────────────
@@ -193,15 +260,16 @@ def _lines(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
                 scope = str(extra.get(transcript.PRODUCT_MARK) or p.where.key)
                 plain = {n: extra[n].removeprefix(sealed.ESCAPE)
                          if isinstance(extra[n], str) else extra[n] for n in bare}
-                made = transcript._sealed_extra(plain, scope, conversation)
-                opener = sealed.Opener(scope, conversation)
-                for n in bare:
-                    back = opener.text(made[n], place=transcript._place(n))
-                    if n != "text":
-                        back = json.loads(back)
-                    if not sealed.is_sealed(made[n]) or back != plain[n]:
-                        raise sealed.SealError("a sealed line did not read back")
-                _rewrite(row, {**extra, **made})
+                with _keyed(scope, conversation):
+                    made = transcript._sealed_extra(plain, scope, conversation)
+                    opener = sealed.Opener(scope, conversation)
+                    for n in bare:
+                        back = opener.text(made[n], place=transcript._place(n))
+                        if n != "text":
+                            back = json.loads(back)
+                        if not sealed.is_sealed(made[n]) or back != plain[n]:
+                            raise sealed.SealError("a sealed line did not read back")
+                    _rewrite(row, {**extra, **made})
 
             _each(walked, LINES, f"conversation {conversation_digest(conversation)} at "
                                  f"{row.get('ts', '')}", one)
@@ -226,10 +294,11 @@ def _summaries(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
 
             def one(row=row, extra=extra, bare=bare, conversation=conversation) -> None:
                 scope = str(extra.get(transcript.PRODUCT_MARK) or p.where.key)
-                _rewrite(row, {**extra, **{
-                    n: _again(scope, conversation,
-                              str(extra[n]).removeprefix(sealed.ESCAPE), place)
-                    for n, place in bare}})
+                with _keyed(scope, conversation):
+                    _rewrite(row, {**extra, **{
+                        n: _again(scope, conversation,
+                                  str(extra[n]).removeprefix(sealed.ESCAPE), place)
+                        for n, place in bare}})
 
             _each(walked, SUMMARIES, f"conversation {conversation_digest(conversation)}", one)
 
@@ -298,11 +367,12 @@ def _said_in_rows(p: _Product, tally: Tally, walked: Walked, act: bool, place_na
                 scope = str(extra.get("scope") or "") \
                     or sealed.Opener(project, conversation).scope
                 new = not sealed._key_path(scope, conversation).exists()
-                made = {n: _again(scope, conversation,
-                                  str(extra[n]).removeprefix(sealed.ESCAPE)
-                                  if extra.get("scope") else str(extra[n]), place)
-                        for n, place in bare}
-                _rewrite(row, {**extra, **made, "scope": scope})
+                with _keyed(scope, conversation):
+                    made = {n: _again(scope, conversation,
+                                      str(extra[n]).removeprefix(sealed.ESCAPE)
+                                      if extra.get("scope") else str(extra[n]), place)
+                            for n, place in bare}
+                    _rewrite(row, {**extra, **made, "scope": scope})
                 if not gone:
                     dead.discard((scope, conversation))
                 elif new:
@@ -338,6 +408,7 @@ def _terms(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
     if (where / "proposals.jsonl").is_file():
         shelf = desk.Shelf(where, p.project)
         _each_held(p, tally, walked, act, TERMS, shelf.words_at_rest(), shelf.seal_proposal)
+
 
 def _files(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
     by_digest = {attachments._digest(name): name for name in p.candidates()}
@@ -446,8 +517,7 @@ def _index(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
                                     f"the removed lines may still be in it: run this again")
 
         _each(walked, INDEX, p.key, one)
-    with index.open() as con:
-        tally.readable += len(Index.groups(con, "turn:"))
+    tally.readable += len(index.groups_as_they_are("turn:"))
 
 
 def _searches(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
@@ -465,7 +535,7 @@ def _recall(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
             def one(path=path, name=project.name) -> None:
                 recall._remove_the_file(name, path)
                 if path.is_file():
-                    raise OSError("the file could not be removed")
+                    raise sealed.SealError("the file could not be removed")
 
             _each(walked, RECALL, project.name, one)
         tally.readable += path.is_file()
@@ -497,7 +567,7 @@ def _cases(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
                     raise sealed.SealError(f"case {one.id} did not read back")
             case._seal_what_is_readable(project, path)
             if any(_bare(w) for c in _held_cases(path) for w in case._words_of(c)):
-                raise OSError("the file of cases could not be written sealed")
+                raise sealed.SealError("the file of cases could not be written sealed")
 
         if act:
             _each(walked, CASES, project.name, seal_them)
@@ -536,8 +606,7 @@ def walk(name: str | None = None, *, act: bool = False) -> Walked:
                 step(p, tallies[place], walked, act)
             except Exception as exc:  # noqa: BLE001 - said, and the other places are still walked
                 tallies[place].unread = True
-                walked.failed.append(f"{place}: {p.key}: could not be read "
-                                     f"({type(exc).__name__}: {str(exc)[:200]})")
+                walked.failed.append(f"{place}: {p.key}: could not be read ({_why(exc)})")
     if act:
         _scrub(walked)
     return walked

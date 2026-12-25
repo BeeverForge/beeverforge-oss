@@ -263,8 +263,7 @@ def _close(box: Path, home: Path, project, conversation: str, taken: str, keyed:
 
 def readable_in(home: Path) -> bool:
     """Whether files of a session rest readable: in the home, or left open by a dead worker."""
-    return bool(_readable(home)) or any((root / _digest(home) / _MARKER).is_file()
-                                        for root in in_memory.roots())
+    return bool(_readable(home)) or bool(_boxes(home))
 
 
 def seal_home(project, conversation: str, home: Path) -> None:
@@ -288,7 +287,7 @@ def seal_home(project, conversation: str, home: Path) -> None:
             member = one.relative_to(home).as_posix()
             if (member not in kept.getnames()
                     or kept.extractfile(member).read() != one.read_bytes()):
-                raise sealed.SealError(f"the pack does not hold `{member}` as it is")
+                raise sealed.SealError("the pack does not hold one of the session's files as it is")
     _remove(held)
     for one in home.glob(f"{_TAKEN}*"):
         one.unlink(missing_ok=True)

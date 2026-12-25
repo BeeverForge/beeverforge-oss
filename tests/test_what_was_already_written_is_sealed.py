@@ -5,7 +5,9 @@ The stores are the real ones: a sqlite file, the product's folder, the index, th
 from __future__ import annotations
 
 import json
+import os
 import re
+import sqlite3
 import threading
 from types import SimpleNamespace
 
@@ -272,8 +274,11 @@ def test_the_factorys_own_questions_are_left_as_they_are(books, tmp_path):  # no
     assert [q.text for q in messages.pending("books")] == [PHRASE, PHRASE]
 
 
-def test_a_row_deleted_while_it_was_being_sealed_is_not_brought_back(books, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("store", ["rewrites in place", "only records"])
+def test_a_row_deleted_while_it_was_being_sealed_is_not_brought_back(books, monkeypatch, store):  # noqa: F811
     _written_before(books, monkeypatch)
+    if store == "only records":
+        monkeypatch.delattr(type(seal_written._sink()), "rewrite_extra")
     again = transcript._sealed_extra
 
     def deleted_meanwhile(extra, scope, conversation):
@@ -283,6 +288,75 @@ def test_a_row_deleted_while_it_was_being_sealed_is_not_brought_back(books, monk
         return made
 
     monkeypatch.setattr(transcript, "_sealed_extra", deleted_meanwhile)
-    _run("--apply")
+    ran = _run("--apply")
 
+    assert ran.exit_code == 1 and "deleted while it was being sealed" in ran.output
     assert transcript.of_conversation(books, ROOM) == []
+    assert not sealed._key_path(product_key(books), ROOM).exists()
+    assert [t.text for t in transcript.of_conversation(books, ANA)] == [PHRASE, OTHER]
+
+
+def test_a_session_a_dead_worker_left_open_is_counted_and_packed(books, tmp_path, monkeypatch):  # noqa: F811
+    _written_before(books, monkeypatch)
+    assert _run("--apply").exit_code == 0
+    home = places.home(books, ANA)
+    box, _taken = at_rest._open(books, ANA, home, True)
+    (box / home.name / "late.txt").write_text(WORD)
+    assert at_rest._readable(home) == []
+
+    assert _counts(books)["session homes"].readable == 1
+    ran = _run("--apply")
+
+    assert ran.exit_code == 0, ran.output
+    assert not box.exists() and _on_disk(tmp_path, WORD) == []
+    assert at_rest._plain(books, ANA, home / at_rest.PACK).extractfile(
+        "late.txt").read() == WORD.encode()
+
+
+def test_the_files_sent_keep_their_order(books, monkeypatch):  # noqa: F811
+    was = _written_before(books, monkeypatch)
+    key, root = was["key"], attachments._root(was["key"])
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")
+    sent = [attachments.store(key, conversation=ANA, name=f"{n}.txt", data=f"file {n}".encode()).id
+            for n in range(6)]
+    # one of them was sent in the room too: each claim is sealed on its own
+    assert attachments.store(key, conversation=ROOM, name="3.txt", data=b"file 3").id == sent[3]
+    monkeypatch.delenv(sealed.SWITCH_ENV)
+    for at, ident in enumerate(sent):
+        os.utime(root / f"{ident}.json", (1000 + at, 1000 + at))
+
+    assert _run("--apply").exit_code == 0
+
+    listed = [f["id"] for f in attachments.listed_in(key, ANA) if f["id"] in sent]
+    assert listed == sent[::-1]
+    for conversation in (ANA, ROOM):
+        copy = attachments._sealed_dir(key, conversation) / f"{sent[3]}.json"
+        assert copy.stat().st_mtime == 1003
+
+
+@pytest.mark.parametrize("schema", ["2", "1"])
+def test_counting_leaves_an_index_of_another_schema_as_it_is(books, monkeypatch, schema):  # noqa: F811
+    was = _written_before(books, monkeypatch)
+    path = Index(was["key"]).path
+    with sqlite3.connect(path) as con:
+        con.execute("UPDATE meta SET value = ? WHERE key = 'schema'", (schema,))
+    con.close()
+
+    assert _counts(books)["search index lines"].readable == 3
+
+    with sqlite3.connect(path) as con:
+        assert con.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone() == (schema,)
+    con.close()
+
+
+def test_what_failed_is_said_without_what_a_person_wrote(books, monkeypatch):  # noqa: F811
+    _written_before(books, monkeypatch)
+    path = case._path(books)
+    held = json.loads(path.read_text())
+    held["cases"][0]["facts"] = {WORD: PHRASE}
+    path.write_text(json.dumps(held))
+
+    ran = _run()
+
+    assert ran.exit_code == 1 and "intake cases" in ran.output
+    assert WORD not in ran.output and "ValidationError" in ran.output

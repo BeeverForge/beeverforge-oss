@@ -289,9 +289,12 @@ def sealed_claims(key: str) -> int:
 def seal_claim(key: str, *, conversation: str, ident: str) -> None:
     """One conversation's claim on a file of the shared layout, made its sealed copy. The claim
     is dropped, and the bytes with the last one, only after the copy read back as the file is;
-    RAISES otherwise."""
+    RAISES otherwise. The copy keeps the moment the file was sent, which orders a conversation's
+    files (`listed_in`)."""
     root = _root(key)
-    known = json.loads((root / f"{ident}.json").read_text(encoding="utf-8"))
+    meta = root / f"{ident}.json"
+    sent = meta.stat().st_mtime
+    known = json.loads(meta.read_text(encoding="utf-8"))
     name = str((known.get("names") or {})[_digest(conversation)])
     data = (root / "blobs" / ident).read_bytes()
     _keep_sealed(key, conversation=conversation, ident=ident, name=name,
@@ -301,6 +304,7 @@ def seal_claim(key: str, *, conversation: str, ident: str) -> None:
     if (about is None or about["name"] != name or sealed.unseal_bytes(
             key, conversation, copy.read_bytes(), place=f"file/{ident}") != data):
         raise sealed.SealError("the sealed copy did not read back")
+    os.utime(copy.with_name(f"{ident}.json"), (sent, sent))
     _drop_shared(key, conversation=conversation, ident=ident)
 
 
@@ -507,6 +511,7 @@ def _drop_shared(key: str, *, conversation: str, ident: str) -> bool:
     lock = lock_beside(meta)
     lock.acquire(timeout=10.0)
     try:
+        sent = meta.stat().st_mtime
         known = json.loads(meta.read_text(encoding="utf-8"))
         names = dict(known.get("names") or {})
         if names.pop(mine, None) is None:
@@ -514,6 +519,7 @@ def _drop_shared(key: str, *, conversation: str, ident: str) -> bool:
         if names:
             replace_atomically(meta, json.dumps({**known, "names": names}, ensure_ascii=False,
                                                 sort_keys=True))
+            os.utime(meta, (sent, sent))    # the others were sent it when they were
         else:
             (root / "blobs" / ident).unlink(missing_ok=True)
             meta.unlink(missing_ok=True)
