@@ -39,8 +39,12 @@ def said(left: Sequence[LeftToAPerson], language: str | None = None) -> str:
     """Why the merge is a person's, as a clause that follows "because"."""
     def named(x: LeftToAPerson) -> str:
         why = say(NARRATION, f"left.{x.why}", language)
+        also = ""
+        if d := x.undeferred:
+            also = " — " + say(NARRATION, f"merge.undeferred.{d.why}", language,
+                               criterion=d.criterion, card=d.card)
         if not x.what:
-            return why
+            return why + also
         if x.why == "pass-switched-off":
             what = "; ".join(switched_off.said(w, language) for w in x.what[:_NAMED])
         else:
@@ -48,7 +52,7 @@ def said(left: Sequence[LeftToAPerson], language: str | None = None) -> str:
                 f"`{w}`" for w in x.what[:_NAMED])
         more = max(x.n, len(x.what)) - _NAMED
         return f"{why} ({what}" + (
-            say(NARRATION, "left.more", language, n=more) if more > 0 else "") + ")"
+            say(NARRATION, "left.more", language, n=more) if more > 0 else "") + ")" + also
 
     return "; ".join(named(x) for x in left[:_REASONS])
 

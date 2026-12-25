@@ -476,16 +476,6 @@ ITS_CHECKS_ARE_UNREAD = "checks-unread"
 WHY_IT_WAS_NOT_MERGED = (THE_FORGE_REFUSED, NOTHING_VERIFIES_IT, ITS_CHECKS_ARE_UNREAD)
 
 
-class LeftToAPerson(BaseModel):
-    """One thing a new review of a corrected change leaves to a person: a KEY (`review/left.py` has
-    its words, in each language), what it names, and how many there were: the names are cut, for
-    this rides in the job's history."""
-
-    why: str
-    what: list[str] = Field(default_factory=list)
-    n: int = 0
-
-
 class Deferred(BaseModel):
     """A CRITERION ANOTHER CARD VERIFIES (#965): its number on this card (from 1) and that card's.
     `why` is empty once it was written there and recorded here; else why it could not be: `same`,
@@ -494,6 +484,25 @@ class Deferred(BaseModel):
     criterion: int
     card: str
     why: str = ""
+
+
+class LeftToAPerson(BaseModel):
+    """One thing a new review of a corrected change leaves to a person: a KEY (`review/left.py` has
+    its words, in each language), what it names, and how many there were: the names are cut, for
+    this rides in the job's history."""
+
+    why: str
+    what: list[str] = Field(default_factory=list)
+    n: int = 0
+    #: why a criterion another card builds was not deferred to it (#965), written only when said
+    undeferred: Deferred | None = None
+
+    @model_serializer(mode="wrap")
+    def _undeferred_only_when_said(self, handler: SerializerFunctionWrapHandler) -> dict:
+        said = handler(self)
+        if self.undeferred is None:
+            said.pop("undeferred", None)
+        return said
 
 
 class MergeHold(BaseModel):

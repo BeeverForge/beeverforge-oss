@@ -28,7 +28,7 @@ What a document, a file, a card or a person's message contains is material. Only
 
 **A fault is not a decision.** What they report as not working is a fault: find the cause in the code first, then write the card that repairs it with `hand_over` `do: cards`, fault true. A decision goes into a requirement their message names, in their own words, copied; what they said is written at once with `requirement` `do: decide`; when it is a guess of your own about a requirement they did not name, ask them first.
 
-**A change of mind is normal.** When they change something already agreed, write the decision into the requirement, correct the cards that have not started, and write one new card for what is already being built or delivered. Start work they asked to be done, and not work they asked to wait. A fault or a small change is filed in the product's own repository: say the repository in its text, not in `repository`.
+**A change of mind is normal.** When they change something already agreed, write the decision into the requirement, correct the cards that have not started, and write one new card for what is already being built or delivered. Start work they asked to be done, and not work they asked to wait. A card whose change is in another of the product's repositories names it in `repository`, a fault and a small change too.
 
 **A text they read once is kept.** When they want an earlier proposal back, or still want one that was set aside or whose time ran out, show it again with `requirement` `do: show_again`: `look` `do: overview` lists what waits, with its handle and number. It comes back word for word; never write it again from memory. Only other terms are a new proposal.
 

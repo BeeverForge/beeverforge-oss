@@ -234,6 +234,7 @@ def _what_holds_it(manifest: Manifest, result: RunResult) -> LeftToAPerson:
     from beeverforge.orchestrator.merge_policy import (
         _not_verified,
         plan_of,
+        rejects,
         verified_in_its_kind,
     )
     from beeverforge.orchestrator.risk import of_attempt
@@ -242,14 +243,16 @@ def _what_holds_it(manifest: Manifest, result: RunResult) -> LeftToAPerson:
     if review is None or not_a_verdict(review):
         return _named("review-unread")
     open_ = sorted({i for i, _why in plan.not_proven} | {*plan.undecided, *plan.unread})
+    # a rejected review whose only open criteria are another card's: the rejection is what holds
+    only_elsewhere = rejects(review) and set(open_) <= {i for i, _card in plan.elsewhere}
     for why, held, what in (
             ("checks", not result.all_passed,
              [v.name for v in result.validations if not v.advisory and not v.passed]),
             ("not-met", plan.not_met, [i + 1 for i, _why in plan.not_met if i >= 0]),
             ("by-hand", plan.by_hand, [i + 1 for i in plan.by_hand]),
-            ("not-proven", open_ if result.proofs else
+            ("not-proven", not only_elsewhere and open_ if result.proofs else
              _not_verified(review) and not verified_in_its_kind(result), [i + 1 for i in open_]),
-            ("not-approved", review.decision == "rejected", ()),
+            ("not-approved", rejects(review), ()),
             ("suppression", result.added_suppressions, sorted(set(result.added_suppressions))),
             ("loosened", result.checks_loosened, result.checks_loosened),
             ("risk", risk.needs_a_human, risk.undeclared_paths or risk.driven_by),
@@ -259,5 +262,8 @@ def _what_holds_it(manifest: Manifest, result: RunResult) -> LeftToAPerson:
              and (result.knowledge_stance in {"amber", "dark"} or result.knowledge_unreadable), ()),
             ("look", result.preview_required, ())):
         if held:
-            return _named(why, what)
+            named = _named(why, what)
+            if why == "not-proven":
+                named.undeferred = result.not_deferred
+            return named
     return _named("rules")
