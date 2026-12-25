@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from beeverforge.memory import people
 from beeverforge.product.index import search as index_search
+from beeverforge.roles import own_work
 from tests.a_product_session import ADMIN, OUTSIDER, git_bed, session  # noqa: F401
 
 PRIVATE = "person:ana"
@@ -161,3 +162,15 @@ def test_a_search_that_finds_nothing_says_it_and_never_that_the_product_holds_no
 def test_a_search_with_no_words_is_refused(session):
     text, refused = session.call(session.desk(), "search", text="  ")
     assert refused and "Say what to look for" in text
+
+
+def test_a_person_who_asks_what_is_kept_about_them_is_shown_all_of_it(session):
+    """The newest forty were listed, and nothing said that there were more."""
+    session.wrote("what do you keep about me?", conversation=PRIVATE)
+    me = people.person_digest(PRIVATE, ADMIN)
+    told = [f"Prefers the report number {n}." for n in range(45)]
+    for fact in told:
+        assert own_work.keep_on_their_card(session.project, fact, "preference", ADMIN, PRIVATE)
+    assert len(people.card_of(session.project, me)) == len(told)
+    text, refused = session.call(session.desk(conversation=PRIVATE), "forget_kept")
+    assert not refused and [fact for fact in told if fact not in text] == []

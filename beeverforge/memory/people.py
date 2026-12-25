@@ -70,11 +70,10 @@ VIEW_LABELS = ("view", "concern", "preference", "constraint")
 
 #: The ticket of an event that belongs to no conversation.
 NO_CONVERSATION = "product"
-#: How long one entry's text may be, and how many entries a card keeps.
+#: How long one entry's text may be.
 TEXT_CHARS = 300
 #: why a correction did not happen when the store did not take its row
 NOT_WRITTEN = "not written"
-CARD_ENTRIES = 40
 #: How many rows one page of a scan holds.
 PAGE_ROWS = 1000
 
@@ -295,10 +294,11 @@ def live(project, *, scope: str = "", person: str | None = None) -> list[Entry]:
 
 
 def card_of(project, person: str) -> list[Entry]:
-    """A person's own card: what they asked, decided and prefer, and what is open with them."""
+    """A person's own card, whole: what they asked, decided and prefer, and what is open with
+    them. It is what they are shown when they ask what is kept about them, so nothing is cut."""
     if not person:
         return []
-    return live(project, scope=PERSON, person=person)[:CARD_ENTRIES]
+    return live(project, scope=PERSON, person=person)
 
 
 # ── a person's correction ───────────────────────────────────────────────────────────────────────
