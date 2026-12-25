@@ -98,38 +98,45 @@ git --version
 gh --version              # GitHub deployments ONLY — Azure DevOps and Jira never need it
 ```
 
-**The virtualenv must be built by a 3.12+ interpreter, and on many machines `python3` is not
-one.** macOS with Homebrew and most Debian/Ubuntu images ship an older `python3`; a venv built
-on it is created happily and fails four commands later, at `pip install`, with an error about a
-version you thought you had just checked. The venv itself is not optional either: modern
-pythons refuse a bare `pip install` (PEP 668), and the CLI lands in `.venv/bin/`.
-
-So pick the interpreter deliberately — one of these three, whichever matches your machine:
+Start in the root of your BeeverForge checkout, where the Makefile lives. If you haven't
+cloned it yet, run these commands first.
 
 ```bash
-python3 -m venv .venv          # if `python3 --version` above said 3.12 or newer
-python3.13 -m venv .venv       # or whichever versioned binary you DO have (3.12 / 3.13 / 3.14)
-uv venv --python 3.12 .venv    # or let uv fetch one — it installs the interpreter if missing
+git clone https://github.com/BeeverForge/beeverforge-oss.git
+cd beeverforge-oss
 ```
 
-Then, whichever you used:
+Create `.venv` here with **one** of the following commands. Python 3.12 or newer is
+required. If `python3` is older, use a versioned interpreter or let `uv` fetch one.
+On macOS you can install Python with `brew install python@3.12`.
+The `--seed` flag installs `pip` inside the environment so `make install` can use it.
 
 ```bash
-git clone https://github.com/BeeverForge/beeverforge-oss.git && cd beeverforge-oss
+python3 -m venv .venv               # if python3 is 3.12 or newer
+python3.12 -m venv .venv            # or use the versioned Python executable
+uv venv --python 3.12 --seed .venv  # if you use uv
+```
+
+If Debian or Ubuntu reports that `ensurepip` is missing, install the matching
+`venv` package (for example, `python3.12-venv`) and repeat the creation step.
+
+Activate the environment in the same directory. Check that Python is at least 3.12
+and that `pip` points into this checkout's `.venv` before installing.
+
+```bash
 source .venv/bin/activate
-python --version          # ← confirm 3.12+ HERE. This is the check that saves the next four commands
-make install              # pip install -e '.[dev]'
+python --version
+command -v pip
+make install
 beeverforge --help
 ```
 
-Nothing 3.12+ on the machine and no `uv`? `brew install python@3.12` (macOS) or your
-distribution's package, then use that binary in the first block.
-
-A contributor runs the stack from their own checkout rather than from the published images —
-one profile and one flag, and `make build` is the command that carries both:
+If you use Compose, create `.env.compose` as described in §0c before starting
+the stack. You can use `make build` in place of the Compose command in that
+section. Skip the Compose steps for the one-machine setup.
 
 ```bash
-make build                # docker compose --profile build up -d --build
+make build  # docker compose --env-file .env.compose --profile build up -d --build
 ```
 
 The profile is not optional: `base-image`, `sandbox-image` and `cli` sit behind it precisely so a
