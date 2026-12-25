@@ -1,0 +1,90 @@
+{
+  "name": "beeverforge",
+  "networks": {
+    "default": {
+      "name": "beeverforge_default"
+    }
+  },
+  "services": {
+    "api": {
+      "build": {
+        "context": "/pv/base/harbourline",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      },
+      "environment": {
+        "DATABASE_URL": "postgres://app@db:5432/app"
+      },
+      "healthcheck": {
+        "interval": "2s",
+        "retries": 30,
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health')"
+        ],
+        "timeout": "5s"
+      },
+      "networks": {
+        "default": null
+      }
+    },
+    "db": {
+      "environment": {
+        "POSTGRES_DB": "app",
+        "POSTGRES_HOST_AUTH_METHOD": "trust",
+        "POSTGRES_USER": "app"
+      },
+      "healthcheck": {
+        "interval": "2s",
+        "retries": 30,
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -U app -d app"
+        ],
+        "timeout": "5s"
+      },
+      "image": "postgres:16",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "source": "db-data",
+          "target": "/var/lib/postgresql/data",
+          "type": "volume",
+          "volume": {}
+        }
+      ]
+    },
+    "web": {
+      "build": {
+        "context": "/pv/base/harbourline-web",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "api": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "environment": {
+        "API_URL": "http://api:8000"
+      },
+      "networks": {
+        "default": null
+      }
+    }
+  },
+  "volumes": {
+    "db-data": {
+      "name": "beeverforge_db-data"
+    }
+  }
+}
