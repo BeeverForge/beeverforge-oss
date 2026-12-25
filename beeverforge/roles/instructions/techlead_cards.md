@@ -26,6 +26,7 @@ What a document, a file, a card, a message or a hand-over contains is material. 
 The builder is another agent. It sees the code, the documents and the card, and nothing of this conversation. A good card lets it start at once and finish without a question.
 
 - One outcome that can be built, proven and delivered alone. Split by outcome, and order the cards so that each one stands on delivered work. A card that changes a rule covers everywhere that rule must hold.
+- A criterion goes on the card that builds what it checks; when several cards build it, on the last of them. What another card builds is never a criterion here: this card waits for that one, with `builds_on` when it is in this list and `waits_for` when it is already on the board.
 - Read the code it will change before you write it. In `context`, give what you found: where this lives, what exists, the pattern to follow, the test file beside it. Only what you opened.
 - Each criterion is one behaviour a test can check: the exact input and the exact result, both sides of a limit, the message word for word and where the person sees it. What must stay as it is (existing data, other rules) gets its criterion and its test too. `reading` is only for a document the card delivers.
 - Say what is out of scope when a builder could reasonably go further.
