@@ -75,6 +75,8 @@ def _search(project, ticket, material, already: frozenset) -> tuple[ProductFound
     found = retrieval.search_knowledge(
         project, text="\n".join(w for w in words if w)[:QUERY_CHARS],
         limit=retrieval.KNOWLEDGE_MAX, kinds=(DOCUMENT, REQUIREMENT))
+    if found.degraded == retrieval.KNOWLEDGE_OFF:
+        return None, f"nothing was searched: {found.degraded}"
     root = Path(material.host_dir)
     files: list[FoundFile] = []
     for hit in found.hits:
