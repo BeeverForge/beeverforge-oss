@@ -61,13 +61,6 @@ def installation_portuguese(project) -> str:
 CLICKED_YES = "sim"
 
 
-def _leans(project) -> bool:
-    """Whether a message is read for the one language it has any evidence of (`spoken.leaning`):
-    for a project whose conversations are sessions, where a reply is held against the language
-    their message is in. A classic project's turns are read as they always were."""
-    return str(getattr(getattr(project, "product", None), "conversation", "") or "") == "session"
-
-
 def _said_before(project, conversation: str, *, room: str = "") -> list[str]:
     """What people wrote in `conversation` (and in its `room`), newest first, a clicked yes left out
     when anything else was said. [] when the record cannot be read, said in the log."""
@@ -111,7 +104,7 @@ def of_the_conversation(project, conversation: str) -> str:
     said = _said_before(project, conversation) if str(conversation or "").strip() else []
     if not said:
         return declared
-    return spoken.heard(said[0], before=said[1:], project=declared, lean=_leans(project),
+    return spoken.heard(said[0], before=said[1:], project=declared, lean=True,
                         portuguese=installation_portuguese(project)) or declared or "en"
 
 
@@ -136,14 +129,13 @@ def of_their_words(project, message) -> str:
     found = spoken.read(text)
     # A PORTUGUESE THAT NAMES NO VARIANT (`pt`) TAKES THE CONVERSATION'S, as `speaking` promises:
     # only a message that is clear alone skips the history
-    lean = _leans(project)
     if found is not None and found != "pt":
-        return spoken.heard(text, project=declared, portuguese=plain, lean=lean) or ""
+        return spoken.heard(text, project=declared, portuguese=plain, lean=True) or ""
     earlier = _said_before(project, message.conversation, room=message.room)
-    if not any(spoken.read(said) or (lean and spoken.leaning(said)) for said in earlier):
+    if not any(spoken.read(said) or spoken.leaning(said) for said in earlier):
         earlier = earlier + _theirs(project, getattr(message, "speaker", "") or "",
                                     message.conversation)
-    return spoken.heard(text, before=earlier, project=declared, portuguese=plain, lean=lean) or ""
+    return spoken.heard(text, before=earlier, project=declared, portuguese=plain, lean=True) or ""
 
 
 def speaking_in(project, language: str | None):
