@@ -215,16 +215,18 @@ async def _start(env, issue: str = "10"):
 
 
 async def _hours(env, hours: int) -> None:
-    """`hours` of the engine's clock, a quarter at a time: the engine answers one long sleep only
-    when everything in it ran, which on a busy machine outlives the call that asked. A quarter that
-    did is asked again: a task a stopped worker held keeps the clock still until it times out."""
-    for _ in range(hours * 4):
+    """`hours` of the engine's clock, five minutes at a time: the engine answers one long sleep only
+    when everything in it ran (a job at its gate asks after its pull request every minute), which on
+    a busy machine outlives the call that asked. A step that did is asked again: a task a stopped
+    worker held keeps the clock still until it times out. So is one whose connection broke."""
+    for _ in range(hours * 12):
         for left in (2, 1, 0):
             try:
-                await env.sleep(timedelta(minutes=15))
+                await env.sleep(timedelta(minutes=5))
                 break
             except RPCError as exc:
-                if not left or "Timeout expired" not in str(exc):
+                if not left or not any(said in str(exc) for said in (
+                        "Timeout expired", "h2 protocol error")):
                     raise
 
 
