@@ -664,7 +664,9 @@ engine's retention ends it. The engine's web page and the `temporal` command lin
 payloads, while the factory's own reads (the panel, `beeverforge` commands) still show what they
 showed. **Every process that talks to the engine** (the worker, the panel, a `beeverforge` command,
 a chat add-on) therefore needs the same installation key and keys folder. A worker that cannot have
-the key does not start: it says why and exits, and the work waits for it in the engine.
+the key does not start: it says why and exits, and the work waits for it in the engine. A
+`beeverforge` command run where the keys folder is empty makes a key of its own, and the worker
+cannot open what that command sends to the engine: run it where the keys are.
 
 Each conversation has a key of its own, kept wrapped by the installation's key in the keys folder.
 **Deleting a conversation deletes its key**, so no copy of what it sealed opens again.
@@ -727,7 +729,9 @@ remembers which key wrapped the conversation keys, and any other one is refused,
 value of the secret, or naming another vault or secret with a different value, stops sealing and
 reading until the old value is back. The one change that moves by itself is from the factory's own
 file to a vault or a secret you name: name it for **both** the worker and the panel, and at their
-next start the conversation keys are wrapped again and `installation.key` is removed.
+next start the conversation keys are wrapped again and `installation.key` is removed. The former key
+stays in the keys folder, wrapped by the new one, because the engine still holds what it sealed.
+Restart every process that was running with it.
 
 **What was written before is sealed by one command.** An upgrade seals what is written from then on;
 what was already there stays readable until this is run:
@@ -740,7 +744,18 @@ beeverforge seal --apply    # seals, removes the readable copies, counts before 
 
 `beeverforge seal <project>` looks at that project's product alone; with no name, at every
 registered project. Stop the worker and the panel for the run, and give the command the same key and
-keys folder they have. For each product it says, place by place, how many things rest **readable**
+keys folder they have. The worker has to have started once since the upgrade: `--apply` refuses beside a
+keys folder that was never used, because the worker could not read what it sealed there. Its first line shows the key id and the keys folder id, which
+must be those of the worker's `BEEVERFORGE_SEALING` line. In a compose deployment, where `exec` needs
+a worker that is running, use a container of the worker's own for the run:
+
+```sh
+docker compose --env-file .env.compose stop worker core panel
+docker compose --env-file .env.compose run --rm --no-deps worker python -m beeverforge.cli seal --apply
+docker compose --env-file .env.compose start worker core panel
+```
+
+For each product it says, place by place, how many things rest **readable**
 and how many **sealed**: lines of the record, running summaries, proposals waiting for a yes, drafts
 the role keeps for a yes, the terms of proposals, questions a card was held on by an earlier
 version, files sent (one for each conversation that was sent a file), session homes, copies of sent
@@ -748,7 +763,8 @@ files an earlier version left beside a session, conversation lines in the search
 recorded with their words, `recall-index.json` files and intake cases. The last three of search only
 remove: nothing is sealed there, except in the cases.
 
-A thing is removed only after its sealed copy was read back. What cannot be sealed stays as it is, is
+A thing is removed only after its sealed copy was read back, except what nothing reads any more: a
+line of a proposal that a crash cut in half is deleted. What cannot be sealed stays as it is, is
 named, and the command exits 1; run it again once the cause is gone. A file or a session whose
 conversation the installation no longer knows cannot be sealed, because there is no key to seal it
 with: it stays readable until you delete it. With `BEEVERFORGE_SEAL=off`, or with the key not

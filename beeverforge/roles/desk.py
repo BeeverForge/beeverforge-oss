@@ -527,9 +527,13 @@ class Shelf:
 
     def words_at_rest(self) -> list[tuple[int, str, bool]]:
         """Every proposal that holds words: its number, its conversation, and whether any of them
-        rests readable. Writes nothing."""
+        rests readable. A line a crash cut may hold some and says of no proposal: it is 0's.
+        Writes nothing."""
         found: dict[int, tuple[str, bool]] = {}
-        for _line, row in self._lines() if self._rows.is_file() else ():
+        for line, row in self._lines() if self._rows.is_file() else ():
+            if line.strip() and not row:
+                found[0] = ("", True)
+                continue
             words = [row[n] for n in _WORDED if row.get(n)]
             if words:
                 number = int(row.get("proposal") or 0)
@@ -540,12 +544,15 @@ class Shelf:
                 for number, (conversation, bare) in sorted(found.items())]
 
     def seal_proposal(self, number: int) -> None:
-        """A proposal written readable, sealed. RAISES, leaving it as it is, when it cannot be."""
+        """A proposal written readable, sealed. RAISES, leaving it as it is, when it cannot be.
+        With 0, the lines a crash cut are dropped: nothing reads them, and they may hold words."""
         from beeverforge.util.filelock import replace_atomically
 
         with self._alone():
             out = []
             for line, row in self._lines():
+                if not number and line.strip() and not row:
+                    continue
                 bare = int(row.get("proposal") or 0) == number and any(
                     row.get(n) and not (isinstance(row[n], str) and sealed.is_sealed(row[n]))
                     for n in _WORDED)

@@ -88,6 +88,8 @@ def open_cut_text(opener: sealed.Opener, value: str) -> str:
         return opener.text(value, place=TEXT)
     first, *rest = value.split(_PART)
     said = opener.text(first, place=TEXT)
+    if said == first:   # not sealed: somebody wrote it so, dots and all
+        return value
     for part in rest:
         try:
             opened = opener.text(part, place=TEXT)

@@ -618,7 +618,12 @@ async def main() -> None:
     # A WORKER WITHOUT THE KEY TAKES NO WORK: it could not read what waits for it, and each task it
     # took and failed would be an attempt spent
     if sealed.sealing_on():
-        sealing.key()
+        try:
+            sealing.key()
+        except OSError as exc:
+            raise sealed.NoInstallationKey(
+                f"the keys folder {sealed.keys_dir()} could not be read or written "
+                f"({exc.strerror or exc}): the worker needs it before it takes work") from exc
     # ADR-0037 D2: the harness toolbox, copied out of the image into the volume the BOXES mount.
     # Same shape as the registry seed above and for the same reason — the image carries it, the
     # volume outlives the image — and idempotent, so a restart is not an 800 MB re-copy.
