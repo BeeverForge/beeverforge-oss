@@ -44,8 +44,7 @@ from beeverforge.roles.tool import TEXT, Done, Refused, Tool, arguments, said
 
 log = logging.getLogger("beeverforge.roles")
 
-PHASE = "product_breakdown"
-#: Where the Tech Lead writes the cards, the turn is counted under its own name.
+#: The Tech Lead writes the cards, and the turn is counted under its own name.
 TECH_LEAD_PHASE = "techlead_breakdown"
 
 #: How much of the conversation a requirement came from the Tech Lead is handed, in lines and in
@@ -75,8 +74,7 @@ def cards_of(project, number: int, *, actor: str, asked_for: bool, conversation:
             return no
         # A TURN THAT ENDED, WHOSE WORKER WENT AWAY AFTER IT: what it came to is kept by its own
         # record, and nothing is written, queued or told twice whatever the titles say now
-        if who_writes_cards.the_tech_lead(project) and run and (kept := prepared.rows_kept(
-                project, f"{int(number)}-{run}")) is not None:
+        if run and (kept := prepared.rows_kept(project, f"{int(number)}-{run}")) is not None:
             return kept
         work = _Work(project, module, requirement, actor=actor, asked_for=asked_for,
                      conversation=conversation, requester=requester, run=run, handed=handed)
@@ -134,12 +132,11 @@ class _Work:
         self.project, self.module, self.requirement = project, module, requirement
         self.actor, self.conversation, self.requester = actor, conversation, requester
         self.handed, self.run = str(handed or "").strip(), run
-        self.tech_lead = who_writes_cards.the_tech_lead(project)
         self.number, self.path = int(requirement.number), getattr(requirement, "path", "")
         #: the terms the work was begun on, and what stopped them standing, when something did
         self.terms, self.gone = prepared.terms_of(module, self.number), ""
         self.lang = getattr(project, "language", None)
-        kind = "techlead-breakdown" if self.tech_lead else "breakdown"
+        kind = "techlead-breakdown"
         self.place = (factory_turn.Place.of(project, f"{kind}:{self.number}:{run}") if run
                       else factory_turn.Place.new(project, f"{kind}:{self.number}"))
         #: what the breakdown comes to when there is nothing to ask a model: [] when there is
@@ -256,8 +253,7 @@ class _Work:
             requester=self.requester, conversation=self.conversation, owed=False)
         self.keep([self._row(one, part) for one, part in zip(filed.cards, parts, strict=True)])
         return product_tools._what_was_filed(
-            filed, len(drafts), False, self.requirement, warnings,
-            by_the_tech_lead=self.tech_lead)
+            filed, len(drafts), False, self.requirement, warnings, by_the_tech_lead=True)
 
     def _nothing_appeared(self, module) -> None:
         """A CARD OF THIS REQUIREMENT WRITTEN MEANWHILE, by hand or in a conversation, may be one of
@@ -360,9 +356,9 @@ class _Work:
             factory_turn.erase(self.project, self.module, self.place)
             raise
         key = f"{self.number}-{self.run}" if self.run else ""
-        if self.tech_lead and not self.gone:
+        if not self.gone:
             self.gone = prepared.standing(self.module, self.number, self.terms)
-        if self.tech_lead and self.gone:
+        if self.gone:
             # IT STOPPED STANDING WHILE IT WAS WRITTEN: what was written comes off the board, and
             # the person is told in one sentence
             taken = prepared.take_back(
@@ -374,7 +370,7 @@ class _Work:
                                       language=self.lang)]
         # WHAT WAS WRITTEN IS KEPT BEFORE THE PLACE GOES: what a round run again finds on the board
         # is no longer new, and the queue is owed the cards this one wrote (`prepared.queue`)
-        if self.tech_lead and self.run:
+        if self.run:
             prepared.keep_written(self.project, f"{self.number}-{self.run}", rows,
                                   terms=self.terms)
             prepared.keep_rows(self.project, f"{self.number}-{self.run}", rows)
@@ -390,7 +386,7 @@ class _Work:
                 self.project, self.module, place=self.place, turn=self.place.name, via="api",
                 role=self._role(),
                 about=f"{self.requirement.title}\n{self.requirement.body}", said=self._told,
-                unread=True, agent=self.module._techlead_harness() if self.tech_lead else None)
+                unread=True, agent=self.module._techlead_harness())
         except factory_turn.CannotBeAsked as why:
             rows = self.rows()
             if not rows:
@@ -408,13 +404,10 @@ class _Work:
         return rows + [row for row in there if as_titled(row.part) not in said_of]
 
     def _role(self) -> Role:
-        """The role of this turn: the Tech Lead's where it writes the cards, with its page and its
-        own name for what it costs; the product role's otherwise."""
-        if self.tech_lead:
-            return Role(phase=TECH_LEAD_PHASE, instructions=who_writes_cards.TECH_LEAD_WRITES,
-                        tools=self.tools(), seconds=SECONDS)
-        return Role(phase=PHASE, instructions=session.page_of(self.project), tools=self.tools(),
-                    seconds=SECONDS)
+        """The role of this turn: the Tech Lead's, with its page and its own name for what it
+        costs."""
+        return Role(phase=TECH_LEAD_PHASE, instructions=who_writes_cards.TECH_LEAD_WRITES,
+                    tools=self.tools(), seconds=SECONDS)
 
     def _followed(self, rows: list[WriteResult]) -> None:
         """What follows from what was written: the delivery is owed for the cards found too, and
@@ -476,8 +469,8 @@ class _Work:
         return "\n\n".join(x for x in (
             f"[{session._now(self.project)}, the factory writes. This is NOT a person talking to "
             f"you: {self.actor or 'somebody who may'} asked, "
-            + ("through the product role, " if self.tech_lead else "outside any conversation, ")
-            + f"for {number} to be turned into cards. It is agreed, and that is the yes its cards "
+            "through the product role, "
+            f"for {number} to be turned into cards. It is agreed, and that is the yes its cards "
             "need: "
             "nothing is shown to anybody first. Here you read, write its cards with "
             "`write_cards`, and say with `no_card_for` what you write no card for. You can do "
@@ -487,7 +480,7 @@ class _Work:
             f"{number} “{self.requirement.title}”, whole:\n\n{self.requirement.body}",
             ("What the product role found while it looked, for you. It is a lead and not the "
              f"truth: the code is.\n\n{self.handed}" if self.handed else ""),
-            self._passage() if self.tech_lead else "",
+            self._passage(),
             f"Cards there already for it. What one of them carries is not written again:\n{there}"
             if there else "No card was written for it yet.",
             (("ONLY THESE PARTS were asked for, and no other card may be written. Each is one "

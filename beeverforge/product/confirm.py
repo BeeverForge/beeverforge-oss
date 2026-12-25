@@ -1810,8 +1810,8 @@ def _also_broke_it_down(number: int, user: str, head: str, lang, project, *,
     one id per requirement, and nothing shared told the two apart: accepting from the panel while
     the conversation said yes broke the requirement down twice. Both start the same workflow now,
     and the engine runs one of it at a time. The conversation the staged entry was asked in, and
-    who asked (as `_whose` reads them), go with it: that conversation is told what was filed when
-    it ends (`breakdown_told`), and the delivery loop is announced there.
+    who asked (as `_whose` reads them), go with it: that conversation is told when it ends (the
+    activity's `_the_work_is_told`), and the delivery loop is announced there.
 
     THE BREAKDOWN MUST NEVER BE ABLE TO COST THE AGREEMENT. The promise is already written and
     pushed when this runs, so an engine that does not answer ends with the client still told,
@@ -1849,58 +1849,6 @@ def _also_broke_it_down(number: int, user: str, head: str, lang, project, *,
                                            language=lang)
 
 
-def breakdown_told(project, number: int, results, *, asked_for: bool, module=None,
-                   language: str | None = None) -> str:
-    """What a breakdown filed, as the conversation that started it is told when it ends (#563 slice
-    18b, ADR-0051 D18 item 3) — the sentences the turn and the acceptance answered with while each
-    ran the breakdown in its own process, unchanged. `results` is `break_down`'s list, None for a
-    breakdown that did not finish; `module` names the board's columns, built here when not handed
-    one;
-    `language` is the conversation's, the project's when not given.
-
-    Two shapes, and they are not the same news:
-      - a person asked (`asked_for`): the breakdown sentence, which says what landed, what was
-        already there, what failed and why — the module's refusal of an unagreed requirement too;
-      - an acceptance's second act: the same sentence when something landed, or when a card only
-        its writer can mend is asked for again or told to the operators (`retry`, `notice`); the
-        module's own refusal of a reading of the code (#182); and otherwise that nothing was
-        filed, that the agreement holds, and that asking again retries."""
-    lang = language or getattr(project, "language", None)
-    if results is None:
-        # IT DID NOT FINISH, AND MAY HAVE FILED SOME (review of #619): never "nothing was filed"
-        from beeverforge.product.voice import breakdown_did_not_finish
-
-        return breakdown_did_not_finish(number=number, agreed=not asked_for, language=lang)
-    if gone := next((r for r in results if getattr(r, "no_longer_stands", False)), None):
-        # said once, as the writer said it (`prepared.standing`)
-        return _client_detail(str(gone.detail), lang, project=project, refused=True)
-    if any(getattr(r, "nothing_to_build", False) for r in results):
-        # THE MODULE'S OWN REFUSAL, NEVER COUNTED AS A CARD: `ok` with no ref, so the breakdown
-        # sentence would have announced "virou 1 tarefa" over it
-        from beeverforge.product.voice import nothing_to_build
-
-        return nothing_to_build(number=number, language=lang)
-    waiting = next((r for r in results if getattr(r, "waits_for_code", False)), None)
-    if waiting is not None:
-        # THE SINK'S OWN WAIT (#992), said as the module said it — never "nothing was filed"
-        return str(getattr(waiting, "detail", "") or "")
-    # A CARD ONLY ITS WRITER CAN MEND is asked for again, or told to the operators: never "ask me
-    # to break it down again" over it, which would hand the person what is not theirs to do
-    if asked_for or any(getattr(r, "ok", False) or getattr(r, "retry", False)
-                        or getattr(r, "notice", "") for r in results):
-        if module is None:
-            from beeverforge.product.module import ProductModule
-
-            module = ProductModule(project, via="api")
-        return _with_the_documents(
-            _breakdown_reply(results, number, "", lang, project=project,
-                             backlog=_board_word(module, "backlog")), results)
-    failed = [r for r in results if not getattr(r, "ok", False)]
-    detail = _why(failed[0], lang, project=project) if failed else ""
-    said = _said(lang)
-    return _with_the_documents(
-        said["no_breakdown"] + (f": {detail}" if detail else said["no_breakdown_now"])
-        + said["agreement_holds"], results)
 
 
 def _refine_reply(result, number: str, name: str, lang=None, project=None) -> str:

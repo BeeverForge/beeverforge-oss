@@ -752,9 +752,7 @@ class ProductRole:
                  #: Each agreed requirement's breakdown as the module read it (#563 slice 18e) —
                  #: or None, and the index carries no breakdown column.
                  breakdowns: Breakdowns | None = None,
-                 #: WHICH ROLE FILE THIS ROLE READS AS ITS INSTRUCTIONS (`org_defaults/roles/`):
-                 #: `product` for the product role, `techlead_cards` when the tech-lead's harness
-                 #: writes a requirement's cards (flow v2 lot 3, S3).
+                 #: WHICH ROLE FILE THIS ROLE READS AS ITS INSTRUCTIONS (`org_defaults/roles/`).
                  prompt_role: str = "product") -> None:
         self.prompt_role = prompt_role
         self.breakdowns = breakdowns

@@ -224,9 +224,7 @@ def worker_side(monkeypatch):
 
     class _Registry:
         def get(self, _name):
-            # the product role writes the cards here, so what is told is the list of what was filed
-            return SimpleNamespace(name="acme", language="pt-BR", product=None,
-                                   cards=SimpleNamespace(author="product"))
+            return SimpleNamespace(name="acme", language="pt-BR", product=None)
 
     def _break(project, number, *, actor, asked_for, run="", handed="", **where):
         broke.append((number, actor, asked_for, where))
@@ -241,11 +239,12 @@ def worker_side(monkeypatch):
     monkeypatch.setattr(activities, "ProjectRegistry", _Registry)
     monkeypatch.setattr(breakdown, "cards_of", _break)
     monkeypatch.setattr(door, "announce", _announce)
-    monkeypatch.setattr("beeverforge.product.confirm.breakdown_told",
-                        lambda project, number, results, *, asked_for, module=None, language=None:
-                        f"told REQ-{number}: {[getattr(r, 'ref', '') for r in results or []]}"
-                        f" asked={asked_for} in={language}" if results is not None
-                        else f"told REQ-{number}: failed")
+    # WHAT IS SAID is the product role's, held where that is: here, that it is said, and where
+    monkeypatch.setattr(activities, "_the_work_is_told",
+                        lambda project, inp, results, queued, lead_told:
+                        f"told REQ-{inp.number}: {[getattr(r, 'ref', '') for r in results or []]}"
+                        f" in={inp.language}" if results is not None
+                        else f"told REQ-{inp.number}: failed")
     return seen
 
 
@@ -262,7 +261,7 @@ async def test_the_conversation_that_started_it_is_told_what_it_filed(worker_sid
 
     assert [r["ref"] for r in rows] == ["#41"]
     assert worker_side.told == [{"id": "breakdown-acme-7", "conversation": "C1",
-                                 "text": "told REQ-7: ['#41'] asked=True in=en", "room": "R1"}]
+                                 "text": "told REQ-7: ['#41'] in=en", "room": "R1"}]
     # …and the delivery loop is announced in the same conversation (#267 slice 3)
     assert worker_side.broke == [(7, "bia", True, {"conversation": "C1", "requester": "bia"})]
 
@@ -465,72 +464,3 @@ def test_no_conversation_door_runs_the_breakdown_in_its_own_process():
 
     for module in (engine, confirm):
         assert ".break_down(" not in inspect.getsource(module), module.__name__
-
-
-# ── 4. what the conversation is told ────────────────────────────────────────────────────────────
-
-class _Words:
-    def board_words(self):
-        return {"backlog": "Pendências"}
-
-
-def _told(results, *, asked_for):
-    from beeverforge.product.confirm import breakdown_told
-
-    return breakdown_told(SimpleNamespace(name="acme", language="pt-BR"), 7, results,
-                          asked_for=asked_for, module=_Words())
-
-
-@pytest.mark.parametrize("asked_for", [True, False])
-def test_what_landed_is_told_with_the_boards_own_column(asked_for):
-    said = _told([WriteResult(ok=True, ref="#41"), WriteResult(ok=True, ref="#42")],
-                 asked_for=asked_for)
-
-    assert "#41, #42" in said and "Pendências" in said, said
-
-
-def test_a_reading_of_the_code_is_told_as_nothing_to_build():
-    said = _told([SimpleNamespace(ok=True, ref="", detail="", nothing_to_build=True)],
-                 asked_for=False)
-
-    assert "requisito 7" in said and "#" not in said, said
-
-
-def test_an_unagreed_requirement_asked_for_is_told_the_modules_refusal():
-    said = _told([WriteResult(ok=False, detail="o requisito 7 ainda não foi acordado")],
-                 asked_for=True)
-
-    assert "ainda não foi acordado" in said, said
-
-
-@pytest.mark.parametrize("results", [[], [WriteResult(ok=False, detail="sem quadro")]])
-def test_an_acceptance_whose_breakdown_filed_nothing_says_the_agreement_holds(results):
-    said = _told(results, asked_for=False)
-
-    assert said.startswith("Ainda não consegui transformar isso em frentes de trabalho"), said
-    assert "O acordo está registrado do mesmo jeito" in said, said
-
-
-def test_the_conversation_is_told_in_its_own_language():
-    """A conversation is answered in the language it speaks (#432), which need not be the
-    project's: the start carries it to the worker, and the sentence is written in it."""
-    from beeverforge.product.confirm import breakdown_told
-
-    said = breakdown_told(SimpleNamespace(name="acme", language="pt-BR"), 7,
-                          [WriteResult(ok=True, ref="#41")], asked_for=True, module=_Words(),
-                          language="en")
-
-    assert "starting work on it" in said and "Pendências" in said, said
-
-
-@pytest.mark.parametrize(("asked_for", "agreed"), [(True, False), (False, True)])
-def test_a_breakdown_that_did_not_finish_never_says_nothing_was_filed(asked_for, agreed):
-    """REVIEW OF #619. It raised, its worker died or its heartbeat stopped, perhaps after filing
-    some cards: the sentence says some may be on the board and that asking again does not file
-    them twice — and, after an acceptance, that the agreement stands."""
-    said = _told(None, asked_for=asked_for)
-
-    assert said.startswith("A quebra do requisito 7 em tarefas não terminou."), said
-    assert "podem já estar no quadro" in said and "não é registrado duas vezes" in said, said
-    assert ("O acordo continua registrado." in said) is agreed, said
-    assert "Ainda não consegui" not in said, said

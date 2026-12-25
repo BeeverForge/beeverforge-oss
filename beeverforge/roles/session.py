@@ -259,23 +259,17 @@ def _tools() -> tuple[Tool, ...]:
 
 
 def tools_of(project) -> tuple[Tool, ...]:
-    """What the product role of `project` is given: `_tools`, and where the Tech Lead writes the
-    cards, none that takes a card's text (`product_tools.for_the_tech_lead`)."""
-    from beeverforge.roles import product_tools, who_writes_cards
+    """What the product role of `project` is given: `_tools`, but none that takes a card's text,
+    for the Tech Lead writes every card (`product_tools.for_the_tech_lead`)."""
+    from beeverforge.roles import product_tools
     from beeverforge.roles.tools import grouped
 
-    tools = _tools()
-    return grouped(product_tools.for_the_tech_lead(tools)
-                   if who_writes_cards.the_tech_lead(project) else tools)
+    return grouped(product_tools.for_the_tech_lead(_tools()))
 
 
 def page_of(project) -> Path:
-    """The page the product role reads: where the Tech Lead writes the cards, the one with no card
-    to write in it; `cards.author: product` is the page it always had."""
-    from beeverforge.roles import who_writes_cards
-
-    return INSTRUCTIONS if who_writes_cards.the_tech_lead(project) else (
-        who_writes_cards.PRODUCT_WRITES)
+    """The page the product role reads: one, whatever the project, with no card to write in it."""
+    return INSTRUCTIONS
 
 
 def _agent_of(module):

@@ -66,18 +66,6 @@ def label_card(tracker, ref: str, labels) -> list[str]:
 #: a card could not be written.
 ATTEMPTS = 2
 
-#: WHO WRITES THE CARDS OF A REQUIREMENT'S BREAKDOWN (ADR-0054, amended 2026-12-09): the tech-lead
-#: by default, the product role when the project says `cards: {author: product}`.
-AUTHOR_TECHLEAD = "techlead"
-AUTHOR_PRODUCT = "product"
-
-
-def author_of(project) -> str:
-    """Who writes the cards of `project`'s requirements: `AUTHOR_TECHLEAD` unless its registry row
-    says `cards.author: product`. A row with no `cards` (an older one, a double) is the default."""
-    said = getattr(getattr(project, "cards", None), "author", AUTHOR_TECHLEAD)
-    return AUTHOR_PRODUCT if said == AUTHOR_PRODUCT else AUTHOR_TECHLEAD
-
 #: The axis of a call that reads what the role did not write (a summary, a scoring).
 JUDGE_ROLE = "reviewer"
 

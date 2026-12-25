@@ -18,7 +18,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from beeverforge.contracts.project import CardsConfig
 from beeverforge.product import authoring, semaphore, staging, voice
 from beeverforge.product.authoring import (
     ALREADY_THERE,
@@ -506,30 +505,6 @@ def test_the_question_that_is_no_longer_asked_says_why(language, says):
 
 
 # ── 5. the session ──────────────────────────────────────────────────────────────────────────────
-
-TERMS = {"title": "Close pack, by client", "why": "each client signs their own",
-         "must_be_true": ["one pack per client"]}
-CARD = {"title": "The pack: one per client", "objective": "One pack per client.",
-        "criteria": [{"must": "the export writes one pack per client", "proof": "test"}]}
-
-
-def test_its_cards_are_checked_under_the_number_it_keeps(session, monkeypatch):
-    from beeverforge.roles import product_tools
-
-    seen = []
-    monkeypatch.setattr(product_tools, "checked_cards", lambda project, module, cards, found:
-                        seen.append(found.number) or ([], []))
-    # a proposal carries its cards where the product role writes them
-    session.project = session.project.model_copy(
-        update={"cards": CardsConfig(author="product")})
-    number = _proposed(session).number
-    session.wrote("one per client, please")
-    for turn, replaces in (("t1", number), ("t2", 1)):
-        session.call(session.desk(turn=turn), "propose_requirement", **TERMS, replaces=replaces,
-                     cards=[CARD])
-
-    assert seen == [number, number + 1]
-
 
 def test_whose_yes_it_takes_is_whoever_asked_for_it(session, monkeypatch):
     """The head keeps who asked. Asked only of the proposal's own author, the yes wrote the new text

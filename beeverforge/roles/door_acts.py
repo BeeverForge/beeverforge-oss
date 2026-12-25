@@ -165,14 +165,10 @@ def _do_the_proposal(project, entry, *, module, user, lang) -> tuple[str, list[d
     _the_intake_is_filed(project, entry, said=f"{on} written and agreed")
     said = [say("agreed", lang, n=written, title=title)]
     rows.append(_row("accept", on, said[0]))
-    if entry.get("tech_lead"):
-        more, started = _the_work_is_prepared(project, entry, written, user=user, lang=lang)
-        return "\n\n".join([*said, more]), [*rows, *started]
-    if not entry.get("cards"):
-        return "\n\n".join([*said, say("cards.none", lang)]), rows
-    module.context(refresh=True)        # the cards read the commit just made
-    more, cards = _its_cards(project, entry, written, module=module, user=user, lang=lang)
-    return "\n\n".join([*said, *more]), [*rows, *cards]
+    # THE TECH LEAD WRITES ITS CARDS, whatever the entry says of it: one staged by a version that
+    # had the product role write them is prepared the same way
+    more, started = _the_work_is_prepared(project, entry, written, user=user, lang=lang)
+    return "\n\n".join([*said, more]), [*rows, *started]
 
 
 def _the_work_is_prepared(project, entry, number: int, *, user: str,
@@ -227,104 +223,6 @@ def _drafted(entry):
         title=str(entry["title"]), why=why, must_be_true=[str(x) for x in entry["must_be_true"]],
         out_of_scope=[str(x) for x in entry.get("out_of_scope") or ()],
         supersedes=[int(entry["replaces"])] if entry.get("replaces") else []))
-
-
-def _its_cards(project, entry, number: int, *, module, user, lang) -> tuple[list[str], list[dict]]:
-    """The proposal's cards on the board and in the queue, the ones the person read. Checked again
-    as they are now: a card one of them waits for may have closed since they were shown."""
-    from types import SimpleNamespace
-
-    from beeverforge.roles import owed, product_tools
-    from beeverforge.roles.tool import Refused
-
-    checked = False
-    of_it = SimpleNamespace(number=number, title=str(entry["title"]), path="")
-    try:
-        found = module.context().corpus.by_number(number)
-        drafts, _warnings = product_tools.checked_cards(project, module, list(entry["cards"]),
-                                                        found)
-        checked = True
-        done = product_tools.file_cards(
-            project, module, drafts, found, by=user, requester=str(entry.get("by") or user),
-            conversation=str(entry.get("asked_in") or entry.get("conversation") or ""))
-    except Refused as no:
-        # THE REQUIREMENT STANDS, and what stopped its cards is said: they are written again by
-        # the session, which is told all of it
-        log.warning("BEEVERFORGE_ROLE_PROPOSAL_WITHOUT_CARDS project=%s req=%s: %s",
-                    getattr(project, "name", "?"), number, str(no)[:300])
-        if not checked:     # …what was refused later is kept by `file_cards`
-            owed.none_written(module, of_it, list(entry["cards"]), refusal=str(no),
-                              why=say("cards.refused", lang))
-        why = say("cards.none", lang)
-        return [say("cards.not", lang, why=why)], [_row("breakdown", "", why, written=False)]
-    except Exception as exc:  # noqa: BLE001 — the agreement stands, whatever stopped answering
-        # SEEN IN A REVIEW: the documents stopped answering just after the agreement, and the person
-        # read "something broke, try again" over a requirement that was written and agreed
-        _half_done(project, f"the cards of REQ-{number:04d}", exc)
-        unseen = say("unseen", lang, what=say("unseen.cards", lang))
-        why = say("unanswered", lang)
-        owed.none_written(module, of_it, list(entry["cards"]), why=unseen if checked else why)
-        if checked:
-            return [unseen], []
-        return [say("cards.not", lang, why=why)], [_row("breakdown", "", why, written=False)]
-    said, rows, refs = [], [], []
-    for one in done.cards:
-        rows.append(_row("breakdown", one.on, one.title, written=one.ok, unchanged=one.existed))
-        if one.ok:
-            refs.append(one.on.lstrip("#"))
-        else:
-            said.append(say("card.not", lang, title=one.title,
-                            why=f": {one.why}" if one.why else ""))
-    if refs:
-        said.insert(0, say("cards", lang, cards=", ".join(
-            f"{o.on} “{o.title}”" for o in done.cards if o.ok)))
-        if not entry.get("queue", True):
-            return [*said, say("cards.wait", lang)], rows
-
-        try:
-            more, done_too = _into_the_queue(project, entry, refs, module=module, user=user,
-                                             lang=lang)
-        except Exception as exc:  # noqa: BLE001 — the cards are on the board: that is said
-            _half_done(project, f"queueing {', '.join(refs)}", exc)
-            more, done_too = [say("unseen", lang, what=say("unseen.queue", lang))], []
-        return [*said, *more], [*rows, *done_too]
-    return said, rows
-
-
-def _into_the_queue(project, entry, refs: list[str], *, module, user,
-                    lang) -> tuple[list[str], list[dict]]:
-    """A proposal's cards in the queue, the ones nothing of theirs holds, and who is told."""
-    from beeverforge.product import confirm, queueing
-
-    said, rows = [], []
-
-    def queue(cards: list[str]) -> dict:
-        return queueing.staged([{"numbers": cards, "place": queueing.ADD, "anchor": ""}],
-                               channel="", limit=len(cards))
-
-    # A CARD A PERSON CHECKS BY HAND WOULD BE REFUSED ITS START UNTIL THEY SAY SO: it is not
-    # queued now, and what is asked next accepts that AND queues it, with one yes
-    held, theirs, waits = _checked_by_hand(module, refs, user, lang)
-    ready = [ref for ref in refs if ref not in held]
-    if ready:
-        queued = confirm._confirm_named_queue(project, queue(ready), module=module, user=user,
-                                              lang=lang)
-        said.append(str(queued))
-        rows += list(getattr(queued, "performed", None) or [])
-        try:
-            said += told_when_delivered(project, ready, user,
-                                        str(entry.get("conversation") or ""), lang)
-        except Exception as exc:  # noqa: BLE001 — they are queued: who is told is asked again
-            _half_done(project, f"saying who is told of {', '.join(ready)}", exc)
-    said += waits
-    if theirs:
-        after = queue([e["number"] for e, _text in theirs])
-        entry["next"] = {"kind": "together", "parts": [*(e for e, _text in theirs), after],
-                         "channel": str(entry.get("channel") or ""), "asked_by": user}
-        said += [*(text for _e, text in theirs),
-                 queueing.ask_to_queue_text(after, module, lang),
-                 say("all", lang, n=len(theirs) + 1)]
-    return said, rows
 
 
 def _checked_by_hand(module, refs: list[str], user: str,
@@ -439,7 +337,7 @@ def _do_agree(project, entry, *, module, user, lang) -> tuple[str, list[dict]]:
     if not result.existed:
         _agreed_bookkeeping(project, module, number, str(entry["title"]), user)
     rows = [_row("accept", on, said, unchanged=bool(result.existed))]
-    if entry.get("tech_lead") and not result.existed:
+    if not result.existed:
         # THE WORK OF AN AGREED REQUIREMENT, started by the same road as a proposal's yes, and
         # built only when they ask: this yes said nothing of building
         more, started = _the_work_is_prepared(project, {**entry, "queue": False}, number,
@@ -510,34 +408,17 @@ def _the_fault_of(project, module, loop, entry, user: str) -> tuple[list[str], s
 
 
 def _its_fault(project, module, loop, entry, user: str, lang) -> tuple[str, list[dict]]:
-    """THEIR "NO" IS THE REPORT: the fault is filed with their words, linked to the cards the
-    delivery was about and citing the requirement it breaks, by whoever the delivery was for or who
-    may agree. Nothing when the delivery names no card: the session writes it (`hand_over`)."""
-    from beeverforge.product.engine import _violated_promise
+    """THEIR "NO" IS THE REPORT: the fault is handed to the Tech Lead with their words and the
+    cards the delivery was about, for whoever the delivery was for or who may agree. Nothing when
+    the delivery names no card: the session hands it over (`hand_over`)."""
     from beeverforge.product.module import approvers_of
-    from beeverforge.product.voice import defect_after_delivery_title
 
     cards, why = _the_fault_of(project, module, loop, entry, user)
     if why:
         return {"nothing": "", "what": say("fault.what", lang), "theirs": say(
             "fault.theirs", lang, who=", ".join(approvers_of(project)) or "-")}[why], []
     context, words = loop.context or {}, " ".join(str(entry["text"]).split())
-    from beeverforge.roles import who_writes_cards
-
-    if who_writes_cards.the_tech_lead(project):
-        return _handed_for_the_fault(project, entry, user, lang, words, cards, context)
-    title = str(context.get("title") or "") if context.get("ticket") else ""
-    done = module.file_defect(
-        restated=words[:400], reported_by=user, violates=_violated_promise(loop, module),
-        linked=",".join(cards), title=defect_after_delivery_title(ref=cards[0], title=title,
-                                                                  language=lang),
-        conversation=str(entry["asked_in"]), requester=user)
-    if not done.ok:
-        said = say("fault.not", lang, why=str(done.detail or ""))
-        return said, [_row("defect", "", said, written=False)]
-    ref = ref_label(done.ref)
-    said = say("fault.there" if done.existed else "fault", lang, card=ref)
-    return said, [_row("defect", ref, said, unchanged=bool(done.existed))]
+    return _handed_for_the_fault(project, entry, user, lang, words, cards, context)
 
 
 def _handed_for_the_fault(project, entry, user, lang, words, cards, context):

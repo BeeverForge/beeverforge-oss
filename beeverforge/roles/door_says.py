@@ -59,21 +59,13 @@ _SAID = {
                      "and nothing is built until one of these agrees: {who}.",
         "revised": "REQ-{n:04d} “{title}” has its new text; it is not agreed, and nothing is "
                    "built from it.",
-        "cards": "On the board: {cards}.",
-        "cards.none": "It has no cards yet, so nothing is being built.",
-        "cards.not": "Its cards were NOT written: {why}",
         "card.not": "NOT written: “{title}”{why}.",
         "card.stuck": "it is built on “{title}”, which was not written",
-        "cards.refused": "the cards were checked again as they were being written, and were "
-                         "refused",
-        "fault": "The problem is filed as {card}, with your words.",
-        "fault.there": "The problem was filed already, as {card}.",
         "fault.not": "The problem was NOT filed: {why}",
         "unanswered": "what keeps the product's records did not answer. Ask me for them again in "
                       "a few minutes.",
         "unseen": "I could not see whether {what}: what keeps the product's records did not "
                   "answer. Ask me how it stands in a few minutes.",
-        "unseen.cards": "its cards were written", "unseen.queue": "they went in the queue",
         "unseen.fault": "the problem was filed",
         "unseen.release": "the question of {on} is closed by it",
         "fault.what": "Tell me what is wrong with it, and I file the problem.",
@@ -93,7 +85,6 @@ _SAID = {
                          "yes at {until}. Nothing of it was done and nothing is lost: ask me to "
                          "show it again, and it comes back word for word.",
         "put.back": "tell me to put it back.",
-        "cards.wait": "Nothing of it is built until you say so.",
         "short.rules.1": "{n} rule", "short.rules.n": "{n} rules",
         "handed": "I hand this to the Tech Lead, who prepares the work:\n\n> {said}",
         "handed.done": "The Tech Lead has it: the work is being prepared, and it is put in the "
@@ -165,21 +156,13 @@ _SAID = {
                      "aprovado, e nada se constrói enquanto uma destas pessoas não aprovar: {who}.",
         "revised": "O REQ-{n:04d} “{title}” tem o texto novo; não está aprovado e nada se constrói "
                    "a partir dele.",
-        "cards": "No quadro: {cards}.",
-        "cards.none": "Ainda não tem cartões, por isso nada está sendo construído.",
-        "cards.not": "Os cartões dele NÃO foram escritos: {why}",
         "card.not": "NÃO escrito: “{title}”{why}.",
         "card.stuck": "depende de “{title}”, que não foi escrito",
-        "cards.refused": "os cartões foram verificados outra vez ao serem escritos, e foram "
-                         "recusados",
-        "fault": "O problema ficou registrado como {card}, com as suas palavras.",
-        "fault.there": "O problema já estava registrado, como {card}.",
         "fault.not": "O problema NÃO ficou registrado: {why}",
         "unanswered": "o que guarda os registros do produto não respondeu. Peça-me de novo daqui a "
                       "alguns minutos.",
         "unseen": "Não consegui ver se {what}: o que guarda os registros do produto não respondeu. "
                   "Pergunte-me daqui a alguns minutos como está.",
-        "unseen.cards": "os cartões dele foram escritos", "unseen.queue": "entraram na fila",
         "unseen.fault": "o problema ficou registrado",
         "unseen.release": "a pergunta do {on} ficou fechada com isso",
         "fault.what": "Diga o que está errado, e eu registro o problema.",
@@ -200,7 +183,6 @@ _SAID = {
                          "{until}. Nada dela foi feito e nada se perdeu: peça para ver de novo, e "
                          "ela volta palavra por palavra.",
         "put.back": "diga-me para repor.",
-        "cards.wait": "Nada disto é construído até você pedir.",
         "short.rules.1": "{n} regra", "short.rules.n": "{n} regras",
         "handed": "Passo isto ao Tech Lead, que prepara o trabalho:\n\n> {said}",
         "handed.done": "O Tech Lead já tem isto: o trabalho está sendo preparado, e entra "

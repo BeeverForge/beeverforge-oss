@@ -89,10 +89,7 @@ class _Hands:
         self._proc.wait()
 
 
-def on_a_session(project, *, tech_lead: bool = False):
-    """`project`, with its product role set to a continuing session. THE PRODUCT ROLE WRITES THE
-    CARDS, as every test written before the Tech Lead wrote them expects (`cards.author: product`,
-    the way back); `tech_lead=True` leaves the default, which is the Tech Lead's."""
+def on_a_session(project):
+    """`project`, with its product role set to a continuing session."""
     product = project.product.model_copy(update={"conversation": "session"})
-    cards = project.cards if tech_lead else project.cards.model_copy(update={"author": "product"})
-    return project.model_copy(update={"product": product, "cards": cards})
+    return project.model_copy(update={"product": product})

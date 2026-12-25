@@ -1809,7 +1809,7 @@ class ProductModule:
         self._context = context
         self._agent = agent
         #: THE TECH-LEAD'S HARNESS when a module is handed one (flow v2 S3): what writes a
-        #: requirement's cards under `cards.author: techlead`. Handed nothing, a module handed an
+        #: requirement's cards. Handed nothing, a module handed an
         #: `agent` uses that one for the cards too (its double answers every prompt alike), and one
         #: handed neither builds the tech-lead's own (`build_asker(role="techlead")`).
         self._techlead_agent = techlead_agent
@@ -2032,14 +2032,9 @@ class ProductModule:
 
         return build_asker(self.project, role="techlead")
 
-    def _role(self, *, author: str = "") -> ProductRole:
-        """The product role over this module's harness — or, for `author="techlead"`,
-        the same role over the tech-lead's harness reading its own instructions
-        (`techlead_cards.md`), which is how a requirement's cards are drafted."""
-        from beeverforge.product import cards
-
-        writing = author == cards.AUTHOR_TECHLEAD
-        agent = self._techlead_harness() if writing else self._agent
+    def _role(self) -> ProductRole:
+        """The product role over this module's harness."""
+        agent = self._agent
         if agent is None:
             from beeverforge.adapters.agent import build_product
 
@@ -2078,7 +2073,6 @@ class ProductModule:
                            # every source of the product, the missing ones with why, and each
                            # one's checked module map; the documents the onboarding wrote (#268)
                            mounts=self.mounts(),
-                           prompt_role="techlead_cards" if writing else "product",
                            onboarding=self.onboarding(),
                            # the map checked against the code this turn mounted, what is stale and
                            # blind, and the capabilities (#268 slice 3)

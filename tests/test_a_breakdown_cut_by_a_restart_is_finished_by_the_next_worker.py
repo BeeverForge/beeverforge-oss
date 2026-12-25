@@ -60,14 +60,12 @@ class _CutForge(_Forge):
 @pytest.fixture
 def registry(monkeypatch, tmp_path):
     from beeverforge.contracts.product import ProductConfig
-    from beeverforge.contracts.project import CardsConfig, Project
+    from beeverforge.contracts.project import Project
     from beeverforge.registry import ProjectRegistry
 
     path = tmp_path / "registry.yaml"
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(path))
     books = Project(name="books", repo_path="/work/books", language="en",
-                    # the sentence with the cards' numbers is the one this test counts
-                    cards=CardsConfig(author="product"),
                     product=ProductConfig(docs_repo="acme/books-docs", admins=["U0ADMIN"],
                                           agent_name="Nina"))
     ProjectRegistry(path).add(books)
@@ -129,6 +127,11 @@ async def test_a_breakdown_cut_after_some_cards_is_finished_by_the_next_worker_o
 
     monkeypatch.setattr("beeverforge.roles.breakdown.cards_of", the_real_filing)
     monkeypatch.setattr("beeverforge.product.door.announce", said)
+    # WHAT THE PERSON READS is the product role's message, held where that is: here, that it is
+    # said once, and that nothing of a failure is
+    monkeypatch.setattr(activities, "_the_work_is_told",
+                        lambda project, inp, results, queued, lead_told:
+                        "The work is ready." if results is not None else "It did not finish.")
     inp = ProductBreakdownInput(project="books", number=66, actor="U0ADMIN", asked_for=True,
                                 conversation="C1", room="R1")
 

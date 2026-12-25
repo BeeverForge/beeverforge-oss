@@ -15,7 +15,7 @@ import pytest
 from beeverforge.contracts import refinement
 from beeverforge.product import contract
 from beeverforge.runtime import endings, ready, rehearsal
-from tests.several_repositories import API, BODY, LIB, OWN
+from tests.several_repositories import API, LIB, OWN
 from tests.several_repositories import shelf as _shelf
 from tests.the_git_bed import git_bed  # noqa: F401 — the fixture, by name
 
@@ -224,36 +224,3 @@ def test_a_product_of_one_repository_is_asked_as_before(world):
     _checked(world.shelf.card("List the books", column="todo"))
 
     assert "other repositories" not in world.model.prompts[0]
-
-
-@pytest.mark.the_door
-def test_where_the_product_role_writes_the_cards_a_corrected_card_is_checked_again(world,
-                                                                                   monkeypatch):
-    """The start check leaves the card in the backlog with the product owner; giving it its
-    repository lifts the hold, and queued again it is rehearsed there."""
-    from beeverforge.product.authoring import _FROM_A_REQUEST
-    from beeverforge.product.module import ProductModule
-
-    monkeypatch.setattr("beeverforge.roles.who_writes_cards.the_tech_lead", lambda project: False)
-    monkeypatch.setattr("beeverforge.product.module.may_act", lambda *a, **kw: True)
-    shelf = world.shelf
-    asked_for = next(iter(_FROM_A_REQUEST.values()))        # a card the role itself opened
-    ref = shelf.card("List the books", column="todo", body=f"{asked_for}\n\n{BODY}")
-    assert _checked(ref).verdict == "not_ready"
-    assert shelf.board().columns()[ref] == "Backlog" and world.asked
-    held = endings.held_for(shelf.project, shelf.tracker().get_ticket(ref),
-                            tracker=shelf.tracker())
-    assert held is not None
-
-    written = ProductModule(shelf.project, via="api").correct_card(ref, actor="ana",
-                                                                   repository=API)
-    assert written.ok, written
-
-    assert endings.held_for(shelf.project, shelf.tracker().get_ticket(ref),
-                            tracker=shelf.tracker()) is None
-    assert shelf.board().columns()[ref] == "Backlog", "nothing queues it by itself"
-    assert shelf.board().set_column(issue=ref, issue_url="", name="TO-DO")
-    after = ready.before_the_lane(shelf.project, ref)
-    assert after.ok, after
-    assert len(world.model.prompts) == 2, "rehearsed again, in the repository given"
-    assert ready.latest(shelf.project, ref).ready
