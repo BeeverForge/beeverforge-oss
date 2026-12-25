@@ -1094,7 +1094,9 @@ async def serve(ws, *, actor, watch, close_code) -> None:
             if generation is None:
                 await ws.send_json(frame)
                 _published(frame, alone=True)
-            elif generation == state["generation"]:
+            elif generation == state["generation"] and state["sub"] is not None:
+                # (a subscription whose catch-up failed is gone before its first frame is sent:
+                # the refusal behind it says so, and the socket goes on)
                 # OF THE SUBSCRIBED CONVERSATION, SAID ON THE FRAME (#239): a client that follows
                 # several routes by it
                 frame = in_conversation(frame, state["sub"].conversation)

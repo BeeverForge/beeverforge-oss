@@ -16,6 +16,7 @@ or the container started again, it is gone, and the last pack is what the next t
 from __future__ import annotations
 
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -25,6 +26,7 @@ import shutil
 import tarfile
 import tempfile
 import uuid
+import zlib
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -162,8 +164,11 @@ def _plain(project, conversation: str, pack: Path) -> tarfile.TarFile | None:
         return None
     try:
         blob = sealed.unseal_bytes(project, conversation, held, place=PLACE)
-        return tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz")
-    except (sealed.Unopenable, tarfile.TarError, EOFError) as exc:
+        held_open = tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz")
+        held_open.getmembers()      # read to its end here, where damage starts the session over
+        return held_open
+    except (sealed.Unopenable, tarfile.TarError, EOFError, zlib.error,
+            gzip.BadGzipFile) as exc:
         log.warning("BEEVERFORGE_SESSION_PACK_UNOPENED %s (%s): the session starts over",
                     pack.parent.name, str(exc)[:160])
         return None
@@ -187,12 +192,14 @@ def _close(box: Path, home: Path, project, conversation: str, taken: str) -> Non
         log.error("BEEVERFORGE_SESSION_NOT_PACKED %s (%s): it stays open at %s until the next "
                   "turn of this conversation or the next start", home.name, str(exc)[:200], box)
         return
-    (box / _MARKER).unlink(missing_ok=True)
     for one in _readable(home):
         if one.is_dir():
             shutil.rmtree(one, ignore_errors=True)
         else:
             one.unlink(missing_ok=True)
+    # AFTER THE READABLE FILES: a worker that dies before this line is found by the next start,
+    # which packs the same folder again and removes what it left
+    (box / _MARKER).unlink(missing_ok=True)
     for one in home.glob(f"{_TAKEN}*"):
         one.unlink(missing_ok=True)
     shutil.rmtree(box, ignore_errors=True)

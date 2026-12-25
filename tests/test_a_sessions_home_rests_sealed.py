@@ -127,6 +127,40 @@ def test_a_turn_inside_a_turn_works_in_the_folder_that_is_open(world):
     assert set(_packed(world)) >= {"one", "two"} and _holding(world) == []
 
 
+def test_a_pack_cut_short_before_it_was_sealed_starts_the_session_over(world):
+    world.plans({"say": "One."}, {"say": "Two."})
+    world.asks("The first thing.", ident="m1")
+    pack = world.home / "session.sealed"
+    whole = sealed.unseal_bytes(world.project, ANA, pack.read_bytes(), place="session")
+    pack.write_bytes(sealed.seal_bytes(world.project, ANA, whole[:len(whole) // 2],
+                                       place="session"))
+
+    assert world.asks("The second thing.", ident="m2")[0].text == "Two."
+    assert "The second thing." in _transcript(world)
+
+
+def test_readable_files_a_dead_worker_had_not_removed_yet_are_removed_at_the_next_start(
+        world, monkeypatch):
+    from beeverforge.roles import at_rest
+
+    world.plans({"say": "One."})
+    world.asks("The first thing.", ident="m1")
+
+    def dies(_home):
+        raise SystemExit
+
+    (world.home / "old.txt").write_text(PHRASE)
+    with monkeypatch.context() as dead:
+        dead.setattr(at_rest, "_readable", dies)
+        with pytest.raises(SystemExit):
+            box, taken = at_rest._open(world.project, ANA, world.home)
+            at_rest._close(box, world.home, world.project, ANA, taken)
+    assert _holding(world) != []
+
+    assert at_rest.sweep() == 1
+    assert _holding(world) == [] and "The first thing." in _transcript(world)
+
+
 def test_a_folder_that_could_not_be_packed_is_gone_on_with_and_not_replaced_by_the_old_pack(
         world, monkeypatch):
     world.plans({"say": "One."}, {"say": "Two."}, {"say": "Three."}, {"say": "Four."})
