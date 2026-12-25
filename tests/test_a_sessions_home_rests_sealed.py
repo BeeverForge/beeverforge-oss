@@ -559,3 +559,53 @@ def test_a_file_a_person_sent_is_not_left_in_the_ground(world, monkeypatch):
     sent = Path(run["env"]["HOME"]).parent / "found"
     assert f"Read(/{sent}/**)" in given[given.index("--allowedTools"):]
     assert "--add-dir" not in given
+
+
+def test_a_named_folder_that_is_a_link_is_never_written_to(tmp_path, monkeypatch):
+    from beeverforge.memory import in_memory
+
+    theirs, link = tmp_path / "theirs", tmp_path / "link"
+    theirs.mkdir(mode=0o755)
+    link.symlink_to(theirs)
+    monkeypatch.setenv(in_memory.OPEN_ENV, str(link))
+
+    assert in_memory.root_for() == (in_memory.disk_root(), False)
+    assert str(in_memory.disk_root()) in in_memory.said()[1]
+    assert theirs.stat().st_mode & 0o777 == 0o755
+
+
+def test_the_start_names_the_folder_on_the_disk_that_is_used(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from beeverforge.memory import in_memory
+    from beeverforge.roles import at_rest
+
+    monkeypatch.setattr(in_memory, "is_memory", lambda path: False)
+    monkeypatch.setenv(in_memory.OPEN_ENV, str(tmp_path / "named"))
+
+    with caplog.at_level(logging.INFO, logger="beeverforge.roles.at_rest"):
+        at_rest.at_start(at_rest.log)
+
+    assert "BEEVERFORGE_OPEN_FILES" in caplog.text and str(tmp_path / "named") in caplog.text
+    assert in_memory.root_for()[0] == tmp_path / "named"
+
+
+def test_at_start_a_folder_whose_turn_died_while_opening_is_removed(tmp_path, monkeypatch):
+    import os
+    import time
+
+    from beeverforge.memory import in_memory
+    from beeverforge.roles import at_rest
+
+    monkeypatch.setenv(in_memory.OPEN_ENV, str(tmp_path))
+    old, young = tmp_path / f"{'a' * 16}-{'b' * 12}", tmp_path / f"{'a' * 16}-{'c' * 12}"
+    for box in (old, young):
+        (box / "home").mkdir(parents=True)
+        (box / "home" / "said.txt").write_text("what somebody said")
+    before = time.time() - at_rest._HALF_OPEN_SECONDS - 60
+    os.utime(old, (before, before))
+
+    at_rest.sweep()
+
+    assert not old.exists()
+    assert (young / "home" / "said.txt").exists()       # another process may be opening it now

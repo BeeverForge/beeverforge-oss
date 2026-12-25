@@ -26,9 +26,11 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import tarfile
 import tempfile
+import time
 import uuid
 import zlib
 from collections.abc import Iterator
@@ -44,6 +46,12 @@ _MARKER = "open.json"
 #: A file laid in the home while a turn has it open: a deleted conversation takes it, and the turn
 #: that was running then writes nothing back.
 _TAKEN = ".taken-"
+#: How old a folder with no marker is before a start removes it: a turn lays the marker last, so a
+#: young one may be another process's that is opening now.
+_HALF_OPEN_SECONDS = 3600.0
+
+#: The name of an open folder: the home's digest and the turn's own (`_open`).
+_BOX = re.compile(r"[0-9a-f]{16}-[0-9a-f]{12}")
 
 #: The homes this process has open for a turn now: where, and the turn's marker. Read and written
 #: under the home's turn lock alone, so an entry met there is this very thread's.
@@ -319,6 +327,16 @@ def forget(home: Path) -> None:
         shutil.rmtree(box, ignore_errors=True)
 
 
+def _half_open(box: Path) -> bool:
+    """A folder whose turn died before it was whole: the home still has everything it holds."""
+    try:
+        return (_BOX.fullmatch(box.name) is not None and box.is_dir() and not box.is_symlink()
+                and not (box / _MARKER).exists()
+                and time.time() - box.stat().st_mtime > _HALF_OPEN_SECONDS)
+    except OSError:
+        return False
+
+
 def sweep() -> int:
     """Every home left open with no turn running, packed, and the scratch folders of processes
     that are gone, removed. How many were looked at."""
@@ -327,6 +345,10 @@ def sweep() -> int:
 
     found = in_memory.sweep_scratch()
     for root in in_memory.roots():
+        for box in root.glob("*-*"):
+            if _half_open(box):
+                shutil.rmtree(box, ignore_errors=True)
+                found += 1
         for marker in root.glob(f"*/{_MARKER}"):
             try:
                 home = Path(json.loads(marker.read_text(encoding="utf-8"))["home"])

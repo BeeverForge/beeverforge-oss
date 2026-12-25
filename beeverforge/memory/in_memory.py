@@ -104,10 +104,14 @@ def root_for(size: int = 0) -> tuple[Path, bool]:
                         "larger shared memory)", root, size, HEADROOM)
         except OSError:
             pass
+    return (_named_on_disk() if root is None else None) or disk_root(), False
+
+
+def _named_on_disk() -> Path | None:
+    """The folder `OPEN_ENV` names, when it can be had as this user's alone: one that is a link or
+    another user's is never written to."""
     named = (os.environ.get(OPEN_ENV) or "").strip()
-    if root is None and named and named.lower() != "disk":
-        return Path(named).expanduser(), False
-    return disk_root(), False
+    return _private(Path(named).expanduser()) if named and named.lower() != "disk" else None
 
 
 def scratch(prefix: str, *, size: int = 0) -> tempfile.TemporaryDirectory:
@@ -164,6 +168,7 @@ def said() -> tuple[int, str]:
         free = shutil.disk_usage(root).free // (1 << 20)
         return logging.INFO, (f"while a turn is answered its files are in memory ({root}, "
                               f"{free} MB free)")
-    return logging.WARNING, (f"while a turn is answered its files are ON THE DISK ({disk_root()}) "
+    where = _named_on_disk() or disk_root()
+    return logging.WARNING, (f"while a turn is answered its files are ON THE DISK ({where}) "
                              f"and are removed when it ends: no memory filesystem is to be had "
                              f"here ({OPEN_ENV})")
