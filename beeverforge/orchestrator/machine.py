@@ -1235,6 +1235,14 @@ def _not_met(review: ReviewResult | None) -> list[str]:
     return [c.criterion for c in review.acceptance if c.status != "passed"] if review else []
 
 
+def _rubric_data(review) -> dict:
+    """What a journalled `review` line carries of its rubric (ADR-0071); `{}` for none."""
+    from beeverforge.contracts.rubric import record
+
+    seen = record(review)
+    return {"rubric": seen} if seen else {}
+
+
 def _review_said(r: ReviewResult) -> str:
     """The journal's `review` line for `r`: `<decision> (score N)`, or — for a review that judged
     nothing (#131) — what happened instead, with no score. `rejected (score 0)` on one that did
@@ -1307,6 +1315,7 @@ def _review_lines(review: ReviewResult) -> list[str]:
         # read from the review's own fields first, its sentence second (#131): one reading,
         # shared with the first round's review stage
         unread = not_a_verdict(r)
+        from beeverforge.contracts import rubric as _rubric
         from beeverforge.review import verdict as _verdict
 
         # NOT VERIFIED OUTRANKS THE DECISION WORD (#447): "## Review — approved_with_findings"
@@ -1331,6 +1340,8 @@ def _review_lines(review: ReviewResult) -> list[str]:
         else:
             first = f"{_REVIEW_HEADING}{r.decision} (score {r.score})"
         out = [first, _as_text(_without_reviewer_mentions(r.summary))]
+        if seen := _rubric.record(r):
+            out.append(f"Rubric: {_rubric.said(seen)}")
         if unread:
             out.append("> This is not a judgement about the diff — nothing reviewed it. "
                        "The gates above are the only automated evidence here.")
@@ -1544,6 +1555,7 @@ def _without_credentials(text: str) -> str:
 _REVIEW_WORDS = ("summary",)
 _FINDING_WORDS = ("description", "file", "criterion")
 _CHECK_WORDS = ("criterion", "evidence", "would_verify", "executed_by")
+_LEVEL_WORDS = ("evidence",)
 
 
 def _words_withheld(row: dict, fields: tuple[str, ...]) -> dict:
@@ -1569,7 +1581,8 @@ def _review_withheld(review):
     if not isinstance(review, dict):
         return review
     out = _words_withheld(review, _REVIEW_WORDS)
-    for key, fields in (("findings", _FINDING_WORDS), ("acceptance", _CHECK_WORDS)):
+    for key, fields in (("findings", _FINDING_WORDS), ("acceptance", _CHECK_WORDS),
+                        ("dimensions", _LEVEL_WORDS)):
         if isinstance(review.get(key), list):
             out[key] = [_words_withheld(row, fields) if isinstance(row, dict) else row
                         for row in review[key]]
@@ -3178,7 +3191,9 @@ class JobRunner:
         first, and the records into what they leave, so the house rules are the last left out."""
         from beeverforge.adapters.reviewer.fit import guidelines_for, records_for
 
+        pinned = getattr(self, "_rubric_pinned", None)
         bare = ReviewInput(ticket=ticket, diff=diff, validations=list(validations),
+                           rubric=pinned.rubric if pinned else None,
                            **self._documents_for_review())
         project = str(getattr(self.project, "name", "") or "")
         with base_rules.as_the_base_has_them(
@@ -3223,8 +3238,15 @@ class JobRunner:
         re-review's decision reads (it runs none itself); None: the ones this review is handed."""
         from beeverforge.contracts.criteria import GATE, fixed_at_the_start
         from beeverforge.product.readiness import docs_folders, kinds_of
+        from beeverforge.review import rubric
 
         manifest = getattr(self, "manifest", None)
+        # NO RUBRIC, NO REVIEW: a refused override is never read around (ADR-0071)
+        pinned = (getattr(self, "_rubric_pinned", None)
+                  or self._pin_the_rubric(review_input.ticket, continues=False))
+        if pinned.refused:
+            return _review_withheld(rubric.refused_review(pinned))
+        review_input = review_input.model_copy(update={"rubric": pinned.rubric})
         # THE PRODUCT DOCUMENTS THE CARD CITES, ON EVERY REVIEW (2026-12-13): the run's, a
         # repair's, one read again and one of documents alone all come through here
         if not review_input.documents:
@@ -3326,7 +3348,10 @@ class JobRunner:
         review = self.reviewer.review(sandbox=sandbox, workspace=workspace,
                                       review_input=review_input)
         # whatever the reviewer's own JSON says of it: this is the platform's to know (#818)
-        return review.model_copy(update={"read_without_gates": not review_input.validations})
+        review = review.model_copy(update={"read_without_gates": not review_input.validations})
+        from beeverforge.review import rubric
+
+        return rubric.applied(review, self._rubric_pinned)
 
     def _say_the_unreadable(self, ticket: Ticket, review: ReviewResult, then: str) -> None:
         answer = _without_credentials(review.unreadable or "")
@@ -3860,6 +3885,7 @@ class JobRunner:
         # container mounts what it is lent at `docker run`, so this comes before `prepare`, and is
         # given back on every way out of it.
         self._lend_the_product(ticket)
+        self._pin_the_rubric(ticket, continues=resuming or finished is not None)
         try:
             ws = self.sandbox.prepare(
                 repo_path=self.repo_path, base_branch=base, branch=branch,
@@ -4519,6 +4545,7 @@ class JobRunner:
                     _review_said(result.review) + (" · advisory" if advisory else ""),
                     findings=len(result.review.findings),
                     detail=_review_event_detail(result.review),
+                    **_rubric_data(result.review),
                     cost_usd=result.review.cost_usd,
                 )
                 # A REVIEW THAT JUDGED NOTHING NEVER PROCEEDS AS REVIEWED (#131). With no pause to
@@ -4602,6 +4629,7 @@ class JobRunner:
                         _review_said(result.review) + f" [after repair {rev_attempts}]",
                         findings=len(result.review.findings),
                         detail=_review_event_detail(result.review),
+                        **_rubric_data(result.review),
                         cost_usd=result.review.cost_usd,
                     )
                     if not_a_verdict(result.review):  # the re-review judged nothing too (#131)
@@ -5145,6 +5173,7 @@ class JobRunner:
         self._emit(ticket, "review", _review_said(result.review) + f" [{why}]",
                    findings=len(result.review.findings),
                    detail=_review_event_detail(result.review),
+                   **_rubric_data(result.review),
                    cost_usd=result.review.cost_usd)
         if not_a_verdict(result.review):
             return self._unfinished_review_hold(ticket, owner, ws, branch, result, pr)
@@ -5423,6 +5452,7 @@ class JobRunner:
         # WAS LENT THEM for a red check, which asks for nothing new; as they are now for a pass a
         # PERSON asked for, who may have filed what it is to read (2026-12-13).
         self._lend_the_product(ticket, at="" if human else self._lent_to_the_run(ticket))
+        self._pin_the_rubric(ticket, continues=True)
         try:
             ws = self.sandbox.prepare(
                 repo_path=self.repo_path, base_branch=base, branch=branch, checkout_existing=True,
@@ -5802,6 +5832,7 @@ class JobRunner:
                     ticket, "review",
                     _review_said(review) + " [after repair]",
                     findings=len(review.findings), detail=_review_event_detail(review),
+                    **_rubric_data(review),
                     cost_usd=review.cost_usd,
                 )
                 if _scored_without_gates(review):
@@ -6180,6 +6211,7 @@ class JobRunner:
         # every way out — AS THE RUN THAT BUILT THE CHANGE WAS LENT THEM, and never recorded as a
         # run's (2026-12-13)
         self._lend_the_product(ticket, at=self._lent_to_the_run(ticket), a_run=False)
+        self._pin_the_rubric(ticket, continues=True)
         # A READ NEEDS THE TIP, NOT THE BRANCH (#55). A box that can check the tip out detached
         # does, so a person's review tree of the branch does not hold a pass that writes nothing.
         # A box that cannot goes through `prepare`, which refuses the held branch, and holds below.
@@ -6254,6 +6286,7 @@ class JobRunner:
             self._emit(
                 ticket, "review", _review_said(review) + " [re-reviewed]",
                 findings=len(review.findings), detail=_review_event_detail(review),
+                **_rubric_data(review),
                 cost_usd=review.cost_usd,
             )
             if _scored_without_gates(review):
@@ -7232,6 +7265,7 @@ class JobRunner:
         does not leave the review without them."""
         vars(self).pop("_product", None)
         self._product_material = None
+        self._rubric_pinned = None
         self._cited_documents: list = []
         if self.project is None:
             return
@@ -7246,7 +7280,8 @@ class JobRunner:
             docs = product_material.docs_repo_of(self.project)
             why = f"`{docs}` could not be lent ({str(exc)[:160]})"
             material = product_material.ProductMaterial(docs_repo=docs, unread=why,
-                                                        repository_unread=why)
+                                                        repository_unread=why,
+                                                        rubric_unread=why)
             log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s card=%s — %s",
                         getattr(self.project, "name", "?"), ticket.id, material.unread)
         if material is None:
@@ -7282,6 +7317,33 @@ class JobRunner:
         else:
             self._emit(ticket, "warning", f"the product's documents could not be read this run: "
                        f"{self._product.unread}")
+
+    def _pin_the_rubric(self, ticket: Ticket, *, continues: bool):
+        """THE RUBRIC THIS ATTEMPT IS REVIEWED AGAINST, fixed here (ADR-0071). A pass that
+        `continues` an attempt — a resume, a repair, a review read again — takes the one the attempt
+        began with, whatever the context repository says now; a run that starts one reads it from
+        what it was lent, and forgets the old pin when that is refused."""
+        from beeverforge.review import rubric
+
+        project = getattr(self, "project", None)
+        pinned = rubric.kept(project, ticket.id) if continues and project is not None else None
+        if pinned is None:
+            pinned = rubric.in_force(getattr(self, "_product_material", None))
+            if project is not None:
+                rubric.keep(project, ticket.id, None if pinned.refused else pinned)
+        if pinned.refused:
+            log.warning("BEEVERFORGE_REVIEW_RUBRIC_REFUSED card=%s %s — %s", ticket.id,
+                        pinned.source, pinned.refused)
+            self._emit(ticket, "warning", f"the product's review rubric `{pinned.source}` is "
+                       f"refused, so this change will not be reviewed until it is corrected: "
+                       f"{pinned.refused[:300]}")
+        elif pinned.unread:
+            log.warning("BEEVERFORGE_REVIEW_RUBRIC_UNREAD card=%s — %s", ticket.id, pinned.unread)
+            self._emit(ticket, "warning", f"whether the product has its own review rubric could "
+                       f"not be read, so this attempt is reviewed with the default: "
+                       f"{pinned.unread[:300]}")
+        self._rubric_pinned = pinned
+        return pinned
 
     def _search_the_product(self, ticket: Ticket, material) -> None:
         """What the product's search matches with the card, among the files this pass was lent and
@@ -7621,7 +7683,8 @@ class JobRunner:
                                 branch=branch, ws=ws)
         self._emit(ticket, "review", _review_said(result.review),
                    findings=len(result.review.findings),
-                   detail=_review_event_detail(result.review), cost_usd=result.review.cost_usd)
+                   detail=_review_event_detail(result.review),
+                   **_rubric_data(result.review), cost_usd=result.review.cost_usd)
         advisory = self.manifest.review_mode != "blocking"
         attempts = 0
         while (_a_review_earns_a_repair(result.review, advisory=advisory)
@@ -7661,6 +7724,7 @@ class JobRunner:
                                                                        f"{attempts}]",
                        findings=len(result.review.findings),
                        detail=_review_event_detail(result.review),
+                       **_rubric_data(result.review),
                        cost_usd=result.review.cost_usd)
         result.total_cost_usd = self._reported_cost()
         return None

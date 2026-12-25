@@ -46,10 +46,20 @@ def _moment(value: object) -> datetime | None:
 
 def review_criteria(review: Mapping, language: str | None = None) -> dict:
     """THE CRITERIA ONE REVIEW USED, from `review` — that attempt's own recorded data, never the
-    configuration in force now. No review records them today, so it says so; the rubric's fields
-    (#18: id, version, hash, source) are read here and nowhere else."""
-    return {"recorded": False, "id": None, "version": None, "hash": None, "source": None,
-            "said": _said("criteria.none", language)}
+    configuration in force now. A review from before rubrics (ADR-0071) recorded none, and one whose
+    rubric was refused used none; each says so."""
+    seen = review.get("rubric")
+    seen = seen if isinstance(seen, Mapping) else {}
+    used = {name: str(seen[name]) if seen.get(name) else None
+            for name in ("id", "version", "hash", "source")}
+    if used["id"]:
+        said = _said("criteria.used", language, id=used["id"], version=used["version"] or "?",
+                     source=used["source"] or "?")
+    elif used["source"]:
+        said = _said("criteria.refused", language, source=used["source"])
+    else:
+        said = _said("criteria.none", language)
+    return {"recorded": bool(used["id"]), **used, "said": said}
 
 
 def inconclusive(event: Mapping) -> bool:

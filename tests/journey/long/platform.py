@@ -41,6 +41,31 @@ print(json.dumps({"merged": True}))
 """
 
 
+PULL_REQUESTS = """
+import json, sys
+from beeverforge.adapters.forge.registry import build_forge
+from beeverforge.registry import ProjectRegistry
+
+found = {}
+for project, pr in json.load(sys.stdin)["prs"]:
+    forge = build_forge(ProjectRegistry().get(project))
+    found[pr] = {"head": forge.pr_head_sha(pr=pr), "status": forge.pr_status(pr=pr)}
+print(json.dumps(found))
+"""
+
+#: The journey's own record rules, which import only the package the worker has.
+RECORDS = Path(__file__).parents[1] / "records.py"
+RECORDS_ASKED = """
+import asyncio, json, sys
+
+asked = json.load(sys.stdin)
+found = read(asked["project"], board_db="/var/lib/beeverforge/board.db",
+             metrics_db="/var/lib/beeverforge/metrics.db", requirements=asked["requirements"],
+             jobs=asyncio.run(open_jobs(asked["project"])))
+print(json.dumps(found))
+"""
+
+
 def rubric(path: Path = RUBRIC) -> tuple[str, dict[str, list[str]]]:
     """`(version, {section: statements})`."""
     version, sections, current = "", {}, None
@@ -75,16 +100,29 @@ class Platform:
                         check=False)
         outcome = parsed(done.out)
         if not outcome.get("ok"):
+            self.run.refused(f"the operator's {action}", str(outcome.get("message")))
             raise StageFailed(f"{action} refused: {outcome.get('message')}")
         return outcome.get("data") or {}
 
     def _python(self, script: str, asked: dict) -> dict:
-        done = self.installation.compose("exec", "-T", "worker", "python", "-c", script,
-                                         stdin=json.dumps(asked))
-        return parsed(done.out)
+        return self.python("worker", script, asked)
 
     def merge(self, project: str, pr: str) -> None:
         self._python(MERGE, {"project": project, "pr": pr})
+
+    def pull_requests(self, prs: list[tuple[str, str]]) -> dict[str, dict]:
+        """Each `(project, address)` pull request as the forge has it: `{head, status}`."""
+        return self._python(PULL_REQUESTS, {"prs": prs})
+
+    def records(self, project: str, requirements: dict[str, str]) -> dict[str, dict]:
+        """`records.RULES` over the deployment's board, record and engine, in the worker."""
+        return self._python(RECORDS.read_text(encoding="utf-8") + RECORDS_ASKED,
+                            {"project": project, "requirements": requirements})
+
+    def python(self, service: str, script: str, asked: dict) -> dict:
+        done = self.installation.compose("exec", "-T", service, "python", "-c", script,
+                                         stdin=json.dumps(asked))
+        return parsed(done.out)
 
     # ── the panel ──
     def get(self, path: str, *, who: str = ADMIN) -> object:
@@ -106,7 +144,13 @@ class Platform:
         return text
 
     def judge(self, name: str, section: str, project: str, text: str, **context: str) -> None:
-        """`text` against a section of the rubric. The verdict and its reasoning are kept."""
+        """`text` against a section of the rubric, each statement a fact of the stage."""
+        for one in self.ruled(name, section, project, text, **context):
+            self.run.check(f"{name}: {one['statement']}", one["holds"], one["why"])
+
+    def ruled(self, name: str, section: str, project: str, text: str,
+              **context: str) -> list[dict]:
+        """What the judge says of each statement. The verdict and its reasoning are kept."""
         version, sections = rubric()
         statements = sections[section]
         prompt = "\n".join([
@@ -126,10 +170,9 @@ class Platform:
             assert all(isinstance(v["holds"], bool) for v in verdicts)
         except (AttributeError, ValueError, KeyError, TypeError, AssertionError):
             self.run.verdicts.append({"name": name, "rubric": version, "unread": answered})
-            self.run.require(f"the judge ruled on {name}", False, answered[:500])
+            raise StageFailed(f"the judge ruled on {name}: {answered[:500]}") from None
         ruled = [{"statement": s, "holds": v["holds"], "why": str(v.get("why", ""))}
                  for s, v in zip(statements, verdicts, strict=True)]
         self.run.verdicts.append({"name": name, "rubric": version, "text": text,
                                   "verdicts": ruled})
-        for one in ruled:
-            self.run.check(f"{name}: {one['statement']}", one["holds"], one["why"])
+        return ruled

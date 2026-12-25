@@ -57,8 +57,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read  # the long journey's runs, which the gate reads
     steps:
       - uses: actions/checkout@v4
+      # THE LONG JOURNEY'S GATE (#35, docs/RELEASING.md). Here, because every job that publishes
+      # waits for this one. With `LONG_JOURNEY_GATE` unset it says so in one line and passes; with
+      # it on, a final whose commit has no green journey run publishes nothing.
+      - name: the long journey is green on this commit, when the gate is on
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: ${{ vars.LONG_JOURNEY_GATE }}
+        run: python3 -m scripts.journey_gate release --gate "$GATE" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
       - uses: actions/setup-python@v5
         if: startsWith(github.ref, 'refs/tags/v')
         with:

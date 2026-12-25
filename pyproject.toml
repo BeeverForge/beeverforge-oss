@@ -278,7 +278,7 @@ include = ["beeverforge*", "openfactory"]
 # `certify/*.yaml` IS THE THRESHOLDS `certify verify` HOLDS A PACK TO (#356): without it, no pip
 # install could verify a pack against the numbers the submissions bot uses.
 beeverforge = ["presets/*.yaml", "roles/instructions/*.md", "org_defaults/**/*.md", "org_defaults/**/*.yaml", "api/*.html",
-               "certify/*.json", "certify/*.yaml",
+               "certify/*.json", "certify/*.yaml", "review/*.yaml",
                "product/index/measure_set/*.yaml", "product/index/measure_set/**/*.md",
                "product/index/measure_set/**/*.eml"]
 
@@ -305,6 +305,9 @@ exclude_dirs = ["tests"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# A TEST THAT RUNS PAST THIS PRINTS WHERE EVERY THREAD STANDS, and goes on: the slowest takes under a
+# minute, and one that hangs is otherwise a log that just stops, with no name in it
+faulthandler_timeout = 300
 # THE ADD-ON PACKAGES' OWN TESTS RUN WITH THE SUITE. The tests that exist only for the paths that
 # leave the public tree live beside their package (`addons/<package>/tests/`, 2026-08-26); a
 # glob, so the public tree — which has no `addons/` — collects `tests/` alone with no warning.

@@ -6,6 +6,7 @@
 #   refused   a go that did not pass is written in the tracking issue, which closes
 #   version   the pull request that declares the version and assembles its notes, to its merge
 #   rehearse  the upgrade rehearsal (rule 2) on that merge commit, with the CLI built from it
+#   long_journey  with `LONG_JOURNEY_GATE` on, a green long journey on that commit (#35)
 #   tag       the tag on that commit, then `release.yml` publishes it, as for a tag made by hand
 #   after     the pull request that declares the next development version, and the tracking issue
 #
@@ -120,6 +121,10 @@ on:
         default: ""
       issue:
         description: "Leave empty. Filled with merge: the issue that merge closed, when the label is on the issue."
+        type: string
+        default: ""
+      without_journey:
+        description: "Leave empty. A hotfix (kind: patch) only, with the long journey's gate on: why it is released without a green run. Kept in the tag and the tracking issue."
         type: string
         default: ""
   # A MERGE INTO `main` (#982), which is a push to `main` (#1207): the job `merge` alone runs, and
@@ -536,9 +541,41 @@ jobs:
           } > "$RUNNER_TEMP/comment.md"
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
 
+  # THE LONG JOURNEY'S GATE (#35). With `LONG_JOURNEY_GATE` unset it says so and passes. With it
+  # on, nothing is tagged without a green run on the commit: the one the version pull request's
+  # merge started is waited for, or one is started. `scripts/journey_gate.py` decides, and writes
+  # in the tracking issue.
+  long_journey:
+    name: the long journey's gate
+    needs: [plan, version, rehearse]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write  # start the journey when the commit has no run
+      issues: write
+    outputs:
+      override: ${{ steps.gate.outputs.override }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - id: gate
+        name: a green long journey on the commit to be tagged, when the gate is on
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE: ${{ vars.LONG_JOURNEY_GATE }}
+          RUNNER: ${{ vars.LONG_JOURNEY_RUNNER }}
+          SHA: ${{ needs.version.outputs.sha }}
+          KIND: ${{ needs.plan.outputs.kind }}
+          WITHOUT: ${{ inputs.without_journey }}
+          ISSUE: ${{ needs.plan.outputs.issue }}
+        run: python3 -m scripts.journey_gate nightly --gate "$GATE" --runner "$RUNNER" --sha "$SHA" --kind "$KIND" --without="$WITHOUT" --issue "$ISSUE"
+
   tag:
     name: the tag, and its publication
-    needs: [plan, version, rehearse]
+    needs: [plan, version, rehearse, long_journey]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     environment: release
@@ -575,11 +612,15 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           AUTHOR: ${{ steps.app.outputs.app-slug }}
+          OVERRIDE: ${{ needs.long_journey.outputs.override }}
         run: |
           gh auth setup-git
           git config user.name "${AUTHOR}[bot]"
           git config user.email "$(gh api "/users/${AUTHOR}[bot]" --jq .id)+${AUTHOR}[bot]@users.noreply.github.com"
-          git tag -a "$TAG" "$SHA" -m "BeeverForge $VERSION"
+          message=(-m "BeeverForge $VERSION")
+          # `release.yml` reads this line: a hotfix released by override (docs/RELEASING.md)
+          if [ -n "$OVERRIDE" ]; then message+=(-m "Journey-override: $OVERRIDE"); fi
+          git tag -a "$TAG" "$SHA" "${message[@]}"
           python3 scripts/nightly_release.py push "$TAG"
       # THE WORKFLOW'S OWN TOKEN FROM HERE: it only reads, and a release can outlast the App's hour.
       - id: published

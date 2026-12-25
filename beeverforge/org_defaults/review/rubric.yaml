@@ -1,0 +1,47 @@
+# The delivery reviewer's rubric (ADR-0071): what each level of each criterion means.
+#
+# The reviewer gives one level, 0 to 4, per criterion; the platform computes the 0-100 score from
+# the weights. The verdict is NOT decided by the score: unmet criteria, in-scope high or critical
+# findings, the gates and the evidence rules decide it, and no rubric changes them.
+#
+# A product replaces this file with `review/rubric.yaml` in its context repository. It keeps every
+# criterion below (the anchors and weights are its own) and may add more.
+id: delivery-review
+version: "1.0.0"
+dimensions:
+  - id: requirement_fulfilment
+    name: Requirement fulfilment
+    weight: 4
+    levels:
+      0: The change does not do what the card asks, or does the opposite.
+      1: A small part of what is asked is done; most criteria are not met.
+      2: The main path works, and at least one stated criterion or case is missing.
+      3: Every stated criterion is met; a minor case or message is rough.
+      4: Every stated criterion is met, its edge cases included, with nothing left to finish.
+  - id: supporting_evidence
+    name: Supporting evidence
+    weight: 3
+    levels:
+      0: A claim is contradicted by what is shown, as a cited test or check that does not exist.
+      1: Nothing executed supports the change; it is only read.
+      2: Executed checks passed, and they reach only part of what is claimed.
+      3: Each criterion has an executed check that reaches it; a case goes untested.
+      4: Each criterion and its edge cases have an executed check that would fail without the change.
+  - id: scope_adherence
+    name: Scope adherence
+    weight: 2
+    levels:
+      0: The change does something the card excludes, or rewrites what nobody asked for.
+      1: A large part of the change was not asked for.
+      2: Some unrequested change travels with what was asked.
+      3: Everything serves the card; a small incidental change travels with it.
+      4: Only what the card asks for is changed.
+  - id: security
+    name: Security
+    weight: 1
+    levels:
+      0: The change opens a clear hole, as a secret in the code or an unchecked input acted on.
+      1: The change weakens a check or widens access without need.
+      2: A risk is left that a person should look at.
+      3: No risk found beyond a minor hardening.
+      4: No risk found, and what the change touches is checked and least-privileged.

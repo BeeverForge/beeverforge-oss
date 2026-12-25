@@ -1490,6 +1490,34 @@ the box. An attempt on a remote box that runs past its time limit is not kept th
 
 ---
 
+### The delivery reviewer's rubric
+
+The reviewer of a pull request grades it against a rubric (ADR-0071): a level from 0 to 4 for
+requirement fulfilment, supporting evidence, scope adherence and security. The platform computes the
+0–100 score from the weights. The score decides nothing: unmet criteria, in-scope high or critical
+findings, the gates and the evidence rules do. The default is
+[`org_defaults/review/rubric.yaml`](../beeverforge/org_defaults/review/rubric.yaml).
+
+**A product's own** is `review/rubric.yaml` in its context repository (`product.docs_repo`):
+
+1. Copy the default there. Keep its four criteria; edit anchors and weights (1 to 10), or add up to
+   four criteria of your own. Raise `version`.
+2. Check it, at the price of one live run: `make eval-review RUBRIC=path/to/rubric.yaml`.
+3. Commit and merge it. The next card that starts uses it; an attempt already begun keeps the one it
+   was pinned to.
+4. To go back, revert the commit (`git revert <sha>`). Removing the file returns to the default.
+
+A file that cannot be used (bad YAML, an unknown key, a missing default criterion, over 32,000 bytes)
+is never skipped: the card holds for a person, saying the file, the commit and what is wrong. Correct
+it in Git and resume the card. A context repository that cannot be read leaves the default in force:
+the journal warns and the review's source says `default (<repository> unread)`. Each review says the
+rubric's id, version, source, commit and hash; one from before rubrics says `unavailable`.
+
+**Calibration.** `make eval-review` asks the configured reviewer the examples of
+`beeverforge/review/calibration_cases.yaml` and writes `calibration-results/<time>.json` and `.md`:
+mistaken approvals, mistaken rejections and inconclusive outcomes, with the rubric, harness and
+model. It spends tokens, and CI never runs it.
+
 ## 12. The product module (PO/BA/PM) — optional per client
 
 The role that turns a conversation into a requirement. **Opt-in**: a project with no `product:`

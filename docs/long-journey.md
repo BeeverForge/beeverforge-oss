@@ -2,18 +2,50 @@
 
 `make e2e-journey CANDIDATE=<tag or commit>` installs a candidate the way a user does and drives
 the synthetic product `harbourline` through it, on a **real model**. It spends money and takes
-hours. It is run by hand, and is never part of the test suite. The plan is issue #21; what runs
-today is the harness and stages 1 to 4.
+hours. It is run by hand or by [its workflow](#in-a-workflow), and is never part of the test
+suite. The plan is issue #21: all ten stages
+are written and pass against doubles; none of 5 to 10 has run on a real model yet.
 
 | stage | what happens | what is asserted |
 |---|---|---|
-| 1 install, configure, prove | the candidate's `install.sh`, the stack up, `preflight`, the five repositories registered, `box prove` for each source, `preview prove`, `doctor` | preflight, both proofs and doctor are green; every failing finding has a remedy |
+| 1 install, configure, prove | the candidate's `install.sh`, the stack up, `preflight`, the five repositories registered, `box prove` for each source, the product's staging and production stood up, `preview prove`, `doctor` | preflight, both proofs and doctor are green; every failing finding has a remedy |
 | 2 register and onboard | the product's people, `onboard --with-preview`, the proposed pull requests merged, the knowledge refreshed | every source onboarded; the system layer published and reading every source |
 | 3 ask | the requester asks; a proposal staged for them is confirmed | one requirement written, proposed, recording who asked |
 | 4 accept and break down | the requester accepts, then asks again for the card | cards filed once, each after the ones it builds on, each named in the conversation; no second set |
+| 5 start | the admin starts cards until pull requests wait in the web front end and the booking service | each ran in the box, its tests passed; a pull request is open in both repositories |
+| 6 preview | the requester opens the preview from the card | one preview holds both changes at their heads; the web front end answers; they are told it is ready |
+| 7 adjust | two changes asked for, one after the other | each is a new head and a rebuilt preview, and they are told |
+| 8 accept the change | the requester says yes on each card | the yes names the head the preview was built from, and the merge follows |
+| 9 release | staging deployed; the requester releases; production deployed | staging and then production **answer** with the merged commits; the release tagged them; delivery is said |
+| 10 end state | | forge, engine, board and record agree; `doctor` green; no box, preview or zombie left; `certify deployment` writes a pack whose contents, schema and checksums hold |
 
 A judge model reads what the person was shown against [the rubric](../tests/journey/long/rubric.md).
 The first stage that fails ends the run. Nothing is retried.
+
+## What holds after every stage
+
+A breach fails the run, with the text, where it was read and when.
+
+- Nothing a person reads carries a traceback, a command line or a forge's field id, and no message
+  of the conversation carries delivery jargon (`product/voice.py::jargon_in`).
+- Every refusal the run was given says why and what to do (judged).
+- The board holds no two cards of one title.
+- Board, card record and engine agree (`tests/journey/records.py`); a difference is a breach when
+  it is still there three minutes later.
+- No ERROR line of `core` or `worker` without one of the platform's `BEEVERFORGE_…` markers. The
+  package keeps no list of them: the installed package is read for the markers its error calls
+  carry.
+- Every message a stage made owed (the cards, the preview being ready, delivery) reaches the
+  requester's conversation or the product's room, in their language (judged).
+
+## The product's pipeline
+
+The local forge runs no CI and deploys nothing, so the run plays the product's pipeline: it deploys
+staging once the jobs wait on the release, and production after it. The manifests declare both
+environments by health address, so the platform checks that they answer, **not which commit they
+run**; the run asks the running services that. The preview and staging are opened over HTTP, with
+no browser. A card that builds on one not yet merged is started with `force=yes`, so both changes
+wait together.
 
 ## What the machine needs
 
@@ -49,6 +81,56 @@ images it built, and the file holding the credential. Images pulled for a releas
 cache. A process killed outright (`kill -9`) cleans up nothing: remove the `bfj-…` compose project
 by hand (`docker compose -p bfj-… down -v`) and delete the run's folder.
 
+## In a workflow
+
+`.github/workflows/e2e-journey.yml` runs `make e2e-journey` on a runner of the project's own, on
+the commit about to be tagged (a push to `main` that declares a new final version), on a `v*-rc*`
+tag (which starts it on `main`), and on demand:
+
+```bash
+gh workflow run e2e-journey.yml --ref main -f candidate=<tag or commit>
+```
+
+A tag or a short sha starts a second run named for the whole commit, which is the one to follow. A
+candidate is a commit on `main` or `release/*`; anything else is refused before the runner sees
+it. The report is the run's artifact `long-journey-report-<sha>`, kept 90 days, and the run is
+linked from the tracking issue `Release x.y.z`. **The repository is public, so whoever has a GitHub
+account can download that artifact**: credentials are withheld from it, and the product is
+synthetic. Whether a release is held on a green run is
+[RELEASING.md](RELEASING.md#the-long-journeys-gate).
+
+GitHub-hosted jobs stop at six hours and so does this one. The workflow ends the harness at 315
+minutes, so that it takes its installation down and writes the report inside the job's 360; such a
+run is red.
+
+### Setting up the runner
+
+1. **A virtual machine of the project's own**, Linux x64, used for nothing else and holding no
+   other credential. What runs on it can use Docker, which is root on the machine: treat the whole
+   machine as disposable. It needs what [the machine needs](#what-the-machine-needs), GNU `timeout`,
+   and outbound network only.
+2. **Keep other workflows off it.** A pull request from a fork can write a workflow that asks for
+   any self-hosted runner. In the organisation, put the runner in a runner group of its own,
+   allowed to this repository only and to the selected workflow
+   `BeeverForge/beeverforge-oss/.github/workflows/e2e-journey.yml@refs/heads/main`. In the
+   repository (Settings → Actions → General), require approval for the workflows of **all outside
+   collaborators**. Do not register the runner until both are set.
+3. **Register it** with the label `long-journey`, as a service of a user of its own.
+4. **The environment `long-journey`** (Settings → Environments), deployed from `main` only, with no
+   required reviewer (the night cannot wait for one). Put in it one secret,
+   `JOURNEY_CLAUDE_CODE_OAUTH_TOKEN` or `JOURNEY_ANTHROPIC_API_KEY`. Make the environment before
+   the variable: GitHub creates a missing one with no rule.
+5. **`LONG_JOURNEY_RUNNER` = `true`** (Settings → Secrets and variables → Actions → Variables).
+   Runs start from then on, and each one spends on the model. A runner that is off leaves a run
+   queued until GitHub fails it after 24 hours.
+6. **The cost cap.** Read the cost of the first two runs in their reports and set the cap from
+   them (#21). **It is not built**: there is nothing to set yet, and it is written once those runs
+   exist.
+7. **`LONG_JOURNEY_GATE` = `true`**, once runs are green: from then on a final needs one.
+
+A job cut off by a cancellation may leave its installation behind: see
+[What it touches](#what-it-touches).
+
 ## Cost and time
 
 The run fails after **6 hours**. The model's cost has not been measured yet: the first runs do
@@ -68,6 +150,6 @@ in the repository. What the panel draws is not checked, and there are no screens
 ## Adding a stage
 
 A stage is an object with a `key`, a `title` and `run(run)`, added to `STAGES` in
-`tests/journey/long/stages.py`. It reads what earlier stages left in `run.state`, asserts with
+`tests/journey/long/delivery.py`. It reads what earlier stages left in `run.state`, asserts with
 `run.check` / `run.require`, and judges text with `platform.judge`. An invariant is a function of
-the run that returns its breaches, asked after every stage.
+the run that returns its breaches, listed in `INVARIANTS` of `invariants.py`.

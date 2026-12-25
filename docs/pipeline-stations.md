@@ -149,6 +149,12 @@ rejected), a **score** (0–100), the per-criterion **acceptance** list, **findi
 **real review** (approve / request-changes). You read the *report*, not the raw diff, and dig
 in only when a flag is raised.
 
+The reviewer also grades the change against a **rubric** (ADR-0071), a level from 0 to 4 per
+criterion, and the platform computes the score from the levels. The score gates nothing. A product
+may keep its own rubric as `review/rubric.yaml` in its context repository
+([configuration](configuration.md#the-delivery-reviewers-rubric)), and each review says which one it
+used.
+
 **What it gates (ADR-0001 D-12):**
 - `rejected` → **not** auto-merged; handed to a human.
 - The diff **adds a gate-suppression** (`# noqa`, `pragma: no cover`, `type: ignore`,

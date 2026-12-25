@@ -1,4 +1,4 @@
-"""THE MAIN JOURNEY (#21), stages 1–4. A later stage is one more object in `STAGES`: it reads what
+"""THE MAIN JOURNEY (#21), stages 1–4; 5–10 are in `delivery.py`. A later stage is one more object in `STAGES`: it reads what
 earlier ones left in `run.state` (the installation, the platform, the door, the requirement, the
 cards) and records what it finds on the run.
 
@@ -12,6 +12,7 @@ import re
 from beeverforge.adapters.tracker.parse import depends_on_fields
 from beeverforge.contracts.refs import canonical_ref
 from tests.journey import product as synthetic
+from tests.journey.long import pipeline
 from tests.journey.long.core import Run, StageFailed, parsed
 from tests.journey.long.install import ADMIN, REQUESTER, Installation
 from tests.journey.long.platform import Platform
@@ -28,6 +29,7 @@ class InstallAndProve:
         installation: Installation = run.state["installation"]
         platform: Platform = run.state["platform"]
         installation.install()
+        run.state["installed"] = True
 
         done = platform.cli("preflight", "--json", check=False)
         report = parsed(done.out)
@@ -37,6 +39,7 @@ class InstallAndProve:
 
         product = synthetic.generate(installation.repos / "product")
         run.state["product"] = product
+        pipeline.declare(run, product)
         for name, repo in product.repositories.items():
             platform.cli("project", "init", name, str(repo.checkout))
         # the BARE context repository, in the folder both containers mount: every process of the
@@ -50,6 +53,10 @@ class InstallAndProve:
             proved = platform.cli("box", "prove", name, check=False)
             run.logs[f"box-prove-{name}"] = proved.out + proved.err
             run.check(f"box prove {name}", proved.code == 0, (proved.out + proved.err)[-1500:])
+        # a person looks before anything goes in: the preview is what stage 8's yes is about
+        for name in synthetic.BUILT:
+            platform.cli("project", "set-preview", name, "--required")
+        pipeline.stand_up(run)
         proved = platform.cli("preview", "prove", PROJECT, check=False)
         run.logs["preview-prove"] = proved.out + proved.err
         run.check("preview prove", proved.code == 0, (proved.out + proved.err)[-1500:])
@@ -222,8 +229,12 @@ class AcceptAndBreakDown:
                  for base in bases
                  if canonical_ref(base) in spelled and _number(base) > _number(ref)]
         run.check("each front was filed after the ones it builds on", not early, early)
+        asked = run.records["requirement"]
         platform.judge("what was said of the cards", "filed", PROJECT, said,
                        language=scenario.language,
+                       # or nobody could tell a part of it that was left out
+                       the_requirement="\n".join([asked.get("why", ""), *(
+                           c["text"] for c in asked.get("criteria") or [])]),
                        facts="cards on the board: " + ", ".join(
                            f"{c['ref']} {c['title']}" for c in filed))
 
