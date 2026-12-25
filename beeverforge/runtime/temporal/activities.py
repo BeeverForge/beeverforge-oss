@@ -11156,11 +11156,25 @@ async def conversation_turn(inp: TurnInput) -> dict:
                      inp.language or getattr(project, "language", None) or None)
 
     async def _tell(stage: str, words: str, partial: str = "", n: int = 0) -> None:
+        if partial:     # the role's words; the stage is the platform's own (ADR-0070)
+            from beeverforge.memory import sealed
+            from beeverforge.product import engine_words
+
+            try:
+                partial = await asyncio.to_thread(sealed.seal, inp.product, inp.conversation,
+                                                  partial, place=engine_words.PARTIAL,
+                                                  make=not keyed)
+            except sealed.Unopenable:       # deleted while the turn runs: its words go nowhere
+                partial, n = "", 0
         await _tell_the_conversation(inp.id, stage, words, partial, n)
 
     async def _asked() -> bool:
         return await _asks_whether_stopped(inp.id)
 
+    said = await asyncio.to_thread(_opened, inp)
+    if said is None:
+        return {"replies": []}
+    keyed = await asyncio.to_thread(_keyed, inp)
     # THE TURN'S STOP (#1016): the one object the turn's thread, the harness it started and this
     # loop share. It is requested when the conversation says a person ended the turn, and
     # cancelled, which kills the same and says nothing, when this activity is cancelled.
@@ -11169,7 +11183,7 @@ async def conversation_turn(inp: TurnInput) -> dict:
 
     halt = TurnStop()
     halt.ends_within(TURN_SECONDS)
-    replies = await _turning(lambda abandoned: _conversation_turn(project, inp,
+    replies = await _turning(lambda abandoned: _conversation_turn(project, said,
                                                                   abandoned=abandoned,
                                                                   again=again,
                                                                   progress=stages.say,
@@ -11177,7 +11191,52 @@ async def conversation_turn(inp: TurnInput) -> dict:
                                                                   halt=halt),
                              f"the product role's turn in {inp.conversation}",
                              stages=stages, tell=_tell, halt=halt, asked=_asked)
-    return {"replies": [r.model_dump(mode="json") for r in replies if r.kind != "receipt"]}
+    return await asyncio.to_thread(_answered, inp, replies, keyed)
+
+
+def _opened(inp: TurnInput) -> TurnInput | None:
+    """The turn as the worker reads it: what was said and the files' names opened with the
+    conversation's key (ADR-0070). None when the conversation was deleted while it waited."""
+    from beeverforge.memory import sealed
+    from beeverforge.product import engine_words
+
+    opener = sealed.Opener(inp.product, inp.conversation)
+    try:
+        return inp.model_copy(update={
+            "text": engine_words.open_text(opener, inp.text),
+            "attachments": engine_words.open_attachments(opener, inp.attachments)})
+    except sealed.Unopenable as exc:
+        activity.logger.warning("BEEVERFORGE_PRODUCT_TURN_GONE conversation=%s — %s",
+                                inp.conversation, exc)
+        return None
+
+
+def _keyed(inp: TurnInput) -> bool:
+    """Whether the conversation has its key as its turn begins, made now for one that came in with
+    nothing sealed. What the turn says is then sealed with that key or not at all: a conversation
+    deleted while it is answered would otherwise be given a new one, and its answer kept."""
+    from beeverforge.memory import sealed
+    from beeverforge.product import engine_words
+
+    # what came in sealed was just opened with the key, and one deleted since gets no other
+    return engine_words.came_sealed(inp.text, inp.attachments) \
+        or sealed.key_ready(inp.product, inp.conversation)
+
+
+def _answered(inp: TurnInput, replies, keyed: bool) -> dict:
+    """A turn's replies as they go back to the conversation: without receipts, their words sealed
+    (ADR-0070). None when the conversation was deleted while it was answered."""
+    from beeverforge.memory import sealed
+    from beeverforge.product import engine_words
+
+    dumped = [r.model_dump(mode="json") for r in replies if r.kind != "receipt"]
+    try:
+        return {"replies": engine_words.seal_replies(inp.product, inp.conversation, dumped,
+                                                     make=not keyed)}
+    except sealed.Unopenable as exc:
+        activity.logger.warning("BEEVERFORGE_PRODUCT_TURN_GONE conversation=%s — %s",
+                                inp.conversation, exc)
+        return {"replies": []}
 
 
 def _again() -> bool:
@@ -11437,8 +11496,12 @@ async def conversation_fast(inp: TurnInput) -> dict:
     """A message the door marked as a read before there was one way to converse, still in a
     conversation's history: a session answers it with a model, so it is a turn like any other."""
     project = ProjectRegistry().get(inp.project)
-    replies = await asyncio.to_thread(_conversation_turn, project, inp, again=_again())
-    return {"replies": [r.model_dump(mode="json") for r in replies if r.kind != "receipt"]}
+    said = await asyncio.to_thread(_opened, inp)
+    if said is None:
+        return {"replies": []}
+    keyed = await asyncio.to_thread(_keyed, inp)
+    replies = await asyncio.to_thread(_conversation_turn, project, said, again=_again())
+    return await asyncio.to_thread(_answered, inp, replies, keyed)
 
 
 @activity.defn
@@ -11451,11 +11514,17 @@ async def conversation_overheard(inp: OverheardInput) -> dict:
     (`transcript.recent` and `recall.recall` leave it out unless asked). No model, no ceiling slot,
     no reply — this is not a turn. A record that did not land RAISES, so the conversation retries
     it: kept and searchable is the promise."""
-    from beeverforge.memory import transcript
+    from beeverforge.memory import sealed, transcript
+    from beeverforge.product import engine_words
 
     project = ProjectRegistry().get(inp.project)
+    try:
+        text = await asyncio.to_thread(
+            engine_words.open_text, sealed.Opener(project, inp.conversation), inp.text)
+    except sealed.Unopenable:
+        return {"kept": False}      # deleted since it was said: nothing of it is kept
     ts = await asyncio.to_thread(
-        transcript.record, project, thread=inp.conversation, role="person", text=inp.text,
+        transcript.record, project, thread=inp.conversation, role="person", text=text,
         actor=inp.speaker, channel=inp.room, message_id=inp.id, in_reply_to=inp.in_reply_to,
         addressed=False, at=inp.at)
     if not ts:
@@ -11472,14 +11541,20 @@ async def conversation_report(inp: ReportInput) -> dict:
     an event since #267 slice 3), with the client this worker already holds. A refusal RAISES, so
     the report is retried; the event's id is derived from the turn's, so a retry that did land
     the first time is one event, not two."""
-    from beeverforge.product import door
+    from beeverforge.memory import sealed
+    from beeverforge.product import door, engine_words
     from beeverforge.product.engine import Reply
 
     project = ProjectRegistry().get(inp.project)
-    replies = tuple(Reply.model_validate(r) for r in inp.replies)
+    opened = await asyncio.to_thread(
+        engine_words.open_replies, sealed.Opener(project, inp.conversation), inp.replies)
+    if inp.replies and not opened:
+        return {"accepted": True, "duplicate": False}   # deleted while the turn ran
+    replies = tuple(Reply.model_validate(r) for r in opened)
     ack = await door.report(project, id=inp.id, conversation=inp.conversation, room=inp.room,
                             in_reply_to=inp.in_reply_to, replies=replies,
-                            client=engine_client())
+                            client=engine_client(),
+                            keyed=any("sealed" in reply for reply in inp.replies))
     if not ack.accepted:
         raise RuntimeError(f"the door refused the late answer: {ack.reason}")
     return {"accepted": True, "duplicate": ack.duplicate}

@@ -54,6 +54,7 @@ from tests.test_the_panel_is_a_chat import (  # noqa: F401 — the socket's benc
     subscribe,
     until,
 )
+from tests.what_the_engine_holds import opened
 
 ANSWER = "o pacote está anexado, é a versão 3"
 
@@ -249,7 +250,7 @@ def test_through_the_socket_a_message_naming_nobody_in_a_needs_action_conversati
         asked.engine.hold.set()
         reply = until(bruno, lambda f: f["kind"] == "reply" and f.get("in_reply_to") == sid
                       and f.get("final"))[-1]
-    [arrival] = [a for a in asked.engine.arrivals if a.text == ANSWER]
+    [arrival] = [a for a in asked.engine.arrivals if opened(a).text == ANSWER]
     assert arrival.mentions_role is False and arrival.asked is True
     assert "Anotado." in reply["text"]
 

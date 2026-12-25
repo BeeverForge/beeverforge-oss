@@ -73,6 +73,8 @@ async def _the_workers(env, workflows, activities, *, drain: float = 0):
 
 async def test_a_turn_cut_by_a_restart_is_answered_by_the_next_worker_once(
         env, monkeypatch, tmp_path):
+    from beeverforge.product.engine_words import open_watched
+    from beeverforge.product.key import product_key
     from beeverforge.registry import ProjectRegistry
 
     path = tmp_path / "registry.yaml"
@@ -104,7 +106,8 @@ async def test_a_turn_cut_by_a_restart_is_answered_by_the_next_worker_once(
         async with _the_workers(env, *parts):
             handle = env.client.get_workflow_handle(ack.workflow_id)
             for _ in range(400):
-                got = await handle.query("watch", 0)
+                # as whoever shows the conversation reads it: the engine holds it sealed (#16)
+                got = open_watched(await handle.query("watch", 0), product_key(books), "sala")
                 if any("resposta" in r["text"] for e in got["entries"] for r in e.get("replies", [])):
                     break
                 await asyncio.sleep(0.05)

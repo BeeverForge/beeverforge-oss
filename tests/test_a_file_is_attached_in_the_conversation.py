@@ -24,7 +24,9 @@ from pathlib import Path
 
 import pytest
 
+from beeverforge.memory import sealed
 from beeverforge.product import attachments as files
+from beeverforge.product import engine_words
 from tests import documents_bed as bed
 from tests.test_office_documents_are_read import docx
 
@@ -211,7 +213,12 @@ async def test_a_message_carries_its_conversation_s_files_to_the_turn(dispatched
     out = await actions.perform("product_say", by=ana, project="lark", message="",
                                 attachments=[mine.id], wait="false")
     assert out.ok, out.message
-    arrival = dispatched["input"]
+    opener = sealed.Opener(KEY, ANA)
+    sent = dispatched["input"]
+    arrival = sent.model_copy(update={
+        "text": engine_words.open_text(opener, sent.text),
+        "attachments": engine_words.open_attachments(opener, sent.attachments)})
+    assert mine.name not in str(sent.attachments) + sent.text
     assert arrival.attachments == [mine.as_dict()]
     assert arrival.text == "[print.png]", "a message of files alone says which"
 

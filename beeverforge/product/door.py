@@ -298,11 +298,13 @@ async def receive(message: Message, *, project=None, client=None,
 
 
 async def _admit(message: Message, *, project=None, client=None,
-                 settings: Settings | None = None, kind: str = "") -> Ack:
+                 settings: Settings | None = None, kind: str = "",
+                 make_key: bool = True) -> Ack:
     """Validate, enqueue, acknowledge — `receive`'s work, and the factory's paths' (`tell`,
     `report`, `announce`), which alone may hand it a message carrying replies. `kind` is what the
     conversation reads the item as: "" for a message or an answer, `io.EVENT_KIND` for something
-    that happened, which waits its turn."""
+    that happened, which waits its turn. Without `make_key`, a conversation that has no key any
+    more takes nothing."""
     from beeverforge.product.key import product_key
 
     if project is None:
@@ -328,6 +330,17 @@ async def _admit(message: Message, *, project=None, client=None,
     arrival = _arrival(message, project,
                        agent_name=getattr(cfg, "agent_name", "") or "", took_part=took_part,
                        kind=kind if event else "", asked=asked)
+    from beeverforge.memory import sealed
+
+    try:
+        arrival = await asyncio.to_thread(_sealed_words, arrival, key, make=make_key)
+    except (sealed.SealError, OSError) as exc:
+        log.error("BEEVERFORGE_PRODUCT_UNSEALABLE a message on %s could not be sealed (%s)", wid,
+                  exc)
+        return Ack(accepted=False, id=message.id, product=key, conversation=message.conversation,
+                   workflow_id=wid,
+                   reason=f"the message could not be sealed ({str(exc)[:200]}) — nothing was "
+                          f"enqueued, so this is safe to repeat.")
     try:
         from beeverforge.runtime.temporal import TASK_QUEUE
         from beeverforge.runtime.temporal.io import ConversationInput
@@ -416,6 +429,19 @@ def _arrival(message: Message, project, *, agent_name: str,
                    attachments=[dict(a) for a in message.attachments],
                    mentions_role=bool(message.mentions_role), took_part=bool(took_part),
                    kind=kind, at=message.at, asked=bool(asked))
+
+
+def _sealed_words(arrival, product: str, *, make: bool = True):
+    """`arrival` as it enters the engine: what it says sealed with its conversation's key
+    (ADR-0070, `product/engine_words.py`)."""
+    from beeverforge.product import engine_words
+
+    conversation = arrival.conversation
+    return arrival.model_copy(update={
+        "text": engine_words.seal_text(product, conversation, arrival.text, make=make),
+        "attachments": engine_words.seal_attachments(product, conversation, arrival.attachments),
+        "replies": engine_words.seal_replies(product, conversation, arrival.replies,
+                                             make=make)})
 
 
 def _only_kept(arrival) -> bool:
@@ -553,6 +579,9 @@ async def wait(ack: Ack, *, client=None, bound: float | None = None) -> list[Rep
     is enqueued and its answer will be published; the caller says so and moves on."""
     if not ack.accepted:
         return None
+    from beeverforge.memory import sealed
+    from beeverforge.product import engine_words
+
     client = client or await _engine()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + (bound if bound is not None
@@ -561,7 +590,10 @@ async def wait(ack: Ack, *, client=None, bound: float | None = None) -> list[Rep
     while True:
         stands = await _where(client, ack.workflow_id, ack.id)
         if stands and stands.get("state") in _SETTLED:
-            return [Reply.model_validate(r) for r in stands.get("replies") or []]
+            opener = sealed.Opener(ack.product, ack.conversation)
+            opened = await asyncio.to_thread(engine_words.open_replies, opener,
+                                             stands.get("replies"))
+            return [Reply.model_validate(r) for r in opened]
         left = deadline - loop.time()
         if left <= 0:
             return None
@@ -656,17 +688,18 @@ def say(project, message: Message, *, notify=None) -> list[Reply]:
 
 
 async def report(project, *, id: str, conversation: str, replies, room: str = "",
-                 in_reply_to: str = "", client=None) -> Ack:
+                 in_reply_to: str = "", client=None, keyed: bool = False) -> Ack:
     """THE LATE ANSWER of a turn that outlived its bound, back onto its conversation (ADR-0051 D6)
     — `activities.conversation_report`'s way through the door. The replies were recorded by the
     engine that produced them; they are published at once, marking answered every message the
-    handed-off turn covered. `id` is derived from the turn's, so a retried report is one event."""
+    handed-off turn covered. `id` is derived from the turn's, so a retried report is one event.
+    `keyed` says the replies came sealed: a conversation deleted since is given no new key."""
     replies = tuple(replies)
     text = next((r.text for r in replies if r.text.strip()), "")
     return await _admit(Message(id=id, project=getattr(project, "name", "") or "",
                                 conversation=conversation, room=room, text=text,
                                 in_reply_to=in_reply_to, via=EVENT, replies=replies),
-                        project=project, client=client)
+                        project=project, client=client, make_key=not keyed)
 
 
 async def announce(project, *, id: str, conversation: str, text: str, room: str = "",

@@ -11,7 +11,8 @@ import contextlib
 
 from temporalio.testing import ActivityEnvironment
 
-from beeverforge.product import cap
+from beeverforge.memory import sealed
+from beeverforge.product import cap, engine_words
 from beeverforge.runtime.temporal import activities
 from beeverforge.runtime.temporal.io import TurnInput
 from tests.a_product_session import ADMIN, git_bed, session  # noqa: F401
@@ -35,5 +36,6 @@ async def test_one_marked_as_a_read_is_answered_by_the_session_and_takes_its_slo
 
     out = await ActivityEnvironment().run(activities.conversation_fast, work)
 
-    assert out["replies"][-1]["text"] == "All is well." and held == ["acme/docs"]
+    said = engine_words.open_replies(sealed.Opener(work.product, work.conversation), out["replies"])
+    assert said[-1]["text"] == "All is well." and held == ["acme/docs"]
     assert "ana writes" in harness.runs[0].message
