@@ -7,10 +7,15 @@ import asyncio
 import os
 import threading
 import uuid
+from collections.abc import Sequence
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from temporalio import activity, workflow
+from temporalio.api.workflowservice.v1 import DescribeTaskQueueResponse
+from temporalio.common import RawValue
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -71,6 +76,38 @@ async def test_a_long_activity_goes_to_the_queue_of_its_kind():
                 _worker(env, BUILDS_QUEUE), _worker(env, CONVERSATIONS_QUEUE):
             went, _ = await _asked_on(env, TASK_QUEUE)
     assert went == [BUILDS_QUEUE, CONVERSATIONS_QUEUE, TASK_QUEUE]
+
+
+@workflow.defn(name="EveryActivity", sandboxed=False)
+class _EveryActivity:
+    @workflow.run
+    async def run(self) -> None:
+        """Every activity the worker runs, asked for by its own function as the workflows do."""
+        await asyncio.gather(*(
+            workflow.execute_activity(one, args=[], start_to_close_timeout=timedelta(minutes=1))
+            for one in worker_module.WORKER_ACTIVITIES), return_exceptions=True)
+
+
+async def test_every_activity_of_the_worker_waits_on_the_queue_of_its_kind():
+    went = {}
+
+    @activity.defn(dynamic=True)
+    async def any_of_them(args: Sequence[RawValue]) -> None:
+        went[activity.info().activity_type] = activity.info().task_queue
+
+    async with await WorkflowEnvironment.start_time_skipping() as env, AsyncExitStack() as up:
+        for queue in (TASK_QUEUE, *KIND_QUEUES):
+            await up.enter_async_context(Worker(
+                env.client, task_queue=queue, activities=[any_of_them],
+                workflows=[_EveryActivity] if queue == TASK_QUEUE else [],
+                interceptors=[ByKind()], workflow_runner=UnsandboxedWorkflowRunner()))
+        await env.client.execute_workflow(_EveryActivity.run, id="every", task_queue=TASK_QUEUE)
+
+    names = [a.__temporal_activity_definition.name for a in worker_module.WORKER_ACTIVITIES]
+    assert went == {name: QUEUE_OF.get(name, TASK_QUEUE) for name in names}
+    assert went["product_sweep"] == ROUNDS_QUEUE
+    assert went["run_job"] == BUILDS_QUEUE
+    assert went["conversation_turn"] == CONVERSATIONS_QUEUE
 
 
 async def test_what_a_workflow_on_the_former_queue_asks_for_stays_there():
@@ -171,8 +208,24 @@ def test_the_limit_of_a_queue_has_a_default(monkeypatch):
         assert max_concurrent_activities(queue) == {BUILDS_QUEUE: 8, ROUNDS_QUEUE: 4}[queue]
 
 
-def test_the_health_check_says_a_queue_nothing_takes_from():
+async def test_the_health_check_says_a_queue_nothing_takes_from(monkeypatch):
+    from beeverforge.runtime.temporal import view
+
     now = datetime.now(UTC)
-    source = {"pollers": 1, "last_seen": now.isoformat(), "unpolled": [CONVERSATIONS_QUEUE]}
+
+    class Engine:
+        async def describe_task_queue(self, asked):
+            answer = DescribeTaskQueueResponse()
+            if asked.task_queue.name != CONVERSATIONS_QUEUE:
+                answer.pollers.add().last_access_time.FromDatetime(now)
+            return answer
+
+    async def connect():
+        return SimpleNamespace(workflow_service=Engine())
+
+    monkeypatch.setattr(view, "connect", connect)
+    monkeypatch.setattr(view, "temporal_config", lambda: ("engine:7233", "default"))
+    source = await fh._read_worker()
+    assert source["unpolled"] == [CONVERSATIONS_QUEUE]
     said = fh.worker_check(source, {}, {"worker_unseen_fail_seconds": 120}, now)
     assert said.status == fh.WARN and CONVERSATIONS_QUEUE in said.said

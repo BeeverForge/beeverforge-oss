@@ -1423,7 +1423,9 @@ def test_the_worker_registers_the_interceptor():
     registers would pass every case above and tag nothing."""
     from beeverforge.runtime.temporal import worker
 
-    assert "_workers(client, queues)" in inspect.getsource(worker.main)
+    assert "_workers" in {getattr(n.func, "id", "")
+                          for n in ast.walk(ast.parse(inspect.getsource(worker.main)))
+                          if isinstance(n, ast.Call)}
     tree = ast.parse(inspect.getsource(worker._workers))
     built = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and getattr(n.func, "id", "") == "Worker"]
