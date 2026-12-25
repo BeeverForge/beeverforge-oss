@@ -1027,7 +1027,6 @@ def checked_cards(project, module, cards: list, requirement, *,
     from beeverforge.product.module import _records_home
     from beeverforge.product.role import IssueDraft
     from beeverforge.runtime import builders_reach, product_material
-    from beeverforge.runtime.card_repo import coordinate
 
     tracker, rows, context, gates = (module._tracker(), _board_of(module), module.context(),
                                      _gates(module))
@@ -1068,10 +1067,8 @@ def checked_cards(project, module, cards: list, requirement, *,
             waits=bool(draft.builds_on or draft.depends_on))
         refuses, warns = _what_stops_a_card(
             found, tech_lead=who_writes_cards.the_tech_lead(project))
-        if declared := module._not_declared(draft.target_repo):
-            refuses.append(f"`repository` ({coordinate(draft.target_repo)}) is not one of this "
-                           f"product's repositories: give one of {', '.join(declared)}, or leave "
-                           f"it out for the default one")
+        if undeclared := module._not_declared_said(draft.target_repo):
+            refuses.append(undeclared)
         bad = [p for p in draft.builds_on if not isinstance(p, int) or p >= position or p < 1]
         if bad:
             refuses.append(f"builds_on {bad}: a card can only build on one listed before it "
