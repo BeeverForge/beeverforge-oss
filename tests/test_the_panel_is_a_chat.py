@@ -170,6 +170,7 @@ class Conversations:
     async def _turn(self, c, arg, arrival) -> None:
         from beeverforge.registry import ProjectRegistry
         from beeverforge.runtime.temporal.activities import _conversation_turn
+        from tests.what_the_engine_holds import opened
 
         async with c["lock"]:
             c["waiting"].remove(arrival.speaker)
@@ -178,7 +179,8 @@ class Conversations:
             project = ProjectRegistry().get(arrival.project)
             work = TurnInput(product=arg.product, project=arrival.project,
                              conversation=arg.conversation, speaker=arrival.speaker,
-                             text=arrival.text, id=arrival.id, ids=[arrival.id], via=arrival.via,
+                             text=opened(arrival).text, id=arrival.id, ids=[arrival.id],
+                             via=arrival.via,
                              language=arrival.language, context=dict(arrival.context))
             replies = await asyncio.to_thread(_conversation_turn, project, work)
             c["running"] = False
@@ -715,12 +717,13 @@ async def test_the_conversation_numbers_what_it_heard_and_published_and_carries_
     from temporalio.testing import WorkflowEnvironment
     from temporalio.worker import Worker
 
-    from beeverforge.product import door
+    from beeverforge.product import door, engine_words
     from beeverforge.product.engine import Message, Reply
     from beeverforge.registry import ProjectRegistry
     from beeverforge.runtime.temporal import TASK_QUEUE
     from beeverforge.runtime.temporal.activities import conversation_report
     from beeverforge.runtime.temporal.conversation import ConversationWorkflow
+    from tests.what_the_engine_holds import opened
 
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
     books = _project("books", "acme/books-docs", "acme/books")
@@ -730,6 +733,7 @@ async def test_the_conversation_numbers_what_it_heard_and_published_and_carries_
 
     @activity.defn(name="conversation_turn")
     async def turn(inp: TurnInput) -> dict:
+        inp = opened(inp)
         turns.append(inp)
         while not released.is_set():
             activity.heartbeat("held")
@@ -762,7 +766,11 @@ async def test_the_conversation_numbers_what_it_heard_and_published_and_carries_
                                        conversation="books", speaker="bruno", text="e eu?",
                                        via="panel", mentions_role=True),
                                project=books, client=env.client, settings=quick)
-            busy = await door.watch(env.client, first.workflow_id, 0)
+            async def watched(cursor: int) -> dict:
+                got = await door.watch(env.client, first.workflow_id, cursor)
+                return engine_words.open_watched(got, first.product, "books")
+
+            busy = await watched(0)
             # one turn at work, and — this worker's turn tells no stage — nothing it says it is
             # doing yet (#395)
             assert busy["presence"] == {"running": True, "fast": 0, "waiting": ["bruno"],
@@ -773,7 +781,7 @@ async def test_the_conversation_numbers_what_it_heard_and_published_and_carries_
             released.set()
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
-                later = await door.watch(env.client, first.workflow_id, busy["seq"])
+                later = await watched(busy["seq"])
                 if len(later["entries"]) == 2:
                     break
                 await asyncio.sleep(0.05)
