@@ -75,7 +75,7 @@ children than listed (at most 100). The tracker is asked in bulk, never once per
 | Tracker | Where the relations come from | Cost of a board read |
 |---|---|---|
 | GitHub Issues | `parent`, `subIssues` and `blockedBy` of each issue | one GraphQL query (2 points) per 100 cards and repository |
-| Jira | the list's `parent`, `subtasks` and `issuelinks` (`Blocks`, "is blocked by"); a `parent in (…)` search for children | one search per 100 cards, more when the answer has more than one page |
+| Jira | the list's `parent`; a `parent in (…) OR key in (…)` search for the children and each card's `issuelinks` (`Blocks`, "is blocked by") | one search per 100 cards, more when the answer has more than one page |
 | Azure DevOps | `Parent`, `Child` and `Predecessor` links of the work items | one batch read per 200 cards; with several repositories, one more per 200 linked items outside the board |
 | local board | its own links and the card's front matter | none |
 
@@ -348,7 +348,7 @@ read under `/api/` is one of the deliberately unversioned reads below, which dec
 description names the route and its parameters and not every field, and a screen of its own should
 not build on their shape. The streams and the two file routes answer bytes, not a JSON body. The
 committed file is generated, never edited by hand:
-`tests/test_the_api_is_versioned.py` fails when it is not what the app generates, and
+`tests/test_the_integration_contract_is_published.py` fails when it is not what the app generates, and
 
 ```bash
 python -m beeverforge.api.openapi
@@ -511,8 +511,8 @@ Each job of `/api/v1/temporal/jobs` and of the temporal stream says why it needs
 asked about.
 
 **The deliberately unversioned reads.** These JSON reads are not under `/api/v1/` and declare no
-model, each for the reason it gives; `tests/test_the_api_is_versioned.py` fails when a JSON read
-under `/api/` is neither typed nor named here, and when a read named here has been typed since.
+model, each for the reason it gives. No test holds this list to the code: a JSON read added under
+`/api/` is typed, or named here by hand.
 
 <!-- unversioned:start -->
 | path | why it is not versioned |

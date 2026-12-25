@@ -523,6 +523,7 @@ def test_a_registry_that_still_says_the_product_role_writes_the_cards_loads_and_
     with caplog.at_level(logging.WARNING, logger="beeverforge.registry"):
         ProjectRegistry().list()            # read twice, said once
         [said] = [one for one in ProjectRegistry().list() if one.name == "acme"]
+        ProjectRegistry().list()  # read on every tick: said once, not at each
     assert said.cards.author == "product"
     assert [r.args for r in caplog.records if "cards: {author: product}" in r.msg] == [("acme",)]
     world.session.project = on_a_session(said)

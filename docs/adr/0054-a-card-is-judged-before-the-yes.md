@@ -94,6 +94,11 @@ under every name it has (`module._ALSO_CALLED`), so a card in either language ca
   pass the pickup gate, and keep the section a correction rewrites.
 - A file that cannot be used is refused by name in the log, and the shipped one is used.
 
+*Amended 2026-12-25 (#1336): neither file is read any more. The shipped layouts and
+`org_defaults/cards/` are gone (#1529): a session writes a card in named parts, one shape for every
+product, and a `cards/template.md` or `cards/rubric.yaml` in a context repository is read by
+nothing.*
+
 **D8. Every verdict is a log line that recomputes it.** `BEEVERFORGE_CARD_JUDGED` carries the rubric
 id, version and source, the attempt, the scores and the verdict. A floor refusal carries its
 problems. The judge's calls are metered as `product_card_judge`, and the draft's as

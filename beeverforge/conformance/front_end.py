@@ -7,8 +7,7 @@ run the suite with it against the app, and `beeverforge conformance-client` runs
 deployment when no `--manifest` is given.
 
 HOW A CALL IS READ. The page has no build step and no module graph, so there is nothing to import;
-what it calls is read from its code, with its comments left out, the way the contract's own test
-reads the addresses (`tests/test_the_front_end_api_is_a_contract.py`):
+what it calls is read from its code, with its comments left out:
 
   · an address is a string that starts `/api/` (a socket's starts with the page's own host), with
     what the page concatenates to it: a `${…}` or an expression after a `/` is one segment, and an

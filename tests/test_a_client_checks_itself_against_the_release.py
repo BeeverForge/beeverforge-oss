@@ -1,8 +1,8 @@
 """A front end checks itself against a release: what the routes ANSWER, not only that they exist.
 
-`tests/test_the_front_end_api_is_a_contract.py` pins the route TABLE to the code. It never asked a
-route for its answer, it held one client, read as text, and it lived in `tests/`, which the
-package does not ship. `beeverforge.conformance.client` is the suite a client runs — the default
+The test that pinned the contract's route table to the code never asked a route for its answer,
+held one client, read as text, and lived in `tests/`, which the package does not ship.
+`beeverforge.conformance.client` is the suite a client runs — the default
 front end and a screen of one's own alike — and this file holds it two-sided, the way the adapter
 suite is held: our own client runs GREEN through the same function the command runs, and a client
 or an API that breaks a rule runs RED, naming it.

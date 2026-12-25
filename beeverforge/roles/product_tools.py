@@ -861,13 +861,14 @@ class _NoRequirement:
     number, body, title, asked_by, path, status = 0, "", "", "", "", "accepted"
 
 
-def _gates(module) -> list[str] | None:
-    """The checks the project can execute, as its sources declare them (None: not known)."""
-    from beeverforge.product.module import _gates_known, _gates_of_sources
+def _declared_gates(module) -> list:
+    """`(repository, the gates it declares)` of each of the product's source repositories."""
+    from beeverforge.product.module import _gates_of_sources
 
     module._workspace()
     try:
-        return _gates_known(_gates_of_sources(module, module._sources()))
+        sources = module._sources()
+        return list(zip(sources, _gates_of_sources(module, sources), strict=True))
     finally:
         module.release()
 
@@ -979,20 +980,19 @@ def checked_cards(project, module, cards: list, requirement, *,
     a proposal and again before they are written."""
     from beeverforge.product import cards as checks
     from beeverforge.product.authoring import _requester_front_matter
-    from beeverforge.product.module import _records_home
+    from beeverforge.product.config import repo_match
+    from beeverforge.product.module import _gates_known, _records_home
     from beeverforge.product.role import IssueDraft
     from beeverforge.runtime import builders_reach, product_material
 
-    tracker, rows, context, gates = (module._tracker(), _board_of(module), module.context(),
-                                     _gates(module))
+    tracker, rows, context, declared = (module._tracker(), _board_of(module), module.context(),
+                                        _declared_gates(module))
     states = {str(t.number): str(t.state or "") for t in rows}
     reach = (product_material.reach_in(Path(context.docs_path)) if context.docs_path else None)
     drafts, problems, warnings = [], [], []
     # WHAT THE BUILDER WILL HAVE, READ ONCE FOR THE WHOLE LIST (`Writing`): the code at the head of
     # its base too, so a criterion that needs a file nowhere is refused here, by name
     writing = builders_reach.Writing(project, docs=context.docs_path or None)
-    spelled = builders_reach.in_terms_of(
-        writing.reach(), lambda path: module._in_repository_terms(path))
     for position, card in enumerate(cards, 1):
         shape, card = _in_the_card(card, position)
         if card is None:
@@ -1007,6 +1007,11 @@ def checked_cards(project, module, cards: list, requirement, *,
             depends_on=card.get("waits_for") or [], completes=str(card.get("completes") or ""))
         labels, strange = checks.spelled_labels(project, rows, card.get("labels"))
         draft = draft.model_copy(update={"labels": labels})
+        # JUDGED AGAINST THE REPOSITORY ITS CHANGE IS MADE IN: its code, its manifest, its checks
+        home = module._home_of(draft)
+        spelled = builders_reach.in_terms_of(
+            writing.reach(home), lambda path, at=home: module._in_repository_terms(path, at))
+        gates = _gates_known([g for repo, g in declared if not home or repo_match(repo, home)])
         # AS IT WILL BE WRITTEN, proofs included: a card with no requirement behind it was judged on
         # its sections alone, so each of its criteria "named no proof" and none could be written
         body = (module._issue_body(draft, requirement, tracker) if requirement.number

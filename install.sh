@@ -866,6 +866,7 @@ say_what_the_old_worker_does() {
     short=$(printf '%.12s' "$RETIRED")
     say "The worker that was running takes no new work. It finishes what it holds${held:+ (activities: ${held})} and ends:"
     say "  docker logs -f ${short}        # BEEVERFORGE_RETIRED: all of it done"
+    say "    # or BEEVERFORGE_RETIRE_CUT: what it still held at the bound was cut, and goes on, on the new one"
     say "Until then, do not run \`docker compose up -d\` in ${DIR}: it stops that worker, cutting what it runs."
     say "Once it has ended, the next upgrade removes it, or: cd ${DIR} && docker compose --env-file .env.compose rm -f worker"
     say ""

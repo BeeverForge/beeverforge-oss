@@ -20,8 +20,8 @@ Every guard drives the real `JobRunner.run` and reads the body the forge was han
 absence is asserted on the raw body AND its CommonMark render: the source escapes `_`
 (`ghp\\_…`), so a raw-text search misses a token the reader sees whole (lessons 4 and 9).
 
-Synthetic credentials are built at run time, never written whole (as `tests/the_product_bed.py`
-plants its own), so no secret scanner or push protection reads a literal in this file.
+Synthetic credentials are built at run time, never written whole,
+so that no secret scanner or push protection reads a literal in this file.
 """
 
 from __future__ import annotations
