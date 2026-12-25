@@ -146,6 +146,7 @@ from beeverforge.orchestrator import (
 )
 from beeverforge.orchestrator.at_a_commit import run_at
 from beeverforge.orchestrator.context import build_context
+from beeverforge.orchestrator.deferred import may_be_written
 from beeverforge.orchestrator.dropped_reads import reads_a_dropped_path
 from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
 from beeverforge.orchestrator.failed_tests_said import failures_said, summary_said
@@ -6298,13 +6299,15 @@ class JobRunner:
             self._republish_review(pr_url, review=review)
             if whole is not None:
                 return self._charged(self._a_corrected_change_is_decided(
-                    ticket, ws, base, branch, whole, review=review, head=head))
+                    ticket, ws, base, branch, whole, review=review, head=head,
+                    may_defer=may_be_written(decided_from, self._read_commit)))
             # THE PERSON IS STILL THE ONE DECIDING. Unlike a repair pass, nothing here changed the
             # pull request, so the gate they are standing at does not close — it re-opens with a
             # reading of the code in hand.
             # THE MERGE DECIDED AGAIN ON THIS READING OF THE HEAD (K8), and what holds it now
             merges = self._merges_again(decided_from, review=review, head=head, ticket=ticket,
-                                        may_defer=not rejects(review))
+                                        may_defer=not rejects(review) and may_be_written(
+                                            decided_from, self._read_commit))
             self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
             # CHARGED (#310): the total was here, the row the total is made of was not.
             return self._charged(RunResult(
@@ -6325,7 +6328,8 @@ class JobRunner:
 
     def _a_corrected_change_is_decided(self, ticket: Ticket, ws: Workspace, base: str,
                                        branch: str, whole: read_again.Measured, *,
-                                       review: ReviewResult, head: dict) -> RunResult:
+                                       review: ReviewResult, head: dict,
+                                       may_defer: bool = True) -> RunResult:
         """What a new review of a change the factory corrected comes to: whether the project's
         policy merges the commit it read, or what it leaves to a person, by name. NOTHING OF THE
         FIRST DECISION IS IN IT: every fact is this reading's (`read_again.measured`), or the
@@ -6340,7 +6344,8 @@ class JobRunner:
         if not whole.left and self.manifest.okf_gate == "enforce":
             self._knowledge_gate(ticket, ws, base, back)
         # NOTHING GOES TO ANOTHER CARD WHILE SOMETHING ELSE HOLDS THE MERGE (#965)
-        if not whole.left and not rejects(review) and self._read_commit == whole.commit:
+        if (may_defer and not whole.left and not rejects(review)
+                and self._read_commit == whole.commit):
             self._defer(ticket, back)
         back.auto_merge = read_again.decided(self.manifest, whole, back, self._read_commit,
                                              getattr(self, "_profile", None))

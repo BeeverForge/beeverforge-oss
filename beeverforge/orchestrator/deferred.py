@@ -66,6 +66,14 @@ def defer(manifest, result: RunResult, ticket, tracker, *, project=None, profile
     result.deferred = written
 
 
+def may_be_written(decided_from: dict | None, commit: str | None) -> bool:
+    """Whether a reading of `commit` may write a criterion on another card, as the job that asked
+    for it says (`defers_at`): a job merges some commits and leaves the others to a person, and
+    only it knows which. A job that says nothing leaves it to what the reading itself sees."""
+    at = (decided_from or {}).get("defers_at")
+    return at is None or commit in at
+
+
 def _started(project, card: str) -> str:
     """`started` for a card the factory has taken up: its job reads its criteria when it begins, so
     one written after that would be verified by nobody. `unknown` where nothing says: no board, a
