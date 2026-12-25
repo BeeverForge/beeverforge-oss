@@ -33,8 +33,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.adapters.agent.base import private_home
+from beeverforge.memory import sealed
 from beeverforge.paths import journal_stem
-from beeverforge.roles import places
+from beeverforge.roles import at_rest, places
 from beeverforge.roles.tool import Act, Refused
 
 log = logging.getLogger("beeverforge.roles")
@@ -104,6 +105,11 @@ class Desk:
         #: the factory that speaks
         self.message = message
         self.home = Path(home)
+        #: the home itself, where `home` is the folder a turn has it open in (`at_rest.answering`)
+        self.beside = self.home
+        #: the harness's temporary files and what people sent, while the home is open in memory
+        self.scratch: Path | None = None
+        self.shown: Path | None = None
         self.shelf = Path(shelf)
         self.attempt = uuid.uuid4().hex
         #: the files sent with the message being answered, each `{id, name}` (`session.py`)
@@ -267,17 +273,24 @@ class Desk:
     def files(self, rows: list[dict]) -> None:
         """What this turn filed into the product's documents (`engine.FiledDoc`), for the reply."""
         for row in rows:
-            _append(self.home / "filed.jsonl", {**row, "turn": self.turn})
+            _append(self.beside / "filed.jsonl", {**row, "turn": self.turn},
+                    sealing=self._sealing())
 
     def filed(self) -> list[dict]:
         return [{k: v for k, v in row.items() if k != "turn"}
-                for row in _rows(self.home / "filed.jsonl") if row.get("turn") == self.turn]
+                for row in _rows(self.beside / "filed.jsonl", sealing=self._sealing())
+                if row.get("turn") == self.turn]
 
     # ── what the tools did ─────────────────────────────
 
     @property
     def _calls(self) -> Path:
-        return self.home / "turns" / f"{journal_stem(self.turn)}.jsonl"
+        # BESIDE, AND SEALED LINE BY LINE: a turn run again after its worker died must find what
+        # was already written, so this is on the disk and not in the memory the home is open in
+        return self.beside / "turns" / f"{journal_stem(self.turn)}.jsonl"
+
+    def _sealing(self) -> tuple:
+        return self.project, at_rest.key_of(self.conversation)
 
     def begins(self, tool: str, given: dict, *, writes: bool) -> str:
         """A call is about to be made. A write is on the disk before it is."""
@@ -302,7 +315,7 @@ class Desk:
     def calls(self) -> list[Call]:
         """Every call made for this message, every attempt of it, in the order they began."""
         merged: dict[str, dict] = {}
-        for row in _rows(self._calls):
+        for row in _rows(self._calls, sealing=self._sealing()):
             mark = str(row.get("call") or "")
             if mark:
                 merged[mark] = {**merged.get(mark, {}), **row}
@@ -399,7 +412,7 @@ class Desk:
         from beeverforge.product.model import scrub_credentials
 
         self._calls.parent.mkdir(parents=True, exist_ok=True)
-        _append(self._calls, _each_text(row, scrub_credentials))
+        _append(self._calls, _each_text(row, scrub_credentials), sealing=self._sealing())
 
     # ── the rest ──────────────────────────────────�
 
@@ -536,10 +549,13 @@ def _each_text(value, change: Callable[[str], str]):
 
 # ── files ─────────────────────────────────────�
 
-def _append(path: Path, row: dict) -> None:
+def _append(path: Path, row: dict, *, sealing: tuple | None = None) -> None:
     """One row on a line of its own, on the disk before this returns. A line a crash cut is closed
     first, so it costs itself and not the next one."""
-    line = json.dumps(row, ensure_ascii=False, default=str).encode("utf-8") + b"\n"
+    text = json.dumps(row, ensure_ascii=False, default=str)
+    if sealing is not None:
+        text = sealed.seal(*sealing, text, place="turn-record")
+    line = text.encode("utf-8") + b"\n"
     with path.open("ab+") as out:
         if out.tell():
             out.seek(-1, os.SEEK_END)
@@ -550,17 +566,20 @@ def _append(path: Path, row: dict) -> None:
         os.fsync(out.fileno())
 
 
-def _rows(path: Path) -> list[dict]:
+def _rows(path: Path, *, sealing: tuple | None = None) -> list[dict]:
     """Every row that reads, in order. One that does not (a line a crash cut) is said and left."""
     if not path.exists():
         return []
     found, unread = [], 0
+    opener = sealed.Opener(*sealing) if sealing is not None else None
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         try:
+            if opener is not None:      # a plain line, from before, reads as it is
+                line = opener.text(line, place="turn-record")
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, sealed.Unopenable):
             unread += 1
             continue
         if isinstance(row, dict):

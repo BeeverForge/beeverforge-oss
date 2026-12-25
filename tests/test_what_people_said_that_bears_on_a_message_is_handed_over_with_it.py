@@ -364,8 +364,7 @@ def test_another_session_is_handed_it_again_and_so_is_one_that_never_answered(wo
     asks(world, QUESTION, ident="m1", plan={"fails": True})
     asks(world, QUESTION, ident="m2")
     assert BREAK in block(world), "the message that brought it was never answered"
-    [kept] = (world.home / ".claude" / "projects").glob("*/*.jsonl")
-    kept.unlink()
+    (world.home / "session.sealed").unlink()      # the harness's transcript is in the pack
     asks(world, "And the break between bookings again?", ident="m3")
     assert BREAK in block(world), "a session that was lost knows nothing of what it was handed"
 

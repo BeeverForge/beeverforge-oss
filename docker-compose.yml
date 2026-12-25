@@ -262,6 +262,9 @@ services:
 
   # ── the factory ─────────────────────────────────────────────────────────────────────────────
   worker:
+    # WHILE A ROLE ANSWERS, its session's files are in memory (ADR-0070): `/dev/shm`, which Docker
+    # makes 64 MB unless told otherwise, and a long conversation beside others needs more.
+    shm_size: ${BEEVERFORGE_SHM_SIZE:-512m}
     # AN INIT AS PID 1 (#532), on every service that runs one of our images — a guard reads this
     # file and fails on one that does not
     # (`tests/test_every_container_whose_pid_1_is_ours_has_an_init.py`).

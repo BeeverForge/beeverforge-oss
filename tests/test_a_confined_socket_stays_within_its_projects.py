@@ -291,6 +291,36 @@ def test_a_catch_up_that_cannot_be_read_leaves_no_subscription_holding_frames(
         assert _until(ws, lambda f: f["kind"] in ("history", "refused"))[-1]["kind"] == "history"
 
 
+def test_a_subscription_that_fails_before_its_first_frame_is_sent_does_not_end_the_socket(
+        deployment, monkeypatch):
+    """The order a busy machine gives by chance, made certain: the reader fails whole before the
+    sender takes the frame that said `subscribed`."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from beeverforge.api import product_chat
+
+    read, failing = product_chat._history, {"left": 1}
+
+    def history(*args, **kwargs):
+        if failing["left"]:
+            failing["left"] -= 1
+            raise RuntimeError("the store could not be read")
+        return read(*args, **kwargs)
+
+    async def at_once(func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(product_chat, "_history", history)
+    monkeypatch.setattr(product_chat, "asyncio",
+                        SimpleNamespace(**{**vars(asyncio), "to_thread": at_once}))
+    with deployment.client.websocket_connect("/api/product/stream",
+                                             headers=deployment.unconfined) as ws:
+        assert _subscribe_product(ws, CONFINED_PROJECT)[-1]["kind"] == "refused"
+        ws.send_json({"kind": "subscribe", "project": CONFINED_PROJECT})
+        assert _until(ws, lambda f: f["kind"] in ("history", "refused"))[-1]["kind"] == "history"
+
+
 def test_a_later_product_subscription_outside_is_refused_and_the_socket_stays_put(deployment):
     client = deployment.client
     with client.websocket_connect("/api/product/stream", headers=deployment.confined) as ws:

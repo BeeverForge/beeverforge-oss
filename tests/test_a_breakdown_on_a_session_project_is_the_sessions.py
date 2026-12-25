@@ -548,6 +548,13 @@ def test_a_round_cut_by_its_worker_goes_on_where_it_was_and_writes_nothing_twice
     assert not second.home.exists() and not second.ground.exists()
 
 
+def _place(world, run):
+    """The home of the turn `run` was: the harness is given the folder it is open in."""
+    from beeverforge.roles import places
+
+    return places.shelf(world.project) / "roles" / run.home.name
+
+
 def test_a_round_whose_session_is_lost_too_is_told_what_was_written(world):
     def cut(_turn, call) -> str:
         call("write_cards", cards=[card()])
@@ -558,7 +565,7 @@ def test_a_round_whose_session_is_lost_too_is_told_what_was_written(world):
     given = {"actor": ADMIN, "asked_for": True, "run": "run-1"}
     with stop.holding(stop.TurnStop()), pytest.raises(stop.TurnCancelled):
         breakdown.cards_of(world.project, AGREED, **given)
-    (world.harness.runs[0].home / "opened").unlink()
+    (_place(world, world.harness.runs[0]) / "session.sealed").unlink()     # the session is lost
     forget_board()
     [row] = breakdown.cards_of(world.project, AGREED, **given)
     message = world.harness.runs[1].message
@@ -596,12 +603,13 @@ def test_a_round_run_again_after_its_last_part_was_written_asks_nobody_and_leave
     with stop.holding(stop.TurnStop()), pytest.raises(stop.TurnCancelled):
         breakdown.cards_of(named.project, AGREED, **given)
     ran = len(named.harness.runs)
-    assert named.harness.runs[-1].home.exists(), "its place is what a round run again goes on from"
+    place = _place(named, named.harness.runs[-1])
+    assert place.exists(), "its place is what a round run again goes on from"
     forget_board()
     rows = breakdown.cards_of(named.project, AGREED, **given)
     assert len(named.harness.runs) == ran and {r.part for r in rows} == {
         "The pack as a PDF", "Who signs the pack"}
-    assert not named.harness.runs[-1].home.exists()
+    assert not place.exists()
 
 
 def test_the_activity_given_up_ends_the_session_with_it(world):

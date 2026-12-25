@@ -179,7 +179,7 @@ def _message(extra: dict) -> Message | None:
         return None
 
 
-def read(project: str, *, scan=None) -> list[Message]:
+def read(project: str, *, scan=None, whole: bool = True) -> list[Message]:
     """Every message row for a project, oldest first.
 
     RAISES `StoreUnreadable` when the store will not answer (#126). This function used to catch it
@@ -208,7 +208,7 @@ def read(project: str, *, scan=None) -> list[Message]:
     if len(rows) >= READ_LAST:
         _say_the_window(str(project))
     out = [_message(r.get("extra") or {}) for r in rows]
-    return _opened([m for m in out if m is not None])
+    return _opened([m for m in out if m is not None], whole=whole)
 
 
 #: Where a conversation's words rest in a row: each is sealed for its own place.
@@ -225,10 +225,11 @@ def _sealed_for(product, conversation: str, text: str, payload: str) -> tuple[st
             sealed.seal(scope, conversation, payload, place=_SEALED_PLACES[1][1]), scope)
 
 
-def _opened(messages: list[Message]) -> list[Message]:
+def _opened(messages: list[Message], *, whole: bool) -> list[Message]:
     """The rows as they were written. A row of a conversation that was deleted keeps its place and
     says nothing: its key is gone. RAISES `sealed.NoInstallationKey` when the installation's key
-    cannot be had, which is not a row that says nothing."""
+    cannot be had, which is not a row that says nothing. Not `whole`, for a caller that is after
+    the factory's own rows: those never rest sealed, and are not lost with a key that is away."""
     if not any(m.scope for m in messages):
         return messages
     from dataclasses import replace
@@ -245,6 +246,10 @@ def _opened(messages: list[Message]) -> list[Message]:
                 m = replace(m, **{name: opener.text(getattr(m, name), place=place)
                                   for name, place in _SEALED_PLACES})
             except sealed.Unopenable:
+                m = replace(m, text="", payload="")
+            except sealed.NoInstallationKey:
+                if whole:
+                    raise
                 m = replace(m, text="", payload="")
         out.append(m)
     return out
@@ -370,7 +375,7 @@ def _after_its_question(project: str, token: str) -> str:
         return now
 
 
-def pending(project: str, *, scan=None) -> list[Pending]:
+def pending(project: str, *, scan=None, whole: bool = True) -> list[Pending]:
     """Questions nobody has answered yet, oldest first — folded from the append-only rows.
 
     ONE QUESTION PER CONVERSATION KEY. A staged product proposal's token is `key|fingerprint`
@@ -391,10 +396,11 @@ def pending(project: str, *, scan=None) -> list[Pending]:
     return [Pending(token=m.token, text=m.text, ts=m.ts, channel=m.channel,
                     approve=m.approve or "Approve", reject=m.reject or "Reject",
                     payload=m.payload)
-            for m, answered in asked(project, scan=scan) if answered is None]
+            for m, answered in asked(project, scan=scan, whole=whole) if answered is None]
 
 
-def asked(project: str, *, scan=None) -> list[tuple[Message, Message | None]]:
+def asked(project: str, *, scan=None,
+          whole: bool = True) -> list[tuple[Message, Message | None]]:
     """The latest ask under each conversation key, oldest first, with the answer that settled it
     — None while it is open. `pending` is this list's open half, folded by the same rule.
 
@@ -402,7 +408,7 @@ def asked(project: str, *, scan=None) -> list[tuple[Message, Message | None]]:
     its own copy, and a copy cannot say that the proposal was answered — or replaced — in another
     process since. Only this can: the copy is believed while the store's latest ask under its key
     is the same proposal, still open (`staging.pending_for`)."""
-    history = read(project, scan=scan)
+    history = read(project, scan=scan, whole=whole)
     latest_per_key: dict[str, int] = {}
     answered_at: dict[str, int] = {}
     for at, m in enumerate(history):

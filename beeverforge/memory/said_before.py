@@ -76,6 +76,15 @@ WORDS_ALONE = ("found by words only: what was said is not searched by meaning, s
 NOT_READABLE = "There is no conversation with that handle that you may read."
 
 
+def _behind(index) -> str:
+    """What is said of an index that is not the record as it stands: "" when it is. With nothing in
+    hand the answer is no answer, and must not read as a record where nothing was said."""
+    if not index.stale:
+        return ""
+    return ("the record may be behind: " if index.rows else
+            "the record could not be read, so this is not that nothing was said: ") + index.stale
+
+
 class Unreadable(Exception):
     """The handle names nothing this conversation may read — whatever the reason."""
 
@@ -336,7 +345,7 @@ class Opened:
             out.lines.append(Line(said=said, excerpt=shown,
                                   found_by=" and ".join(s for s in ("words", "meaning")
                                                         if s in how[i])))
-        notes = [n for n in (("the record may be behind: " + index.stale) if index.stale else "",
+        notes = [n for n in (_behind(index),
                              why) if n]
         out.note = "; ".join(notes)
         out.readable = sum(1 for row in index.rows.values() if keep(row))
@@ -356,8 +365,7 @@ class Opened:
         for row in rows[-max(1, min(int(limit or LISTING_LIMIT), LISTING_LIMIT)):]:
             said = Said(**row)
             out.lines.append(Line(said=said, excerpt=_excerpt(said.text, ""), found_by="time"))
-        if index_stale := self.index.stale:
-            out.note = "the record may be behind: " + index_stale
+        out.note = _behind(self.index) or out.note
         return out
 
     def done(self, *, since: str = "", until: str = "") -> list[tuple[str, str, str]]:

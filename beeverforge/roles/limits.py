@@ -67,7 +67,7 @@ COUNTED = frozenset({"run_checks_again", "carry_on", "give_back", "correct_card"
 # ── the record ──────────────────────────────────────────────────────────────────────────────────
 
 def _file(desk: Desk) -> Path:
-    return desk.home / "techlead" / "acts.jsonl"
+    return desk.beside / "techlead" / "acts.jsonl"
 
 
 def rows(desk: Desk, card: str | None = None) -> list[dict]:
@@ -154,7 +154,7 @@ def saw(desk: Desk, card: str, head: str) -> None:
 
 
 def _seen_file(desk: Desk) -> Path:
-    path = desk.home / "techlead" / "seen.jsonl"
+    path = desk.beside / "techlead" / "seen.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

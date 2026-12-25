@@ -1,0 +1,351 @@
+"""Between two messages a session's home rests packed and sealed (ADR-0070), delivery 4.
+
+The adapter is the real one and the program it runs a double that keeps a transcript under its
+home, as the harness does, and refuses to go on with a session whose transcript is not there."""
+
+from __future__ import annotations
+
+import io
+import json
+import tarfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from beeverforge.memory import sealed
+from beeverforge.roles import places
+from tests.test_a_conversation_is_one_session_that_goes_on import World
+
+PHRASE = "the pumpernickel merger closes in march"
+ANA = "person:ana"
+#: what the double keeps for the test itself, outside anything of the platform's
+THE_DOUBLES_OWN = {"runs.jsonl", "told.jsonl", "plan.json"}
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch) -> World:
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.delenv("BEEVERFORGE_SEAL", raising=False)
+    monkeypatch.delenv("BEEVERFORGE_OPEN_DIR", raising=False)
+    return World(tmp_path, monkeypatch)
+
+
+def _holding(world: World, phrase: str = PHRASE) -> list[str]:
+    """Every file of the installation, the ground and the turn's folders that says `phrase`."""
+    where = [world.tmp] + [Path(run["env"]["HOME"]).parent for run in world.runs()]
+    return sorted({str(one) for root in where for one in root.rglob("*")
+                   if one.is_file() and not one.is_symlink() and one.name not in THE_DOUBLES_OWN
+                   and phrase.encode() in one.read_bytes()})
+
+
+def _packed(world: World) -> dict[str, bytes]:
+    blob = sealed.unseal_bytes(world.project, ANA, (world.home / "session.sealed").read_bytes(),
+                               place="session")
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
+        return {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isreg()}
+
+
+def _transcript(world: World) -> str:
+    [kept] = [data for name, data in _packed(world).items()
+              if name.startswith(".claude/projects/") and name.endswith(".jsonl")]
+    return kept.decode()
+
+
+def test_after_a_turn_nothing_readable_says_what_was_said(world):
+    world.plans({"say": f"Noted: {PHRASE}.", "calls": [("write", {"what": PHRASE})]})
+
+    world.asks(f"Remember that {PHRASE}.")
+
+    assert _holding(world) == []
+    assert (world.home / "session.sealed").read_bytes().startswith(sealed.MAGIC)
+    assert PHRASE in _transcript(world)
+    [run] = world.runs()
+    opened = Path(run["env"]["HOME"])
+    assert opened != world.home and not opened.exists()
+    assert run["env"]["TMPDIR"] == str(opened.parent / "tmp")
+
+
+def test_the_next_turn_opens_the_pack_and_the_harness_goes_on(world):
+    world.plans({"say": "One."}, {"say": "Two."})
+    world.asks("The first thing.", ident="m1")
+
+    reply, _ex = world.asks("The second thing.", ident="m2")
+
+    assert reply.text == "Two."
+    assert "--resume" in world.runs()[1]["argv"]
+    said = _transcript(world)
+    assert "The first thing." in said and "The second thing." in said
+
+
+@pytest.mark.parametrize("how", ["fails", "dies"])
+def test_a_turn_that_fails_still_ends_packed(world, how):
+    world.plans({how: True, "say": ""})
+
+    world.asks(f"Remember that {PHRASE}.")
+
+    assert _holding(world) == []
+    assert PHRASE in _transcript(world)
+
+
+def test_a_home_a_dead_worker_left_open_is_packed_before_the_next_turn(world, monkeypatch):
+    world.plans({"say": "One."}, {"say": "Two."}, {"say": "Three."})
+    world.asks("The first thing.", ident="m1")
+    with monkeypatch.context() as dead:        # the worker goes before it packs
+        dead.setattr("beeverforge.roles.at_rest._close", lambda *a, **k: None)
+        world.asks(f"Then {PHRASE}.", ident="m2")
+    assert _holding(world) != []
+    assert PHRASE not in _transcript(world)
+
+    world.asks("The third thing.", ident="m3")
+
+    assert _holding(world) == []
+    assert PHRASE in _transcript(world)
+    assert "--resume" in world.runs()[2]["argv"]
+
+
+def test_a_turn_inside_a_turn_works_in_the_folder_that_is_open(world):
+    """A tool that takes a request back tells it in the same conversation, on the same thread."""
+    from beeverforge.roles import at_rest
+    from beeverforge.roles.desk import Desk
+    from beeverforge.roles.running import one_turn_at_a_time
+
+    def desk(turn):
+        return Desk(world.project, person="", conversation=ANA, turn=turn, home=world.home,
+                    shelf=places.shelf(world.project), via="factory")
+
+    outer, inner = desk("m1"), desk("told")
+    with one_turn_at_a_time(world.home), at_rest.answering(outer):
+        (outer.home / "one").write_text(PHRASE)
+        with one_turn_at_a_time(world.home), at_rest.answering(inner):
+            assert inner.home == outer.home and (inner.home / "one").read_text() == PHRASE
+            (inner.home / "two").write_text("told")
+        assert inner.home == world.home
+        assert (outer.home / "two").read_text() == "told" and outer.scratch.is_dir()
+
+    assert set(_packed(world)) >= {"one", "two"} and _holding(world) == []
+
+
+def test_a_pack_cut_short_before_it_was_sealed_starts_the_session_over(world):
+    world.plans({"say": "One."}, {"say": "Two."})
+    world.asks("The first thing.", ident="m1")
+    pack = world.home / "session.sealed"
+    whole = sealed.unseal_bytes(world.project, ANA, pack.read_bytes(), place="session")
+    pack.write_bytes(sealed.seal_bytes(world.project, ANA, whole[:len(whole) // 2],
+                                       place="session"))
+
+    assert world.asks("The second thing.", ident="m2")[0].text == "Two."
+    assert "The second thing." in _transcript(world)
+
+
+def test_readable_files_a_dead_worker_had_not_removed_yet_are_removed_at_the_next_start(
+        world, monkeypatch):
+    from beeverforge.roles import at_rest
+
+    world.plans({"say": "One."})
+    world.asks("The first thing.", ident="m1")
+
+    def dies(_home):
+        raise SystemExit
+
+    (world.home / "old.txt").write_text(PHRASE)
+    with monkeypatch.context() as dead:
+        dead.setattr(at_rest, "_readable", dies)
+        with pytest.raises(SystemExit):
+            box, taken = at_rest._open(world.project, ANA, world.home)
+            at_rest._close(box, world.home, world.project, ANA, taken)
+    assert _holding(world) != []
+
+    assert at_rest.sweep() == 1
+    assert _holding(world) == [] and "The first thing." in _transcript(world)
+
+
+def test_a_folder_that_could_not_be_packed_is_gone_on_with_and_not_replaced_by_the_old_pack(
+        world, monkeypatch):
+    world.plans({"say": "One."}, {"say": "Two."}, {"say": "Three."}, {"say": "Four."})
+    world.asks("The first thing.", ident="m1")
+
+    def full(*_a, **_k):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as disk:
+        disk.setattr("beeverforge.roles.at_rest._write_pack", full)
+        assert world.asks(f"Then {PHRASE}.", ident="m2")[0].text == "Two."
+        assert world.asks("The third thing.", ident="m3")[0].text == "Three."
+    assert PHRASE not in _transcript(world)
+
+    world.asks("The fourth thing.", ident="m4")
+
+    said = _transcript(world)
+    assert PHRASE in said and "The third thing." in said and "The fourth thing." in said
+    assert _holding(world) == []
+def test_a_turn_inside_a_turn_answers_in_the_folder_that_is_open(world):
+    """A home's lock is taken again by its holder: the factory tells its news while a tool of the
+    person's turn runs. The inner turn uses the folder that is open and only the outer one packs."""
+    from types import SimpleNamespace
+
+    from beeverforge.roles import at_rest
+    from beeverforge.roles.running import one_turn_at_a_time
+
+    world.plans({"say": "One."})
+    world.asks("The first thing.", ident="m1")
+    home = world.home
+
+    def desk():
+        return SimpleNamespace(home=home, project=world.project, conversation=ANA, scratch=None,
+                               shown=None)
+
+    outer, inner = desk(), desk()
+    with one_turn_at_a_time(home), at_rest.answering(outer):
+        opened = outer.home
+        with one_turn_at_a_time(home), at_rest.answering(inner):
+            assert inner.home == opened
+            (inner.home / "news.txt").write_text(PHRASE, encoding="utf-8")
+        assert opened.is_dir() and inner.home == home
+        (opened / "after.txt").write_text("after the news", encoding="utf-8")
+
+    assert _holding(world) == []
+    packed = _packed(world)
+    assert packed["news.txt"].decode() == PHRASE and "after.txt" in packed
+
+
+def test_a_home_left_open_is_packed_at_start_up(world, monkeypatch):
+    from beeverforge.roles import at_rest
+
+    world.plans({"say": "One."})
+    with monkeypatch.context() as dead:
+        dead.setattr(at_rest, "_close", lambda *a, **k: None)
+        world.asks(f"Remember that {PHRASE}.")
+
+    sealed.say_at_start(at_rest.log)
+
+    assert _holding(world) == []
+    assert PHRASE in _transcript(world)
+
+
+def test_a_pack_that_cannot_be_read_just_now_is_kept_and_the_turn_fails(world, monkeypatch):
+    """A turn that went on with nothing would end by writing an empty session over the pack."""
+    from beeverforge.roles import at_rest
+
+    world.plans({"say": f"Noted: {PHRASE}."})
+    world.asks(f"Remember that {PHRASE}.")
+    pack = world.home / "session.sealed"
+    before = pack.read_bytes()
+    read = Path.read_bytes
+
+    def unread(self):
+        if self == pack:
+            raise PermissionError(13, "Permission denied", str(self))
+        return read(self)
+
+    with monkeypatch.context() as only_here, pytest.raises(PermissionError):
+        only_here.setattr(Path, "read_bytes", unread)
+        at_rest._plain(world.project, ANA, pack)
+
+    assert pack.read_bytes() == before and PHRASE in _transcript(world)
+
+
+def test_a_deleted_conversation_leaves_no_pack_and_a_copy_of_it_opens_nowhere(world):
+    world.plans({"say": "One."})
+    world.asks(f"Remember that {PHRASE}.")
+    copy = (world.home / "session.sealed").read_bytes()
+    home = world.home
+
+    places.forget(world.project, ANA, docs=world.module.context().docs_path)
+    sealed.forget(world.project, ANA)
+
+    assert not home.exists()
+    with pytest.raises(sealed.Unopenable):
+        sealed.unseal_bytes(world.project, ANA, copy, place="session")
+
+
+def test_a_conversation_deleted_while_it_is_answered_is_not_written_back(world, monkeypatch):
+    from beeverforge.roles import session
+
+    world.plans({"say": "One."})
+    told = session._what_is_open
+
+    def deleted_meanwhile(ex, desk, asked):
+        said = told(ex, desk, asked)
+        for one in desk.beside.glob(".taken-*"):    # what `places.forget` takes with the home
+            one.unlink()
+        return said
+
+    monkeypatch.setattr(session, "_what_is_open", deleted_meanwhile)
+    world.asks(f"Remember that {PHRASE}.")
+
+    assert not (world.home / "session.sealed").exists()
+
+
+def test_a_home_written_before_is_opened_as_it_is_and_packed(world, monkeypatch):
+    world.plans({"say": "One."}, {"say": "Two."})
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")
+    world.asks(f"Remember that {PHRASE}.", ident="m1")
+    assert _holding(world) != []
+    monkeypatch.delenv("BEEVERFORGE_SEAL")
+
+    reply, _ex = world.asks("And then?", ident="m2")
+
+    assert reply.text == "Two." and "--resume" in world.runs()[1]["argv"]
+    assert _holding(world) == []
+
+
+def test_a_home_written_before_is_counted_when_the_room_for_it_is_asked(world, monkeypatch):
+    """Not counted, one larger than the memory left would fail at every message."""
+    from beeverforge.memory import in_memory
+    from beeverforge.roles import at_rest
+
+    (world.home / ".claude" / "projects").mkdir(parents=True)
+    (world.home / ".claude" / "projects" / "a.jsonl").write_bytes(b"x" * 5000)
+    asked, real = [], in_memory.root_for
+    monkeypatch.setattr(in_memory, "root_for", lambda size=0: (asked.append(size), real(size))[1])
+
+    at_rest._open(world.project, ANA, world.home)
+
+    assert asked[0] >= 2 * 5000
+
+
+def test_with_sealing_off_the_home_is_readable_files_again(world, monkeypatch):
+    world.plans({"say": "One."}, {"say": "Two."})
+    world.asks(f"Remember that {PHRASE}.", ident="m1")
+    assert (world.home / "session.sealed").is_file()
+    monkeypatch.setenv("BEEVERFORGE_SEAL", "off")
+
+    reply, _ex = world.asks("And then?", ident="m2")
+
+    assert reply.text == "Two."
+    assert not (world.home / "session.sealed").exists()
+    assert world.runs()[1]["env"]["HOME"] == str(world.home)
+    assert list(world.home.glob(".claude/projects/*/*.jsonl"))
+    assert json.loads((world.home / "session.json").read_text())["turns"] == 2
+
+
+def test_what_was_kept_untold_is_read_by_the_next_message_and_never_readable(world):
+    from beeverforge.roles import news
+
+    news.keep_untold(world.project, ANA, "e1", f"Delivered: {PHRASE}")
+    assert _holding(world) == []
+    world.plans({"say": "One."})
+
+    world.asks("Anything new?", at=datetime.now(UTC))
+
+    assert PHRASE in world.runs()[0]["message"]
+    assert _holding(world) == []
+
+
+def test_a_file_a_person_sent_is_not_left_in_the_ground(world, monkeypatch):
+    from beeverforge.product import attachments
+
+    name = {"name": "found/attached-1.md"}
+    monkeypatch.setattr(attachments, "sent_earlier", lambda *a, **k: ["one"])
+    monkeypatch.setattr(attachments, "for_the_turn",
+                        lambda *a, **k: ({name["name"]: PHRASE}, [],
+                                         [{"name": "note.txt", "file": name["name"], "said": ""}]))
+    world.plans({"say": "One."})
+
+    world.asks("Read it.")
+
+    assert _holding(world) == []
+    [run] = world.runs()
+    assert "--add-dir" in run["argv"]

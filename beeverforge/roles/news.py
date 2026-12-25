@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from beeverforge.adapters.agent.base import converses
-from beeverforge.roles import places, recollection, session
+from beeverforge.memory import sealed
+from beeverforge.roles import at_rest, places, recollection, session
 from beeverforge.roles.desk import Desk, _append, _rows
 from beeverforge.roles.running import (
     Kept,
@@ -156,16 +157,23 @@ def write(project, *, conversation: str, event_id: str, facts: Facts) -> str:
 def keep_untold(project, conversation: str, event_id: str, fact: str) -> None:
     home = places.home(project, conversation)
     home.mkdir(parents=True, exist_ok=True)
-    _append(home / UNTOLD, {"event": event_id, "at": datetime.now(UTC).isoformat(), "fact": fact})
+    # BESIDE THE PACK, the fact sealed by itself: it is written and looked for outside any turn
+    _append(home / UNTOLD, {"event": event_id, "at": datetime.now(UTC).isoformat(),
+                            "fact": sealed.seal(project, conversation, fact, place="untold")})
 
 
 #: What happened here and the role could not be asked to tell, in the conversation's home.
 UNTOLD = "untold.jsonl"
 
 
-def untold(home) -> str:
+def untold(project, conversation: str) -> str:
     """What happened here that nobody was told, for the role with the person's next message."""
-    rows = [r for r in {r["event"]: r for r in _rows(home / UNTOLD)}.values() if r["fact"]]
+    opener = sealed.Opener(project, conversation)
+    rows = []
+    for r in {r["event"]: r for r in _rows(places.home(project, conversation) / UNTOLD)}.values():
+        with contextlib.suppress(sealed.Unopenable):     # its conversation's key is gone
+            if fact := opener.text(r["fact"], place="untold"):
+                rows.append({**r, "fact": fact})
     return "" if not rows else (
         "This happened since your last answer, and they were NOT told, because you could not be "
         "asked then:\n" + "\n".join(f"- [{r['at'][:16]} UTC] {r['fact']}" for r in rows))
@@ -189,12 +197,14 @@ def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str 
         home = places.home(project, conversation)
         if a_turn_is_waiting(home):
             return None
-        # ASKED BEFORE: a restart can take it between the writing and the telling
-        again = any(row.get("turn") == event_id for row in _rows(home / "composed.jsonl"))
         desk = Desk(project, person="", conversation=conversation, turn=event_id, home=home,
                     shelf=places.shelf(project), via="factory")
         halt, silent = stop.TurnStop(), []
-        with one_turn_at_a_time(home, wait=WAIT_S), stop.holding(halt), _gives_way(home, halt):
+        with one_turn_at_a_time(home, wait=WAIT_S), stop.holding(halt), _gives_way(home, halt), \
+                at_rest.answering(desk):
+            # ASKED BEFORE: a restart can take it between the writing and the telling
+            again = any(row.get("turn") == event_id
+                        for row in _rows(desk.home / "composed.jsonl"))
             sandbox, ground, desk.ground = lay_the_ground(module, project, conversation)
 
             # WHAT IT REMEMBERS, as the person's own turns are given it (`recollection`)
@@ -204,9 +214,9 @@ def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str 
 
             def words(opens: bool, kept: Kept) -> str:
                 composed = datetime.now(UTC).isoformat()
-                said = _words(project, module, conversation, event_id, facts, opens, kept, home,
-                              plan, again)
-                _append(home / "composed.jsonl", {"turn": event_id, "at": composed})
+                said = _words(project, module, conversation, event_id, facts, opens, kept,
+                              desk.home, plan, again)
+                _append(desk.home / "composed.jsonl", {"turn": event_id, "at": composed})
                 return said
 
             role = Role(phase=PHASE, instructions=session.page_of(project), seconds=SECONDS,
@@ -217,7 +227,7 @@ def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str 
             def ask_once() -> str:
                 said = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
                 if said and plan.told is not None:
-                    plan.told.keep(home)
+                    plan.told.keep(desk.home)
                 return said
 
             text = ask_once()

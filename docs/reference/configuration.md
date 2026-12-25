@@ -643,9 +643,9 @@ ask for a variable that is already set.
 What a person writes to the product role, and what it answers, is sealed where it rests
 ([ADR-0070](../adr/0070-what-a-person-says-rests-sealed.md)). Sealed today: each line of the record
 of a conversation (with the names of the files, documents and acts a line carries), its running
-summary, the files people send with their names, and what the durable engine keeps. Who said a
-line, when and in which conversation stay readable. The harness's session files are not
-sealed yet.
+summary, the files people send with their names, and what the durable engine keeps; a role's session
+rests packed and sealed between two messages. Who said a line, when and in which conversation stay
+readable.
 
 **The words are kept in no other file of the search.** The lines of a conversation are not items of
 the product's search index and have no vectors; `searches.jsonl` keeps what a search found, not
@@ -672,6 +672,23 @@ Each conversation has a key of its own, kept wrapped by the installation's key i
 **A proposal waiting for its yes is sealed too.** What the role proposes to record is still the
 conversation until somebody says yes to it. Then it is the requirement, the fact or the card: the
 work, which rests readable for whoever does it.
+
+**A role's session.** Between two messages its files (the harness's transcript, the message's notes)
+rest packed in `session.sealed` in the conversation's home. A turn opens them in memory, a private
+folder under `/dev/shm`, and packs them again however it ends; the harness's temporary files, the
+files people sent and the files of the calls that read a conversation or a document are there too.
+The compose file gives the worker 512 MB (`BEEVERFORGE_SHM_SIZE`; Docker's own is 64 MB). The
+system may swap memory to disk. The start-up log says which is in use (`BEEVERFORGE_OPEN_FILES while a
+turn is answered …`). **Where there is no memory filesystem, or it is too full, the same files are on
+the disk, readable, while the turn runs**, and are removed when it ends. A worker that dies in the
+middle of a turn leaves them open: the next turn of that conversation, or the next start, packs them.
+Where they were in memory and the container started again, they are gone and the last pack is what is
+opened: the role has lost what it read and said in the turn that was cut, and still finds what its
+tools had already done.
+
+Readable in the session's home all the same: the record of the calls is sealed line by line, and the
+Tech Lead's bench, its notes there and its record of stops are not sealed. A harness other than
+`claude_code` may keep its own transcript of the calls that read a conversation or a document.
 
 **The installation's key** is looked for in this order:
 
@@ -727,6 +744,8 @@ next start the conversation keys are wrapped again and `installation.key` is rem
 | `BEEVERFORGE_SEAL_VAULT_URL` | the whole address of the vault secret that holds the installation's key |
 | `BEEVERFORGE_SEAL_KEY` | the installation's key, asked of the credential store under this name. Withheld from a worktree workload |
 | `BEEVERFORGE_KEYS_DIR` | another folder for the keys. Unset → `keys/` beside the registry. The worker and the panel must reach the same one |
+| `BEEVERFORGE_OPEN_DIR` | where a session's files are while a turn is answered. Unset → `/dev/shm` when it is a memory filesystem, else `_open/` under the journal root. A path → that folder (counted as memory only if it is one); `disk` → the disk |
+| `BEEVERFORGE_SHM_SIZE` | read by the compose file: the worker's shared memory. Unset → `512m` |
 
 ## The environment
 
