@@ -46,6 +46,24 @@ def test_one_command_generates_the_product_into_a_scratch_forge(tmp_path):
     assert again.returncode == 1 and "is not empty" in again.stderr
     assert "Traceback" not in again.stderr
 
+    a_file = tmp_path / "a-file"
+    a_file.write_text("")
+    refused = subprocess.run([sys.executable, "-m", "tests.journey.product", str(a_file)], cwd=ROOT,
+                             capture_output=True, text=True, timeout=120)
+    assert refused.returncode == 1 and "is a file" in refused.stderr
+    assert "Traceback" not in refused.stderr
+
+
+@pytest.mark.parametrize("name, said", [("harbourline-pricing", '"freight": 69.93'),
+                                        ("harbourline-tracking", '"sailing": "LIS-SSZ-01"')])
+def test_the_command_a_readme_gives_runs(product, name, said):
+    where = product.repositories[name].checkout
+    line = next(text for text in (where / "README.md").read_text().splitlines()
+                if text.startswith("    python3 -m "))
+    done = subprocess.run([sys.executable, *line.split("#")[0].split()[1:]], cwd=where,
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and said in done.stdout, done.stdout + done.stderr
+
 
 @pytest.mark.parametrize("name", synthetic.REPOSITORIES)
 def test_each_repositorys_own_tests_pass_after_its_own_setup(product, name):
