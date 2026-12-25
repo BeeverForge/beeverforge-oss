@@ -998,23 +998,6 @@ def proposal_of(entry: dict, project=None) -> Proposal | None:
                                for c in getattr(draft, "conflicts", None) or []])
 
 
-def what_it_touches(module, draft, *, asked_by: str, lang=None) -> dict:
-    """WHAT A YES TO `draft` DOES TO WHAT IS THERE, as the entry that stages it keeps it: said
-    before the yes (`touches`), and carried by it (`as_read`, `new_text.Does`), so that the write
-    does that or nothing. The requirement written anew under its own number, or the ones put out of
-    force, whose they are, and the cards written from the text of before. A module that does not
-    say (a double, an add-on's) is asked nothing."""
-    does = getattr(module, "what_a_yes_does", None)
-    if does is None:
-        return {"number": _next_number(module)}
-    from beeverforge.product import new_text
-
-    found = does(draft, asked_by=asked_by)
-    return {"as_read": found.read, "revises": found.number,
-            "touches": new_text.said(found, language=lang),
-            "number": found.number or _next_number(module)}
-
-
 # ── the factory's own question, which is not a turn ────────────────────────────────────────────
 
 def consult(project, question: str, *, context: str = "", module=None):
@@ -1034,25 +1017,6 @@ def consult(project, question: str, *, context: str = "", module=None):
 
 
 # ── the acts at the last gate ───────────────────────────────────────────────────────────────────
-
-
-def _next_number(module) -> int:
-    """The number the next requirement will carry — counting every RETIRED one (#490) through the
-    module's one gathering; a module without it (a double) is read from its corpus, as before."""
-    try:
-        return _the_next_number(module)
-    except Exception as exc:  # noqa: BLE001 — a number is cosmetic in a chat message
-        log.info("could not work out the next requirement number (%s) — showing none", exc)
-        return 0
-
-
-def _the_next_number(module) -> int:
-    from beeverforge.product.authoring import next_number
-
-    gathered = getattr(module, "next_requirement_number", None)
-    if callable(gathered):
-        return gathered()
-    return next_number(module.context().corpus)
 
 
 def _at_the_last_gate(project, loop, event, *, user: str, why: str = "",

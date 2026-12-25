@@ -1,17 +1,15 @@
-"""A document a person gave in a conversation, kept with the product and handed to the work that
-depends on it (flow v2, lot 3 slice S3, #1020).
+"""A document a person gave in a conversation, kept with the product where the work that depends
+on it can open it (flow v2, lot 3 slice S3, #1020).
 
 THE DEFECT. A person gave the product role a decision package in the conversation. The role read it
 and wrote a requirement and cards that said "as written in table B8", and the document stayed with
 the conversation: nobody downstream could open table B8, and the person was told, afterwards, to
 ask the role to copy the content into the card — which they had no way of knowing.
 
-WHAT HAPPENS NOW. At the first yes (the requester's, on the requirement), the attachments the
-draft cites by name are filed into the product's documents — `from-chat/`, internal by default
-(`documents/record.py`), through THE SAME FUNCTION the catalogue's row uses when an admin files one
-by hand (`file_attachment`) — and the person is told the path. The breakdown of the requirement is
-handed each document's text, so a card that depends on part of it carries that part quoted
-(`readiness.UNCITED_MATERIAL` refuses a card that says "as written in" a document with no quote).
+WHAT HAPPENS NOW. The attachments are filed into the product's documents — `from-chat/`, internal
+by default (`documents/record.py`), through THE SAME FUNCTION the catalogue's row uses when an admin
+files one by hand (`file_attachment`) — and the person is told the path. A card that says "as
+written in" a document with no quote is refused (`readiness.UNCITED_MATERIAL`).
 
 AUTHORISED BY THE REQUESTER'S YES, not by an admin's separate one (the owner's decision of
 2026-12-09): the person said yes to a requirement that cites the file, which is the act that makes
@@ -20,17 +18,10 @@ it the product's.
 
 from __future__ import annotations
 
-import logging
-import re
 from dataclasses import dataclass
-
-log = logging.getLogger("beeverforge.product.from_chat")
 
 #: How long the document reader may take on a file filed just now, in seconds.
 INGEST_SECONDS = 90
-
-#: Suffixes read as plain text, with no row of the document reader asked.
-_PLAIN = frozenset({".md", ".txt", ".csv", ".rst", ".json", ".yaml", ".yml", ".tsv", ".html"})
 
 
 @dataclass(frozen=True)
@@ -45,41 +36,15 @@ class Filing:
     read: bool = True
 
 
-#: The marks a person puts round a name to say it is one: quotes of every kind, and backticks.
-_MARKS = "\"'`\u201c\u201d\u2018\u2019"
-
-
-def _names(text: str, name: str) -> bool:
-    """Whether `text` names the file `name`: by the whole file name, as a word of its own, or by its
-    stem when the text MARKS it as a name ("notes", `notes`): a bare word of the sentence ("no notes
-    yet") is a word, and a file was attached to a requirement on it. Whatever the case."""
-    stem = name.rsplit(".", 1)[0]
-    whole = rf"(?<![\w.-]){re.escape(name)}(?![\w-])"
-    marked = rf"[{_MARKS}]{re.escape(stem)}[{_MARKS}]"
-    return bool(re.search(whole, text, re.IGNORECASE) or (
-        len(stem) >= 4 and stem != name and re.search(marked, text, re.IGNORECASE)))
-
-
-def cited(key: str, conversation: str, text: str) -> list[dict]:
-    """The files sent in `conversation` that `text` names (`_names`) — `{id, name, type, size,
-    filed}` rows of `attachments.listed_in`, newest first."""
-    from beeverforge.product import attachments
-
-    if not (text or "").strip():
-        return []
-    return [item for item in attachments.listed_in(key, conversation)
-            if _names(text, str(item["name"]))]
-
-
 def file_attachment(module, project, *, key: str, conversation: str, found, data: bytes,
                     by: str, budget_seconds: int = INGEST_SECONDS, filer=None,
                     source: str = "conversation") -> Filing:
     """File one attachment of a conversation into the product's documents (#336): committed to
     `from-chat/` in the context repository, read at once, and from then on the product's.
 
-    THE ONE FUNCTION behind the catalogue's `product.file_attachment` row and the first yes of a
-    requirement. The caller has decided that whoever is filing may (an admin's row, a requester's
-    yes on a requirement that cites the file). `filer` is the module's `file_document`."""
+    THE ONE FUNCTION behind the catalogue's `product.file_attachment` row and every other filing of
+    a file a person sent. The caller has decided that whoever is filing may. `filer` is the
+    module's `file_document`."""
     from pathlib import Path
 
     from beeverforge.product import attachments as files
@@ -112,26 +77,3 @@ def file_attachment(module, project, *, key: str, conversation: str, found, data
         read = written.ref in report.ingested
     return Filing(ok=True, path=written.ref, read=read)
 
-
-def text_of(project, found, data: bytes) -> tuple[str, str]:
-    """`(what the attachment says, "")`, the whole of it — or `("", why it could not be read)`,
-    which the log says too: a breakdown handed no text of a document writes cards that cannot quote
-    it. HOW MUCH OF IT ONE CALL IS HANDED is decided where it is read (`documents/given.py`)."""
-    from pathlib import PurePosixPath
-
-    suffix = PurePosixPath(found.name).suffix.lower()
-    why = "the platform could not open it"
-    try:
-        if suffix in _PLAIN:
-            return data.decode("utf-8", errors="replace").strip(), ""
-        from beeverforge.product import attachments
-
-        extraction = attachments.read(project, found, data)
-        if getattr(extraction, "readable", False):
-            return str(extraction.text or "").strip(), ""
-        why = str(getattr(extraction, "reason", "") or "") or why
-        log.warning("BEEVERFORGE_FROM_CHAT_UNREADABLE file=%s — %s", found.name, why)
-    except Exception:  # noqa: BLE001 — the file is filed; the breakdown is handed no text for it
-        log.warning("BEEVERFORGE_FROM_CHAT_UNREADABLE file=%s — its text could not be read",
-                    found.name, exc_info=True)
-    return "", why

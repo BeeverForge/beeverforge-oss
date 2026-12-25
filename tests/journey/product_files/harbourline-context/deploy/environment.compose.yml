@@ -1,0 +1,18 @@
+# What an environment adds to the preview's file: a port of this machine's loopback for each of web
+# and api (the daemon picks it), and the commit each was built from.
+services:
+  api:
+    environment:
+      BUILD_COMMIT: ${API_COMMIT}
+    ports:
+      - "127.0.0.1::8000"
+  web:
+    environment:
+      BUILD_COMMIT: ${WEB_COMMIT}
+    ports:
+      - "127.0.0.1::3000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:3000/version')"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
