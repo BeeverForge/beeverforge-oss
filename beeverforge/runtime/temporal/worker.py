@@ -36,7 +36,13 @@ except ModuleNotFoundError as _exc:
 
 from beeverforge import former_names
 from beeverforge.namespace import BadJobBranchPrefix, job_branch_prefix, operator_path
-from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE, max_concurrent_activities
+from beeverforge.observability import health
+from beeverforge.runtime.temporal import (
+    FORMER_TASK_QUEUE,
+    TASK_QUEUE,
+    max_concurrent_activities,
+    retire,
+)
 from beeverforge.runtime.temporal.activities import (
     adjust_pr,
     announce_rate_pause,
@@ -395,20 +401,27 @@ def _workers(client, queues: tuple[str, ...]) -> list:
     """A worker for each queue of `queues`, which run the workflows, and one for each kind of long
     activity (`queues.py`), which runs no workflow. EVERY ONE SERVES EVERY ACTIVITY: an activity
     scheduled under an earlier table is still found where it waits."""
-    return [Worker(
+    async def one_failed(_exc: BaseException) -> None:
+        # the SDK then shuts that one down on the retire's grace: what runs is cut as by a stop
+        retire.cut_after(built, DRAIN_SECONDS)
+
+    built = [Worker(
         client,
         task_queue=queue,
         workflows=WORKER_WORKFLOWS if queue in queues else [],
         activities=WORKER_ACTIVITIES,
         # EVERY ACTIVITY WHOSE INPUT NAMES A PROJECT LOGS ABOUT IT (#681): with JSON log lines,
         # each record a job, a check or a sweep writes says the project and its product.
-        interceptors=[AboutItsProject(), ByKind()],
+        interceptors=[retire.AsACut(), AboutItsProject(), ByKind()],
         # EACH QUEUE HAS ITS OWN SLOTS (#1297). One slot made every activity wait behind the
         # hours-long run_job (2026-07-23: a deploy check queued 49 minutes), and one shared eight
         # still let builds and rounds hold an answer to a person.
         max_concurrent_activities=max_concurrent_activities(queue),
-        graceful_shutdown_timeout=timedelta(seconds=DRAIN_SECONDS),
+        # THE RETIRE'S, the longer of the two: a stop's `DRAIN_SECONDS` is kept by `retire`
+        graceful_shutdown_timeout=timedelta(seconds=retire.seconds()),
+        on_fatal_error=one_failed,
     ) for queue in (*queues, *KIND_QUEUES)]
+    return built
 
 
 def _a_thread_for_every_slot(queues: tuple[str, ...]) -> None:
@@ -513,24 +526,50 @@ DRAIN_SECONDS = 60
 async def serve(workers) -> None:
     """Run the workers until one ends, or until SIGTERM — and then stop taking work and wait for
     what runs (`DRAIN_SECONDS`). Without this the signal killed the process where it stood: every
-    activity was found only by its heartbeat stopping, or by its ceiling."""
+    activity was found only by its heartbeat stopping, or by its ceiling.
+
+    SIGUSR1 RETIRES THEM (#1297): the same, except that what runs is waited for as long as
+    `retire.seconds()`, while another worker takes the new work. A SIGTERM during a retire stops
+    as it always does."""
     asked = asyncio.Event()
     loop = asyncio.get_running_loop()
+    retiring = False
+    cuts: list[asyncio.TimerHandle] = []
 
     def stop() -> None:
         log.info("asked to stop: taking no new work, and waiting up to %ss for what is running",
                  DRAIN_SECONDS)
+        cuts.append(retire.cut_after(workers, DRAIN_SECONDS))
         asked.set()
 
+    def retire_them() -> None:
+        nonlocal retiring
+        if asked.is_set():
+            return
+        retiring = True
+        log.info("BEEVERFORGE_RETIRING: taking no new work; %s activities still running are let "
+                 "finish, for at most %ss", retire.held(workers), retire.seconds())
+        health.retiring()
+        asked.set()
+
+    handlers = {signal.SIGTERM: stop}
+    if hasattr(signal, "SIGUSR1"):
+        handlers[signal.SIGUSR1] = retire_them
     try:
-        loop.add_signal_handler(signal.SIGTERM, stop)
+        for signum, handler in handlers.items():
+            loop.add_signal_handler(signum, handler)
     except (NotImplementedError, RuntimeError):     # no signal handlers on this platform
         await run_together(workers)
         return
     try:
         await run_together(workers, asked)
+        if retiring:
+            log.info("BEEVERFORGE_RETIRED: nothing is left running, this worker ends")
     finally:
-        loop.remove_signal_handler(signal.SIGTERM)
+        for cut in cuts:
+            cut.cancel()
+        for signum in handlers:
+            loop.remove_signal_handler(signum)
 
 
 async def run_together(workers, asked_to_stop: asyncio.Event | None = None) -> None:
@@ -554,10 +593,13 @@ async def run_together(workers, asked_to_stop: asyncio.Event | None = None) -> N
     finally:
         if asked:
             asked.cancel()
+        # whatever ends them here (Ctrl-C, one of them ending) gives what runs a stop's time
+        cut = retire.cut_after(workers, DRAIN_SECONDS)
         for task in tasks:
             task.cancel()
         # what the others raise on their way down is not the cause; the first one's is
         await asyncio.gather(*tasks, return_exceptions=True)
+        cut.cancel()
     for task in done:
         task.result()
 
@@ -664,7 +706,7 @@ async def main() -> None:
     # the loop awaits, so the port answers while the worker waits for its engine, and `/readyz`
     # says whether the engine answers. A supervisor gives a first boot time to copy — the compose
     # file's `start_period`; nothing answers on the port until then.
-    from beeverforge.observability import health, logs
+    from beeverforge.observability import logs
 
     _health = await health.listen()  # noqa: F841 — held: it serves for as long as the worker runs
     # WAITED FOR, BOUNDED (#135): started beside its engine, this dialled before the engine had

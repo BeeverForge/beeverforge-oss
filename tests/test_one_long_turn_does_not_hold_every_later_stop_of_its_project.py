@@ -108,7 +108,7 @@ def _two_stops(monkeypatch, tmp_path):
     monkeypatch.setattr(session, "_a_person_was_asked", lambda *a: False)
     monkeypatch.setattr(session, "_merged_since", lambda *a: False)
     monkeypatch.setattr(session, "_what_waits_for_a_card", lambda p: set())
-    monkeypatch.setattr(session, "_pickup_held", lambda p: None)
+    monkeypatch.setattr(session, "_pickup_held", lambda *a: None)
     handed = []
     monkeypatch.setattr(session, "_hand_over", lambda p, h, stop, row: handed.append(stop.key))
     (tmp_path / "turn.lock").write_text("")

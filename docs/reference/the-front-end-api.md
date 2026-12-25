@@ -761,6 +761,9 @@ processes from inside their containers through
 | GET | `/readyz` | `200` when the durable engine answers, the registry reads and the identity provider can admit; otherwise `503`, naming each check that failed |
 <!-- probes:end -->
 
+A worker that is [retiring](../operations.md#retiring-a-worker-sigusr1) adds `"retiring": true` to
+`/readyz` and keeps the status its checks give: it is not to be restarted.
+
 A `503` from `/readyz` names each failing check and says one sentence about it; the cause is in the
 process's log, never in the body, because nobody identified the caller:
 
