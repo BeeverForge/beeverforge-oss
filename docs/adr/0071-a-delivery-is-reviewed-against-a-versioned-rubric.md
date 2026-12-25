@@ -52,7 +52,8 @@ the pinned one, kept in `rubrics.json` in the product's state directory.
 **D7. Each review records it:** `rubric_id`, `rubric_version`, `rubric_hash` (sha256 of the file),
 `rubric_source`, `rubric_revision` (the context commit; the platform's version for the default),
 `dimensions`, `score_source` and `model_score`, on the job's result and on the journal's `review`
-line, and shown on the pull request, the panel and the Tech Lead's line. A review stored before this
+line (there each criterion's level; its evidence stays with the job's result), and shown on the
+pull request, the panel and the Tech Lead's line. A review stored before this
 reads as it did and shows the rubric as unavailable.
 
 **D8. Calibration.** `beeverforge/review/calibration_cases.yaml` holds one example of each kind: valid

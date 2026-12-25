@@ -71,6 +71,8 @@ def judged(case: Case, review: ReviewResult, pinned: rubric.Pinned) -> tuple[str
     settled = settle(rubric.applied(review, pinned), case.validations)
     seen = verdict.of_result(SimpleNamespace(review=settled, validations=case.validations,
                                              added_suppressions=[], held_by=None))
+    if settled.did_not_complete:        # nobody judged it, whatever its `decision` says
+        return INCONCLUSIVE, settled
     stance = verdict.headline(seen)["stance"]
     if stance in (verdict.APPROVED, verdict.FLAGGED):
         return APPROVE, settled
@@ -110,6 +112,11 @@ def calibrate(cases: list[Case], ask: Callable[[ReviewInput], ReviewResult],
                              "decision": settled.decision, "levels": seen["levels"],
                              "summary": settled.summary[:300]})
     return report
+
+
+def as_expected(report: Report) -> bool:
+    """Whether every example got the outcome it is there for. One nobody judged did not."""
+    return all(c["got"] == c["expected"] for c in report.cases)
 
 
 def markdown(report: Report) -> str:
@@ -155,9 +162,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     pinned = rubric.default()
     if args.rubric:
+        try:
+            text = Path(args.rubric).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"the rubric {args.rubric} could not be read ({exc}): name a UTF-8 file that "
+                  f"exists", file=sys.stderr)
+            return 2
         pinned = rubric.in_force(SimpleNamespace(
-            docs_repo="local", commit="", rubric_problem="",
-            rubric_text=Path(args.rubric).read_text(encoding="utf-8")))
+            docs_repo="local", commit="", rubric_problem="", rubric_text=text))
     if pinned.refused:
         print(f"{args.rubric} is refused: {pinned.refused}", file=sys.stderr)
         return 2
@@ -170,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     (out / f"{name}.md").write_text(markdown(report), encoding="utf-8")
     print(markdown(report))
     print(f"record: {out / name}.json and .md")
-    return 1 if report.mistaken_approvals or report.mistaken_rejections else 0
+    return 0 if as_expected(report) else 1
 
 
 if __name__ == "__main__":
