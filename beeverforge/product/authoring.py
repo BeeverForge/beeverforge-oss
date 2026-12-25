@@ -2238,6 +2238,17 @@ def requirement_a_card_executes(body: str) -> int | None:
     return int(found.group(1)) if found else 0
 
 
+def _whose_change(belongs_to: str, runs_there: bool) -> list[str]:
+    """The sentence a card of another repository says to whoever reads it; nothing for one of the
+    project's own. `runs_there` says the board runs the card in that repository (#1288)."""
+    belongs_to = (belongs_to or "").strip()
+    if not belongs_to:
+        return []
+    return [f"Its change belongs to `{belongs_to}`."
+            + ("" if runs_there else " This board keeps every card in one place, and a card of "
+                                     "another repository is not run in this project's."), ""]
+
+
 def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
                commit: str = "", docs_url: str = "", awaiting: str = "",
                requester: str = "", requester_forge: str = "", belongs_to: str = "",
@@ -2314,10 +2325,7 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
         "",
         f"Executes **{cite}** in {where} — {ref}.",
         "",
-        *([f"Its change belongs to `{belongs_to.strip()}`."
-           + ("" if runs_there else " This board keeps every card in one place, and a card of "
-                                    "another repository is not run in this project's."), ""]
-          if (belongs_to or "").strip() else []),
+        *_whose_change(belongs_to, runs_there),
         f"{_FROM_A_REQUIREMENT} If the work needs a decision that is not written there, the "
         "decision belongs in the document first.",
     ]
@@ -2802,7 +2810,7 @@ def _delete_landed_branch(forge, docs_repo: str, branch: str) -> None:
 
 def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str = "",
                 requester_forge: str = "", card: str = "", language: str | None = None,
-                filing_key: str = "") -> str:
+                filing_key: str = "", belongs_to: str = "", runs_there: bool = False) -> str:
     """The card a person asked for, as they described it — filed as described, not derived.
 
     NO REQUIREMENT IS CITED, BECAUSE NONE WAS ARGUED. `issue_body` cites the promise it executes and
@@ -2811,9 +2819,11 @@ def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str
     executor reads what the person said, attributed, and where; the criterion of done is theirs to
     confirm before the work starts."""
     said = _said(language)
-    lines = [*_requester_front_matter(reported_by, requester_forge, filing_key=filing_key),
+    lines = [*_requester_front_matter(reported_by, requester_forge, belongs_to,
+                                     filing_key=filing_key),
              f"{_marker(_FROM_A_REQUEST, language)} — {said['request_kind']}",
-             f"{said['requested_by']} {_named(reported_by, requester_forge, language)}"]
+             f"{said['requested_by']} {_named(reported_by, requester_forge, language)}",
+             *_whose_change(belongs_to, runs_there)]
     if source:
         lines.append(f"{said['asked_where']} {source}")
     if card.strip():
@@ -2834,7 +2844,8 @@ def ticket_body(*, described: str, reported_by: str, source: str, docs_repo: str
 def defect_body(*, restated: str, reported_by: str, severity: str, source: str,
                 requirement, requirement_path: str, docs_repo: str, commit: str = "",
                 requester_forge: str = "", card: str = "", language: str | None = None,
-                linked: str = "", filing_key: str = "") -> str:
+                linked: str = "", filing_key: str = "", belongs_to: str = "",
+                runs_there: bool = False) -> str:
     """The issue body for a broken promise — classified, and citing what it breaks.
 
     The executor reads this cold, so everything it needs is HERE: what reality is doing, which
@@ -2850,8 +2861,10 @@ def defect_body(*, restated: str, reported_by: str, severity: str, source: str,
     # defect that cites none told the coding agent a requirement exists that nobody can find
     said = _said(language)
     kind = said["defect_breaks"] if requirement is not None else said["defect_broken"]
-    lines = [*_requester_front_matter(reported_by, requester_forge, filing_key=filing_key),
-             f"{_marker(_FROM_A_DEFECT, language)} — {kind}"]
+    lines = [*_requester_front_matter(reported_by, requester_forge, belongs_to,
+                                     filing_key=filing_key),
+             f"{_marker(_FROM_A_DEFECT, language)} — {kind}",
+             *_whose_change(belongs_to, runs_there)]
     if severity:
         # only when somebody actually judged one. The first version printed "Gravidade: média"
         # from a hardcoded default — a fabricated classification the fix queue would sort by.
