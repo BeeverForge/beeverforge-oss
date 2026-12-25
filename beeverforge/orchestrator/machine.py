@@ -154,6 +154,7 @@ from beeverforge.orchestrator.merge_policy import (
     format_review,
     hold_of,
     named_check_unread,
+    rejects,
     review_event,
     should_auto_merge,
     takes_the_commit_that_was_read,
@@ -3193,15 +3194,18 @@ class JobRunner:
     def _documents_for_review(self) -> dict:
         """`ReviewInput`'s `documents` and `documents_at`: the product documents the card cites, as
         this pass was lent them (`_lend_the_product`) — less the design records its constraints
-        already carry whole. {} when the project has none to lend."""
+        already carry whole; and `found`, the lent files a search matched with the card. {} when
+        there is neither."""
         material = getattr(self, "_product_material", None)
         cited = list(getattr(self, "_cited_documents", None) or [])
+        found = material.for_the_brief().found if material is not None else None
+        more = {"found": found} if found is not None else {}
         if not cited:
-            return {}
+            return more
         records = getattr(getattr(self, "_lent_records", None), "cited", None) or ()
         whole = {str(getattr(r, "path", "") or "") for r in records}
         return {"documents": [d for d in cited if d.unread or d.path not in whole],
-                "documents_at": str(getattr(material, "commit", "") or "")}
+                "documents_at": str(getattr(material, "commit", "") or ""), **more}
 
     def _review(self, *, sandbox, workspace, review_input: ReviewInput,
                 ran: list[ValidationResult] | None = None, again: bool = False) -> ReviewResult:
@@ -6266,7 +6270,8 @@ class JobRunner:
             # pull request, so the gate they are standing at does not close — it re-opens with a
             # reading of the code in hand.
             # THE MERGE DECIDED AGAIN ON THIS READING OF THE HEAD (K8), and what holds it now
-            merges = self._merges_again(decided_from, review=review, head=head, ticket=ticket)
+            merges = self._merges_again(decided_from, review=review, head=head, ticket=ticket,
+                                        may_defer=not rejects(review))
             self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
             # CHARGED (#310): the total was here, the row the total is made of was not.
             return self._charged(RunResult(
@@ -6301,7 +6306,8 @@ class JobRunner:
                                           False)), **head, **whole.census)
         if not whole.left and self.manifest.okf_gate == "enforce":
             self._knowledge_gate(ticket, ws, base, back)
-        if not whole.left:
+        # NOTHING GOES TO ANOTHER CARD WHILE SOMETHING ELSE HOLDS THE MERGE (#965)
+        if not whole.left and not rejects(review) and self._read_commit == whole.commit:
             self._defer(ticket, back)
         back.auto_merge = read_again.decided(self.manifest, whole, back, self._read_commit,
                                              getattr(self, "_profile", None))
@@ -6367,7 +6373,7 @@ class JobRunner:
               language=getattr(self.project, "language", None))
 
     def _merges_again(self, decided_from: dict | None, *, review: ReviewResult,
-                      head: dict, ticket: Ticket) -> bool:
+                      head: dict, ticket: Ticket, may_defer: bool = True) -> bool:
         """`should_auto_merge`, ASKED AGAIN ON A NEW VERDICT (K8): what the decision reads that no
         head can say — the gates, the census, the knowledge stance, the look — from `decided_from`,
         everything it reads of a head from THIS head (`_what_the_head_is`), and the new review in
@@ -6391,7 +6397,8 @@ class JobRunner:
                         "person (%s)", str(exc)[:200])
             return False
         again = first.model_copy(update={**head, "review": review})
-        self._defer(ticket, again)
+        if may_defer:       # not where the caller already knows the merge is a person's (#965)
+            self._defer(ticket, again)
         self._deferred_again = again.deferred
         self._held_again = hold_of(self.manifest, again, profile=profile)
         return should_auto_merge(self.manifest, again, profile=profile)
@@ -7263,6 +7270,8 @@ class JobRunner:
                 log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s card=%s — %s",
                             getattr(self.project, "name", "?"), ticket.id, material.unread)
                 product_material.give_back(material)
+        if material.in_box:
+            self._search_the_product(ticket, material)
         self._product = material.for_the_brief()
         if self._product.root:
             at = "the head of its branch" + (
@@ -7273,6 +7282,18 @@ class JobRunner:
         else:
             self._emit(ticket, "warning", f"the product's documents could not be read this run: "
                        f"{self._product.unread}")
+
+    def _search_the_product(self, ticket: Ticket, material) -> None:
+        """What the product's search matches with the card, among the files this pass was lent and
+        not already in its brief (#1302). It never raises and never waits long."""
+        from beeverforge.runtime import product_found
+
+        already = {material.requirement_path, material.requirement_at_the_pin,
+                   *(d.path for d in self._cited_documents)}
+        records = self._the_records_lent(ticket)
+        already |= {str(getattr(r, "path", "") or "")
+                    for kind in ("cited", "others") for r in getattr(records, kind, None) or ()}
+        material.found = product_found.found_for(self.project, ticket, material, already=already)
 
     def _the_box_opens_the_product(self, ticket: Ticket, ws: Workspace) -> None:
         """What was lent is opened from inside the box (`_the_box_reads_the_product`), and THE

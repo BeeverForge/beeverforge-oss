@@ -784,13 +784,18 @@ def test_an_unwalled_kimi_planner_runs_on(repo, tmp_path):
 
 
 class _KimiThatWaitsForTheLateWrite(KimiAdapter):
-    """The real `KimiAdapter`, whose executor waits (bounded) until the orphan the walled planner
-    left has written `late.txt`, so on main the late write is in the tree `_commit` sweeps."""
+    """The real `KimiAdapter`, whose executor lets the orphan the walled planner left write, and
+    waits (bounded) for `late.txt`, so on main the late write is in the tree `_commit` sweeps."""
 
     executed = False
 
+    def __init__(self, go: Path) -> None:
+        super().__init__()
+        self._go = go
+
     def execute(self, *, sandbox, workspace, context) -> AgentRunResult:
         self.executed = True
+        self._go.touch()
         sandbox.run(workspace=workspace, timeout=60,
                     command="i=0; while [ ! -f late.txt ] && [ $i -lt 150 ]; do sleep 0.1; "
                             "i=$((i+1)); done; echo 'VALUE = 42' > feature.py")
@@ -800,20 +805,21 @@ class _KimiThatWaitsForTheLateWrite(KimiAdapter):
 def test_a_kimi_planner_that_outlives_its_timeout_and_writes_later_reaches_no_commit(
         repo, tmp_path, monkeypatch):
     """Criterion 3 (T1). The real `KimiAdapter.plan` on the worktree box starts a `kimi` stub that
-    prints its answer, leaves a detached `( sleep 0.5; echo late > late.txt )` behind, and sleeps
-    past a 0.25 s wall. The box kills the shell only, so the orphan writes after the second reading.
-    On main the job reached PR_OPEN with `late.txt` in the pushed branch.
+    prints its answer, leaves a detached writer of `late.txt` behind, and sleeps past a 0.25 s
+    wall. The box kills the shell only, so the orphan writes after the second reading. On main the
+    job reached PR_OPEN with `late.txt` in the pushed branch.
 
-    THE ORDER IS THE CASE, scaled down together (#362: a 2 s wall, the orphan at 3 s, a 5 s stub
-    and 6 s to outlast it): measured four side by side, the stub ran 3 ms at most into its wall and
-    the second reading ended 34 ms at most after it, so the orphan, a quarter second after the wall,
-    writes well after that reading, and the case outlasts the orphan by about 0.4 s."""
+    THE ORDER IS THE CASE, so the orphan waits to be told (`go`) and says when it has written
+    (`gone`): by a clock, a loaded machine let it write before the second reading, which is another
+    case's."""
+    go, gone = tmp_path / "go", tmp_path / "gone"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     stub = bin_dir / "kimi"
     stub.write_text("#!/bin/sh\n"
                     "echo '{\"role\":\"assistant\",\"content\":\"read the tree\"}'\n"
-                    "( sleep 0.5; echo late > late.txt ) </dev/null >/dev/null 2>&1 &\n"
+                    f"( i=0; while [ ! -f '{go}' ] && [ $i -lt 1200 ]; do sleep 0.05; "
+                    f"i=$((i+1)); done; echo late > late.txt; : > '{gone}' ) </dev/null >/dev/null 2>&1 &\n"
                     "exec >/dev/null 2>&1 </dev/null\n"
                     "sleep 1\n",
                     encoding="utf-8")
@@ -825,9 +831,8 @@ def test_a_kimi_planner_that_outlives_its_timeout_and_writes_later_reaches_no_co
     monkeypatch.delenv("KIMI_CODE_HOME", raising=False)
     monkeypatch.setattr(beeverforge.adapters.agent.kimi, "_TIMEOUT", 0.25)
 
-    agent = _KimiThatWaitsForTheLateWrite()
+    agent = _KimiThatWaitsForTheLateWrite(go)
     assert agent.name == "kimi"
-    started = time.monotonic()
     runner, result = _run(repo, agent, WorktreeSandbox(root=tmp_path / "wt"))
 
     assert result.state is JobState.ON_HOLD, (
@@ -836,8 +841,12 @@ def test_a_kimi_planner_that_outlives_its_timeout_and_writes_later_reaches_no_co
     assert agent.executed is False, "the executor ran while the walled planner could still write"
     assert runner.forge.opened is None, f"a pull request was opened: {runner.forge.opened}"
     assert _branches_on_origin(tmp_path) == {"refs/heads/main"}, _branches_on_origin(tmp_path)
-    # outlast the orphan, then read every commit either repository holds
-    time.sleep(max(0.0, 1.0 - (time.monotonic() - started)))
+    # let the orphan write and end, then read every commit either repository holds
+    go.touch()
+    until = time.monotonic() + 30
+    while not gone.exists() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert gone.exists(), "the orphan the planner left never wrote"
     for where in (repo, tmp_path / "origin.git"):
         names = _git(["log", "--all", "--name-only", "--format="], where)
         assert "late.txt" not in names, f"the late write reached a commit in {where}: {names}"

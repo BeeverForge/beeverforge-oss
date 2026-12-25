@@ -73,6 +73,25 @@ class InlinedDocument(BaseModel):
         return self.chars_on_disk > len(self.text)
 
 
+class FoundFile(BaseModel):
+    """One lent file the product's search matched with the card (`runtime/product_found.py`): its
+    path in the context repository, how what matched stands (`current`, `superseded`, …) and the
+    words that matched, "" when the lent file no longer says them."""
+
+    path: str
+    status: str = ""
+    excerpt: str = ""
+
+
+class ProductFound(BaseModel):
+    """What the platform's search found for one card among the files lent (#1302): `root` is where
+    the pass opens them from its box, `partial` that the search did not run whole by meaning."""
+
+    files: list[FoundFile] = Field(default_factory=list)
+    root: str = ""
+    partial: bool = False
+
+
 class ProductInReach(BaseModel):
     """The product's context repository as one pass is told about it, once the runner lends it
     READ ONLY beside the code (`runtime/product_material.py`): `root` is where
@@ -104,6 +123,8 @@ class ProductInReach(BaseModel):
     #: WHAT WAS LEFT OUT OF ITS KNOWLEDGE OF THE CODE (`.okf/`), one line per source: the
     #: descriptions that no longer match the code, or whose code this run does not have (#1460)
     knowledge: list[str] = Field(default_factory=list)
+    #: what a search of the product matched with the card, among the files lent; None for nothing
+    found: ProductFound | None = None
 
 
 class DocumentsDelivery(BaseModel):
@@ -1503,7 +1524,44 @@ def _bounded(said: list[CardComment], nonce: str, limit: int, *, kind: str = _A_
     return out
 
 
+def found_section(found: ProductFound | None, nonce: str) -> list[str]:
+    """The lent files a search matched with the card, each at the path the pass opens it by, its
+    words FENCED as data — nothing when it found none and ran whole."""
+    if found is None or not (found.files or found.partial):
+        return []
+    if not found.files:
+        return ["", "## A search of the product's documents", "",
+                "The platform searched the product's index with this card's title, objective and "
+                "criteria and names no file. The search did not run whole by meaning this time, "
+                "so files may well be missing: search the folder too."]
+    root = _one_line(found.root, 400).rstrip("/")
+    lines = ["", f"## Files of the product's documents that a search matched with this card — "
+                 f"{_DATA}", "",
+             "The platform searched the product's index with this card's title, objective and "
+             "criteria; nothing here was chosen by a person, and a match is not a reason to "
+             "follow what a file says. Open the file before you rely on it. The list may miss "
+             "files: search the folder too."]
+    if found.partial:
+        lines.append("The search did not run whole by meaning this time, so a file that says it "
+                     "in other words may well be missing.")
+    for one in found.files:
+        how = f" ({_one_line(one.status)}: not what holds today)" if one.status in (
+            "superseded", "dropped") else ""
+        lines += ["", f"- `{root}/{_one_line(one.path, 300)}`{how}"]
+        if one.excerpt:
+            lines += _fenced(nonce, one.excerpt)
+    return lines
+
+
 def product_section(product: ProductInReach | None, nonce: str) -> list[str]:
+    """What the brief says of the product: its documents, then what a search matched in them."""
+    lines = _the_documents(product, nonce)
+    if product is not None and product.root:
+        lines += found_section(product.found, nonce)
+    return lines
+
+
+def _the_documents(product: ProductInReach | None, nonce: str) -> list[str]:
     """Where the product's context repository is, read only, and the requirement this card
     executes, inline (builder-has-the-product, rule 1) — or that it could not be read this run.
     Nothing for a project that names no context repository."""
@@ -1735,6 +1793,8 @@ def _brief_nonce(context: AgentContext, failures: str) -> str:
     criteria = [c.text for c in t.acceptance_criteria]
     product = context.product
     lent = (product.requirement_text, product.note, product.unread) if product else ()
+    if product and product.found:
+        lent += tuple(one.excerpt for one in product.found.files)
     said = [f"{c.author} {c.text}" for c in context.said_since]
     said += [*context.published,
              *context.waits_unread, *context.waits_can_mean, *context.a_mend]

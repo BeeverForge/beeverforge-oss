@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
@@ -35,7 +36,7 @@ except ModuleNotFoundError as _exc:
 
 from beeverforge import former_names
 from beeverforge.namespace import BadJobBranchPrefix, job_branch_prefix, operator_path
-from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
+from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE, max_concurrent_activities
 from beeverforge.runtime.temporal.activities import (
     adjust_pr,
     announce_rate_pause,
@@ -169,6 +170,7 @@ from beeverforge.runtime.temporal.conversation import ConversationWorkflow
 from beeverforge.runtime.temporal.interceptors import AboutItsProject
 from beeverforge.runtime.temporal.merge_turn import MERGE_TURN_ACTIVITIES, MergeTurnWorkflow
 from beeverforge.runtime.temporal.poller import PollWorkflow
+from beeverforge.runtime.temporal.queues import KIND_QUEUES, ByKind
 from beeverforge.runtime.temporal.techlead_session import (
     TechLeadSessionWorkflow,
     TechLeadWakeWorkflow,
@@ -347,6 +349,76 @@ WORKER_ACTIVITIES = [
     # …and the line of jobs ready to merge into one repository (#1324).
     *MERGE_TURN_ACTIVITIES,
 ]
+
+
+#: Every workflow the worker runs, on `TASK_QUEUE` (and on 0.7's queue).
+WORKER_WORKFLOWS = [
+    JobWorkflow, PollWorkflow, DeployWatchWorkflow, CoordinatorWorkflow,
+    ProductSweepWorkflow, TechLeadWatchWorkflow, AskWorkflow,
+    CardQuestionSweepWorkflow,
+    ProductAskWorkflow, ProductBreakdownWorkflow, TechLeadCardsWorkflow,
+    ProductQueueWorkflow, ProductCardWorkflow,
+    ProductSayWorkflow, ProductNeedsActionWorkflow,
+    ProductBaselineWorkflow, ProductAnswerWorkflow,
+    PreviewReapWorkflow, PreviewWorkflow, MetricsPurgeWorkflow,
+    MetricsBackupWorkflow,
+    # each project's work-item history, through the sink (#934)
+    WorkHistoryWorkflow,
+    # what people wrote on the cards, and the answer to each comment
+    CardCommentsWorkflow, CardCommentWorkflow,
+    # the project's pipeline, run for the evidence of a card's tests
+    CardTestsWorkflow,
+    # one repository's merges, one at a time (#1324)
+    MergeTurnWorkflow,
+    KnowledgeRefreshWorkflow,
+    # an asked refresh of a product's knowledge, one flight per product (#1004)
+    ProductKnowledgeRefreshWorkflow,
+    # an asked box proof, one flight per key and ref (#237)
+    BoxProveWorkflow,
+    # an asked onboarding, one flight per project (#237)
+    OnboardWorkflow,
+    # one per conversation with the product role (#266 slice 3)
+    ConversationWorkflow,
+    # one per project whose tech lead is a session, per stop (#1294)
+    TechLeadSessionWorkflow,
+    # …and the look that finds the stops, on a schedule of its own
+    TechLeadWakeWorkflow,
+    # `beeverforge doctor`'s question: does this worker accept the key there?
+    GateKeyProbeWorkflow,
+    # `beeverforge doctor`'s other question: which id does this worker claim as?
+    DeploymentProbeWorkflow,
+    # a claim released as this worker, for a stopped job or a closed card (#750)
+    ClaimReleaseWorkflow]
+
+
+def _workers(client, queues: tuple[str, ...]) -> list:
+    """A worker for each queue of `queues`, which run the workflows, and one for each kind of long
+    activity (`queues.py`), which runs no workflow. EVERY ONE SERVES EVERY ACTIVITY: an activity
+    scheduled under an earlier table is still found where it waits."""
+    return [Worker(
+        client,
+        task_queue=queue,
+        workflows=WORKER_WORKFLOWS if queue in queues else [],
+        activities=WORKER_ACTIVITIES,
+        # EVERY ACTIVITY WHOSE INPUT NAMES A PROJECT LOGS ABOUT IT (#681): with JSON log lines,
+        # each record a job, a check or a sweep writes says the project and its product.
+        interceptors=[AboutItsProject(), ByKind()],
+        # EACH QUEUE HAS ITS OWN SLOTS (#1297). One slot made every activity wait behind the
+        # hours-long run_job (2026-07-23: a deploy check queued 49 minutes), and one shared eight
+        # still let builds and rounds hold an answer to a person.
+        max_concurrent_activities=max_concurrent_activities(queue),
+        graceful_shutdown_timeout=timedelta(seconds=DRAIN_SECONDS),
+    ) for queue in (*queues, *KIND_QUEUES)]
+
+
+def _a_thread_for_every_slot(queues: tuple[str, ...]) -> None:
+    """Size the pool the activities share. `asyncio.to_thread` runs nearly all of each one, and
+    its own pool is the machine's CPUs plus four: on two CPUs, six builds held every conversation
+    whatever its queue (#1297). Two for each slot, because an activity may ask for a second
+    thread while the first one works."""
+    slots = sum(max_concurrent_activities(queue) for queue in (*queues, *KIND_QUEUES))
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=2 * slots, thread_name_prefix="activity"))
 
 
 #: The longest a first sentence may be and still be preferred to the fixed slice. A "sentence"
@@ -635,7 +707,8 @@ async def main() -> None:
     # `ensure_techlead_watch`, and has since f1d9fb2 — the duplicate was added on a mistaken
     # reading that nothing called it, and reconciled half of what the line above reconciles.)
 
-    # TWO WORKERS, ONE PER QUEUE, UNTIL 1.0 (#264): this deployment's own queue, and OpenFactory
+    # A WORKER PER QUEUE (#1297: and one for each kind of long activity, `_workers`).
+    # TWO OF THEM RUN THE WORKFLOWS UNTIL 1.0 (#264): this deployment's own queue, and OpenFactory
     # 0.7's, where a deployment upgraded in place against the same engine still has the workflows
     # 0.7 started and the activities they scheduled. A Temporal worker polls exactly one task
     # queue, so the former one gets a worker of its own, built from the same lists — a workflow
@@ -645,63 +718,13 @@ async def main() -> None:
     # ONLY THIS DEPLOYMENT'S OWN 0.7 INSTALL (#739): with another install's schedules on the engine,
     # or none of them listed, the former queue is that install's and gets no worker here.
     queues = _queues(former.poll_former)
-    workers = [Worker(
-        client,
-        task_queue=queue,
-        workflows=[JobWorkflow, PollWorkflow, DeployWatchWorkflow, CoordinatorWorkflow,
-                   ProductSweepWorkflow, TechLeadWatchWorkflow, AskWorkflow,
-                   CardQuestionSweepWorkflow,
-                   ProductAskWorkflow, ProductBreakdownWorkflow, TechLeadCardsWorkflow,
-                   ProductQueueWorkflow, ProductCardWorkflow,
-                   ProductSayWorkflow, ProductNeedsActionWorkflow,
-                   ProductBaselineWorkflow, ProductAnswerWorkflow,
-                   PreviewReapWorkflow, PreviewWorkflow, MetricsPurgeWorkflow,
-                   MetricsBackupWorkflow,
-                   # each project's work-item history, through the sink (#934)
-                   WorkHistoryWorkflow,
-                   # what people wrote on the cards, and the answer to each comment
-                   CardCommentsWorkflow, CardCommentWorkflow,
-                   # the project's pipeline, run for the evidence of a card's tests
-                   CardTestsWorkflow,
-                   # one repository's merges, one at a time (#1324)
-                   MergeTurnWorkflow,
-                   KnowledgeRefreshWorkflow,
-                   # an asked refresh of a product's knowledge, one flight per product (#1004)
-                   ProductKnowledgeRefreshWorkflow,
-                   # an asked box proof, one flight per key and ref (#237)
-                   BoxProveWorkflow,
-                   # an asked onboarding, one flight per project (#237)
-                   OnboardWorkflow,
-                   # one per conversation with the product role (#266 slice 3)
-                   ConversationWorkflow,
-                   # one per project whose tech lead is a session, per stop (#1294)
-                   TechLeadSessionWorkflow,
-                   # …and the look that finds the stops, on a schedule of its own
-                   TechLeadWakeWorkflow,
-                   # `beeverforge doctor`'s question: does this worker accept the key there?
-                   GateKeyProbeWorkflow,
-                   # `beeverforge doctor`'s other question: which id does this worker claim as?
-                   DeploymentProbeWorkflow,
-                   # a claim released as this worker, for a stopped job or a closed card (#750)
-                   ClaimReleaseWorkflow],
-        activities=WORKER_ACTIVITIES,
-        # EVERY ACTIVITY WHOSE INPUT NAMES A PROJECT LOGS ABOUT IT (#681): with JSON log lines,
-        # each record a job, a check or a sweep writes says the project and its product.
-        interceptors=[AboutItsProject()],
-        # Audit fix (2026-07-23): =1 serialized EVERY activity behind the hours-long run_job —
-        # proven in prod: #424's deploy-watch check queued 49 MINUTES (schedule-to-start) behind
-        # #425's run_job, so its Slack "deploy success" arrived ~43 min late; polls and narration
-        # starved the same way. The original worry (single Claude token → serialize) is already
-        # enforced where it matters: the FLOOR is single (max_concurrent_jobs), so heavy agent
-        # activities barely overlap by construction. 8 lets the read-only checks (check_*,
-        # notify_*, scan_*) interleave with a running job — the panel and Slack stay real-time.
-        max_concurrent_activities=8,
-        graceful_shutdown_timeout=timedelta(seconds=DRAIN_SECONDS),
-    ) for queue in queues]
+    _a_thread_for_every_slot(queues)
+    workers = _workers(client, queues)
     # Printed for a person, as it always was — or, with JSON log lines, logged, so stdout carries
     # JSON too: a container's log is stdout and stderr together (review of #818).
     logs.announce(log, f"beeverforge worker up · {address()} · ns={namespace()} · "
-                       f"queue={TASK_QUEUE}{_former_queue_said(queues)}")
+                       f"queue={TASK_QUEUE}{_former_queue_said(queues)} · "
+                       f"long work on {', '.join(KIND_QUEUES)}")
     await serve(workers)
 
 

@@ -593,39 +593,6 @@ def column_said(named: str, key: str) -> str:
     return str(named or "").strip() or name_for(key)
 
 
-_SHORT_COUNTS = {
-    "criteria": {"pt-BR": ("{n} critério", "{n} critérios"),
-                 "en": ("{n} criterion", "{n} criteria")},
-    "questions": {"pt-BR": ("{n} pergunta em aberto", "{n} perguntas em aberto"),
-                  "en": ("{n} open question", "{n} open questions")},
-}
-#: A language's name as a person who speaks another one is told it (the record's, when it is not
-#: theirs): keyed by the language NAMED, each name keyed by the language it is said in.
-_NAMED = {
-    "english": {"pt-BR": "inglês", "en": "English"},
-    "portuguese": {"pt-BR": "português", "en": "Portuguese"},
-    "spanish": {"pt-BR": "espanhol", "en": "Spanish"},
-    "french": {"pt-BR": "francês", "en": "French"},
-    "german": {"pt-BR": "alemão", "en": "German"},
-    "italian": {"pt-BR": "italiano", "en": "Italian"},
-}
-def _counted(kind: str, n: int, language: str | None) -> str:
-    one, many = _pick(_SHORT_COUNTS[kind], language)
-    return (one if n == 1 else many).format(n=n)
-
-
-#: A gist is ONE line: its first sentence, and never more than this many characters.
-_GIST_CHARS = 160
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s")
-
-
-def _one_line(gist: str) -> str:
-    """The drafter's gist as the chat says it: whitespace folded, its first sentence, bounded."""
-    said = " ".join((gist or "").split())
-    said = _SENTENCE_END.split(said, maxsplit=1)[0].rstrip(".")
-    return said if len(said) <= _GIST_CHARS else said[:_GIST_CHARS - 1].rstrip() + "…"
-
-
 _CANNOT_WRITE_NONE = {
     "pt-BR": ("Posso conversar sobre isso e preparar uma proposta, mas ainda não há ninguém "
               "habilitado a aprovar o que eu registro. Peça essa permissão a quem me configurou."),
@@ -1608,21 +1575,6 @@ _JUST_REVISED = {
            "I did not write your text over what is there. Read it as it is now and tell me what "
            "you still want to change."),
 }
-#: A draft that is the new text of a requirement nobody has agreed to yet: before the yes, after it
-_REVISION = {
-    "pt-BR": {
-        "ask": ("Este é um texto novo do *requisito {number}*, que ninguém aceitou ainda: ele "
-                "continua com o mesmo número, as mesmas decisões e quem o pediu."),
-        "done": ("É o mesmo requisito {number} de antes, agora com este texto: o número, as "
-                 "decisões e quem o pediu ficaram como estavam."),
-    },
-    "en": {
-        "ask": ("This is a new text of *requirement {number}*, which nobody has agreed to yet: it "
-                "keeps its number, its decisions and who asked for it."),
-        "done": ("It is the same requirement {number} as before, now with this text: its number, "
-                 "its decisions and who asked for it are as they were."),
-    },
-}
 #: The cards written from the text of before, one sentence for each state, for one card and for many
 #: (`product/new_text.py`). The first three and `unread` are read BEFORE the yes; the rest after it.
 _EARLIER_CARDS = {
@@ -1701,19 +1653,6 @@ _IT_REPLACES = {
                  "With your yes that one is no longer in force{own}."),
         "who": "{who} asked for and ", True: "was agreed to", False: "nobody has agreed to yet",
         "own": ", and this one is your request, under a number of its own"},
-}
-#: …and what it says to one whose yes does not take an agreed requirement out of force.
-_IT_STAYS = {
-    "pt-BR": {
-        "line": ("Ele ficaria no lugar do *requisito {number}: {title}*, que já foi aceito. "
-                 "Seu sim registra este texto como pedido seu, com um número próprio, e aquele "
-                 "*continua valendo*: só o sim de {who} o tira de vigor."),
-        "or": "ou"},
-    "en": {
-        "line": ("It would take the place of *requirement {number}: {title}*, which was agreed "
-                 "to. Your yes records this text as your request, under a number of its own, and "
-                 "that one *stays in force*: only the yes of {who} takes it out."),
-        "or": "or"},
 }
 #: …and the same request of somebody else's, where the rest is said by another sentence.
 _ASKED_BY_ANOTHER = {
@@ -1821,12 +1760,6 @@ def just_revised(*, number: int, title: str, language: str | None = None) -> str
     return _pick(_JUST_REVISED, language).format(number=number, title=title)
 
 
-def a_revision(what: str, *, number: int, language: str | None = None) -> str:
-    """The sentence of a draft that writes requirement `number` anew: `ask` before the yes, `done`
-    after it."""
-    return _pick(_REVISION, language)[what].format(number=number)
-
-
 def earlier_cards(kind: str, cards, *, language: str | None = None) -> str:
     """What is said of the cards written from the text of before, by their state (`kind`)."""
     if kind == "unread":
@@ -1843,20 +1776,6 @@ def it_replaces(*, number: int, title: str, agreed: bool, asked_by: str = "",
     return words["line"].format(number=number, title=title, agreed=words[bool(agreed)],
                                 who=words["who"].format(who=asked_by) if asked_by else "",
                                 own=words["own"] if asked_by else "")
-
-
-def _names(names: list[str], either: str) -> str:
-    """`a`, `a or b`, `a, b or c`."""
-    names = [str(n) for n in names if str(n).strip()]
-    return names[0] if len(names) < 2 else f"{', '.join(names[:-1])} {either} {names[-1]}"
-
-
-def it_stays_in_force(*, number: int, title: str, who: list[str],
-                      language: str | None = None) -> str:
-    """Before the yes of one who may not agree: the agreed requirement the text would replace stays
-    in force, and whose yes takes it out."""
-    words = _pick(_IT_STAYS, language)
-    return words["line"].format(number=number, title=title, who=_names(who, words["or"]))
 
 
 def asked_by_another(*, number: int, who: str, language: str | None = None) -> str:
