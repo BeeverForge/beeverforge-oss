@@ -94,6 +94,7 @@ class Floor:
         self.runs: list[RunJobInput] = []
         self.merged: set[str] = set()
         self.refuses_asks = 0
+        self.asking = asyncio.Lock()        # see `mock_ask`
         self.in_turn = True
         self.passes = lambda inp: None        # an answer of its own for one pass, else it merges
         self.withdraws = lambda inp: None
@@ -175,9 +176,13 @@ async def mock_ask(inp: TurnInput) -> str:
         FLOOR.refuses_asks -= 1
         raise ApplicationError("the engine is not answering")
     FLOOR.note("asks", inp.issue)
-    await activity.client().start_workflow(
-        "MergeTurnWorkflow", id=LINE, task_queue=gate.TQ, args=[[]],
-        start_signal="ask", start_signal_args=[inp.turn])
+    # One ask at a time: the test server's signal-with-start is not atomic, as the engine's is.
+    # Two that find no line yet both start it, one raises WorkflowAlreadyStartedError, which is
+    # reported by nobody and is asked again only when the activity's minute of REAL time is over.
+    async with FLOOR.asking:
+        await activity.client().start_workflow(
+            "MergeTurnWorkflow", id=LINE, task_queue=gate.TQ, args=[[]],
+            start_signal="ask", start_signal_args=[inp.turn])
     return LINE
 
 

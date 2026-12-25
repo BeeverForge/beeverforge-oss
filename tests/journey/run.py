@@ -272,7 +272,11 @@ def one(leg: str) -> int:
                  for r, c in b.cards().items()} if b.worker else ""
         say(f"       cards: {stood}")
         say(f"       changes: {b.changes() if b.worker else ''} · {b.home}")
-        say(f"       jobs: {str(b.waits_for())[:1500] if b.worker else ''}")
+        try:  # asked of the engine, which may be what is gone: the failure above is still reported
+            waits = str(b.waits_for())[:1500] if b.worker else ""
+        except Exception as gone:  # noqa: BLE001
+            waits = f"could not be asked: {type(gone).__name__}: {str(gone)[:300]}"
+        say(f"       jobs: {waits}")
     finally:
         try:
             (b.home / "record.json").write_text(json.dumps(record(b), indent=1, sort_keys=True))

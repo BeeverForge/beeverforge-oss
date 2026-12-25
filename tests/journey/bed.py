@@ -171,7 +171,8 @@ class Bed:
         """The server picks further ports of its own, and with every leg starting at once one of
         them may be taken: a server that ends while starting is started again, on a new port. Up is
         what it says of itself: a port that answers may be another leg's server, holding the port
-        this one could not take."""
+        this one could not take. One that could not listen on one of them says its name all the same
+        and dies a moment later, so it is read as ended."""
         log = self.home / "engine.log"
         for attempt in (1, 2, 3):
             self.engine = subprocess.Popen(
@@ -180,18 +181,20 @@ class Bed:
                 stdout=log.open("w"), stderr=subprocess.STDOUT)
 
             def answers():
-                if self.engine.poll() is not None:
+                said = log.read_text(errors="replace")
+                if self.engine.poll() is not None or "Failed to start gRPC listener" in said:
                     return "ended"
-                return ("Temporal Server:" in log.read_text(errors="replace")
+                return ("Temporal Server:" in said
                         and socket.create_connection(("127.0.0.1", self.port), 1))
 
             if self.wait("the engine", answers, 30) != "ended":
                 return
+            self.engine.kill(), self.engine.wait()
             if attempt < 3:
                 log.replace(self.home / f"engine-{attempt}.log")
                 self.port = _free()
                 os.environ.update(self.environment())
-        raise RuntimeError(f"the engine ended three times while starting: {log.read_text()[-600:]}")
+        raise RuntimeError(f"the engine did not start in three attempts: {log.read_text()[-600:]}")
 
     def start_worker(self) -> None:
         said = self.home / "worker.log"
