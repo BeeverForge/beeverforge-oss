@@ -7,7 +7,8 @@ THE SDK FIXES ITS GRACE WHEN A WORKER IS BUILT, so each one is built with the re
 shorter grace of a stop is kept here. `cut_after` does to each activity what the SDK does when a
 grace ends, a cancel marked as a worker shutdown, and `AsACut` reports it to the engine as the
 SDK does. It reaches into `Worker._activity_worker`; the retire's test holds both against what the
-SDK does on its own, so an upgrade that moves them fails there."""
+SDK does on its own, so an upgrade that moves them fails there. A deployment can install one
+never tested here: there a stop ends the process at its time, not at the retire's."""
 
 from __future__ import annotations
 
@@ -48,12 +49,32 @@ def seconds() -> int:
     return ACTIVITY_CEILING
 
 
-def held(workers) -> int:
+def held(workers) -> int | str:
     """How many activities `workers` are running."""
-    return sum(len(worker._activity_worker._running_activities) for worker in workers)
+    try:
+        return sum(len(worker._activity_worker._running_activities) for worker in workers)
+    except AttributeError:
+        return "an unknown number of"
 
 
 def _cut(workers) -> None:
+    """What still runs, cancelled. IT NEVER LEAVES A STOP WAITING THE RETIRE'S BOUND: where this
+    SDK cannot be reached the process ends, and the engine finds the work by its heartbeat."""
+    try:
+        _cancel_what_runs(workers)
+    except Exception:  # noqa: BLE001 — said, and the process ends
+        log.exception("BEEVERFORGE_STOP_CUT this temporalio does not let what runs be cancelled: "
+                      "the process ends here, and the engine hands the work on once its "
+                      "heartbeat is missed")
+        _end()
+
+
+def _end() -> None:
+    logging.shutdown()
+    os._exit(1)
+
+
+def _cancel_what_runs(workers) -> None:
     for worker in workers:
         of_it = worker._activity_worker
         for token, running in list(of_it._running_activities.items()):

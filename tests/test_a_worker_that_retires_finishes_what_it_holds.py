@@ -11,6 +11,7 @@ import logging
 import os
 import signal
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from temporalio import activity, workflow
@@ -246,3 +247,15 @@ async def test_one_worker_failing_gives_what_runs_a_stops_time_not_the_retires(e
 def test_the_retires_bound_is_read_from_the_environment(monkeypatch, raw, seconds):
     monkeypatch.setenv(retire.VARIABLE, raw)
     assert retire.seconds() == seconds
+
+
+def test_a_temporalio_that_cannot_be_reached_ends_the_process_at_a_stops_time(monkeypatch, caplog):
+    """An upgrade that moved the private parts must not leave a stop waiting the retire's bound."""
+    ended: list[int] = []
+    monkeypatch.setattr(retire, "_end", lambda: ended.append(1))
+    moved = [SimpleNamespace()]
+
+    retire._cut(moved)
+
+    assert ended == [1] and "BEEVERFORGE_STOP_CUT" in caplog.text
+    assert "unknown" in str(retire.held(moved)), "the count would stop a retire from starting"
