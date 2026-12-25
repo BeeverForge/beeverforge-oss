@@ -165,6 +165,16 @@ class Index:
         finally:
             con.close()
 
+    def groups_as_they_are(self, prefix: str) -> dict[str, str]:
+        """`groups` of the file as it is: read-only, so one of another schema is neither migrated
+        nor rebuilt by being counted. RAISES `sqlite3.Error` when it does not read."""
+        con = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True,
+                              timeout=BUSY_SECONDS)
+        try:
+            return self.groups(con, prefix)
+        finally:
+            con.close()
+
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:

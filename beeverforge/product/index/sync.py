@@ -184,6 +184,23 @@ def sync(index: Index, *, records=None, corpus=None, requirements_dir: str = "re
     return done
 
 
+def remove_lines(index: Index, *, wait: float = SYNC_WAIT_SECONDS) -> tuple[int, bool]:
+    """`_no_lines` outside a sync, under the sync's own lock: `(lines removed, whether their
+    bytes are still to be scrubbed)`. RAISES `filelock.Waited` past `wait`."""
+    from beeverforge.util.filelock import lock_beside
+
+    done = Synced()
+    lock = lock_beside(index.path)
+    lock.acquire(timeout=wait)
+    try:
+        with index.open() as con:
+            _no_lines(index, con, done)
+            due = bool(Index.meta(con, "scrub_due"))
+    finally:
+        lock.release()
+    return done.lines_removed, due
+
+
 def _documents(index: Index, con, records, requirements_dir: str, done: Synced) -> None:
     try:
         lines = records.index().get("paths") or {}

@@ -347,13 +347,36 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
              "yes" if found.degraded else "no")
 
 
-def _drop_words(key: str, path: Path) -> None:
+def words_kept(key: str) -> tuple[int, int]:
+    """`(searches in the record that hold what was searched for, those that do not)`."""
+    try:
+        lines = searches_path(key).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return 0, 0
+    held = sum(1 for raw in lines if _has_words(raw))
+    return held, sum(1 for raw in lines if raw.strip()) - held
+
+
+def drop_words(key: str) -> None:
+    """The whole record looked at and written without the words. RAISES `filelock.Waited`."""
+    from beeverforge.util.filelock import lock_beside
+
+    path = searches_path(key)
+    lock = lock_beside(path)
+    lock.acquire(timeout=RECORD_WAIT_SECONDS)
+    try:
+        _drop_words(key, path, whole=True)
+    finally:
+        lock.release()
+
+
+def _drop_words(key: str, path: Path, *, whole: bool = False) -> None:
     """Rewrite the record without the words searched for, when it holds any: written before they
     stopped being kept, or by a process with sealing off. Its first and last lines say so, which
     two reads answer. Under the record's lock."""
     from beeverforge.util.filelock import replace_atomically
 
-    if not any(_has_words(raw) for raw in _ends_of(path)):
+    if not whole and not any(_has_words(raw) for raw in _ends_of(path)):
         return
     kept, rewritten = [], 0
     for raw in path.read_text(encoding="utf-8").splitlines():
