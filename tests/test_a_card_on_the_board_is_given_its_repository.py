@@ -78,8 +78,8 @@ class Roles:
     def owner(self, name: str, *, lead_writes: bool = False, **given) -> tuple[str, bool]:
         return self._call(for_the_tech_lead(PARTS) if lead_writes else PARTS, name, **given)
 
-    def a_card(self, **given) -> str:
-        text, refused = self.lead("write_cards", cards=[{**CARD, **given}])
+    def a_card(self, *, under: dict | None = None, **given) -> str:
+        text, refused = self.lead("write_cards", cards=[{**CARD, **given}], **(under or {}))
         assert not refused, text
         return max((r.ref for r in self.shelf.tracker().list_tickets()), key=int)
 
@@ -119,6 +119,22 @@ def test_a_card_written_for_the_wrong_repository_is_moved_to_the_right_one(shelf
 
     assert not refused, text
     _says_it_is_of(shelf, ref, LIB)
+
+
+@pytest.mark.parametrize("who", ["lead", "handed", "owner"])
+def test_a_card_of_a_requirement_says_its_repository_once(shelf, roles, who):
+    """Its line stands under `## Source`, where the writer of such a card puts it."""
+    ref = roles.a_card(repository=API, under={"requirement_number": 1})
+    written = shelf.tracker().get_ticket(ref).raw
+    assert "Its change belongs to" in written.partition("## Source")[2]
+
+    for repository, recorded in ((LIB, LIB), (OWN, "")):
+        text, refused = (roles.owner("change_card", number=ref, repository=repository)
+                         if who == "owner" else _asked(roles, who, ref, repository))
+
+        assert not refused, text
+        _says_it_is_of(shelf, ref, recorded)
+        assert "Executes **REQ-0001**" in shelf.tracker().get_ticket(ref).raw
 
 
 def test_the_product_role_that_writes_its_cards_gives_one_its_repository(shelf, roles):
