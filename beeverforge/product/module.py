@@ -5440,11 +5440,14 @@ class ProductModule:
         this product's board — so a name outside `sources:` is filed where every card was filed
         before this existed, and said."""
         from beeverforge.adapters.tracker.base import files_elsewhere
+        from beeverforge.product.config import repo_match
         from beeverforge.product.voice import breakdown_said
 
         target = str(getattr(draft, "target_repo", "") or "").strip().strip("/")
         default = self._source_repo()
-        if not target or (default and self._sources_named(target) == [default]):
+        found = self._sources_named(target) if target else []
+        # the project's own, in whichever of its spellings the product declares it
+        if not target or (default and len(found) == 1 and repo_match(found[0], default)):
             return "", ""
         home = self._home_of(draft)
         if not home:

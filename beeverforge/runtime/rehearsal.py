@@ -240,6 +240,12 @@ def _number(value: object) -> int:
     return int(number) if number.is_integer() and number > 0 else 0
 
 
+#: The needs that another repository of the product may hold: what the answer calls `capability`,
+#: `material`, or work no card is named for. A wait for a card, and a criterion nothing can prove,
+#: are what they are wherever the code is.
+_MAY_BE_ELSEWHERE = (contract.NEED_OUT_OF_REACH, contract.NEED_UNRESOLVED)
+
+
 def _missing_said(raw: dict) -> Missing | Note | None:
     """One `missing` entry of the answer: a `Missing` when its category holds the card
     (`category_of`, one of `HOLDS`), with the cause it is routed by and who can supply it; a `Note`
@@ -270,8 +276,9 @@ def _missing_said(raw: dict) -> Missing | Note | None:
     return Missing(needed=needed, looked=_items(raw.get("looked"))[:8], who=who, cause=cause,
                    kind=kind, criterion=criterion, proposed=_text(raw.get("proposed")),
                    card=card if cause == refinement.WAIT else "",
-                   repository=(_text(raw.get("repository"), 200) if category == CAPABILITY
-                               else ""))
+                   # whatever the answer called it: the page asks for the repository of any need
+                   repository=(_text(raw.get("repository"), 200)
+                               if kind in _MAY_BE_ELSEWHERE else ""))
 
 
 def in_another_repository(missing: Iterable[Missing], *, here: str,
@@ -285,7 +292,7 @@ def in_another_repository(missing: Iterable[Missing], *, here: str,
     out = []
     for item in missing:
         there = (declared(item.repository)
-                 if item.kind == contract.NEED_OUT_OF_REACH and item.repository else "")
+                 if item.kind in _MAY_BE_ELSEWHERE and item.repository else "")
         if there and not repo_match(there, here):
             found = replace(item, repository=there, cause=refinement.CARD_CONTENT,
                             who=contract.TECH_LEAD,

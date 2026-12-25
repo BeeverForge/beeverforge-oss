@@ -204,6 +204,16 @@ def _untouched(shelf, ref: str, before) -> None:
     assert shelf.tracker().repository_of(ref) == API
 
 
+def test_the_correction_it_was_handed_gives_a_card_its_repository(shelf, roles):
+    ref = roles.a_card()
+
+    for repository, recorded in ((API, API), (OWN, "")):
+        text, refused = _asked(roles, "handed", ref, repository)
+
+        assert not refused, text
+        _says_it_is_of(shelf, ref, recorded)
+
+
 @pytest.mark.parametrize("who", ["lead", "handed", "owner"])
 @pytest.mark.parametrize("case", ["open", "unread", "job", "board"])
 def test_a_card_is_not_moved_from_under_its_change(shelf, roles, monkeypatch, who, case):
@@ -256,6 +266,16 @@ def test_a_name_two_repositories_share_is_refused_with_both(shelf):
     assert "more than one" in said and "acme/api" in said and "other/api" in said, said
     assert module._home_of(SimpleNamespace(target_repo="api")) == ""
     assert module._not_declared_said("other/api") == ""
+
+
+def test_the_projects_own_repository_declared_in_another_spelling_is_its_own(shelf):
+    shelf.declares(f"acme/{OWN}", API)
+    module = ProductModule(shelf.project, via="api")
+
+    for named in (OWN, f"acme/{OWN}"):
+        draft = SimpleNamespace(target_repo=named)
+        assert module._filing_repo(draft, shelf.tracker()) == ("", ""), named
+        assert module._not_declared_said(named) == ""
 
 
 def test_a_card_named_in_another_spelling_says_how_it_was_recorded(shelf, roles):

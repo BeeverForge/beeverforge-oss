@@ -44,6 +44,19 @@ def test_what_is_in_another_declared_repository_is_the_cards_content():
     assert contract.Missing.from_dict(item.as_dict()) == item
 
 
+@pytest.mark.parametrize("called", ["capability", "material", "dependency"])
+def test_whatever_the_answer_calls_the_need_the_repository_it_names_is_read(called):
+    [item] = _judged(_parsed(kind=called, who="requester", repository=API))
+
+    assert (item.who, item.kind) == (contract.TECH_LEAD, contract.NEED_IN_ANOTHER_REPOSITORY)
+
+
+def test_a_wait_for_a_card_stays_a_wait():
+    [item] = _judged(_parsed(kind="dependency", card="#7", repository=API))
+
+    assert item.cause == refinement.WAIT and not item.repository
+
+
 @pytest.mark.parametrize("named", [{}, {"repository": "acme/elsewhere"}, {"repository": OWN}],
                          ids=["none", "not-the-products", "the-one-rehearsed"])
 def test_anything_else_stays_the_operators(named):
@@ -156,6 +169,15 @@ def test_a_name_in_another_spelling_is_given_as_the_product_writes_it(world):
     assert acts._the_products(project, API) == API
     assert acts._the_products(project, "acme/elsewhere") == ""
     assert acts._the_products(project, "elsewhere") == ""
+
+
+def test_a_repository_is_said_in_the_case_the_product_declares_it(world):
+    from beeverforge.runtime.temporal import activities as acts
+
+    world.shelf.declares("Acme/Web", OWN)
+
+    assert acts._the_products(world.shelf.project, "acme/web") == "Acme/Web"
+    assert acts._other_repositories(world.shelf.project, OWN) == ("Acme/Web",)
 
 
 def test_a_board_that_keeps_every_card_in_one_place_is_told_as_before(world, monkeypatch):
