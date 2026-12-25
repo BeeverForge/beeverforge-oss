@@ -157,7 +157,7 @@ def test_readable_files_a_dead_worker_had_not_removed_yet_are_removed_at_the_nex
             at_rest._close(box, world.home, world.project, ANA, taken)
     assert _holding(world) != []
 
-    assert at_rest.sweep() == 1
+    assert at_rest.sweep() >= 1        # the memory folder is the machine's, not this test's alone
     assert _holding(world) == [] and "The first thing." in _transcript(world)
 
 
@@ -301,9 +301,10 @@ def test_a_home_written_before_is_counted_when_the_room_for_it_is_asked(world, m
     asked, real = [], in_memory.root_for
     monkeypatch.setattr(in_memory, "root_for", lambda size=0: (asked.append(size), real(size))[1])
 
-    at_rest._open(world.project, ANA, world.home)
+    box, taken = at_rest._open(world.project, ANA, world.home)
+    at_rest._close(box, world.home, world.project, ANA, taken)
 
-    assert asked[0] >= 2 * 5000
+    assert asked[0] >= 2 * 5000 and not box.exists()
 
 
 def test_with_sealing_off_the_home_is_readable_files_again(world, monkeypatch):
