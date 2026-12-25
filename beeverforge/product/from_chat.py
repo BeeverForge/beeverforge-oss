@@ -11,9 +11,10 @@ by default (`documents/record.py`), through THE SAME FUNCTION the catalogue's ro
 files one by hand (`file_attachment`) — and the person is told the path. A card that says "as
 written in" a document with no quote is refused (`readiness.UNCITED_MATERIAL`).
 
-AUTHORISED BY THE REQUESTER'S YES, not by an admin's separate one (the owner's decision of
-2026-12-09): the person said yes to a requirement that cites the file, which is the act that makes
-it the product's.
+WHO AUTHORISES IT is decided where it is asked for, not here: the session's tool
+(`roles/product_act_tools.py::file_documents`) files what the person sent themselves, and asks for
+the permission to agree when somebody else sent it; the catalogue's `product_file_attachment` is a
+product admin's, and its row that adds a document is anybody's in the product area.
 """
 
 from __future__ import annotations
