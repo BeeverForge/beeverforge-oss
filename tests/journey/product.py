@@ -26,6 +26,8 @@ from urllib.request import urlopen
 
 REPOSITORIES = ("harbourline", "harbourline-web", "harbourline-pricing", "harbourline-tracking")
 CONTEXT = "harbourline-context"
+#: the repositories an environment and a preview are built from
+BUILT = ("harbourline", "harbourline-web")
 ENVIRONMENTS = ("staging", "production")
 
 FILES = Path(__file__).with_name("product_files")
@@ -87,10 +89,13 @@ class Product:
 
     # ── staging and production ──
 
-    def deploy(self, environment: str, commits: dict[str, str] | None = None) -> dict:
+    def deploy(self, environment: str, commits: dict[str, str] | None = None, *,
+               web_port: int | None = None) -> dict:
         """The product's own pipeline (`deploy/deploy.py` of the context repository's `main`),
         needing Docker: each repository at `commits[name]`, or at its checkout's `main`."""
         said = [f"--commit={name}={sha}" for name, sha in (commits or {}).items()]
+        if web_port:
+            said.append(f"--web-port={web_port}")
         self._pipeline(environment, *said)
         return self.record(environment)
 

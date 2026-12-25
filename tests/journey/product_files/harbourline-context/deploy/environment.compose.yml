@@ -10,7 +10,7 @@ services:
     environment:
       BUILD_COMMIT: ${WEB_COMMIT}
     ports:
-      - "127.0.0.1::3000"
+      - "127.0.0.1:${WEB_PORT:-}:3000"
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:3000/version')"]
       interval: 2s

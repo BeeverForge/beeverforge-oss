@@ -10,7 +10,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from tests.journey.long import report
+from tests.journey.long import pipeline, report
 from tests.journey.long.core import (
     Invariant,
     Run,
@@ -19,15 +19,17 @@ from tests.journey.long.core import (
     play,
     uninterruptible,
 )
+from tests.journey.long.delivery import STAGES
 from tests.journey.long.install import Installation, Refused
+from tests.journey.long.invariants import INVARIANTS
 from tests.journey.long.platform import Platform
 from tests.journey.long.requester import SCENARIOS, PanelDoor
-from tests.journey.long.stages import PROJECT, STAGES
+from tests.journey.long.stages import PROJECT
 from tests.journey.long.world import World
 
 
 def journey(candidate: str, *, environ: dict[str, str], world: World,
-            stages: Sequence[Stage] = STAGES, invariants: Sequence[Invariant] = ()) -> int:
+            stages: Sequence[Stage] = STAGES, invariants: Sequence[Invariant] = INVARIANTS) -> int:
     if not candidate.strip() or candidate.startswith("-"):
         raise Refused("name the candidate: make e2e-journey CANDIDATE=<tag or commit>")
     language = environ.get("JOURNEY_LANGUAGE") or "en"
@@ -50,6 +52,8 @@ def journey(candidate: str, *, environ: dict[str, str], world: World,
             with uninterruptible():
                 _platform_costs(run)
                 installation.down()
+                # after the stack: the worker is joined to their networks
+                pipeline.take_down(run)
                 page = report.write(run, folder / "report")
                 print(f"{'PASSED' if run.passed else 'FAILED'} — the report: {page}", flush=True)
     return 0 if run.passed else 1

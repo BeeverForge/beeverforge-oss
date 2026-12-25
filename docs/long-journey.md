@@ -2,18 +2,49 @@
 
 `make e2e-journey CANDIDATE=<tag or commit>` installs a candidate the way a user does and drives
 the synthetic product `harbourline` through it, on a **real model**. It spends money and takes
-hours. It is run by hand, and is never part of the test suite. The plan is issue #21; what runs
-today is the harness and stages 1 to 4.
+hours. It is run by hand, and is never part of the test suite. The plan is issue #21: all ten stages
+are written and pass against doubles; none of 5 to 10 has run on a real model yet.
 
 | stage | what happens | what is asserted |
 |---|---|---|
-| 1 install, configure, prove | the candidate's `install.sh`, the stack up, `preflight`, the five repositories registered, `box prove` for each source, `preview prove`, `doctor` | preflight, both proofs and doctor are green; every failing finding has a remedy |
+| 1 install, configure, prove | the candidate's `install.sh`, the stack up, `preflight`, the five repositories registered, `box prove` for each source, the product's staging and production stood up, `preview prove`, `doctor` | preflight, both proofs and doctor are green; every failing finding has a remedy |
 | 2 register and onboard | the product's people, `onboard --with-preview`, the proposed pull requests merged, the knowledge refreshed | every source onboarded; the system layer published and reading every source |
 | 3 ask | the requester asks; a proposal staged for them is confirmed | one requirement written, proposed, recording who asked |
 | 4 accept and break down | the requester accepts, then asks again for the card | cards filed once, each after the ones it builds on, each named in the conversation; no second set |
+| 5 start | the admin starts cards until pull requests wait in the web front end and the booking service | each ran in the box, its tests passed; a pull request is open in both repositories |
+| 6 preview | the requester opens the preview from the card | one preview holds both changes at their heads; the web front end answers; they are told it is ready |
+| 7 adjust | two changes asked for, one after the other | each is a new head and a rebuilt preview, and they are told |
+| 8 accept the change | the requester says yes on each card | the yes names the head the preview was built from, and the merge follows |
+| 9 release | staging deployed; the requester releases; production deployed | staging and then production **answer** with the merged commits; the release tagged them; delivery is said |
+| 10 end state | | forge, engine, board and record agree; `doctor` green; no box, preview or zombie left; `certify deployment` writes a pack whose contents, schema and checksums hold |
 
 A judge model reads what the person was shown against [the rubric](../tests/journey/long/rubric.md).
 The first stage that fails ends the run. Nothing is retried.
+
+## What holds after every stage
+
+A breach fails the run, with the text, where it was read and when.
+
+- Nothing a person reads carries a traceback, a command line or a forge's field id, and no message
+  of the conversation carries delivery jargon (`product/voice.py::jargon_in`).
+- Every refusal the run was given says why and what to do (judged).
+- The board holds no two cards of one title.
+- Board, card record and engine agree (`tests/journey/records.py`); a difference is a breach when
+  it is still there three minutes later.
+- No ERROR line of `core` or `worker` without one of the platform's `BEEVERFORGE_…` markers. The
+  package keeps no list of them: the installed package is read for the markers its error calls
+  carry.
+- Every message a stage made owed (the cards, the preview being ready, delivery) reaches the
+  requester's conversation or the product's room, in their language (judged).
+
+## The product's pipeline
+
+The local forge runs no CI and deploys nothing, so the run plays the product's pipeline: it deploys
+staging once the jobs wait on the release, and production after it. The manifests declare both
+environments by health address, so the platform checks that they answer, **not which commit they
+run**; the run asks the running services that. The preview and staging are opened over HTTP, with
+no browser. A card that builds on one not yet merged is started with `force=yes`, so both changes
+wait together.
 
 ## What the machine needs
 
@@ -68,6 +99,6 @@ in the repository. What the panel draws is not checked, and there are no screens
 ## Adding a stage
 
 A stage is an object with a `key`, a `title` and `run(run)`, added to `STAGES` in
-`tests/journey/long/stages.py`. It reads what earlier stages left in `run.state`, asserts with
+`tests/journey/long/delivery.py`. It reads what earlier stages left in `run.state`, asserts with
 `run.check` / `run.require`, and judges text with `platform.judge`. An invariant is a function of
-the run that returns its breaches, asked after every stage.
+the run that returns its breaches, listed in `INVARIANTS` of `invariants.py`.

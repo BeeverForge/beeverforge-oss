@@ -1,4 +1,4 @@
-"""The harness of the long journey (#30, part of #21), with doubles for the installer, the CLI, the
+"""The long journey (#30, #31, part of #21), with doubles for the installer, the CLI, the
 platform's reads and the models: nothing here reaches a daemon, a network or a model. The real
 pieces it can have for nothing are real: the synthetic product is generated, the CLI's own parser
 and the action catalogue are asked whether each call exists, and this checkout's `install.sh` runs
@@ -6,6 +6,7 @@ through the shims a commit candidate uses, over a `docker` that only answers."""
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import os
@@ -14,13 +15,16 @@ import shutil
 import signal
 import stat
 import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests.journey import product as synthetic
 from tests.journey.long import __main__ as long_journey
-from tests.journey.long import core, install, platform, report
+from tests.journey.long import core, delivery, install, invariants, pipeline, platform, report
 from tests.journey.long.world import Done, World
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +32,34 @@ ROOT = Path(__file__).resolve().parents[1]
 CREDENTIAL = "not-a-shape-7f3a9c1e55aa"
 GENERATED = "init-made-this-one-4c1d"
 FOREIGN = "an-operators-own-container"
+STAGE_COUNT = len(delivery.STAGES)
+LINK = "http://panel/card/1"
+REPO_OF = {"1": "harbourline", "2": "harbourline-web"}
+PR_OF = {issue: f"http://panel/p/{repo}/pr/9" for issue, repo in REPO_OF.items()}
+
+
+@pytest.fixture(autouse=True)
+def environments(monkeypatch):
+    """The product's two environments without Docker: the record its pipeline writes, and the
+    running services answering what it says."""
+    def deploy(self, environment, commits=None, *, web_port=None):
+        commits = commits or {n: self.repository(n).head("main") for n in synthetic.BUILT}
+        kept = self.root / "environments" / f"{environment}.json"
+        kept.parent.mkdir(exist_ok=True)
+        kept.write_text(json.dumps({"commits": commits,
+                                    "urls": {"web": f"http://127.0.0.1:{web_port}"}}))
+
+    monkeypatch.setattr(synthetic.Product, "deploy", deploy)
+    monkeypatch.setattr(synthetic.Product, "take_down",
+                        lambda self, e: (self.root / "environments" / f"{e}.json").unlink(
+                            missing_ok=True))
+    monkeypatch.setattr(synthetic.Product, "running",
+                        lambda self, e: (self.record(e) or {}).get("commits", {}))
+
+
+def _moves(checkout: Path, what: str) -> str:
+    synthetic.git(checkout, "commit", "-q", "--allow-empty", "-m", what)
+    return synthetic.git(checkout, "rev-parse", "HEAD")
 
 
 class FakeWorld(World):
@@ -46,6 +78,26 @@ class FakeWorld(World):
         self.turns: list[dict] = []
         self.root: Path | None = None
         self.env_file: Path | None = None
+        #: card → `{state, head, status}` of its job and pull request
+        self.jobs: dict[str, dict] = {}
+        #: repository → the commit the preview was built from
+        self.built: dict[str, str] = {}
+        self.released: set[str] = set()
+
+    # ── the change ──
+    def agent(self, text):
+        self.turns.append({"role": "agent", "text": text})
+
+    def heads(self):
+        return {REPO_OF[i]: j["head"] for i, j in self.jobs.items()}
+
+    def build(self):
+        self.built = self.heads()
+        if not self.wrong.get("preview_untold"):
+            self.agent(f"Your change is ready to try: {LINK}")
+
+    def browse(self, url, *, timeout):
+        return self.wrong.get("page", (200, "<h1>Harbourline bookings</h1>"))
 
     # ── the clock ──
     def now(self):
@@ -81,7 +133,8 @@ class FakeWorld(World):
             return Done(0, "installed")
         if argv[:2] == ["docker", "compose"]:
             if "logs" in argv:
-                return Done(0, f"worker | token {CREDENTIAL} {GENERATED}\n")
+                return Done(0, f"worker | token {CREDENTIAL} {GENERATED}\n"
+                            + self.wrong.get("logged", ""))
             if "exec" not in argv:
                 return Done(0)
             if "python" in argv:
@@ -90,6 +143,8 @@ class FakeWorld(World):
         return self.docker(argv[1:])
 
     def docker(self, args):
+        if args[:2] == ["ps", "-q"]:
+            return Done(0, "")
         if args[:2] == ["ps", "-aq"]:
             return Done(0, "stack box theirs\n")
         if args[0] == "inspect":
@@ -105,6 +160,16 @@ class FakeWorld(World):
         return Done(0)
 
     def python(self, script, asked):
+        if "pr_head_sha" in script:
+            return Done(0, json.dumps({PR_OF[i]: {"head": j["head"], "status": j["status"]}
+                                       for i, j in self.jobs.items()}))
+        if "RULES" in script:
+            broken = self.wrong.get("broken", [])
+            return Done(0, json.dumps({"I1": {"looked": 2, "broken": broken}}))
+        if "/proc" in script:
+            return Done(0, json.dumps({"zombies": self.wrong.get("zombies", [])}))
+        if "BEEVERFORGE_" in script:
+            return Done(0, '{"codes": ["BEEVERFORGE_KNOWN"]}')
         if "merge_pr" in script:
             return Done(0, '{"merged": true}')
         prompt = asked["prompt"]
@@ -114,7 +179,8 @@ class FakeWorld(World):
             answer = self.wrong["judge_says"]
         else:
             count = len(re.findall(r"^\d+\. ", prompt.split("## Statements")[1], re.M))
-            holds = not self.wrong.get("judge_refuses")
+            holds = not (self.wrong.get("judge_refuses")
+                         or ("It says why." in prompt and self.wrong.get("refusal_unexplained")))
             answer = json.dumps({"verdicts": [{"holds": holds, "why": "it does" if holds else
                                                "it is in another language"}] * count})
         return Done(0, "a line of the worker's own\n" + json.dumps(
@@ -128,6 +194,9 @@ class FakeWorld(World):
         if said.startswith("doctor"):
             return Done(0, "a banner\n" + json.dumps(
                 {"ok": True, "checks": [{"id": "box", "result": "ok", "remedy": ""}]}))
+        if said.startswith("certify verify"):
+            marks = "".join(f"✓ {n}  held\n" for n in ("contents", "schema", "checksums"))
+            return Done(1, self.wrong.get("verified", marks) + "✗ T-01  not met\n")
         if args[0] != "act":
             return Done(0, "ok")
         return Done(0, json.dumps({"ok": True, "data": self.act(
@@ -166,6 +235,19 @@ class FakeWorld(World):
         self.requests.append((method, path, token, body))
         if path == "/healthz":
             return 200, "ok"
+        if path == "/api/temporal/jobs":
+            return 200, {"connected": True, "jobs": [
+                {"project": "harbourline", "issue": i, "state": j["state"],
+                 "action": {"pr_url": PR_OF[i]}} for i, j in self.jobs.items()]}
+        if path.endswith("/events"):
+            return 200, [{"kind": "note", "message": "box image: `box`"},
+                         {"kind": "validation", "message": self.wrong.get("tests", "test: PASS")}]
+        if path.startswith("/api/preview/"):
+            if why := self.wrong.get("preview_fails"):
+                return 200, {"state": "failed", "why": why}
+            return 200, {"state": "live", "live": True, "unit": "req0001", "link": LINK,
+                         "commits": dict(self.built), "pr_urls": list(PR_OF.values()),
+                         "services": [{"name": "web", "url": "http://web.preview.localhost/"}]}
         if path.endswith("/system"):
             return 200, {"state": "published",
                          "sources": [{"repo": n} for n in synthetic.REPOSITORIES]}
@@ -175,8 +257,13 @@ class FakeWorld(World):
         data, message = {}, ""
         if action == "product_thread":
             room = [{"role": "agent", "text": "Filed for requirement 1: #1 and #2."}]
-            data = {"turns": (room if self.accepted and self.wrong.get("told_in_room") else [])
-                    if "thread" in params else list(self.turns)}
+            if self.accepted and self.wrong.get("told_in_room"):
+                room = room
+            else:
+                room = []
+            data = {"turns": room if "thread" in params else
+                    [*self.turns, *({"role": "agent", "text": t}
+                                    for t in self.wrong.get("also_said", []))]}
         elif action == "product_say":
             self.turns += [{"role": "person", "text": params["message"]},
                            {"role": "agent", "text": "I drafted it. Shall I write it?"}]
@@ -184,6 +271,44 @@ class FakeWorld(World):
             data = {"token": "" if self.accepted else "ana|draft"}
         elif action == "product_answer":
             self.requirement, message = True, "Requirement 1 is written."
+        elif action == "start":
+            issue = params["issue"]
+            repo = REPO_OF[issue]
+            head = _moves(self.root / "repos" / "product" / "work" / repo, f"card {issue}")
+            synthetic.git(self.root / "repos" / "product" / "work" / repo, "reset", "-q",
+                          "--hard", "HEAD~1")
+            self.jobs[issue] = {"state": self.wrong.get("stops", "awaiting_your_merge"),
+                                "head": head, "status": "open"}
+            if len(self.jobs) == len(REPO_OF):
+                self.build()
+        elif action == "product_board":
+            if "card" not in params:
+                return 200, {"ok": True, "data": {"cards": self.wrong.get("board", [])}}
+            job = self.jobs[params["card"]]
+            done = job["state"] == "done"
+            data = {"card": {
+                "finished": done, "open": not done,
+                "adjust": self.wrong.get("adjust", {"offered": True}),
+                "accept": self.wrong.get("accept", {"offered": True, "head": job["head"]})}}
+        elif action == "product_adjust":
+            job = self.jobs[params["number"]]
+            job["head"] = hashlib.sha1((job["head"] + params["instruction"]).encode()).hexdigest()
+            message = "On it."
+        elif action == "preview_rebuild":
+            self.build()
+        elif action == "product_accept_change":
+            job = self.jobs[params["number"]]
+            job["status"], job["state"] = "merged", "awaiting_prod_approval"
+            _moves(self.root / "repos" / "product" / "work" / REPO_OF[params["number"]], "merge")
+            data = {"head": params["head"], "merging": True}
+        elif action == "product_release":
+            issue = params["issue"]
+            self.jobs[issue]["state"] = "done"
+            self.released.add(issue)
+            synthetic.git(self.root / "repos" / "product" / "work" / REPO_OF[issue], "tag",
+                          f"v0.{issue}")
+            if len(self.released) == len(REPO_OF) and not self.wrong.get("delivery_untold"):
+                self.agent("Delivered: #1 and #2 are live.")
         elif action == "product_accept":
             self.accepted = True
             message = ("Accepted. The cards are being written." if self.wrong.get("told_in_room")
@@ -214,13 +339,13 @@ def _taken_down(world, folder):
 
 # ── a run ──────────────────────────────────────────────────────────────────────────────────────
 
-def test_a_run_passes_its_four_stages_takes_down_what_it_started_and_reports(tmp_path):
+def test_a_run_passes_its_ten_stages_takes_down_what_it_started_and_reports(tmp_path):
     world = FakeWorld()
     code, folder, result = _play(tmp_path, world)
 
     page = (folder / "report" / "index.html").read_text()
     assert code == 0, page
-    assert _verdicts(result) == ["passed"] * 4
+    assert _verdicts(result) == ["passed"] * STAGE_COUNT
     _taken_down(world, folder)
     assert world.removed == ["stack", "box"], "it removed what is not the run's, or missed a box"
     assert "not a browser" in page
@@ -280,7 +405,7 @@ def test_a_failed_stage_ends_the_run_and_nothing_is_tried_twice(tmp_path):
     code, folder, result = _play(tmp_path, world)
 
     assert code == 1
-    assert _verdicts(result) == ["failed", "not run", "not run", "not run"]
+    assert _verdicts(result) == ["failed", *["not run"] * (STAGE_COUNT - 1)]
     assert "box prove harbourline-web" in result["stages"][0]["why"]
     proofs = [" ".join(c) for c in world.calls if "prove" in c and "box" in c]
     assert len(proofs) == len(set(proofs)) == 4
@@ -297,7 +422,7 @@ def test_a_run_past_its_budget_fails_with_its_evidence(tmp_path):
     code, folder, result = _play(tmp_path, world)
 
     assert code == 1
-    assert _verdicts(result) == ["passed", "failed", "not run", "not run"]
+    assert _verdicts(result) == ["passed", "failed", *["not run"] * (STAGE_COUNT - 2)]
     assert "budget of 6 hours" in result["stages"][1]["why"]
     _taken_down(world, folder)
 
@@ -346,7 +471,7 @@ def test_a_judge_that_says_no_or_nothing_readable_fails_the_stage(tmp_path, wron
     world = FakeWorld(**wrong)
     code, folder, result = _play(tmp_path, world)
     assert code == 1
-    assert _verdicts(result) == ["passed", "passed", "failed", "not run"]
+    assert _verdicts(result)[:4] == ["passed", "passed", "failed", "not run"]
     asked = [e for c, e in zip(world.calls, world.stdins, strict=True) if c[-1] == platform.ASK]
     assert len(asked) == len(set(asked)), "a model was asked the same thing again"
     if wrong.get("judge_refuses"):
@@ -357,7 +482,8 @@ def test_the_verdict_the_reasoning_and_the_rubrics_version_are_on_the_page(tmp_p
     _, folder, _ = _play(tmp_path, FakeWorld())
     page = (folder / "report" / "index.html").read_text()
     version, sections = platform.rubric()
-    assert version and set(sections) == {"conversation", "requirement", "filed"}
+    assert version and set(sections) == {"conversation", "requirement", "filed", "told",
+                                         "refusal"}
     assert "&quot;rubric&quot;: &quot;" + version in page and "it does" in page
 
 
@@ -386,23 +512,21 @@ def test_a_cost_nobody_said_stays_unknown(tmp_path):
 
 def test_a_later_slice_adds_a_stage_and_an_invariant_without_touching_the_harness(tmp_path):
     class Later:
-        key, title = "5-later", "Later"
+        key, title = "11-later", "Later"
 
         def run(self, run):
             run.require("it reads what stage 4 left", run.state["cards"])
 
     environ = {"HOME": str(tmp_path), "PATH": os.environ["PATH"],
                "LONG_JOURNEY_RUNS": str(tmp_path / "runs"), "JOURNEY_ANTHROPIC_API_KEY": CREDENTIAL}
-    from tests.journey.long.stages import STAGES
-
     code = long_journey.journey("v9.9.9", environ=environ, world=FakeWorld(),
-                                stages=(*STAGES, Later()),
+                                stages=(*delivery.STAGES, Later()),
                                 invariants=[lambda run: ["a traceback was read"]
-                                            if run.stages[4].started else []])
+                                            if run.stages[-1].started else []])
     [folder] = (tmp_path / "runs").iterdir()
     result = json.loads((folder / "report" / "result.json").read_text())
-    assert code == 1 and len(result["stages"]) == 5
-    assert "invariant" in result["stages"][4]["why"]
+    assert code == 1 and len(result["stages"]) == STAGE_COUNT + 1
+    assert "invariant" in result["stages"][-1]["why"]
 
 
 # ── the calls exist ───────────────────────────────────────────────────────────────────────────
@@ -433,7 +557,7 @@ def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
     ran = [c[c.index("beeverforge") + 1:] for c in world.calls
            if "exec" in c and "beeverforge" in c]
     assert {"preflight", "project", "product", "box", "preview", "doctor", "onboard",
-            "act"} <= {args[0] for args in ran}
+            "act", "certify"} <= {args[0] for args in ran}
     for args in ran:
         _parses(args)
     called = [(a[1], [p.split("=", 1)[0] for p in a[4::2]]) for a in ran if a[0] == "act"]
@@ -477,6 +601,122 @@ def test_the_scripts_the_worker_runs_call_what_the_package_has(monkeypatch, caps
     from beeverforge.adapters.forge.local import LocalForge
 
     inspect.signature(LocalForge.merge_pr).bind(None, pr="u")
+    compile(platform.PULL_REQUESTS, "PULL_REQUESTS", "exec")
+    inspect.signature(LocalForge.pr_head_sha).bind(None, pr="u")
+    inspect.signature(LocalForge.pr_status).bind(None, pr="u")
+
+
+def test_the_record_rules_and_the_platforms_error_codes_are_read_in_the_worker(capsys):
+    from tests.journey import records
+
+    compile(platform.RECORDS.read_text() + platform.RECORDS_ASKED, "records", "exec")
+    inspect.signature(records.read).bind("p", board_db="b", metrics_db="m", requirements={},
+                                         jobs=[])
+    inspect.signature(records.open_jobs).bind("p")
+    exec(compile(invariants.KNOWN_CODES, "codes", "exec"), {})
+    codes = core.parsed(capsys.readouterr().out)["codes"]
+    assert len(codes) > 50 and all(c.startswith("BEEVERFORGE_") for c in codes)
+    exec(compile(delivery.ZOMBIES, "zombies", "exec"), {})
+    assert core.parsed(capsys.readouterr().out) == {"zombies": []}
+
+
+def test_the_manifests_declare_environments_the_platform_takes_and_the_pipeline_names(tmp_path):
+    from beeverforge.contracts.manifest import Manifest
+
+    product = synthetic.generate(tmp_path / "product")
+    run = core.Run(FakeWorld(), "v9.9.9")
+    pipeline.declare(run, product)
+    for name in synthetic.BUILT:
+        text = (product.repository(name).checkout / ".beeverforge" / "project.yaml").read_text()
+        manifest = Manifest.model_validate(yaml.safe_load(text))
+        assert manifest.merge_policy == "auto" and set(manifest.environments) == {"staging", "prod"}
+        assert product.repository(name).head("origin/main") == product.repository(name).head("main")
+    assert pipeline.compose_project(product, "staging").startswith("harbourline-staging-")
+
+
+def test_the_page_is_opened_through_redirects_with_each_hosts_cookie():
+    seen = []
+
+    class Door(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            seen.append((self.headers["Host"], self.path, self.headers.get("Cookie")))
+            self.send_response(303 if self.path.startswith("/enter") else 200)
+            if self.path.startswith("/enter"):
+                self.send_header("Location", "/page")
+                self.send_header("Set-Cookie", "key=abc; HttpOnly; Path=/")
+            self.end_headers()
+            if self.path == "/page":
+                self.wfile.write(b"Harbourline")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Door)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        host = f"web.preview.localhost:{server.server_address[1]}"
+        assert World().browse(f"http://{host}/enter?t=1", timeout=10) == (200, "Harbourline")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen == [(host, "/enter?t=1", None), (host, "/page", "key=abc")]
+
+
+# ── stages 5 to 10, each failing for its own reason ───────────────────────────────────────────
+
+@pytest.mark.parametrize("stage, wrong, said", [
+    (5, {"stops": "on_hold"}, "stopped at on_hold"),
+    (5, {"tests": "test: FAIL"}, "tests ran and passed"),
+    (6, {"page": (502, "cannot be reached")}, "reaches the running web front end"),
+    (6, {"preview_fails": "the build failed. Press start again."}, "the preview failed"),
+    (7, {"adjust": {"offered": False, "note": "Ask an admin to send it back."}},
+     "offers another pass"),
+    (8, {"accept": {"offered": True, "head": "0" * 40}}, "about the head that was tried"),
+    (10, {"zombies": ["12 (git)"]}, "no zombie process"),
+    (10, {"verified": "✗ checksums  differ\\n"}, "the pack validates")])
+def test_each_stage_fails_for_its_own_reason(tmp_path, stage, wrong, said):
+    code, folder, result = _play(tmp_path, FakeWorld(**wrong))
+
+    assert code == 1
+    assert _verdicts(result)[:stage] == ["passed"] * (stage - 1) + ["failed"]
+    assert said in result["stages"][stage - 1]["why"], result["stages"][stage - 1]["why"]
+    assert not (folder / "install" / ".env.compose").exists()
+
+
+def test_stage_nine_fails_when_staging_does_not_run_the_merged_commits(tmp_path, monkeypatch):
+    monkeypatch.setattr(synthetic.Product, "running", lambda self, e: {"harbourline": "old"})
+    code, _, result = _play(tmp_path, FakeWorld())
+    assert code == 1 and _verdicts(result)[:9] == ["passed"] * 8 + ["failed"]
+    assert "staging runs the merged commits" in result["stages"][8]["why"]
+
+
+# ── the invariants, each breached alone ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("wrong, evidence", [
+    ({"also_said": ["Your pull request is open."]}, "delivery jargon in the conversation"),
+    ({"also_said": ["Traceback (most recent call last):\\n  File x"]}, "machinery in"),
+    ({"adjust": {"offered": False, "note": "No."}, "refusal_unexplained": True},
+     "It says why."),
+    ({"board": [{"ref": "#1", "title": "Export"}, {"ref": "#3", "title": "export "}]},
+     "for one piece of work"),
+    ({"broken": [["#1", "in progress with no job"]]}, "in progress with no job"),
+    ({"logged": "2026-12-25T10:00:00Z ERROR x: boom\\n"},
+     "an ERROR line with no known code"),
+    ({"delivery_untold": True}, "owed and never said: that it is delivered")])
+def test_each_invariant_breached_fails_the_run_with_its_evidence(tmp_path, wrong, evidence):
+    code, folder, result = _play(tmp_path, FakeWorld(**wrong))
+
+    assert code == 1
+    [failed] = [s for s in result["stages"] if s["verdict"] == "failed"]
+    assert "invariant: " in failed["why"] and evidence in failed["why"], failed["why"]
+    page = (folder / "report" / "index.html").read_text()
+    assert f"after {failed['key']}, " in page, "where and when"
+
+
+def test_an_error_line_that_leads_with_the_platforms_code_is_not_a_breach(tmp_path):
+    logged = "2026-12-25T10:00:00Z ERROR x: BEEVERFORGE_KNOWN boom\\n"
+    code, _, result = _play(tmp_path, FakeWorld(logged=logged))
+    assert code == 0, result
 
 
 # ── isolation, on the real compose file and the real installer ────────────────────────────────

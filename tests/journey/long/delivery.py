@@ -1,0 +1,369 @@
+"""THE MAIN JOURNEY (#21), stages 5–10: the cards stage 4 filed become a change in two
+repositories, a preview the requester opens, two passes they ask for, their yes, staging,
+production, and an end state that agrees with itself.
+
+The operator starts the cards and the requester does the rest through the product's own buttons
+(`Door.act`). What is asserted is read from the platform's readers, the forge and the running
+services."""
+
+from __future__ import annotations
+
+import json
+import re
+
+from beeverforge.contracts.refs import canonical_ref
+from tests.journey import product as synthetic
+from tests.journey.long import pipeline, stages
+from tests.journey.long.core import Run, StageFailed
+from tests.journey.long.install import ADMIN, REQUESTER
+from tests.journey.long.invariants import owe
+from tests.journey.long.platform import Platform
+from tests.journey.long.requester import Door, PanelDoor
+from tests.journey.long.stages import PROJECT
+
+#: a job that is here waits on nothing this journey does: the stage ends now
+STOPPED = ("on_hold", "needs_refinement", "paused", "blocked", "failed", "skipped")
+#: a job's pass, its merge, its promotion
+PASS_WITHIN, BUILD_WITHIN, SOON = 5400, 2400, 1800
+
+
+def jobs(run: Run) -> dict[str, dict]:
+    """The product's jobs as the engine answers them, by card."""
+    platform: Platform = run.state["platform"]
+    read = platform.get("/api/temporal/jobs")
+    if not read.get("connected"):
+        raise StageFailed(f"the engine was not read: {read.get('error')}")
+    return {str(j["issue"]): j for j in read.get("jobs") or [] if j.get("project") == PROJECT}
+
+
+def at(run: Run, issue: str, states: tuple[str, ...]) -> dict | None:
+    """The card's job once it is in one of `states`."""
+    job = jobs(run).get(issue)
+    if job and job.get("state") in states:
+        return job
+    if job and job.get("state") in STOPPED:
+        run.records[f"job {issue}"] = job
+        run.refused(f"the job of card {issue}", str((job.get("action") or {}).get("note") or ""))
+        raise StageFailed(f"card {issue}'s job stopped at {job['state']}: {job.get('action')}")
+    return None
+
+
+def forge(run: Run) -> dict[str, dict]:
+    """Each change's pull request: `{head, status}`."""
+    platform: Platform = run.state["platform"]
+    return platform.pull_requests([(c["repo"], c["pr"]) for c in run.state["changes"]])
+
+
+def heads(run: Run) -> dict[str, str]:
+    """Repository → the head of the change waiting in it."""
+    read = forge(run)
+    return {c["repo"]: read[c["pr"]]["head"] for c in run.state["changes"]}
+
+
+def card_view(run: Run, issue: str) -> dict:
+    door: Door = run.state["door"]
+    view = door.act("product_board", card=issue)[1].get("card") or {}
+    run.state.setdefault("shown", []).append((f"card {issue}", json.dumps(view, ensure_ascii=False)))
+    if note := (view.get("accept") or {}).get("note") or (view.get("adjust") or {}).get("note"):
+        run.refused(f"card {issue}", note)
+    return view
+
+
+class Start:
+    key, title = "5-start", "Start the work"
+
+    def run(self, run: Run) -> None:
+        platform: Platform = run.state["platform"]
+        admin = PanelDoor(run, run.state["installation"], PROJECT, who=ADMIN)
+        changes = run.state["changes"] = []
+        cards = sorted(run.state["cards"], key=lambda c: stages._number(c["ref"]))
+        for nth, card in enumerate(cards):
+            issue = canonical_ref(card["ref"])
+            # a later card builds on one that is not in yet: the admin starts it anyway, so both
+            # repositories' changes wait together and one preview holds them
+            admin.act("start", issue=issue, durable=True, **({"force": "yes"} if nth else {}))
+            job = run.wait_for(f"card {issue}'s pull request waiting on a person",
+                               lambda issue=issue: at(run, issue, ("awaiting_your_merge",)),
+                               within=PASS_WITHIN, every=30)
+            pr = (job.get("action") or {}).get("pr_url") or job.get("pr_url") or ""
+            found = re.search(r"/p/([^/]+)/pr/", pr)
+            run.require(f"card {issue} opened a pull request", found, job)
+            changes.append({"issue": issue, "repo": found.group(1), "pr": pr})
+            events = platform.get(f"/api/jobs/{PROJECT}/{issue}/events")
+            run.records[f"events {issue}"] = events
+            run.check(f"card {issue} ran in the box",
+                      any("box image" in e.get("message", "") for e in events), events[-5:])
+            run.check(f"card {issue}'s tests ran and passed",
+                      any(e.get("kind") == "validation"
+                          and e.get("message", "").startswith("test: PASS") for e in events),
+                      [e for e in events if e.get("kind") == "validation"])
+            if set(synthetic.BUILT) <= {c["repo"] for c in changes}:
+                break
+        run.require("pull requests are open in both repositories",
+                    set(synthetic.BUILT) <= {c["repo"] for c in changes}, changes)
+
+
+def preview(run: Run) -> dict:
+    """The preview of the change as the card shows it to the requester, up and built from the head
+    of every pull request. A preview behind a head is rebuilt, once per set of heads, with the
+    button the card has."""
+    platform: Platform = run.state["platform"]
+    door: Door = run.state["door"]
+    issue = run.state["changes"][0]["issue"]
+    wanted = heads(run)
+
+    def up():
+        body = platform.get(f"/api/preview/{PROJECT}/{issue}", who=REQUESTER)
+        run.records["preview"] = body
+        if body.get("state") == "failed":
+            run.refused("the preview", str(body.get("why") or ""))
+            raise StageFailed(f"the preview failed: {body.get('why')}")
+        built = body.get("commits") or {}
+        current = all(built.get(repo) == head for repo, head in wanted.items())
+        if body.get("live") and current:
+            return body
+        if (body.get("state") in ("live", "offered", "ended") and not current
+                and run.state.get("rebuilt") != wanted):
+            run.state["rebuilt"] = wanted
+            door.act("preview_rebuild", unit=body["unit"])
+        return None
+
+    return run.wait_for("a preview of both changes at their heads", up, within=BUILD_WITHIN,
+                        every=30)
+
+
+def open_it(run: Run, body: dict) -> None:
+    """The requester opens it from the card, over HTTP: there is no browser here."""
+    run.check("one preview holds both changes",
+              {c["pr"] for c in run.state["changes"]} <= set(body.get("pr_urls") or []), body)
+    web = next((s for s in body.get("services") or [] if s.get("name") == "web"), None)
+    run.require("the preview offers the web front end", web and web.get("url"), body)
+    status, page = run.world.browse(web["url"], timeout=min(120, run.remaining()))
+    run.check("the requester reaches the running web front end",
+              status == 200 and "Harbourline" in page, f"{status}: {page[:500]}")
+
+
+class Preview:
+    key, title = "6-preview", "Preview"
+
+    def run(self, run: Run) -> None:
+        body = preview(run)
+        open_it(run, body)
+        owe(run, "that the preview is ready", [str(body.get("link") or "").rstrip("/")])
+
+
+class Adjust:
+    key, title = "7-adjust", "Adjust"
+
+    def run(self, run: Run) -> None:
+        door: Door = run.state["door"]
+        scenario = run.state["scenario"]
+        changes = run.state["changes"]
+        run.require("two adjustments are scripted", len(scenario.adjustments) == 2)
+        for nth, instruction in enumerate(scenario.adjustments):
+            change = changes[nth % len(changes)]
+            issue, pr = change["issue"], change["pr"]
+            offered = card_view(run, issue).get("adjust") or {}
+            run.require(f"card {issue} offers another pass", offered.get("offered"), offered)
+            before = forge(run)[pr]["head"]
+            run.said("requester", instruction)
+            run.said("product owner", door.act("product_adjust", number=issue,
+                                               instruction=instruction)[0])
+
+            def passed(issue=issue, pr=pr, before=before):
+                return (at(run, issue, ("awaiting_your_merge",))
+                        and forge(run)[pr]["head"] != before)
+
+            run.wait_for(f"adjustment {nth + 1}: a new head waiting on a person", passed,
+                         within=PASS_WITHIN, every=30)
+            body = preview(run)
+            open_it(run, body)
+            owe(run, f"that adjustment {nth + 1} is ready to try",
+                [str(body.get("link") or "").rstrip("/")])
+
+
+class Accept:
+    key, title = "8-accept-change", "Accept the change"
+
+    def run(self, run: Run) -> None:
+        door: Door = run.state["door"]
+        tried = heads(run)
+        for change in run.state["changes"]:
+            issue = change["issue"]
+            offered = card_view(run, issue).get("accept") or {}
+            run.require(f"card {issue} offers the yes", offered.get("offered"), offered)
+            run.require(f"card {issue}'s yes is about the head that was tried",
+                      offered.get("head") == tried[change["repo"]],
+                      f"{offered.get('head')} offered, {tried[change['repo']]} previewed")
+            said, data = door.act("product_accept_change", number=issue, head=offered["head"])
+            run.said("product owner", said)
+            run.require(f"card {issue}'s yes is recorded and merges",
+                        data.get("head") == tried[change["repo"]] and data.get("merging"), data)
+        run.wait_for("both pull requests merged",
+                     lambda: all(p["status"] == "merged" for p in forge(run).values()),
+                     within=SOON, every=30)
+
+
+def _tagged(repo, commit: str) -> bool:
+    return any(t.startswith("v") for t in
+               synthetic.git(repo.checkout, "tag", "--points-at", commit).split())
+
+
+class Release:
+    key, title = "9-release", "Staging, then production"
+
+    def run(self, run: Run) -> None:
+        door: Door = run.state["door"]
+        product: synthetic.Product = run.state["product"]
+        changes = run.state["changes"]
+        for change in changes:
+            issue = change["issue"]
+            run.wait_for(f"card {issue} waiting on the release",
+                         lambda issue=issue: at(run, issue, ("awaiting_prod_approval",)),
+                         within=SOON, every=30)
+        merged = {name: product.repository(name).head("main") for name in synthetic.BUILT}
+        run.records["merged"] = merged
+
+        # the product's pipeline: what was merged goes to staging
+        pipeline.deploy(run, "staging", merged)
+        self._runs(run, "staging", merged)
+        run.check("production waits for the requester",
+                  product.running("production") != merged, product.running("production"))
+        status, page = run.world.browse(product.record("staging")["urls"]["web"],
+                                        timeout=min(120, run.remaining()))
+        run.check("the requester can try staging", status == 200, f"{status}: {page[:300]}")
+
+        for change in changes:
+            run.said("requester (decision)", f"it worked: release card {change['issue']}")
+            run.said("product owner",
+                     door.act("product_release", issue=change["issue"], yes=True)[0])
+        for change in changes:
+            issue = change["issue"]
+            run.wait_for(f"card {issue} delivered",
+                         lambda issue=issue: at(run, issue, ("done", "merged")),
+                         within=SOON, every=30)
+        for name, commit in merged.items():
+            run.check(f"the release tagged what {name} merged",
+                      _tagged(product.repository(name), commit), commit)
+        # …and on the release's tag, to production
+        pipeline.deploy(run, "production", merged)
+        self._runs(run, "production", merged)
+        owe(run, "that it is delivered", [f"#{c['issue']}" for c in changes])
+
+    def _runs(self, run: Run, environment: str, merged: dict[str, str]) -> None:
+        running = run.state["product"].running(environment)
+        run.require(f"{environment} runs the merged commits", running == merged,
+                    f"running {running}, merged {merged}")
+
+
+#: pid 1 reaps its children; one left a zombie is one nothing waits for
+ZOMBIES = """
+import json, pathlib
+found = []
+for stat in pathlib.Path("/proc").glob("[0-9]*/stat"):
+    try:
+        said = stat.read_text()
+    except OSError:
+        continue
+    if said.rsplit(")", 1)[1].split()[0] == "Z":
+        found.append(said.split(")")[0] + ")")
+print(json.dumps({"zombies": found}))
+"""
+
+
+def left_running(run: Run) -> list[str]:
+    """Containers of the run's that no part of its installation accounts for: a box or a preview.
+    The stack and the product's two environments are accounted for."""
+    installation = run.state["installation"]
+    product = run.state["product"]
+    stays = {installation.name,
+             *(pipeline.compose_project(product, e) for e in synthetic.ENVIRONMENTS)}
+    ids = installation.command(["docker", "ps", "-q"]).out.split()
+    if not ids:
+        return []
+    found = []
+    for one in json.loads(installation.command(["docker", "inspect", *ids]).out or "[]"):
+        labels = (one.get("Config") or {}).get("Labels") or {}
+        project = labels.get("com.docker.compose.project", "")
+        places = [m.get("Source", "") for m in one.get("Mounts") or []]
+        places.append(labels.get("com.docker.compose.project.working_dir", ""))
+        ours = (project.startswith(f"beeverforge-pv-{PROJECT}-")
+                or any(f"{installation.root}/" in place for place in places))
+        if ours and project not in stays:
+            found.append(f"{one.get('Name', one['Id'])} ({project or 'no compose project'})")
+    return found
+
+
+class EndState:
+    key, title = "10-end-state", "End state"
+    #: the reaper takes a merged change's preview down on its own round
+    CLEARED_WITHIN = 1800
+
+    def run(self, run: Run) -> None:
+        platform: Platform = run.state["platform"]
+        changes = run.state["changes"]
+        read = forge(run)
+        engine = jobs(run)
+        for change in changes:
+            run.check(f"card {change['issue']}: the forge says merged",
+                      read[change["pr"]]["status"] == "merged", read[change["pr"]])
+            state = engine.get(change["issue"], {}).get("state", "done")
+            run.check(f"card {change['issue']}: the engine says delivered",
+                      state in ("done", "merged"), state)
+            view = card_view(run, change["issue"])
+            run.check(f"card {change['issue']}: the board says finished",
+                      view.get("finished") or not view.get("open", True),
+                      {k: view.get(k) for k in ("column", "state", "finished")})
+        rules = platform.records(PROJECT, requirement_files(run))
+        run.records["record rules"] = rules
+        for rule, found in rules.items():
+            run.check(f"board, record and engine: {rule}", not found["broken"], found["broken"])
+
+        for name in synthetic.REPOSITORIES:
+            done = platform.cli("doctor", name, "--json", check=False)
+            report = stages.parsed(done.out)
+            run.records[f"doctor {name} at the end"] = report
+            run.check(f"doctor {name} is green", done.code == 0 and report.get("ok"),
+                      [c for c in report.get("checks") or [] if c.get("result") != "ok"])
+
+        def cleared():
+            run.state["left"] = left_running(run)
+            return not run.state["left"]
+
+        try:
+            run.wait_for("no box and no preview left running", cleared,
+                         within=self.CLEARED_WITHIN, every=60)
+        except StageFailed:
+            run.check("no container is left unaccounted for", False, run.state.get("left"))
+        for service in ("core", "worker"):
+            zombies = platform.python(service, ZOMBIES, {})["zombies"]
+            run.check(f"no zombie process in {service}", not zombies, zombies)
+        self._certify(run, platform)
+
+    def _certify(self, run: Run, platform: Platform) -> None:
+        """The pack VALIDATES when `certify verify` reads it and its contents, schema and
+        checksums hold. A threshold a scratch deployment does not meet is kept, not judged."""
+        pack = "/tmp/journey-pack.tgz"
+        written = platform.cli("certify", "deployment", "--partner", "journey", "--profile",
+                               "light", "--practitioner", "Long Journey", "--yes", "--out", pack,
+                               check=False)
+        run.logs["certify-deployment"] = written.out + written.err
+        run.require("certify deployment writes a pack", written.code == 0,
+                    (written.out + written.err)[-1500:])
+        verified = platform.cli("certify", "verify", pack, "--allow-unsigned", check=False)
+        run.logs["certify-verify"] = verified.out + verified.err
+        held = {name: re.findall(rf"^(\S) {name}\b", verified.out, re.M)
+                for name in ("contents", "schema", "checksums")}
+        run.check("the pack validates", verified.code in (0, 1)
+                  and all(marks and set(marks) == {"✓"} for marks in held.values()),
+                  (verified.out + verified.err)[-1500:])
+
+
+def requirement_files(run: Run) -> dict[str, str]:
+    """The context repository's requirements, as its forge holds them."""
+    remote = run.state["product"].context.remote
+    names = synthetic.git(remote, "ls-tree", "-r", "--name-only", "main", "requirements")
+    return {n: synthetic.git(remote, "show", f"main:{n}") for n in names.splitlines()}
+
+
+STAGES = (*stages.STAGES, Start(), Preview(), Adjust(), Accept(), Release(), EndState())

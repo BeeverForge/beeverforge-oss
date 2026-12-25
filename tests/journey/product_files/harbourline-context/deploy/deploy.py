@@ -41,6 +41,7 @@ def main(argv=None) -> None:
                      help="the folder holding the repositories, side by side")
     ask.add_argument("--state", type=Path, required=True)
     ask.add_argument("--commit", action="append", default=[], metavar="REPOSITORY=SHA")
+    ask.add_argument("--web-port", type=int, help="where a person opens it; else the daemon picks")
     ask.add_argument("--down", action="store_true", help="take the environment down, its data too")
     given = ask.parse_args(argv)
     state = given.state.resolve()
@@ -72,7 +73,8 @@ def main(argv=None) -> None:
                "-f", context / ".beeverforge" / "preview.compose.yml",
                "-f", context / "deploy" / "environment.compose.yml"]
     env = {**os.environ, "API_COMMIT": commits["harbourline"],
-           "WEB_COMMIT": commits["harbourline-web"]}
+           "WEB_COMMIT": commits["harbourline-web"],
+           "WEB_PORT": str(given.web_port or "")}
     record.unlink(missing_ok=True)
     run(*compose, "up", "-d", "--build", "--wait", env=env)
     urls = {service: f"http://{run(*compose, 'port', service, port, env=env)}"
