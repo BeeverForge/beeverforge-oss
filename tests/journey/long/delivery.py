@@ -303,12 +303,9 @@ class Release:
         # …and on the release's tag, to production
         pipeline.deploy(run, "production", merged)
         self._runs(run, "production", merged)
-        # the platform says it once, of the whole requirement and by its number
-        # (`product/followup.py::delivered_text`). The question of the release, or a reminder of it,
-        # names the requirement too, and the test environment, which is not the news
-        owe(run, "that it is delivered", [f"#{c['issue']}" for c in changes],
-            or_said=r"(?s)\A(?!.*(?:test environment|ambiente de testes))"
-                    rf".*\b(?:requirement|requisito|req)\s*[-#nº°.]*\s*0*{run.state['requirement']}\b")
+        # said once, of the whole requirement, in the role's own words: they name no card, and the
+        # question of the release, or a reminder of it, is not the news
+        owe(run, "that it is delivered", [], judged="delivered")
 
     def _runs(self, run: Run, environment: str, merged: dict[str, str]) -> None:
         running = run.state["product"].running(environment)

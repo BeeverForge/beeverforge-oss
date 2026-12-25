@@ -248,6 +248,8 @@ class FakeWorld(World):
         else:
             count = len(re.findall(r"^\d+\. ", prompt.split("## Statements")[1], re.M))
             holds = not (self.wrong.get("judge_refuses")
+                         or ("is done and in the product" in prompt
+                             and self.delivery not in prompt)
                          or ("It says why." in prompt and self.wrong.get("refusal_unexplained")))
             answer = json.dumps({"verdicts": [{"holds": holds, "why": "it does" if holds else
                                                "it is in another language"}] * count})
@@ -316,6 +318,12 @@ class FakeWorld(World):
 
     def named(self, issues):
         return " and ".join(f"#{i}" for i in sorted(issues))
+
+    @property
+    def delivery(self):
+        """The platform's own sentence, said when the role could not be asked: it names no card."""
+        return followup.delivered_text(Loop(kind=followup.DELIVERY, subject="1"),
+                                       language=self.wrong.get("delivered_in", "en"))
 
     def turns_after_accept(self):
         return self.accepted and sum(t["role"] == "person" for t in self.turns) > 2
@@ -410,10 +418,7 @@ class FakeWorld(World):
             if len(self.released) == len(self.cards) and self.wrong.get("reminded"):
                 self.agent(followup.release_question(requirement="1", language="en"))
             if len(self.released) == len(self.cards) and not self.wrong.get("delivery_untold"):
-                # the platform's own sentence: it names the requirement and no card
-                self.agent(followup.delivered_text(
-                    Loop(kind=followup.DELIVERY, subject="1"),
-                    language=self.wrong.get("delivered_in", "en")))
+                self.agent(self.delivery)
         return 200, {"ok": True, "message": message, "data": data}
 
 
@@ -689,7 +694,7 @@ def test_the_verdict_the_reasoning_and_the_rubrics_version_are_on_the_page(tmp_p
     page = (folder / "report" / "index.html").read_text()
     version, sections = platform.rubric()
     assert version and set(sections) == {"conversation", "requirement", "filed", "told",
-                                         "refusal"}
+                                         "delivered", "refusal"}
     assert "&quot;rubric&quot;: &quot;" + version in page and "it does" in page
 
 

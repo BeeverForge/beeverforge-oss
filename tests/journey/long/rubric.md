@@ -32,6 +32,13 @@ What the person was told once the work of the requirement they agreed to was wri
 - It is written in the language named above.
 - It holds no traceback, command line or software-forge jargon.
 
+## delivered
+
+Whether a message is the news that what was asked for was delivered.
+
+- It says that what the person asked for is done and in the product, for them to use. Saying that it
+  can be tried before it goes in, is on its way, or waits for a decision is not saying this.
+
 ## told
 
 A message the platform owed the person who asked.
