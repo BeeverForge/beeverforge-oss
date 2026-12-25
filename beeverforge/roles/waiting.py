@@ -4,7 +4,11 @@ A row is the requirement exactly as `requirement do: write` takes it, kept under
 (random, never made from words) until it is agreed, dropped by the person's word, or replaced by
 other terms the role proposes FOR IT. No clock, no slot, no lapse, no notice: proposing never
 touches any other row. `confirm` is given the ids the person agreed to, and nothing here reads what
-they wrote."""
+they wrote.
+
+SEALED UNTIL THEIR YES (ADR-0070): what a row proposes (`draft`) and what was heard of what it
+touches (`heard`) are still the conversation, so they rest sealed with its key. What finds a row
+(its id, whose it is, where and when, its state) stays readable."""
 
 from __future__ import annotations
 
@@ -14,9 +18,13 @@ import os
 import secrets
 import time
 
-from beeverforge.roles import places
+from beeverforge.memory import sealed
+from beeverforge.roles import at_rest, places
 
 WAITS, DONE, DROPPED = "waits", "done", "dropped"
+
+#: What of a row is the words themselves.
+_WORDS = ("draft", "heard")
 
 
 def _dir(project):
@@ -37,6 +45,44 @@ def _write(project, row: dict) -> None:
     tmp.replace(path)
 
 
+def _sealed(project, conversation: str, name: str, value):
+    """`value` as the row's file keeps it."""
+    if not value or not conversation or not sealed.sealing_on():
+        return value
+    return sealed.seal(project, at_rest.key_of(conversation),
+                       json.dumps(value, ensure_ascii=False, default=str), place=f"waiting.{name}")
+
+
+def _opened(project, row: dict) -> dict:
+    """`row` as it was proposed. RAISES `sealed.Unopenable` when its conversation's key is gone,
+    and `sealed.NoInstallationKey` when no key can be had, which is not a row that is not there."""
+    held = {n: row[n] for n in _WORDS if isinstance(row.get(n), str) and sealed.is_sealed(row[n])}
+    if not held:
+        return row
+    opener = sealed.Opener(project, at_rest.key_of(str(row.get("conversation", ""))))
+    return {**row, **{n: json.loads(opener.text(value, place=f"waiting.{n}"))
+                      for n, value in held.items()}}
+
+
+def _read(project, row_id: str) -> dict | None:
+    """The row as its file keeps it: what a change is made to."""
+    try:
+        return json.loads((_dir(project) / f"{row_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _every(project) -> list[dict]:
+    """Every row that reads and opens."""
+    out = []
+    for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
+        try:
+            out.append(_opened(project, json.loads(path.read_text(encoding="utf-8"))))
+        except (OSError, ValueError, sealed.Unopenable):
+            continue
+    return out
+
+
 def put(project, *, person: str, conversation: str, message: str, draft: dict,
         heard: dict | None = None) -> dict:
     """A proposal kept, not yet shown: `shown` becomes true when the turn ends with the role's own
@@ -46,28 +92,23 @@ def put(project, *, person: str, conversation: str, message: str, draft: dict,
            "message": message, "at": time.time(), "shown": False, "draft": draft, "heard": heard,
            "state": WAITS, "outcome": ""}
     with _locked(project):
-        _write(project, row)
+        _write(project, {**row, **{n: _sealed(project, conversation, n, row[n]) for n in _WORDS}})
     return row
 
 
 def get(project, row_id: str) -> dict | None:
+    row = _read(project, row_id)
     try:
-        return json.loads((_dir(project) / f"{row_id}.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return None if row is None else _opened(project, row)
+    except (ValueError, sealed.Unopenable):
         return None
 
 
 def waiting(project, person: str, conversation: str) -> list[dict]:
     """The rows that wait for this person here, oldest first."""
-    out = []
-    for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
-        try:
-            row = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if (row.get("state") == WAITS and row.get("person") == person
-                and row.get("conversation") == conversation):
-            out.append(row)
+    out = [row for row in _every(project)
+           if row.get("state") == WAITS and row.get("person") == person
+           and row.get("conversation") == conversation]
     return sorted(out, key=lambda r: r["at"])
 
 
@@ -80,15 +121,17 @@ def of_person(project, person: str) -> tuple[list[dict], bool]:
         try:
             row = json.loads(path.read_text(encoding="utf-8"))
             if row["state"] == WAITS and row["person"] == person:
+                row = _opened(project, row)
                 out.append({**row, "at": float(row["at"]), "draft": dict(row["draft"])})
-        except (OSError, ValueError, KeyError, TypeError):      # not a row of ours is unread too
+        except (OSError, ValueError, KeyError, TypeError,      # not a row of ours is unread too
+                sealed.Unopenable):
             whole = False
     return sorted(out, key=lambda r: r["at"]), whole
 
 
 def settle(project, row_id: str, state: str, outcome: str = "") -> None:
     with _locked(project):
-        row = get(project, row_id)
+        row = _read(project, row_id)
         if row is not None and row.get("state") == WAITS:
             _write(project, {**row, "state": state, "outcome": outcome})
 
@@ -97,9 +140,11 @@ def to_be_heard_again(project, row_id: str, *, message: str, heard: dict) -> Non
     """What `row_id` touches changed since they heard it: kept, and heard only when the turn that
     answers `message` tells them, so that only a later message of theirs can agree to it."""
     with _locked(project):
-        row = get(project, row_id)
+        row = _read(project, row_id)
         if row is not None and row.get("state") == WAITS:
-            _write(project, {**row, "message": message, "shown": False, "heard": heard})
+            _write(project, {**row, "message": message, "shown": False,
+                             "heard": _sealed(project, str(row.get("conversation", "")), "heard",
+                                              heard)})
 
 
 def mark_shown(project, message: str, at: float | None = None) -> None:
@@ -115,15 +160,8 @@ def mark_shown(project, message: str, at: float | None = None) -> None:
 def others(project, person: str, conversation: str) -> list[dict]:
     """What waits for anybody else's yes (or in another conversation): the role knows it and stays
     coherent, and says no more than that something similar is being prepared."""
-    out = []
-    for path in _dir(project).glob("S*.json") if _dir(project).is_dir() else ():
-        try:
-            row = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if row.get("state") == WAITS and row.get("conversation") != conversation:
-            out.append(row)
-    return out
+    return [row for row in _every(project)
+            if row.get("state") == WAITS and row.get("conversation") != conversation]
 
 
 def told(desk) -> str:

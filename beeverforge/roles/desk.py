@@ -127,7 +127,7 @@ class Desk:
         self._module = None
         self._begun: dict[str, dict] = {}
         self.home.mkdir(parents=True, exist_ok=True)
-        self.kept = Shelf(self.shelf)
+        self.kept = Shelf(self.shelf, project)
 
     # ── the product underneath ────────────────────────────�
 
@@ -439,14 +439,25 @@ class Desk:
     def _stamp(self) -> str:
         return self._now().isoformat()
 
+#: The terms of a proposal that are words: until somebody says yes they are still the
+#: conversation, and rest sealed with its key (ADR-0070). Numbers, digests, who agreed and what it
+#: became stay readable.
+_WORDED = ("title", "why", "must_be_true", "out_of_scope", "decided_by_you", "cards",
+           "for_the_tech_lead")
+#: …and what one of them reads as once that key is gone.
+_GONE = {"title": "", "why": "", "for_the_tech_lead": ""}
+
+
 class Shelf:
     """THE PROPOSALS OF ONE PRODUCT, whoever's conversation each was made in, and what became of
     each. Beside the desk and not in it: the yes to a proposal may come from a button, in another
     process, where no message is being answered (`door_acts.py`)."""
 
-    def __init__(self, where: Path) -> None:
+    def __init__(self, where: Path, project=None) -> None:
         # a proposal holds what a person said: this user's alone, and so is all under it (#16)
         self.where = private_home(Path(where))
+        #: whose keys seal it
+        self.project = project
 
     @property
     def _rows(self) -> Path:
@@ -457,7 +468,7 @@ class Shelf:
         so a yes to one is never read as a yes to the next."""
         with self._alone():
             number = max(self.proposals(), default=0) + 1
-            _append(self._rows, {"proposal": number, **terms})
+            _append(self._rows, {"proposal": number, **self._sealed(terms)})
         return number
 
     def proposals(self) -> dict[int, dict]:
@@ -465,7 +476,7 @@ class Shelf:
         for row in _rows(self._rows):
             number = int(row.get("proposal") or 0)
             if number:
-                kept[number] = {**kept.get(number, {}), **row}
+                kept[number] = {**kept.get(number, {}), **self._opened(row)}
         return kept
 
     def as_written(self, number: int) -> str:
@@ -477,6 +488,31 @@ class Shelf:
         """Say what became of a proposal (the requirement it became, who agreed)."""
         with self._alone():
             _append(self._rows, {"proposal": int(number), **what})
+
+    def _sealed(self, terms: dict) -> dict:
+        """`terms` as the file keeps them."""
+        conversation = str(terms.get("conversation") or "")
+        if self.project is None or not conversation or not sealed.sealing_on():
+            return terms
+        key = at_rest.key_of(conversation)
+        return {**terms, **{n: sealed.seal(
+            self.project, key, json.dumps(terms[n], ensure_ascii=False, default=str),
+            place=f"proposal-terms.{n}") for n in _WORDED if terms.get(n)}}
+
+    def _opened(self, row: dict) -> dict:
+        """A row as it was proposed. Words whose key is gone are empty, and the row keeps its
+        number. RAISES `sealed.NoInstallationKey`: that is not a proposal with nothing in it."""
+        held = [n for n in _WORDED if isinstance(row.get(n), str) and sealed.is_sealed(row[n])]
+        if self.project is None or not held:
+            return row
+        opener = sealed.Opener(self.project, at_rest.key_of(str(row.get("conversation") or "")))
+        out = dict(row)
+        for n in held:
+            try:
+                out[n] = json.loads(opener.text(row[n], place=f"proposal-terms.{n}"))
+            except sealed.Unopenable:
+                out[n] = _GONE.get(n, [])
+        return out
 
     @contextlib.contextmanager
     def _alone(self) -> Iterator[None]:
