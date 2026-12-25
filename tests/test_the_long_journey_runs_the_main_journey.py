@@ -22,6 +22,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from beeverforge.memory.ledger import Loop
+from beeverforge.product import followup
 from tests.journey import product as synthetic
 from tests.journey.long import __main__ as long_journey
 from tests.journey.long import core, delivery, install, invariants, pipeline, platform, report
@@ -358,7 +360,10 @@ class FakeWorld(World):
             self.released.add(issue)
             synthetic.git(self.checkout(issue), "tag", f"v0.{issue}")
             if len(self.released) == len(self.cards) and not self.wrong.get("delivery_untold"):
-                self.agent(f"Delivered: {self.named(self.released)} are live.")
+                # the platform's own sentence: it names the requirement and no card
+                self.agent(followup.delivered_text(
+                    Loop(kind=followup.DELIVERY, subject="1"),
+                    language=self.wrong.get("delivered_in", "en")))
         elif action == "product_accept":
             self.accepted = True
             message = ("Accepted. The cards are being written." if self.wrong.get("told_in_room")
@@ -732,6 +737,11 @@ def test_the_scripts_the_worker_runs_call_what_the_package_has(monkeypatch, caps
     compile(platform.PULL_REQUESTS, "PULL_REQUESTS", "exec")
     inspect.signature(LocalForge.pr_head_sha).bind(None, pr="u")
     inspect.signature(LocalForge.pr_status).bind(None, pr="u")
+
+
+def test_the_news_of_the_delivery_is_the_platforms_own_sentence_in_either_language(tmp_path):
+    code, _, result = _play(tmp_path, FakeWorld(delivered_in="pt-BR"))
+    assert code == 0, [s for s in result["stages"] if s["verdict"] != "passed"]
 
 
 def test_an_interrupt_while_the_invariants_are_asked_ends_the_run():

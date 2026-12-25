@@ -295,7 +295,10 @@ class Release:
         # …and on the release's tag, to production
         pipeline.deploy(run, "production", merged)
         self._runs(run, "production", merged)
-        owe(run, "that it is delivered", [f"#{c['issue']}" for c in changes])
+        # the platform says it once, of the whole requirement and by its number
+        # (`product/followup.py::delivered_text`)
+        owe(run, "that it is delivered", [f"#{c['issue']}" for c in changes],
+            or_said=rf"\b(?:requirement|requisito|req)\s*[-#nº°.]*\s*0*{run.state['requirement']}\b")
 
     def _runs(self, run: Run, environment: str, merged: dict[str, str]) -> None:
         running = run.state["product"].running(environment)
