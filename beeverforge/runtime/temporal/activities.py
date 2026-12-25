@@ -11160,8 +11160,12 @@ async def conversation_turn(inp: TurnInput) -> dict:
             from beeverforge.memory import sealed
             from beeverforge.product import engine_words
 
-            partial = await asyncio.to_thread(sealed.seal, inp.product, inp.conversation,
-                                              partial, place=engine_words.PARTIAL)
+            try:
+                partial = await asyncio.to_thread(sealed.seal, inp.product, inp.conversation,
+                                                  partial, place=engine_words.PARTIAL,
+                                                  make=not keyed)
+            except sealed.Unopenable:       # deleted while the turn runs: its words go nowhere
+                partial, n = "", 0
         await _tell_the_conversation(inp.id, stage, words, partial, n)
 
     async def _asked() -> bool:
@@ -11170,6 +11174,7 @@ async def conversation_turn(inp: TurnInput) -> dict:
     said = await asyncio.to_thread(_opened, inp)
     if said is None:
         return {"replies": []}
+    keyed = await asyncio.to_thread(_keyed, inp)
     # THE TURN'S STOP (#1016): the one object the turn's thread, the harness it started and this
     # loop share. It is requested when the conversation says a person ended the turn, and
     # cancelled, which kills the same and says nothing, when this activity is cancelled.
@@ -11186,7 +11191,7 @@ async def conversation_turn(inp: TurnInput) -> dict:
                                                                   halt=halt),
                              f"the product role's turn in {inp.conversation}",
                              stages=stages, tell=_tell, halt=halt, asked=_asked)
-    return await asyncio.to_thread(_answered, inp, replies)
+    return await asyncio.to_thread(_answered, inp, replies, keyed)
 
 
 def _opened(inp: TurnInput) -> TurnInput | None:
@@ -11206,13 +11211,30 @@ def _opened(inp: TurnInput) -> TurnInput | None:
         return None
 
 
-def _answered(inp: TurnInput, replies) -> dict:
+def _keyed(inp: TurnInput) -> bool:
+    """Whether the conversation has its key as its turn begins, made now for one that came in with
+    nothing sealed. What the turn says is then sealed with that key or not at all: a conversation
+    deleted while it is answered would otherwise be given a new one, and its answer kept."""
+    from beeverforge.memory import sealed
+
+    # what came in sealed was just opened with the key, and one deleted since gets no other
+    return sealed.is_sealed(inp.text) or sealed.key_ready(inp.product, inp.conversation)
+
+
+def _answered(inp: TurnInput, replies, keyed: bool) -> dict:
     """A turn's replies as they go back to the conversation: without receipts, their words sealed
-    (ADR-0070)."""
+    (ADR-0070). None when the conversation was deleted while it was answered."""
+    from beeverforge.memory import sealed
     from beeverforge.product import engine_words
 
     dumped = [r.model_dump(mode="json") for r in replies if r.kind != "receipt"]
-    return {"replies": engine_words.seal_replies(inp.product, inp.conversation, dumped)}
+    try:
+        return {"replies": engine_words.seal_replies(inp.product, inp.conversation, dumped,
+                                                     make=not keyed)}
+    except sealed.Unopenable as exc:
+        activity.logger.warning("BEEVERFORGE_PRODUCT_TURN_GONE conversation=%s — %s",
+                                inp.conversation, exc)
+        return {"replies": []}
 
 
 def _again() -> bool:
@@ -11475,8 +11497,9 @@ async def conversation_fast(inp: TurnInput) -> dict:
     said = await asyncio.to_thread(_opened, inp)
     if said is None:
         return {"replies": []}
+    keyed = await asyncio.to_thread(_keyed, inp)
     replies = await asyncio.to_thread(_conversation_turn, project, said, again=_again())
-    return await asyncio.to_thread(_answered, inp, replies)
+    return await asyncio.to_thread(_answered, inp, replies, keyed)
 
 
 @activity.defn

@@ -103,8 +103,10 @@ def open_attachments(opener: sealed.Opener, files) -> list[dict]:
             else dict(f) for f in files or ()]
 
 
-def seal_replies(project, conversation: str, replies: list[dict]) -> list[dict]:
-    """Dumped `Reply`s with everything that says something in one sealed value."""
+def seal_replies(project, conversation: str, replies: list[dict], *,
+                 make: bool = True) -> list[dict]:
+    """Dumped `Reply`s with everything that says something in one sealed value. `make` as
+    `sealed.seal` says."""
     if not sealed.sealing_on():
         return list(replies)
     out = []
@@ -112,7 +114,7 @@ def seal_replies(project, conversation: str, replies: list[dict]) -> list[dict]:
         words = {k: v for k, v in reply.items() if k not in _PLAIN}
         out.append({**{k: v for k, v in reply.items() if k in _PLAIN},
                     "sealed": sealed.seal(project, conversation, json.dumps(words),
-                                          place=REPLY)})
+                                          place=REPLY, make=make)})
     return out
 
 

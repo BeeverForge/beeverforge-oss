@@ -221,6 +221,30 @@ async def test_a_deleted_conversation_opens_nowhere_and_stops_no_other(
         assert not any(planted.encode() in p.data for p in opened), planted
 
 
+@pytest.mark.parametrize("sealed_when_said", [True, False])
+async def test_a_conversation_deleted_while_it_is_answered_keeps_nothing_of_the_answer(
+        env, registry, role, monkeypatch, sealed_when_said):  # noqa: F811
+    """No new key is made for the late answer nor for the words shown while it is written."""
+    product, answer = product_key(registry["books"]), engine.turn
+
+    def deleted_meanwhile(project, message, *, partial=None, **kw):
+        assert sealed.forget(product, "gone")
+        return answer(project, message, partial=partial, **kw)
+
+    monkeypatch.setattr(engine, "turn", deleted_meanwhile)
+    client = _client(env, _converter())
+    async with _conversing(client):
+        if not sealed_when_said:            # as the version before handed it to the engine
+            monkeypatch.setattr(door, "_sealed_words", lambda arrival, product: arrival)
+        ack = await _send(client, _message(ASKED, speaker=ALICE, conversation="gone"),
+                          registry["books"])
+        assert await _wait(client, ack) == []
+        assert ANSWERED not in await _shown(client, ack, "gone")
+
+    assert role.heard == [ASKED]
+    assert not sealed._key_path(sealed._scope(product), "gone").exists()
+
+
 async def test_a_conversation_started_before_the_upgrade_goes_on_after_it(
         env, registry, role, monkeypatch):  # noqa: F811
     monkeypatch.setenv(sealed.SWITCH_ENV, "off")          # the version before: nothing sealed
@@ -293,6 +317,32 @@ async def test_a_failure_says_nothing_readable_and_its_caller_still_reads_it(env
 
     assert "radish clause" in str(lost.value.cause.cause)
     assert b"radish" not in raw
+
+
+async def test_what_a_running_step_says_of_itself_is_not_readable(env):
+    done = asyncio.Event()
+
+    @activity.defn(name="refuse")
+    async def beats() -> None:
+        activity.heartbeat("the turnip round")
+        await done.wait()
+
+    client = _client(env, _converter())
+    async with Worker(client, task_queue=TASK_QUEUE, workflows=[_Refuses], activities=[beats],
+                      workflow_runner=UnsandboxedWorkflowRunner()):
+        handle = await client.start_workflow("Refuses", id="beats", task_queue=TASK_QUEUE)
+        kept = []
+        for _ in range(200):
+            pending = (await handle.describe()).raw_description.pending_activities
+            if kept := [p for one in pending for p in one.heartbeat_details.payloads]:
+                break
+            await asyncio.sleep(0.05)
+        done.set()
+        await handle.result()
+
+    assert kept and not any(b"turnip" in p.SerializeToString() for p in kept)
+    [read] = await client.data_converter.decode(kept)
+    assert read == "the turnip round"
 
 
 async def test_with_the_switch_off_the_engine_holds_what_it_always_held(monkeypatch):

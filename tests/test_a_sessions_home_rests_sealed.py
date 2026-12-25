@@ -653,3 +653,37 @@ def test_a_one_shot_call_that_carries_what_people_said_keeps_no_transcript(phase
     assert "--no-session-persistence" not in command("plan") and "--resume abc" in command("plan")
     monkeypatch.setenv("BEEVERFORGE_SEAL", "off")
     assert "--no-session-persistence" not in command(phase)
+
+
+@pytest.mark.parametrize("memory", [True, False])
+def test_a_turn_is_open_in_memory_where_there_is_some_and_on_the_disk_where_there_is_none(
+        world, tmp_path, monkeypatch, memory):
+    from beeverforge.memory import in_memory
+
+    shm = tmp_path / "shm"
+    shm.mkdir()
+    monkeypatch.setattr(in_memory, "SHM", shm)
+    monkeypatch.setattr(in_memory, "is_memory", lambda path: memory and path.is_relative_to(shm))
+    world.plans({"say": "One."})
+
+    world.asks(f"Remember that {PHRASE}.")
+
+    [run] = world.runs()
+    opened = Path(run["env"]["HOME"])
+    assert opened.is_relative_to(shm if memory else in_memory.disk_root())
+    assert _holding(world) == [] and PHRASE in _transcript(world)
+    with in_memory.scratch("beeverforge-card-") as scratch:
+        assert Path(scratch).is_relative_to(shm) is memory
+
+
+def test_what_the_one_shot_calls_are_handed_is_written_in_the_scratch_of_the_memory():
+    """Read from the source, because each runs a model: none goes back to a plain folder."""
+    import ast
+
+    package = Path(__file__).resolve().parent.parent / "beeverforge"
+    for name in ("product/distil.py", "product/remember.py", "adapters/extract/vision.py",
+                 "adapters/extract/pdf.py", "product/documents/reading.py"):
+        called = {ast.unparse(n.func) for n in ast.walk(ast.parse((package / name).read_text()))
+                  if isinstance(n, ast.Call)}
+        assert "in_memory.scratch" in called, name
+        assert not {c for c in called if c.endswith(("TemporaryDirectory", "mkdtemp"))}, name
