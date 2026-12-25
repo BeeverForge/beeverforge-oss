@@ -133,6 +133,9 @@ def test_what_nothing_recorded_is_null_and_counted_never_zero(four):
     journal("9", ("review", "the review never ran", {}))
     nine = next(t for t in listed()["tasks"] if t["ref"] == "9")
     assert nine["repairs"] is None and nine["interventions"] is None
+    detail = get("/api/v1/tasks/acme/9")
+    assert (detail["attempts"], detail["attempts_total"], detail["parks_total"]) == ([], None, None)
+    assert nine["unpriced_passes"] is None and detail["unpriced_passes"] is None
 
 
 def test_a_record_that_missed_the_promotion_does_not_say_nobody_stepped_in(store):
@@ -184,6 +187,41 @@ def test_a_task_shows_its_park_review_gates_links_and_no_criteria_it_did_not_rec
     assert [p["note"] for p in parked["parks"]] == ["the gate failed"]
     assert parked["parks"][0]["cause"]
     assert [w["reason"] for w in parked["why"]] == ["intervention"]
+
+
+def test_the_findings_are_the_ones_the_review_wrote_in_the_journal(store):
+    from beeverforge.contracts.review import Finding, ReviewResult
+    from beeverforge.orchestrator.machine import _review_event_detail, _review_said
+
+    review = ReviewResult(decision="rejected", score=40, findings=[
+        Finding(severity="high", description="the last page is dropped", file="export.py", line=7),
+        Finding(severity="low", description="a name")])
+    job("8", "executor", "review")
+    journal("8", ("review", _review_said(review), {
+        "findings": len(review.findings), "detail": _review_event_detail(review),
+        "cost_usd": 0.3}))
+
+    [read] = get("/api/v1/tasks/acme/8")["reviews"]
+
+    assert (read["verdict"], read["findings_count"], read["cost_usd"], read["inconclusive"]) == (
+        "rejected (score 40)", 2, 0.3, False)
+    assert [(f["severity"], f["description"], f["file"], f["line"]) for f in read["findings"]] == [
+        ("high", "the last page is dropped", "export.py", 7), ("low", "a name", "", 0)]
+
+
+def test_a_read_that_names_no_window_is_of_the_last_thirty_days_fifty_at_a_time(store):
+    from datetime import UTC, datetime, timedelta
+
+    today = datetime.now(UTC).date()
+    job("1", "repair", day=str(today - timedelta(days=31)))
+    for n in range(100, 151):
+        job(str(n), "repair", day=str(today - timedelta(days=29)))
+
+    got = get("/api/v1/tasks/acme")
+
+    assert (len(got["tasks"]), got["total"], got["next_cursor"]) == (50, 51, "50")
+    asked = datetime.fromisoformat(got["until"]) - datetime.fromisoformat(got["since"])
+    assert asked == timedelta(days=30)
 
 
 def test_a_task_with_no_journal_says_so_and_an_unknown_card_is_a_404(four):

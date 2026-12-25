@@ -132,7 +132,8 @@ class _Card:
             "cost_usd": self.cost(),
             # passes whose harness reported no price: the cost above does not hold them
             "unpriced_passes": sum(1 for r in self.runs
-                                   if not isinstance(r.get("cost_usd"), int | float)),
+                                   if not isinstance(r.get("cost_usd"), int | float))
+            if self.runs else None,
         }
 
 
@@ -279,6 +280,7 @@ def task_detail(rows: Iterable[dict], ref: str, journal: list[dict] | None, *,
         "parks": parks[-MAX_PARKS:],
         "parks_total": len(parks) if one.history else None,
         "attempts": attempts[-MAX_ATTEMPTS:],
-        "attempts_total": len(attempts),
+        # a card with no job row is one nothing recorded an attempt of
+        "attempts_total": len(attempts) if one.jobs else None,
         "said": said,
     }

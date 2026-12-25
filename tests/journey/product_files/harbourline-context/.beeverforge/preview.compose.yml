@@ -1,0 +1,40 @@
+# Web, the booking service and its database. The repositories are checked out side by side under
+# their names, so from this file's directory `../..` holds them all. Previews read this file as it
+# is; staging and production lay `deploy/environment.compose.yml` over it.
+services:
+  api:
+    build:
+      context: ../../harbourline
+    environment:
+      DATABASE_URL: postgres://app@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health')"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      # no password: only this product's own network reaches it, and what it holds is throwaway
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d app"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - db-data:/var/lib/postgresql/data
+  web:
+    build:
+      context: ../../harbourline-web
+    environment:
+      API_URL: http://api:8000
+    depends_on:
+      - api
+volumes:
+  db-data: {}
