@@ -4373,6 +4373,23 @@ class ProductModule:
             return _could_not(record_said("fact_failed", term=term, language=lang),
                               act="take a fact out", cause=exc)
 
+    def forget_the_distillates_of(self, digests) -> int:
+        """The distillates of these private conversations, out of the context repository (ADR-0070),
+        under the product's semaphore like every write to that base. How many went. RAISES what
+        kept it from being done: the round that asked asks again (`sessions.take_summaries_out`)."""
+        from beeverforge.product import semaphore
+        from beeverforge.product.authoring import forget_the_distillates_of
+
+        cfg = getattr(self.project, "product", None)
+        docs = str(getattr(cfg, "docs_repo", "") or "")
+        with semaphore.held(self.project):
+            got = forget_the_distillates_of(
+                docs_repo=docs, clone_url=self._clone_url(docs), digests=digests,
+                base=str(getattr(cfg, "docs_branch", "") or "main"))
+        if not got.ok:
+            raise RuntimeError(got.detail)
+        return len(got.distillates)
+
     def record_distillate(self, *, path: str, text: str, after: str) -> WriteResult:
         """Write one conversation's distillate into the context repository (#269 slice 3, ADR-0053
         D4) — THROUGH THE PRODUCT'S SEMAPHORE, like every write of its record: the clone, the

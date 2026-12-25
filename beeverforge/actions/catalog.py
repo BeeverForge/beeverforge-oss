@@ -6239,6 +6239,10 @@ async def _product_session_delete(*, project: str, by: Actor, session: str = "",
                                     "is reported deleted — try again.")
     said = ("deleted: what was said in it is erased and the role will not read it again. What it "
             "already became in the product — a requirement, a decision, a card — stays.")
+    if gone.summarised:
+        said += (" If a summary was made of it, it leaves the product's repository at the "
+                 "factory's next round; the history of that repository still holds it, with the "
+                 "names withheld.")
     if not gone.complete:
         said += (" Older lines may lie beyond what one read reaches; ask an operator to "
                  "confirm the rest.")

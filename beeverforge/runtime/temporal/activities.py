@@ -12555,6 +12555,7 @@ def _do_distil_conversations(inp: KnowledgeRefreshInput) -> str:
     from beeverforge.product.distil import distil
     from beeverforge.product.index.retrieval import said_of
     from beeverforge.product.module import ProductModule
+    from beeverforge.product.sessions import take_summaries_out
 
     try:
         project = ProjectRegistry().get(inp.project)
@@ -12568,6 +12569,7 @@ def _do_distil_conversations(inp: KnowledgeRefreshInput) -> str:
         ctx = module.context()
         if not ctx.available or not ctx.docs_path:
             return "no-context"
+        take_summaries_out(project, module=module)
         recall.refresh(project.name, project_memory_dir(project),
                        partition=transcript.partition(project))
         report = distil(project, module=module, root=Path(ctx.docs_path), said=said_of(project),

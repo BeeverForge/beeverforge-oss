@@ -19,14 +19,17 @@ and each is told:
     its session            the role's home for it (the harness's own transcript, the last message
                            it was told, what its tools did), its ground and its proposals
                            (`roles.places.forget`)
+    the summaries of a     taken out of the context repository by the next round that writes them
+    private one            (`take_summaries_out`, ADR-0070); that repository's history keeps them,
+                           and the person is told so
 
 WHAT THE CONVERSATION ALREADY BECAME STAYS: a requirement it drafted, a decision it recorded, a
-fact it taught, a card it opened, a summary filed into the context repository — those are the
-product's now, written with a person's yes, and the deletion says so rather than pretending
-otherwise. The ROOM is everybody's and is never deleted by one of them; one's own private
-conversations are, by their owner alone — the first one included — and a SHARED conversation
-(`product/shared.py`, #1029) by the person who opened it and the product's admins. A proposal
-still waiting in the conversation is dropped with it, unrecorded: nothing was written.
+fact it taught, a card it opened — those are the product's now, written with a person's yes, and
+the deletion says so rather than pretending otherwise. The ROOM is everybody's and is never deleted
+by one of them; one's own private conversations are, by their owner alone — the first one included —
+and a SHARED conversation (`product/shared.py`, #1029) by the person who opened it and the
+product's admins. A proposal still waiting in the conversation is dropped with it, unrecorded:
+nothing was written.
 
 SHARING A PRIVATE CONVERSATION IS ITS OWN VERB (#1023, `share`): the lines move to a shared
 conversation, and the private ones are erased.
@@ -115,6 +118,11 @@ ERASED = ("the lines said in it", "what the role remembered of it", "its place i
           "a proposal still waiting in it, which was never recorded", "its name")
 STAYS = ("requirements it drafted and a person confirmed", "decisions it recorded",
          "facts it taught the product", "cards it opened", "documents filed from it")
+#: What a PRIVATE one adds where the product has a context repository (ADR-0070), said of whatever
+#: summary there is: whether there is one is in the repository, and a deletion does not wait for it.
+SUMMARY_ERASED = ("any summary made of it, from the product's repository, at the factory's next "
+                  "round")
+SUMMARY_STAYS = "such a summary in the history of that repository, with the names withheld"
 
 
 @dataclass(frozen=True)
@@ -131,6 +139,8 @@ class Deleted:
     complete: bool
     #: the entries of the role's memory distilled from it (`memory/people.py`)
     memories: int = 0
+    #: whether any summary of it in the product's repository goes too (a private one's)
+    summarised: bool = False
     erased: tuple[str, ...] = ERASED
     stays: tuple[str, ...] = STAYS
 
@@ -202,6 +212,7 @@ def delete(project, *, conversation: str) -> Deleted:
                 "complete=%s",
                 key, lines, summaries, remembered, indexed, searches, files, planned, dropped,
                 memories, complete)
+    summarised = _its_summaries_go(project, conversation)
     # ITS KEY, LAST (ADR-0070): the stores were asked to forget, and what any copy of them still
     # holds opens nowhere once the key is gone
     sealed.forget(key, conversation)
@@ -210,7 +221,72 @@ def delete(project, *, conversation: str) -> Deleted:
     if session_failed is not None:
         raise session_failed
     return Deleted(lines=lines, remembered=remembered, indexed=indexed, searches=searches,
-                   complete=complete, memories=memories)
+                   complete=complete, memories=memories, summarised=summarised,
+                   erased=(*ERASED, SUMMARY_ERASED) if summarised else ERASED,
+                   stays=(*STAYS, SUMMARY_STAYS) if summarised else STAYS)
+
+
+def _summaries_file(key: str) -> Path:
+    from beeverforge.paths import product_state_dir
+
+    return product_state_dir(key) / "summaries-to-take-out.json"
+
+
+def _to_take_out(path: Path) -> set[str]:
+    """The digests noted in `path`. A file that is there and cannot be read RAISES: read as none
+    noted, the next note would write over what it holds."""
+    try:
+        return {str(d) for d in json.loads(path.read_text(encoding="utf-8"))}
+    except FileNotFoundError:
+        return set()
+
+
+def _note(key: str, change) -> None:
+    from beeverforge.util.filelock import lock_beside, replace_atomically
+
+    path = _summaries_file(key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = lock_beside(path)
+    lock.acquire(timeout=WAIT_SECONDS)
+    try:
+        replace_atomically(path, json.dumps(sorted(change(_to_take_out(path)))))
+    finally:
+        lock.release()
+
+
+def _its_summaries_go(project, conversation: str) -> bool:
+    """Note that a private conversation's summaries leave the context repository; whether it has
+    one to leave. Only noted here: a person's click does not wait for a repository, and one that
+    is away does not keep their words from being erased. A room's summary, or a shared
+    conversation's, is the project's reading, whoever spoke, and stays."""
+    from beeverforge.product.conversation import is_private
+    from beeverforge.product.index.items import conversation_digest
+    from beeverforge.product.key import product_key
+
+    if not is_private(conversation) or not str(
+            getattr(getattr(project, "product", None), "docs_repo", "") or ""):
+        return False
+    _note(product_key(project), lambda kept: kept | {conversation_digest(conversation)})
+    return True
+
+
+def take_summaries_out(project, *, module) -> int:
+    """The summaries of the private conversations deleted since, taken out of the context
+    repository; how many went. RUN BY THE ROUND THAT WRITES THEM, BEFORE IT WRITES ANY
+    (`activities._do_distil_conversations`): one deleted while a model was reading it is noted, and
+    what that round still wrote goes at the next. RAISES when the repository could not be written:
+    what is noted stays noted, nothing is written in that round, and the next asks again."""
+    from beeverforge.product.key import product_key
+
+    key = product_key(project)
+    noted = _to_take_out(_summaries_file(key))
+    if not noted:
+        return 0
+    gone = module.forget_the_distillates_of(noted)
+    _note(key, lambda kept: kept - noted)
+    log.info("BEEVERFORGE_PRODUCT_SUMMARIES_TAKEN_OUT product=%s conversations=%d summaries=%d",
+             key, len(noted), gone)
+    return gone
 
 
 def _drop_what_waits(project, conversation: str) -> int:
@@ -297,6 +373,7 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
         forget_searches(key, conversation)
         places.forget(project, conversation)    # the private session: it held every word of it
         _drop_what_waits(project, conversation)  # what ended in it is told nowhere
+        _its_summaries_go(project, conversation)  # they were made for its person alone
         owner = owner_of(conversation)
         names = titles(key, owner)
         if names.pop(session_of(conversation), None) is not None:
