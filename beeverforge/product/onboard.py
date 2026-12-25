@@ -164,7 +164,15 @@ def plan(project, docs_root: Path, *, sources: list[str] | None = None,
                      f"{PRODUCT_YAML} — the rest of the repository is untouched either way."))
 
     wanted_sources = sorted({s for s in (sources or []) if s})
-    merged_sources = sorted({*(current.get("sources") or []), *wanted_sources})
+    # A REPOSITORY THE PRODUCT DECLARES ALREADY IS NOT WRITTEN A SECOND TIME IN ANOTHER SPELLING
+    # (#1613): `books-lib` and `acme/books-lib` are one repository on an installation
+    # (`repo_match`), and two lines for it were read as two repositories by everything after.
+    # The line the product wrote is the one that stays.
+    merged_sources = [s for s in (current.get("sources") or []) if s]
+    for wanted in wanted_sources:
+        if not any(repo_match(wanted, had) for had in merged_sources):
+            merged_sources.append(wanted)
+    merged_sources = sorted(set(merged_sources))
     # EVERYTHING ELSE THE CLIENT HAD SURVIVES. This is their repository; a key we do not
     # recognise is far likelier to be theirs on purpose than a mistake to clean up.
     merged = {**current, "product": project.name, "sources": merged_sources,
