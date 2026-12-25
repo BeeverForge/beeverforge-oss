@@ -2061,7 +2061,7 @@
             }
           },
           "400": {
-            "description": "a filter was not a valid value: `since` or `until` not ISO-8601 or in the wrong order, an unknown `reason`, `min_repairs`, `min_cost` or `limit` out of range, or a cursor this read did not give",
+            "description": "a filter was not a valid value: `since` or `until` not ISO-8601 or in the wrong order, an unknown `reason`, `min_repairs`, `min_cost` or `limit` out of range, or a cursor that is not one of this read's (one past the end is an empty page)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2140,7 +2140,7 @@
             }
           },
           "400": {
-            "description": "a filter was not a valid value: `since` or `until` not ISO-8601 or in the wrong order, an unknown `reason`, `min_repairs`, `min_cost` or `limit` out of range, or a cursor this read did not give",
+            "description": "not a card's reference",
             "content": {
               "application/json": {
                 "schema": {

@@ -4220,7 +4220,7 @@ _TASKS_REFUSALS = {
     400: {"model": read_models.Refusal, "description":
           "a filter was not a valid value: `since` or `until` not ISO-8601 or in the wrong order, "
           "an unknown `reason`, `min_repairs`, `min_cost` or `limit` out of range, or a cursor "
-          "this read did not give"},
+          "that is not one of this read's (one past the end is an empty page)"},
     404: {"model": read_models.Refusal, "description": "no project of that name in this deployment"},
     503: {"model": read_models.Refusal, "description":
           "the deployment's metrics store could not be read"},
@@ -4318,8 +4318,10 @@ def problem_tasks(project: str, since: str = "", until: str = "", reason: str = 
 
 
 @app.get("/api/v1/tasks/{project}/{ref}", **_reads(read_models.TaskRead),
-         responses={**_TASKS_REFUSALS, 404: {"model": read_models.Refusal, "description":
-                    "no project of that name, or nothing recorded about that card"}})
+         responses={**_TASKS_REFUSALS,
+                    400: {"model": read_models.Refusal, "description": "not a card's reference"},
+                    404: {"model": read_models.Refusal, "description":
+                          "no project of that name, or nothing recorded about that card"}})
 def problem_task(project: str, ref: str) -> dict:
     """One task's records: why it is on the list, its attempts, parks, reviews with the criteria
     each recorded, gate results and pull request. `ref` is the card's, as `/api/v1/cards/` and
