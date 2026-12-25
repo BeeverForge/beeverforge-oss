@@ -17,7 +17,10 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import re
+import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -747,6 +750,27 @@ def test_a_fault_not_ordered_built_stays_in_the_backlog(world):
     world.product.plans.append("Ready.")
     _run_order(world, writes(card("Export: the VAT column")), order=ORDER)
     assert [t.column for t in world.session.board()] == ["Backlog"]
+
+
+def test_for_a_fault_too_it_is_told_where_the_repositorys_written_rules_are(world, monkeypatch,
+                                                                          tmp_path):
+    # ITS OWN CACHE: a checkout another test brought up moments ago would be served as it was
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "repo-cache"))
+    code = Path(world.project.repo_path)
+    (code / "docs" / "adr").mkdir(parents=True)
+    (code / "docs" / "guidelines.md").write_text("Money is kept in cents.\n")
+    (code / "docs" / "adr" / "0001-one-ledger.md").write_text("# One ledger\n")
+    (code / ".beeverforge" / "project.yaml").write_text(
+        'version: 1\nsetup: []\nvalidate:\n  test: "true"\n'
+        "docs:\n  constraints: docs/adr/*.md\n  guidelines: [docs/guidelines.md]\n")
+    for args in (("add", "-A"), ("commit", "-qm", "rules")):
+        subprocess.run(["git", "-C", str(code), *args], check=True)
+    world.product.plans.append("Ready.")
+    _run_order(world, writes(card("Export: the VAT column")), order=ORDER)
+    message = world.lead.runs[0].message
+    assert re.search(r"written rules: src/[^/ ]+/docs/guidelines\.md; "
+                     r"decision records: src/[^/ ]+/docs/adr/\*\.md\.", message), message
+    assert "Money is kept" not in message
 
 
 def test_a_card_nobody_started_is_corrected_by_the_tech_lead(world):
