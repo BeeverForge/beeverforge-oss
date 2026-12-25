@@ -283,6 +283,27 @@ def test_start_names_why_pickup_is_held_on_a_fresh_card(floor, monkeypatch):
     assert not refused and "Pickup is HELD" in text and "poller is paused" in text
 
 
+def test_look_and_start_name_what_holds_the_cards_own_repository(floor, monkeypatch):
+    """#1620: a card of another repository of the product is held by that one's box."""
+    from beeverforge import box_prove
+    from beeverforge.roles import pickup_held
+    from beeverforge.runtime import card_repo
+
+    card, api, why = floor.a_card(), "acme/books-api", "its own checks failed on untouched main"
+    home, own = card_repo._ref_repo, card_repo._is_default_repo
+    monkeypatch.setattr(card_repo, "_ref_repo", lambda project, ref: (
+        (api, ref) if str(ref) == str(card) else home(project, ref)))
+    monkeypatch.setattr(card_repo, "_is_default_repo",
+                        lambda project, repo: repo != api and own(project, repo))
+    monkeypatch.setattr(box_prove, "gate_reason",
+                        lambda project, *, repo="", **_: why if repo == api else None)
+    monkeypatch.setattr(pickup_held, "_the_poller_is_paused", lambda: "")
+
+    for tool, given in (("look", {"number": card}), ("start", {"cards": [card], "why": "ready"})):
+        text, refused = floor.call(tool, **given)
+        assert not refused and api in text and why in text, tool
+
+
 def test_what_it_writes_on_a_card_is_marked_as_its_own(floor):
     """An unmarked comment is a person's, and the platform answers a person."""
     from beeverforge.techlead.comments import is_a_reply

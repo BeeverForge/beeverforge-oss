@@ -48,33 +48,74 @@ def of(project, *, box: bool = True) -> Held | None:
 
 
 def of_the_cards(project, cards: Iterable[str]) -> Held | None:
-    """What holds the first of `cards` that belongs to another repository of the product: that
-    repository's box, when it is not proved (#1620). Such a card starts on its own repository's
-    proof, never on the project's (`scan_todo`), and the reason was said to the log alone: the Tech
-    Lead was told that nothing was built, guessed, and reported a fault of the platform. A card of
-    the project's own repository asks nothing here: `of` answered for it. None when none is held or
-    it could not be read. Never raises."""
-    name = str(getattr(project, "name", "") or "")
-    try:
-        from beeverforge.box_prove import gate_reason
-        from beeverforge.contracts.refs import ref_label
-        from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo, _without_userinfo
-        from beeverforge.runtime.temporal.io import default_sandbox
+    """What holds pickup for these cards. A card of another repository of the product starts on
+    that repository's box proof, and one of the project's own on the project's (`scan_todo`): each
+    card is asked of its own gate, and each gate once (#1620). The reason was said to the log
+    alone: the Tech Lead was told that nothing was built, guessed, and reported a fault of the
+    platform.
 
-        asked: dict[str, str | None] = {}
-        for card in cards:
-            repo, _bare = _ref_repo(project, str(card).lstrip("#"))
-            if not repo or _is_default_repo(project, repo):
-                continue
-            if repo not in asked:
-                asked[repo] = gate_reason(project, sandbox=default_sandbox(), repo=repo)
-            if asked[repo]:
-                return Held(f"{ref_label(card)} belongs to `{_without_userinfo(repo)}`, and the "
-                            f"box of that repository is not proved: {asked[repo]}", "")
+    A HOLD OF SOME CARDS IS NOT A HOLD OF THE QUEUE. Only when every card is held is it a person's
+    to end: with one that is not, what keeps THAT one is still the Tech Lead's to find.
+
+    With no card known to be of another repository it is `of`'s own answer. Never raises."""
+    of_card = {card: _repository_of(project, card) for card in map(str, cards)}
+    if not any(of_card.values()):
+        return of(project)
+    if whole := of(project, box=False):
+        return whole
+    held: dict[str, str] = {}
+    for repo in {r for r in of_card.values() if r is not None}:
+        if why := _gate_of(project, repo):
+            held[repo] = why
+    if not held:
+        return None
+    causes = []
+    for repo, why in sorted(held.items()):
+        named = ", ".join(_shown(c) for c, r in of_card.items() if r == repo)
+        where = f"`{_without_secret(repo)}`" if repo else "the project's own repository"
+        causes.append(f"{named} of {where}: the box of that repository is not proved: {why}")
+    return Held("; ".join(causes), "", by_a_person=all(r in held for r in of_card.values()))
+
+
+def _repository_of(project, card: str) -> str | None:
+    """The other repository of the product this card belongs to, "" for the project's own, None when
+    it could not be read."""
+    from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
+
+    try:
+        repo, _bare = _ref_repo(project, card.lstrip("#"))
+        return "" if not repo or _is_default_repo(project, repo) else repo
+    except Exception as exc:  # noqa: BLE001 — said; an unread card is not called held
+        log.info("could not read which repository card %s of %s belongs to (%s)", card,
+                 getattr(project, "name", "?"), str(exc)[:120])
+        return None
+
+
+def _gate_of(project, repo: str) -> str:
+    """Why the box of `repo` ("" the project's own) is not proved, "" when it is or was not read."""
+    from beeverforge.box_prove import gate_reason
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    try:
+        return gate_reason(project, sandbox=default_sandbox(), **({"repo": repo} if repo else {})) \
+            or ""
     except Exception as exc:  # noqa: BLE001 — said; the stop is told without it
-        log.info("could not read whether the box of a queued card's repository of %s is proved "
-                 "(%s)", name, str(exc)[:120])
-    return None
+        log.info("could not read whether the box of %s of %s is proved (%s)",
+                 _without_secret(repo) or "the project's own repository",
+                 getattr(project, "name", "?"), str(exc)[:120])
+        return ""
+
+
+def _shown(card: str) -> str:
+    from beeverforge.contracts.refs import ref_label
+
+    return ref_label(card)
+
+
+def _without_secret(repo: str) -> str:
+    from beeverforge.runtime.card_repo import _without_userinfo
+
+    return _without_userinfo(repo)
 
 
 def _the_poller_is_paused() -> str:
@@ -96,6 +137,9 @@ def _the_poller_is_paused() -> str:
 
 
 def said(held: Held) -> str:
+    if not held.by_a_person:
+        return (f"Some of them are HELD, which only a person may end and nothing you can mend: "
+                f"{held.cause}. That does not hold the others: find out what does.")
     return (f"Pickup is HELD, so this is no fault of the platform and nothing you can mend: "
             f"{held.cause}." + (f" It ends with {held.command}." if held.command else "")
             + " Only a person may do it.")

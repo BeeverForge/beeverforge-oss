@@ -36,12 +36,10 @@ def pickup_held_note(project, card: str = "") -> str:
     """What holds this project's pickup now, in the Tech Lead's own words — "" when nothing does,
     so `look` and `start` never leave a queued card's silence to be read as "the dispatcher skips
     the Tech Lead's cards" when a person is the one who must end the hold. With `card`, what holds
-    that card's own repository too, when it is another of the product's (#1620)."""
+    that card: a card of another repository of the product is held by its own box (#1620)."""
     from beeverforge.roles import pickup_held
 
-    held = pickup_held.of(project)
-    if held is None and card:
-        held = pickup_held.of_the_cards(project, [card])
+    held = pickup_held.of_the_cards(project, [card]) if card else pickup_held.of(project)
     return f"\n{pickup_held.said(held)}" if held else ""
 
 
