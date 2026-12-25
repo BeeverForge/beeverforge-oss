@@ -31,6 +31,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -358,16 +359,9 @@ def compose(
     # requirement file removed upstream stayed in the view for ever.
     for leftover in base.glob(".docs-*"):     # a copy a crash left half made
         shutil.rmtree(leftover, ignore_errors=True)
-    #
-    # UNDER THE CACHE KEY'S LOCK, as the sources below: a sync that swaps the served checkout
-    # renames it away first, and a copy that met that moment found no documentation at all, so the
-    # turn answered from nothing and an impediment card was filed about it (#1336).
     fresh = base / f".docs-{uuid.uuid4().hex[:8]}"
-    with _cache_key_held(docs_src):
-        found = docs_src.is_dir()
-        if found:
-            shutil.copytree(docs_src, fresh, symlinks=True, ignore=_inside(docs_src))
-    if found:
+    if _there(docs_src):
+        _copy_of_one_tree(docs_src, fresh, lambda: _inside(docs_src))
         if docs_dest.exists():
             old = base / f".docs-old-{uuid.uuid4().hex[:8]}"
             os.rename(docs_dest, old)
@@ -507,17 +501,13 @@ def turn_view(into: str | Path, *, docs: str | Path,
     directory — a pointer out of the view, and the way a read would reach the cache's objects — so
     it stays behind: the role reads files, not history. And no symbolic link that climbs out of the
     tree it came from is copied (`escaping_links`)."""
-    from beeverforge.adapters.sandbox.worktree import _cache_key_held
-
     base = Path(into)
     base.mkdir(parents=True, exist_ok=True)
     _sweep_turn_views(base)
     dest = base / f"{TURN_PREFIX}{uuid.uuid4().hex[:16]}"
     try:
         if sources is None:
-            # the served checkout itself, which a sync may be swapping (see `compose`)
-            with _cache_key_held(Path(docs)):
-                shutil.copytree(docs, dest, symlinks=True, ignore=_leaving_out(docs, withheld))
+            _copy_of_one_tree(Path(docs), dest, lambda: _leaving_out(docs, withheld))
             return dest
         ignore = _leaving_out(docs, withheld)
         dest.mkdir()
@@ -531,6 +521,56 @@ def turn_view(into: str | Path, *, docs: str | Path,
         shutil.rmtree(dest, ignore_errors=True)
         raise
     return dest
+
+
+#: How often a served checkout is looked at again when a sync swapped it, and the pause between.
+#: The swap is two renames, so the first look again finds it.
+_LOOKS, _PAUSE = 6, 0.05
+
+
+def _which(tree: Path) -> tuple[int, int] | None:
+    """Which directory `tree` names now, or None when it names none. ONE LOOK answers both: a
+    second one may meet the moment of a swap the first did not."""
+    try:
+        at = tree.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return (at.st_dev, at.st_ino) if stat.S_ISDIR(at.st_mode) else None
+
+
+def _there(tree: Path) -> bool:
+    """Whether `tree` is a directory, looked at again for a moment when nothing has its name."""
+    for look in range(_LOOKS):
+        if look:
+            time.sleep(_PAUSE)
+        if _which(tree) is not None:
+            return True
+    return False
+
+
+def _copy_of_one_tree(src: Path, dest: Path, ignore) -> None:
+    """`src`, a checkout the repository cache serves, copied to `dest` whole and from ONE commit.
+
+    A sync swaps that checkout: it renames it away and renames the new one in. A copy that met the
+    moment between the two found no documentation at all, so the turn answered from nothing and an
+    impediment card was filed about it (#1336); one that began before and ended after held files of
+    both. So a copy is kept only when the name meant the same directory all along, and is made
+    again otherwise. WITHOUT THE CACHE KEY'S LOCK: a sync holds that across its fetch, and a person
+    who asked something would wait for it. `ignore` makes the copy's `ignore`, for each try."""
+    for look in range(_LOOKS):
+        if look:
+            shutil.rmtree(dest, ignore_errors=True)
+            time.sleep(_PAUSE)
+        before, last = _which(src), look == _LOOKS - 1
+        try:
+            shutil.copytree(src, dest, symlinks=True, ignore=ignore())
+        except OSError:
+            if last or (before is not None and _which(src) == before):
+                raise       # it was not swapped: what failed would fail again
+            continue
+        if _which(src) == before:
+            return
+    raise OSError(f"{src} was replaced at every one of {_LOOKS} tries to copy it")
 
 
 def _inside(tree) -> Callable[[str, list[str]], set[str]]:

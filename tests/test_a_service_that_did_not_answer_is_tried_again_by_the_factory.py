@@ -601,3 +601,15 @@ def test_the_tries_fill_the_six_hours_and_end_on_them():
         assert len(steps) < 50
     assert [s / 60 for s in steps[:7]] == SCHEDULE
     assert waited == 6 * 3600
+
+
+def test_a_note_that_only_quotes_the_engines_words_did_not_run_out_of_time():
+    from beeverforge.techlead import voice
+
+    quoted = voice.why_it_stopped("job errored after retries: ValueError: the check "
+                                  "`activity task timed out` failed", "en")
+    assert "ran out of time" not in quoted and "interrupted" not in quoted
+    assert "ran out of time" in voice.why_it_stopped(
+        "job errored after retries: TimeoutError: activity task timed out", "en")
+    assert "interrupted" in voice.why_it_stopped(
+        "job errored after retries: ActivityError: activity Heartbeat timeout", "en")
