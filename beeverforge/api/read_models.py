@@ -746,6 +746,91 @@ class MetricsRead(ReadModel):
     confined_to: list[str] | None = None
 
 
+# ── the tasks that went badly ───────────────────────────────────────────────────────────────────
+
+class TaskReason(ReadModel):
+    reason: str | None = None
+    said: str | None = None
+
+
+class TaskRow(ReadModel):
+    """One card that went badly, and why. A number is `null` when nothing recorded it, never zero:
+    `repairs` counts repair passes, `interventions` parks, resumptions and adjustments,
+    `inconclusive_reviews` reviews that judged nothing, `cost_usd` the priced passes."""
+
+    ref: str | None = None
+    title: str | None = None
+    state: str | None = None
+    pr_url: str | None = None
+    repairs: int | None = None
+    interventions: int | None = None
+    inconclusive_reviews: int | None = None
+    cost_usd: Number | None = None
+    unpriced_passes: int | None = None
+    last_recorded: str | None = None
+    why: list[TaskReason] | None = None
+
+
+class TasksRead(ReadModel):
+    """`/api/v1/tasks/{project}` — one page of the tasks that went badly in a window
+    (`observability/task_problems.py`). `total` counts the listed tasks, `in_window` every card
+    with something recorded in the window, `not_recorded` how many of those lack each number,
+    `next_cursor` the next page (`""` at the end), `store` is `none` where no metrics store is
+    kept."""
+
+    project: str | None = None
+    since: str | None = None
+    until: str | None = None
+    tasks: list[TaskRow] | None = None
+    total: int | None = None
+    in_window: int | None = None
+    not_recorded: dict[str, int] | None = None
+    next_cursor: str | None = None
+    store: str | None = None
+    said: dict[str, str] | None = None
+
+
+class TaskCriteria(ReadModel):
+    """The criteria one review attempt recorded: `recorded` is false when it recorded none."""
+
+    recorded: bool | None = None
+    id: str | None = None
+    version: str | None = None
+    hash: str | None = None
+    source: str | None = None
+    said: str | None = None
+
+
+class TaskReview(ReadModel):
+    ts: str | None = None
+    verdict: str | None = None
+    inconclusive: bool | None = None
+    findings_count: int | None = None
+    findings: list[dict[str, Any]] | None = None
+    cost_usd: Number | None = None
+    criteria: TaskCriteria | None = None
+
+
+class TaskRead(TaskRow):
+    """`/api/v1/tasks/{project}/{ref}` — one task's records. `acceptance` (the result per
+    criterion) is `null`: no record holds it. `journal` is `read`, `absent` or `unreadable`, and
+    the reviews and gates come from it; a `*_total` is `null` when its source was not there."""
+
+    project: str | None = None
+    store: str | None = None
+    journal: str | None = None
+    acceptance: list[dict[str, Any]] | None = None
+    reviews: list[TaskReview] | None = None
+    reviews_total: int | None = None
+    gates: list[dict[str, Any]] | None = None
+    gates_total: int | None = None
+    parks: list[dict[str, Any]] | None = None
+    parks_total: int | None = None
+    attempts: list[dict[str, Any]] | None = None
+    attempts_total: int | None = None
+    said: dict[str, str] | None = None
+
+
 # ── the product's system layer ──────────────────────────────────────────────────────────────────
 #
 # THE MAP'S OWN SHAPE, DESCRIBED HERE (#1002). Each model below declares the fields of its namesake

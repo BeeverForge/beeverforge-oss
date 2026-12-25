@@ -573,8 +573,8 @@ def turn(project, message: Message, *, module=None, again: bool = False,
                      exc_info=True)
         else:
             log.exception("[%s] product channel handler failed", name)
-        # a distinct marker so ONE occurrence pages, rather than blending into the generic error
-        # burst threshold — a client hearing nothing is not a transient
+            # a distinct marker so ONE occurrence pages, rather than blending into the generic error
+            # burst threshold — a client hearing nothing is not a transient
             log.error("BEEVERFORGE_PRODUCT_MUTE project=%s thread=%s — the client got no "
                       "answer", name, thread)
             from beeverforge.product.voice import broke

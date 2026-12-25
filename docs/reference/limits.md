@@ -459,6 +459,10 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/documents_view.py::MAX_BLOCKS` | `4000` | blocks of a document shown | the rest are not shown | `silent` | — |
 | `product/documents_view.py::MAX_PASSAGES` | `5` | passages of a card shown | the rest are not shown | `silent` | — |
 | `product/documents_view.py::MAX_USERS` | `100` | cards that use a document | the rest are not shown | `silent` | — |
+| `runtime/product_found.py::FILES` | `5` | lent files a search names to a job's pass | the brief says the list may miss files | `said` | — |
+| `runtime/product_found.py::EXCERPT_CHARS` | `600` | what is quoted of each | its end is cut | `silent` | — |
+| `runtime/product_found.py::QUERY_CHARS` | `4000` | the card's words that are searched for | the rest are not searched for | `silent` | — |
+| `runtime/product_found.py::WAIT_SECONDS` | `20.0` | seconds a pass waits for that search | it goes on without it | `logged` | — |
 | `product/importing.py::MAX_FILES` | `2000` | files of one import | it is refused, with the bound | `refused` | — |
 | `product/importing.py::MAX_TOTAL_BYTES` | `256 * 1024 * 1024` | bytes of one import | it is refused, with the bound | `refused` | — |
 | `product/importing.py::MAX_QUESTIONS` | `100` | questions a manifest brings | the rest are dropped | `silent` | — |

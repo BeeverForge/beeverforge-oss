@@ -317,13 +317,15 @@ def _no_reader(exc: ImportError) -> RuntimeError:
 
 
 async def _read_worker() -> dict:
-    """The workers polling the job queue, as the engine last saw them."""
+    """The workers polling the job queue, as the engine last saw them, and the queues of each kind
+    of work (#1297) that nothing is taking from."""
     try:
         from temporalio.api.enums.v1 import TaskQueueType
         from temporalio.api.taskqueue.v1 import TaskQueue
         from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
 
         from beeverforge.runtime.temporal import TASK_QUEUE, view
+        from beeverforge.runtime.temporal.queues import KIND_QUEUES
     except ImportError as exc:
         raise _no_reader(exc) from exc
 
@@ -335,7 +337,11 @@ async def _read_worker() -> dict:
     seen = [p.last_access_time.ToDatetime(tzinfo=UTC) for p in asked.pollers
             if p.HasField("last_access_time")]
     return {"pollers": len(asked.pollers),
-            "last_seen": max(seen).isoformat() if seen else None}
+            "last_seen": max(seen).isoformat() if seen else None,
+            "unpolled": [queue for queue in KIND_QUEUES if not (await client.workflow_service
+                         .describe_task_queue(DescribeTaskQueueRequest(
+                             namespace=namespace, task_queue=TaskQueue(name=queue),
+                             task_queue_type=TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY))).pollers]}
 
 
 def _worker_started_at() -> str | None:
@@ -716,6 +722,12 @@ def worker_check(source: Any, version: Any, t: dict, now: datetime) -> Check:
     # `_age` is never below 0, so without the guard a 0 would make the check fail for ever.
     if limit and seen is not None and seen >= limit:
         return Check(name, FAIL, f"no worker has polled the job queue for {_hours(seen)}",
+                     value, threshold)
+    if source.get("unpolled"):
+        value["unpolled"] = source["unpolled"]
+        # A WARNING: a worker whose slots are all busy stops asking for work too
+        return Check(name, WARN, f"nothing is taking work from {', '.join(source['unpolled'])}: "
+                                 "no worker serves it, or every slot of it is busy",
                      value, threshold)
     return Check(name, OK, "a worker polls the job queue"
                  + (f"; it started {_hours(_age(started, now))} ago" if started else ""),
