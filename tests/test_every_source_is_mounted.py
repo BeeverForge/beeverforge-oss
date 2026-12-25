@@ -82,8 +82,7 @@ def _commit(repo: Path, message: str) -> None:
 
 
 class _Checkouts:
-    """The loader's cache, answering the context repository's key with the fixture's own — the
-    battery's `_FixtureCheckouts`."""
+    """The loader's cache, answering the context repository's key with the fixture's own."""
 
     def __init__(self, context: Path) -> None:
         from beeverforge.runtime.repo_cache import RepoCache

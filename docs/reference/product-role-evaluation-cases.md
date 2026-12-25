@@ -5,7 +5,7 @@ reviews before a baseline is taken: for each case, the question, the outcome exp
 and where in the fixture that outcome rests. An answer of the role is never the oracle.
 
 **Why this fixture.** `tidewater/` has the most to be wrong about among those the runner loads:
-ten requirement files (two superseded, one dropped), letters, minutes and notes that still carry
+nine requirement files (two superseded, one dropped), letters, minutes and notes that still carry
 the reversed decisions word for word, a glossary and a little code. `quayside/` and `harbourline/`
 span several repositories, which the runner does not lay out yet.
 

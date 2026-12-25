@@ -14,11 +14,16 @@ directory made for the run and removed after it. So a score does not depend on t
 questions are in, and a run leaves nothing in the operator's own stores. What the model is
 handed is the fixture and the question: nothing from this machine's projects reaches a prompt.
 
-THE CONTEXT REPOSITORY IS SERVED FROM THE FIXTURE. On the one-machine row a context repository
-lives under the operator's home (`LocalForge.clone_url`), and this run must not touch it; the
-loader takes its checkouts from the `cache` it is handed, and the run hands it one that answers
-the context repository's key with the fixture's own. The source repository needs no such help:
+THE CONTEXT REPOSITORY IS WHERE EVERY READER LOOKS FOR IT. On the one-machine row it lives in the
+operator's folder (`LocalForge.clone_url`), and this run must not touch the operator's own: for its
+length that folder is one made in the run's directory, and the fixture's context repository is put
+there. Handed to the first loader alone, it was missing for every later read of the turn: the role
+looked, and was told that the product has no requirement. The source repository needs no such help:
 on the local row the project's own repository IS its `repo_path`.
+
+NOTHING RUNS IN THE FIXTURE'S PRODUCT, AND THE ROLE IS TOLD SO. The run asks no engine: its list of
+jobs is empty, which is the truth of a product nobody builds, and not "could not be read", which
+is what a role on a broken installation is told.
 
 A ROLE THAT COULD NOT ANSWER IS NOT A WRONG ANSWER. A harness that is not signed in, out of its
 usage limit or broken gets the person the platform's own "I could not answer" line; scoring that
@@ -157,38 +162,27 @@ def fixture_project(name: str, source: Path):
                                          admins=[SPEAKERS["product admin"]]))
 
 
-class _FixtureCheckouts:
-    """The loader's `cache`, answering the context repository's key with the fixture's own.
-
-    Every other key — none today — goes where its URL says. The checkout is still a real
-    `RepoCache` clone, so the loader reads what it always reads."""
-
-    def __init__(self, cache, context: Path) -> None:
-        self._cache = cache
-        self._context = context
-
-    def sync(self, project: str, clone_url: str, base_branch: str = ""):
-        from beeverforge.product.loader import DOCS_CACHE_SUFFIX
-
-        url = str(self._context) if project.endswith(DOCS_CACHE_SUFFIX) else clone_url
-        return self._cache.sync(project, url, base_branch)
-
-
 def load_fixture(fixture: str | Path, workdir: Path):
     """`(project, context)` for the fixture, through the product loader. Call inside `isolated`,
-    which is what points the repository cache at `workdir`."""
+    which is what points the repository cache and the operator's folder at `workdir`."""
     from beeverforge.product.loader import load_product_context
-    from beeverforge.runtime.repo_cache import RepoCache
 
     context_repo, source = materialise(fixture, workdir / "repositories")
     project = fixture_project(fixture_name(fixture), source)
-    ctx = load_product_context(project, cache=_FixtureCheckouts(RepoCache(), context_repo))
-    return project, ctx
+    served = namespace.operator_path(f"context/{project.product.docs_repo}.git")
+    served.parent.mkdir(parents=True, exist_ok=True)
+    _git(context_repo, "clone", "-q", "--bare", str(context_repo), str(served))
+    return project, load_product_context(project)
+
+
+def _no_jobs() -> list[dict]:
+    return []
 
 
 @contextmanager
 def isolated(workdir: Path) -> Iterator[None]:
-    """This process's stores pointed into `workdir` for the length of a run, and put back.
+    """This process's stores pointed into `workdir` for the length of a run, and put back: the
+    operator's folder with them, and the engine's list of jobs, which is empty.
 
     The metrics sink is `null`: the transcript, the loops and the metering all write there, and a
     run that wrote into the operator's own would leave a battery's conversations in a real
@@ -201,13 +195,19 @@ def isolated(workdir: Path) -> Iterator[None]:
         "BEEVERFORGE_REGISTRY": str(workdir / "registry.yaml"),
     }
     dropped = ("BEEVERFORGE_METRICS_TABLE", "BEEVERFORGE_METRICS_DB")
+    from beeverforge.product import parked
+
+    folder, jobs = namespace.operator_dir, parked._jobs
     saved = {k: os.environ.get(k) for k in (*values, *dropped)}
     os.environ.update(values)
     for k in dropped:
         os.environ.pop(k, None)
+    namespace.operator_dir = lambda: workdir / "operator"
+    parked._jobs = _no_jobs
     try:
         yield
     finally:
+        namespace.operator_dir, parked._jobs = folder, jobs
         for k, v in saved.items():
             if v is None:
                 os.environ.pop(k, None)
