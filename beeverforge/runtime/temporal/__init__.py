@@ -10,6 +10,13 @@ durability around the existing JobRunner/PromotionRunner without changing them.
 
 TASK_QUEUE = "beeverforge-jobs"
 
+#: WHERE THE LONG ACTIVITIES OF EACH KIND WAIT (#1297), so that one kind does not wait behind
+#: another: each queue has its own worker and limit, in the one worker process. Workflows and every
+#: other activity stay on `TASK_QUEUE` (`queues.py` says which goes where).
+BUILDS_QUEUE = "beeverforge-builds"
+CONVERSATIONS_QUEUE = "beeverforge-conversations"
+ROUNDS_QUEUE = "beeverforge-rounds"
+
 #: OpenFactory 0.7's task queue, POLLED BY THE WORKER UNTIL 1.0 and never a destination (#264).
 #: A 0.7 deployment upgraded in place against the same Temporal server has workflows 0.7 started,
 #: and activities they scheduled, waiting on this queue; a worker polling only `TASK_QUEUE` would
@@ -42,3 +49,24 @@ def max_concurrent_jobs() -> int:
         return max(0, int(os.environ.get("BEEVERFORGE_MAX_CONCURRENT_JOBS", "1")))
     except ValueError:
         return 1
+
+
+#: queue -> (the setting of how many of its activities run at once, its default)
+CONCURRENCY = {
+    TASK_QUEUE: (None, 8),
+    BUILDS_QUEUE: ("BEEVERFORGE_MAX_CONCURRENT_BUILDS", 8),
+    CONVERSATIONS_QUEUE: ("BEEVERFORGE_MAX_CONCURRENT_CONVERSATIONS", 8),
+    ROUNDS_QUEUE: ("BEEVERFORGE_MAX_CONCURRENT_ROUNDS", 4),
+}
+
+
+def max_concurrent_activities(queue: str) -> int:
+    """How many activities of `queue` one worker runs at once; 0.7's queue is as `TASK_QUEUE`.
+    At least 1: a queue nobody takes from would hold its work for ever."""
+    import os
+
+    name, unset = CONCURRENCY.get(queue, CONCURRENCY[TASK_QUEUE])
+    try:
+        return max(1, int(os.environ.get(name, unset))) if name else unset
+    except ValueError:
+        return unset

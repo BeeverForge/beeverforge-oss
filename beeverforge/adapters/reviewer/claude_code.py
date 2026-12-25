@@ -41,6 +41,7 @@ from beeverforge.adapters.reviewer.base import (
     constraint_sections,
     criteria_for_the_reviewer,
     document_sections,
+    found_sections,
     guideline_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
@@ -262,6 +263,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
         parts.append(f"\n## Platform validation results\n{vals}")
         parts.extend(constraint_sections(ri.constraints))
         parts.extend(document_sections(ri.documents, ri.documents_at))
+        parts.extend(found_sections(ri.found))
         parts.extend(guideline_sections(ri.guidelines))
         parts.append("\n## Diff\n```diff\n" + ri.diff + "\n```")
         parts.append("\n" + _SCHEMA)

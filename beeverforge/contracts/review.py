@@ -155,6 +155,12 @@ def not_a_verdict(review) -> bool:
             and ("could not be parsed" in summary or "never ran" in summary))
 
 
+#: The two things the journal's `review` line says of a review that judged nothing
+#: (`unread_words`). A reader of the journal tells an inconclusive review by these.
+NEVER_RAN, DID_NOT_COMPLETE = "the review never ran", "the review did not complete"
+UNREAD_WORDS = (NEVER_RAN, DID_NOT_COMPLETE)
+
+
 def unread_words(review) -> str:
     """What a surface says in place of `rejected (score 0)` for a review `not_a_verdict` answers
     true for (#131): the journal's `review` line and the pull request review's heading. "never
@@ -162,5 +168,5 @@ def unread_words(review) -> str:
     that ended in error, or whose output could not be read. No score: nobody gave one."""
     said = (getattr(review, "summary", "") or "").lower()
     if getattr(review, "pause_reason", None) or "never ran" in said:
-        return "the review never ran"
-    return "the review did not complete"
+        return NEVER_RAN
+    return DID_NOT_COMPLETE
