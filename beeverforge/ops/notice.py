@@ -366,7 +366,7 @@ def raised(project, *ids: str) -> list[dict]:
     if is_a_session(project):
         # …AND THE ONES THE TECH LEAD'S SESSION HAS OR ANSWERED ITSELF, which no person was asked
         passed_on = {ask.token for ask, _closed in rows}
-        rows = sorted([*rows, *((kept, closed) for kept, closed in messages.held(name)
+        rows = sorted([*rows, *((kept, closed) for kept, closed in messages.held(name, whole=False)
                                 if kept.token.startswith(TOKEN) and kept.token not in passed_on)],
                       key=lambda row: row[0].ts)
     return [{**_record_of(ask), "id": id_of(ask.token), "token": ask.token, "at": ask.ts,
@@ -537,7 +537,7 @@ def _kept_for_the_session(name: str, notice_id: str):
     the messages could not be read."""
     from beeverforge.memory import messages
 
-    return next((kept for kept, closed in messages.held(name)
+    return next((kept for kept, closed in messages.held(name, whole=False)
                  if closed is None and kept.token.startswith(TOKEN)
                  and id_of(kept.token).upper() == str(notice_id).upper()), None)
 

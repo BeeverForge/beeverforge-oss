@@ -390,6 +390,9 @@ class Exchange:
         self.module = module or ProductModule(project, via=message.via)
         #: whether an earlier attempt at this message did not finish (`turn(again=…)`)
         self.again = False
+        #: the conversation was deleted while this message was answered (`session.answer`):
+        #: nothing of the turn is recorded, summarised or said
+        self.deleted = False
         #: the receipts said so far, in order; the answer is appended by `turn`
         self.replies: list[Reply] = []
         #: THIS CONVERSATION AS THE ROLE READ IT, and the typed intake beside it — kept for the
@@ -543,10 +546,12 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         # A PERSON ENDED THE TURN: no reply to record, nothing staged — what was shown, and the
         # platform's line
         reply = None
-        halted = stopped_replies(project, message, shown=ended.shown, again=again,
-                                 late=ended.late, done=halt.done if halt is not None else (),
-                                 received=arrival_ts or message.at,
-                                 wrote=_wrote_so_far(ex.module if ex is not None else module))
+        if ex is None or not ex.deleted:    # a stopped turn records its lines: not of a deleted one
+            halted = stopped_replies(project, message, shown=ended.shown, again=again,
+                                     late=ended.late,
+                                     done=halt.done if halt is not None else (),
+                                     received=arrival_ts or message.at,
+                                     wrote=_wrote_so_far(ex.module if ex is not None else module))
     except stop.TurnCancelled as given_up:
         # NOBODY PRESSED STOP: the activity running this turn was cancelled (the turn's ceiling, a
         # worker going down) and its harness was killed with it. "Stopped" is a person's word, and
@@ -563,15 +568,21 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         # got nothing — indistinguishable from being ignored, and invisible to us until they
         # complained. It also broke the platform's own standing invariant: every stall either
         # self-heals or asks a human; none of them is a quiet nothing.
-        log.exception("[%s] product channel handler failed", name)
-        # a distinct marker so ONE occurrence pages, rather than blending into the generic error
-        # burst threshold — a client hearing nothing is not a transient
-        log.error("BEEVERFORGE_PRODUCT_MUTE project=%s thread=%s — the client got no "
-                  "answer", name, thread)
-        from beeverforge.product.voice import broke
+        if ex is not None and ex.deleted:   # its open folder went with it: nobody is left unheard
+            log.info("[%s] a turn ended in an error after its conversation was deleted", name,
+                     exc_info=True)
+        else:
+            log.exception("[%s] product channel handler failed", name)
+            # a distinct marker so ONE occurrence pages, rather than blending into the generic error
+            # burst threshold — a client hearing nothing is not a transient
+            log.error("BEEVERFORGE_PRODUCT_MUTE project=%s thread=%s — the client got no "
+                      "answer", name, thread)
+            from beeverforge.product.voice import broke
 
-        reply = broke(language=getattr(project, "language", None))
+            reply = broke(language=getattr(project, "language", None))
     finally:
+        if ex is not None and ex.deleted:
+            reply = None
         # the AGENT's turn still lands after: what she said only exists once the stages return
         if reply:
             # recorded from the TEXT even when it carries options — her memory must hold the
@@ -592,6 +603,8 @@ def turn(project, message: Message, *, module=None, again: bool = False,
                                                             for p in performed]})
         release(ex.module if ex is not None else module)
         turn_log.finish(spent, spending, project=name)
+    if ex is not None and ex.deleted:
+        return []       # an empty list is the role staying quiet: nothing reaches the room
     said = list(ex.replies) if ex is not None else []
     said.extend(halted)
     if halted or gone:
@@ -998,23 +1011,6 @@ def proposal_of(entry: dict, project=None) -> Proposal | None:
                                for c in getattr(draft, "conflicts", None) or []])
 
 
-def what_it_touches(module, draft, *, asked_by: str, lang=None) -> dict:
-    """WHAT A YES TO `draft` DOES TO WHAT IS THERE, as the entry that stages it keeps it: said
-    before the yes (`touches`), and carried by it (`as_read`, `new_text.Does`), so that the write
-    does that or nothing. The requirement written anew under its own number, or the ones put out of
-    force, whose they are, and the cards written from the text of before. A module that does not
-    say (a double, an add-on's) is asked nothing."""
-    does = getattr(module, "what_a_yes_does", None)
-    if does is None:
-        return {"number": _next_number(module)}
-    from beeverforge.product import new_text
-
-    found = does(draft, asked_by=asked_by)
-    return {"as_read": found.read, "revises": found.number,
-            "touches": new_text.said(found, language=lang),
-            "number": found.number or _next_number(module)}
-
-
 # ── the factory's own question, which is not a turn ────────────────────────────────────────────
 
 def consult(project, question: str, *, context: str = "", module=None):
@@ -1034,25 +1030,6 @@ def consult(project, question: str, *, context: str = "", module=None):
 
 
 # ── the acts at the last gate ───────────────────────────────────────────────────────────────────
-
-
-def _next_number(module) -> int:
-    """The number the next requirement will carry — counting every RETIRED one (#490) through the
-    module's one gathering; a module without it (a double) is read from its corpus, as before."""
-    try:
-        return _the_next_number(module)
-    except Exception as exc:  # noqa: BLE001 — a number is cosmetic in a chat message
-        log.info("could not work out the next requirement number (%s) — showing none", exc)
-        return 0
-
-
-def _the_next_number(module) -> int:
-    from beeverforge.product.authoring import next_number
-
-    gathered = getattr(module, "next_requirement_number", None)
-    if callable(gathered):
-        return gathered()
-    return next_number(module.context().corpus)
 
 
 def _at_the_last_gate(project, loop, event, *, user: str, why: str = "",

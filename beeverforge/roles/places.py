@@ -80,6 +80,12 @@ def _ground_root(project, docs: str | Path | None) -> Path:
     return default_root() / f"{project.name}-sessions"
 
 
+def deleting(project, conversation: str) -> None:
+    """Said first by whoever deletes a conversation, before anything is erased: a turn of it that
+    is running writes nothing more (`at_rest.deleting`)."""
+    at_rest.deleting(home(project, conversation))
+
+
 def forget(project, conversation: str, *, docs: str | Path | None = None) -> dict[str, int]:
     """EVERYTHING A ROLE'S SESSION KEPT OF ONE CONVERSATION, erased: its home, its ground, what it
     filed and its proposals. RAISES what the filesystem raises, after every other erasure ran."""

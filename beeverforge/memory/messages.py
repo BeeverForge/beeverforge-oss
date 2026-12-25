@@ -446,11 +446,13 @@ def release(project: str, *, token: str, answer: str, by: str = "", sink=None,
                  sink=sink, now=now) == 1
 
 
-def held(project: str, *, scan=None) -> list[tuple[Message, Message | None]]:
+def held(project: str, *, scan=None,
+         whole: bool = True) -> list[tuple[Message, Message | None]]:
     """Every hold's latest opening, oldest first, with the row that closed it — None while it is
     open. Folded like `asked`: the latest opening of a token is open until a closing row of that
-    token comes after it, so a hold opened again after it was answered is a new, open hold."""
-    history = read(project, scan=scan)
+    token comes after it, so a hold opened again after it was answered is a new, open hold. `whole`
+    as `_opened` says."""
+    history = read(project, scan=scan, whole=whole)
     opened: dict[str, int] = {}
     closed: dict[str, int] = {}
     for at, m in enumerate(history):

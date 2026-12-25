@@ -65,7 +65,7 @@ class VisionRow:
             return unreadable(f"no model could describe this image: {why}", row=self.kind,
                               from_image=True)
         suffix = Path(source.path).suffix.lower() or ".png"
-        with in_memory.scratch("beeverforge-vision-") as scratch:
+        with in_memory.scratch("beeverforge-vision-", size=len(source.data)) as scratch:
             room = Path(scratch)
             name = f"image{suffix}"
             (room / name).write_bytes(source.data)

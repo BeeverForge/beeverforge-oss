@@ -33,7 +33,6 @@ from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.reviewer.harness import extract_json
 from beeverforge.contracts.refs import REF_AS_WRITTEN, canonical_ref
 from beeverforge.product.corpus import Corpus
-from beeverforge.product.documents.given import Given, given
 
 if TYPE_CHECKING:
     from beeverforge.product.parked import Parked
@@ -683,27 +682,6 @@ def _logged(marker: str) -> str:
 
     said = scrub_credentials(" ".join(str(marker or "").split()))
     return said if len(said) <= _MARKER_LOGGED else said[:_MARKER_LOGGED] + f"… ({len(said)} chars)"
-
-
-#: What a turn keeps for the draft, or the cards, its documents are read for, in seconds.
-_THE_WORK_ITSELF_S = 7 * 60
-
-
-def _given(role, documents, *, lead: str, about: str, sandbox, workspace) -> Given:
-    """The documents a person gave, for a prompt of `role`, each read to its end: whole where one
-    call holds them, in parts asked of the role's own model where it does not
-    (`documents/given.py`). In a person's turn no part is begun once what is left of the turn is the
-    work's own."""
-    from beeverforge.product import stop
-
-    def more() -> bool:
-        left = stop.left()
-        return left is None or left > _THE_WORK_ITSELF_S
-
-    return given(documents, lead=lead, about=about, project=getattr(role, "project_name", "") or "",
-                 more=more,
-                 ask=lambda prompt: role.ask_json(sandbox=sandbox, workspace=workspace,
-                                                  prompt=prompt, phase="product_documents"))
 
 
 #: WHAT THE BREAKDOWN COLUMN MEANS, told beside the index it is in (#563 slice 18e).

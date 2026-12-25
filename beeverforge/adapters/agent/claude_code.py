@@ -1409,7 +1409,6 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             # a no (measured on 2.1.328, 2026-12-18).
             "--permission-mode", "default",
             *self._hands_of(turn),
-            *(["--add-dir", str(turn.shown.resolve())] if turn.shown is not None else []),
             "--max-turns", str(self.max_turns),
             *([f"--model={self.planner_model}"] if self.planner_model else []),
         ]
@@ -1457,6 +1456,9 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             # write there would outlive the session it came in. The bench is the one place to write.
             kept = turn.home.resolve() / ".claude"
             denied += [f"Edit(/{kept}/**)", f"Write(/{kept}/**)"]
+        # WHAT PEOPLE SENT IS READ BY A RULE, never `--add-dir`: that also loads skills from there
+        if turn.shown is not None:
+            given += _reads_in([str(turn.shown.resolve())])
         return ["--tools", ",".join(own),
                 "--disallowedTools", ",".join(denied),
                 "--allowedTools", *given,

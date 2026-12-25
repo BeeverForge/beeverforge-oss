@@ -368,10 +368,10 @@ def test_the_worker_actually_REGISTERS_what_the_panel_dispatches_to():
     `product_say`'s one-workflow-per-message (#266 slice 3), one release each.
     """
     from beeverforge.product import door
+    from beeverforge.runtime.temporal import worker
 
-    src = (ROOT / "beeverforge/runtime/temporal/worker.py").read_text()
-    workflows = src.split("workflows=[", 1)[1].split("]", 1)[0]
-    activities = src.split("WORKER_ACTIVITIES = [", 1)[1].split("\n]", 1)[0]
+    workflows = {w.__name__ for w in worker.WORKER_WORKFLOWS}
+    activities = {a.__name__ for a in worker.WORKER_ACTIVITIES}
 
     assert door.WORKFLOW in workflows, (
         f"the worker does not register {door.WORKFLOW} — the door would enqueue a message on an "
@@ -1325,8 +1325,9 @@ def test_every_workflow_a_row_DISPATCHES_is_registered_on_the_worker():
     dispatched = _dispatched_workflow_names((ROOT / "beeverforge/actions/catalog.py").read_text())
     assert dispatched, "no row dispatches a workflow by name — the scan has broken"
 
-    src = (ROOT / "beeverforge/runtime/temporal/worker.py").read_text()
-    registered = src.split("workflows=[", 1)[1].split("]", 1)[0]
+    from beeverforge.runtime.temporal.worker import WORKER_WORKFLOWS
+
+    registered = {w.__name__ for w in WORKER_WORKFLOWS}
     missing = sorted(n for n in dispatched if n not in registered)
     assert not missing, (
         f"{missing} are dispatched by a row and registered by no worker — the call succeeds, the "

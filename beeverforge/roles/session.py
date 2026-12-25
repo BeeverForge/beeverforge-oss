@@ -80,8 +80,11 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
                   "harness for this role", name, getattr(agent, "name", type(agent).__name__))
         return voice.cannot_answer(alerted=_the_team_is_told(
             ex.project, "the role's harness cannot hold a session"), language=ex.lang)
-    with one_turn_at_a_time(home), at_rest.answering(desk):
-        return _answered(ex, desk, agent, arrival_ts=arrival_ts, again=again)
+    try:
+        with one_turn_at_a_time(home), at_rest.answering(desk):
+            return _answered(ex, desk, agent, arrival_ts=arrival_ts, again=again)
+    finally:
+        ex.deleted = desk.deleted()     # for the engine, which records what comes back
 
 
 def _answered(ex, desk: Desk, agent, *, arrival_ts: str, again: bool):
@@ -149,7 +152,7 @@ def _answered(ex, desk: Desk, agent, *, arrival_ts: str, again: bool):
     # but the receipt of what was done. What the role put in front of them is staged ONCE as the
     # reply goes out (`door.stage`), for `confirm` to perform. A TURN WHOSE WORDS DID NOT REACH THEM
     # (the usage limit, an error, a stop) SHOWS NOTHING: nothing waits for a yes
-    if spoke:
+    if spoke and not desk.deleted():
         waiting.mark_shown(ex.project, desk.turn)
         # THE ROLE HEARD WHAT ITS MESSAGE GAVE IT; what was kept while it worked waits for the next
         told = desk.beside / "untold.jsonl"

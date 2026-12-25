@@ -167,6 +167,9 @@ class Hands:
     def call(self, tool: Tool, given: dict) -> tuple[str, bool]:
         """Run `tool` and answer what the role reads, and whether it is an error. NEVER A SILENCE:
         a tool that breaks says so, and says that what it did is not known."""
+        if self.desk.deleted():     # nothing runs, so nothing of it is written anywhere
+            return ("This conversation was deleted while you were answering. Nothing was done, and "
+                    "nothing more is to be done in it: end your answer here."), True
         if tool.writes and (known := self._already(tool, given)) is not None:
             return known
         mark = self.desk.begins(tool.name, given, writes=tool.writes)

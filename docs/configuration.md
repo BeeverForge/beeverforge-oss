@@ -1166,8 +1166,8 @@ task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.
   release's workflow code; one whose history this code no longer matches fails its workflow task
   in the worker's log, by name, and is retried, without stopping the worker. Let 0.7's in-flight
   jobs finish before upgrading when you can, or cancel such a workflow in the Temporal UI.
-- **Up to twice the concurrent activities while 0.7's work drains**: each queue's worker runs up
-  to 8. One job at a time is still held by `max_concurrent_jobs`.
+- **Up to 8 more concurrent activities while 0.7's work drains**: `openfactory-jobs` has a worker
+  of its own, which runs up to 8. One job at a time is still held by `max_concurrent_jobs`.
 
 ### One namespace is one deployment: what it owns in the engine
 
@@ -1178,7 +1178,11 @@ can collide.
 
 - **The namespace** is `TEMPORAL_NAMESPACE` (unset: `default`). All the resources below are scoped
   to it by Temporal.
-- **The task queue** is `beeverforge-jobs`. A 0.7 deployment upgraded in place also polls
+- **The task queues** are `beeverforge-jobs`, where every workflow and every short activity runs,
+  and one for each kind of long activity, so that one kind does not wait behind another:
+  `beeverforge-builds`, `beeverforge-conversations` and `beeverforge-rounds`
+  ([how many run at once](reference/configuration.md#the-floor-the-limits-and-the-state-directory)).
+  The one worker process takes from all of them. A 0.7 deployment upgraded in place also polls
   `openfactory-jobs` until 1.0, as above; nothing new starts there.
 - **The schedules** are fixed ids inside the namespace, not prefixed with the namespace's name, for
   the same reason: the namespace is the boundary. The deployment-wide ones are `beeverforge-poller`,

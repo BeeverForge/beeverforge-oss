@@ -36,6 +36,7 @@ from pathlib import Path
 
 from beeverforge.contracts.criteria import without_headings
 from beeverforge.contracts.labels import label_key
+from beeverforge.contracts.refs import ref_label
 from beeverforge.contracts.ticket import PRODUCT_OWNER
 from beeverforge.contracts.waiting import as_titled
 from beeverforge.observability.limits import cut
@@ -1022,9 +1023,11 @@ def checked_cards(project, module, cards: list, requirement, *,
     names everything wrong with any of them. ONE CHECK, asked before the person reads the cards of
     a proposal and again before they are written."""
     from beeverforge.product import cards as checks
+    from beeverforge.product.authoring import _requester_front_matter
     from beeverforge.product.module import _records_home
     from beeverforge.product.role import IssueDraft
     from beeverforge.runtime import builders_reach, product_material
+    from beeverforge.runtime.card_repo import coordinate
 
     tracker, rows, context, gates = (module._tracker(), _board_of(module), module.context(),
                                      _gates(module))
@@ -1053,7 +1056,9 @@ def checked_cards(project, module, cards: list, requirement, *,
         # AS IT WILL BE WRITTEN, proofs included: a card with no requirement behind it was judged on
         # its sections alone, so each of its criteria "named no proof" and none could be written
         body = (module._issue_body(draft, requirement, tracker) if requirement.number
-                else with_proves_with(_plain_body(draft), list(draft.proves_with)))
+                else with_proves_with("\n".join([
+                    *_requester_front_matter("", belongs_to=module._home_of(draft)),
+                    _plain_body(draft)]), list(draft.proves_with)))
         found = checks.floor(
             checks.CardDraft(title=draft.title, objective=draft.objective,
                              done_when=draft.acceptance_criteria, out_of_scope=draft.out_of_scope),
@@ -1063,11 +1068,10 @@ def checked_cards(project, module, cards: list, requirement, *,
             waits=bool(draft.builds_on or draft.depends_on))
         refuses, warns = _what_stops_a_card(
             found, tech_lead=who_writes_cards.the_tech_lead(project))
-        if draft.target_repo and not (requirement.number and not fault):
-            refuses.append(f"`repository` ({draft.target_repo}) is not taken for a fault or a "
-                           f"small change yet: it would be filed in the default repository and "
-                           f"the card would not say so. Leave it out, and name the repository in "
-                           f"`objective`")
+        if declared := module._not_declared(draft.target_repo):
+            refuses.append(f"`repository` ({coordinate(draft.target_repo)}) is not one of this "
+                           f"product's repositories: give one of {', '.join(declared)}, or leave "
+                           f"it out for the default one")
         bad = [p for p in draft.builds_on if not isinstance(p, int) or p >= position or p < 1]
         if bad:
             refuses.append(f"builds_on {bad}: a card can only build on one listed before it "
@@ -1319,22 +1323,25 @@ def _file_plain(module, tracker, draft, base: tuple, violates: int, fault: bool,
     be written onto the card is added to `unsaid`, for the answer."""
     from dataclasses import replace
 
+    # EVERY WORD OF IT, its proofs too, as the repository it is filed in reads its paths
+    draft = module._in_repository_terms(draft, module._where_it_goes(draft.target_repo, tracker)[0])
+    named = {"repository": draft.target_repo} if draft.target_repo else {}
     if fault:
         made = module.file_defect(restated=draft.objective, reported_by=person,
                                   violates=violates or None, card=_plain_body(draft),
                                   title=draft.title, conversation=conversation, requester=person,
-                                  **({"linked": linked} if linked else {}))
+                                  **named, **({"linked": linked} if linked else {}))
     else:
         made = module.file_ticket(title=draft.title, described=draft.objective,
                                   reported_by=person, card=_plain_body(draft),
-                                  conversation=conversation, requester=person)
+                                  conversation=conversation, requester=person, **named)
     if made.ok and not made.existed:
         ref = str(made.ref).lstrip("#")
         # THE CARD BY ITS OWN REF: a board that lists a new card some seconds late is not a card
         # that has no waits
         try:
             card = tracker.get_ticket(ref)
-            waits = [f"#{str(w).lstrip('#')}" for w in [*base, *(draft.depends_on or [])]]
+            waits = [ref_label(w) for w in [*base, *(draft.depends_on or [])]]
             body = with_depends_on(card.raw, waits, by=PRODUCT_OWNER,
                                    at=datetime.now(UTC).isoformat(timespec="seconds"))
             card_text.write(tracker, ref, card.raw, with_proves_with(body, list(draft.proves_with)))
@@ -1345,7 +1352,7 @@ def _file_plain(module, tracker, draft, base: tuple, violates: int, fault: bool,
             unsaid.append(f"{_ref(ref)}: what it waits for and how its criteria are proven could "
                           f"NOT be written on it ({type(exc).__name__}). Do not tell the person it "
                           f"waits for anything; tell them it does not yet")
-        made = replace(made, ref=f"#{ref}")
+        made = replace(made, ref=ref_label(ref))
     return made
 
 
@@ -1856,8 +1863,7 @@ CARD = arguments({
                             "`after-merge`, or `manual-verify` only when the person asked to "
                             "check it by hand")}, ["must", "proof"])},
     "out_of_scope": TEXTS,
-    "repository": said(TEXT, "the source repository it changes; empty when the product has only "
-                             "one"),
+    "repository": said(TEXT, "the source repository it changes; empty for the project's own"),
     "builds_on": {"type": "array", "items": NUMBER, "description":
                   "positions (1 = first) of cards in this same list that must be delivered first"},
     "waits_for": said(TEXTS, "cards already on the board that must be delivered first, e.g. #12"),

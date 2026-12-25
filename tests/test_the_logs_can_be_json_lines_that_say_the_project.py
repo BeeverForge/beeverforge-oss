@@ -1419,11 +1419,14 @@ async def test_every_activity_runs_at_once_with_the_registry_hung_and_the_execut
 
 
 def test_the_worker_registers_the_interceptor():
-    """Reachability, read off `main`: the worker is built with it — a class nobody registers would
-    pass every case above and tag nothing."""
+    """Reachability, read off `main` and `_workers`: every worker is built with it — a class nobody
+    registers would pass every case above and tag nothing."""
     from beeverforge.runtime.temporal import worker
 
-    tree = ast.parse(inspect.getsource(worker.main))
+    assert "_workers" in {getattr(n.func, "id", "")
+                          for n in ast.walk(ast.parse(inspect.getsource(worker.main)))
+                          if isinstance(n, ast.Call)}
+    tree = ast.parse(inspect.getsource(worker._workers))
     built = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and getattr(n.func, "id", "") == "Worker"]
     assert len(built) == 1

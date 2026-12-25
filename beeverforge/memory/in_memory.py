@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -24,6 +25,10 @@ SHM = Path("/dev/shm")
 
 #: Room that must be left in memory beyond what is about to be written there.
 HEADROOM = 32 * 1024 * 1024
+
+#: What a scratch folder's name says of the process that made it: the space its id counts in, its
+#: id and when it started.
+_MADE_BY = re.compile(r"-of(\d+)\.(\d+)\.(\d+)-")
 
 
 def is_memory(path: Path) -> bool:
@@ -79,11 +84,9 @@ def memory_root() -> Path | None:
 
 
 def roots() -> list[Path]:
-    """Every folder an open home may have been left in."""
-    named = (os.environ.get(OPEN_ENV) or "").strip()
-    found = [memory_root(), disk_root()]
-    if named and named.lower() != "disk":
-        found.append(Path(named).expanduser())
+    """Every folder an open home may have been left in. A named one that is not this user's alone is
+    not among them: what is found here says which home to write to and to empty."""
+    found = [memory_root(), disk_root(), _named_on_disk()]
     return list(dict.fromkeys(r for r in found if r is not None))
 
 
@@ -99,10 +102,14 @@ def root_for(size: int = 0) -> tuple[Path, bool]:
                         "larger shared memory)", root, size, HEADROOM)
         except OSError:
             pass
+    return (_named_on_disk() if root is None else None) or disk_root(), False
+
+
+def _named_on_disk() -> Path | None:
+    """The folder `OPEN_ENV` names, when it can be had as this user's alone: one that is a link or
+    another user's is never written to."""
     named = (os.environ.get(OPEN_ENV) or "").strip()
-    if root is None and named and named.lower() != "disk":
-        return Path(named).expanduser(), False
-    return disk_root(), False
+    return _private(Path(named).expanduser()) if named and named.lower() != "disk" else None
 
 
 def scratch(prefix: str, *, size: int = 0) -> tempfile.TemporaryDirectory:
@@ -112,7 +119,44 @@ def scratch(prefix: str, *, size: int = 0) -> tempfile.TemporaryDirectory:
     if sealed.sealing_on():
         found, memory = root_for(size)
         root = found if memory else None
-    return tempfile.TemporaryDirectory(prefix=prefix, dir=root)
+    pid = os.getpid()
+    return tempfile.TemporaryDirectory(prefix=f"{prefix}of{_space()}.{pid}.{_started(pid)}-",
+                                       dir=root)
+
+
+def _space() -> str:
+    """The space this process's id counts in. Two containers that share a folder each count their
+    own processes from one, and an id of one says nothing in the other. "0" where the system
+    does not say."""
+    try:
+        return str(os.stat("/proc/self/ns/pid").st_ino)
+    except OSError:
+        return "0"
+
+
+def _started(pid: int) -> str:
+    """When the process `pid` started, as the system counts it: what tells it from a later one of
+    the same id. "0" when there is no such process, or the system does not say."""
+    try:
+        said = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return said.rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return "0"
+
+
+def sweep_scratch() -> int:
+    """The scratch folders whose process is gone, removed: a worker that died in the middle of a
+    call left what people said readable there. How many. ONLY THOSE MADE IN THIS PROCESS'S OWN
+    SPACE: of a folder another container made, nothing here can say whether its maker lives."""
+    found, here = 0, _space()
+    for root in dict.fromkeys([*roots(), Path(tempfile.gettempdir())]):
+        for one in root.glob("beeverforge-*-of*"):
+            made = _MADE_BY.search(one.name)
+            if (made and made[1] == here and not one.is_symlink()
+                    and _started(int(made[2])) != made[3]):
+                shutil.rmtree(one, ignore_errors=True)
+                found += 1
+    return found
 
 
 def said() -> tuple[int, str]:
@@ -122,6 +166,7 @@ def said() -> tuple[int, str]:
         free = shutil.disk_usage(root).free // (1 << 20)
         return logging.INFO, (f"while a turn is answered its files are in memory ({root}, "
                               f"{free} MB free)")
-    return logging.WARNING, (f"while a turn is answered its files are ON THE DISK ({disk_root()}) "
+    where = _named_on_disk() or disk_root()
+    return logging.WARNING, (f"while a turn is answered its files are ON THE DISK ({where}) "
                              f"and are removed when it ends: no memory filesystem is to be had "
                              f"here ({OPEN_ENV})")

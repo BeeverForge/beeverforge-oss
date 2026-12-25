@@ -366,13 +366,6 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `runtime/temporal/conversation.py::HEARD_CHARS` | `4000` | one message shown to a room's other members | its end is cut | `silent` | — |
 | `runtime/temporal/conversation.py::HEARD` | `32` | messages kept for them | the oldest go | `silent` | — |
 | `runtime/temporal/conversation.py::OUTBOX` | `64` | published entries kept for a transport | the oldest go; the transcript holds them | `silent` | — |
-| `product/followup.py::_REPLY_MAX_WORDS` | `60` | the words of a yes | a longer yes is not performed | `silent` | — |
-| `product/followup.py::_ACCEPTANCE_MAX_WORDS` | `10` | the words of "it worked" | a longer answer is read as conversation | `silent` | — |
-| `product/followup.py::_QUESTION_AFTER_WORDS` | `8` | a reply with a question in it | it is not read as an answer | `silent` | — |
-| `product/followup.py::CHASE_AFTER_HOURS` | `48.0` | a question nobody answered | one reminder is sent | `said` | — |
-| `product/followup.py::ACCEPTANCE_AFTER_HOURS` | `72.0` | a delivery nobody said worked | a reminder is sent; no setting and no act says "not now" | `said` | — |
-| `product/followup.py::DECISION_AFTER_HOURS` | `48.0` | a decision nobody made | one reminder is sent | `said` | — |
-| `product/followup.py::MAX_QUESTIONS_PER_PASS` | `3` | questions one pass asks | the rest wait for a later pass | `silent` | — |
 | `product/staging.py::PROPOSAL_TTL_SECONDS` | `2 * 60 * 60` | how long a proposal may be confirmed | a later yes confirms nothing, and is told | `said` | — |
 | `product/staging.py::_MAX_PENDING` | `200` | proposals kept | the oldest goes | `silent` | — |
 | `product/cards.py::QUESTION_TTL_SECONDS` | `2 * 60 * 60` | how long a held question waits | the answer finds no question | `silent` | — |
@@ -381,8 +374,6 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/case.py::_ASKED_MAX` | `200` | one question of an intake | its end is cut | `silent` | — |
 | `product/case.py::_MAX_CASES` | `500` | intakes of one project | the oldest goes | `silent` | — |
 | `product/role.py::BATCH_LIMIT` | `20` | decisions one proposal carries | the rest are named and come next | `said` | — |
-| `product/role.py::SEARCH_ROUNDS` | `2` | searches of one turn, in rounds | the role answers with what it found, and is told | `said` | — |
-| `product/role.py::SEARCHES_PER_ROUND` | `3` | searches of one round | the rest are not made | `said` | — |
 | `product/role.py::TESTS_PER_REPLY` | `3` | cards a reply gives test evidence of | the rest are not read | `silent` | — |
 | `product/role.py::NOTICES_PER_REPLY` | `2` | notices one reply carries | the rest are left to the log | `logged` | — |
 | `product/from_chat.py::INGEST_SECONDS` | `90` | the reading of a file just filed | it is read by a later pass | `said` | — |
@@ -403,7 +394,6 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/known.py::QUESTION_MAX` | `200` | the first question quoted | its end is cut | `silent` | — |
 | `product/sight.py::MAX_LINES` | `14` | blind spots told | the rest are counted | `said` | — |
 | `product/sight.py::MAX_CHARS` | `2600` | the same in characters | the rest are counted | `said` | — |
-| `product/voice.py::_GIST_CHARS` | `160` | a one-line gist | cut, with a mark | `said` | — |
 | `product/voice.py::INSTRUCTION_QUOTED` | `120` | an instruction quoted back | cut, with a mark | `said` | — |
 | `product/confidence.py::MAX_LINES` | `5` | remembered views in a prompt | the rest are left out | `silent` | — |
 | `product/confidence.py::MAX_CHARS` | `1000` | the same in characters | the rest are left out | `silent` | — |
@@ -417,7 +407,6 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/requirement_view.py::MAX_ITEMS` | `200` | conditions and cards a requirement's page shows | the rest are not shown | `silent` | — |
 | `product/shared.py::MAX_ABOUT` | `600` | what a shared conversation is about | its end is cut | `silent` | — |
 | `product/action_sessions.py::MAX_ANSWER` | `600` | an answer kept on a Needs Action entry | its end is cut | `silent` | — |
-| `product/last_asked.py::ROWS` | `24` | rows read to find what the role last asked | the answer is "unknown" | `said` | — |
 | `product/techlead_asks.py::MAX_TEXT` | `400` | a question and its answer on the list | its end is cut | `silent` | — |
 | `product/techlead_asks.py::MAX_LISTED` | `30` | requests a list shows | older ones are not listed | `silent` | — |
 
@@ -428,7 +417,6 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/cards.py::TITLE_LIMIT` | `80` | a card's title | the role writes it again; then it is shortened with a mark | `said` | — |
 | `product/cards.py::ATTEMPTS` | `2` | drafts of one card | the person is told what is still wrong | `said` | — |
 | `product/adjust.py::INSTRUCTION_LIMIT` | `2000` | an adjust instruction | it is refused, with both sizes | `refused` | — |
-| `product/adjust.py::ATTEMPTS` | `2` | drafts of one | the person is asked again | `said` | — |
 | `product/sizing.py::CONVENTION_CHARS` | `1500` | one convention file in a breakdown (#1008) | cut, with the bound and the path | `said` | — |
 | `product/sizing.py::CONVENTIONS_PER_REPOSITORY` | `6` | convention files in it | the rest are named | `said` | — |
 | `product/sizing.py::ADRS_PER_REPOSITORY` | `80` | decision records in it | the rest are counted | `said` | — |
@@ -441,9 +429,6 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/queue.py::_OBJECTIVE_CHARS` | `240` | a candidate's objective | cut, with a mark | `said` | — |
 | `product/queue.py::_CRITERIA_PER_CARD` | `4` | a candidate's criteria | the rest are counted | `said` | — |
 | `product/queue.py::_CRITERION_CHARS` | `160` | one criterion | cut, with a mark | `said` | — |
-| `product/plans.py::_TITLE_MAX` | `200` | a part's title in a plan | its end is cut | `silent` | — |
-| `product/plans.py::_ITEMS_MAX` | `30` | the parts of a plan | the 31st and later are dropped | `silent` | — |
-| `product/plans.py::_BLOCK_ITEMS` | `20` | parts a prompt lists | the rest are counted | `said` | — |
 | `product/board.py::_LIMIT` | `300` | cards of a board read without a window | the rest are missing from the answer | `silent` | — |
 | `product/board_view.py::MAX_DONE` | `30` | finished cards shown | the count is whole | `said` | — |
 | `product/parked.py::RUNNING_LIMIT` | `200` | running jobs one read lists | the rest are missing from the answer | `logged` | — |
@@ -474,6 +459,10 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/documents_view.py::MAX_BLOCKS` | `4000` | blocks of a document shown | the rest are not shown | `silent` | — |
 | `product/documents_view.py::MAX_PASSAGES` | `5` | passages of a card shown | the rest are not shown | `silent` | — |
 | `product/documents_view.py::MAX_USERS` | `100` | cards that use a document | the rest are not shown | `silent` | — |
+| `runtime/product_found.py::FILES` | `5` | lent files a search names to a job's pass | the brief says the list may miss files | `said` | — |
+| `runtime/product_found.py::EXCERPT_CHARS` | `600` | what is quoted of each | its end is cut | `silent` | — |
+| `runtime/product_found.py::QUERY_CHARS` | `4000` | the card's words that are searched for | the rest are not searched for | `silent` | — |
+| `runtime/product_found.py::WAIT_SECONDS` | `20.0` | seconds a pass waits for that search | it goes on without it | `logged` | — |
 | `product/importing.py::MAX_FILES` | `2000` | files of one import | it is refused, with the bound | `refused` | — |
 | `product/importing.py::MAX_TOTAL_BYTES` | `256 * 1024 * 1024` | bytes of one import | it is refused, with the bound | `refused` | — |
 | `product/importing.py::MAX_QUESTIONS` | `100` | questions a manifest brings | the rest are dropped | `silent` | — |
@@ -517,9 +506,6 @@ card or a review comes to, so each needs one before its default is changed or de
 
 | bound | what a replay would have to show |
 |---|---|
-| `product/followup.py::_REPLY_MAX_WORDS` | how long the confirmations are that people really write |
-| `product/followup.py::_ACCEPTANCE_MAX_WORDS` | how long the answers are to "did it work?" |
-| `product/followup.py::ACCEPTANCE_AFTER_HOURS` | how long after a delivery people try it |
 | `memory/thread.py::THRESHOLD` | how long a conversation is when a detail said in it is still needed |
 | `memory/thread.py::KEEP_RECENT` | how far back the details that matter are |
 | `product/cards.py::TITLE_LIMIT` | how long the titles are that a breakdown writes |
@@ -560,7 +546,6 @@ entry of a store: the work does not rest on what is lost.
   `product/lacking.py::_STEM`, `techlead/pack.py::_MIN_BODY`.
 - **How many names a sentence says before it counts the rest, and how much of one it quotes**:
   `product/blockers.py::_NAMED`, `product/blockers.py::SHOWN`,
-  `product/board_claims.py::NAMED`,
   `product/confirm.py::REASONS_MAX`, 
   `product/queueing.py::NAMED_MAX`, `product/sight.py::NAMED`, `product/voice.py::APPROVERS_NAMED`,
   `product/action_sessions.py::MAX_LAST`, `product/agenda.py::_WHAT_CHARS`,

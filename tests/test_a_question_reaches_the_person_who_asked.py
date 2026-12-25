@@ -448,8 +448,7 @@ def test_the_sweep_is_scheduled_not_only_registered():
     assert schedule.CARD_QUESTION_EVERY_HOURS == 1
     assert acts.card_question_sweep in worker.WORKER_ACTIVITIES
     assert acts.gather_context in worker.WORKER_ACTIVITIES
-    wsrc = Path("beeverforge/runtime/temporal/worker.py").read_text(encoding="utf-8")
-    assert "CardQuestionSweepWorkflow," in wsrc.split("workflows=[")[1].split("]")[0]
+    assert "CardQuestionSweepWorkflow" in [w.__name__ for w in worker.WORKER_WORKFLOWS]
 
 
 def test_a_role_of_the_factory_is_nobody_to_ask():

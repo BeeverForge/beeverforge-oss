@@ -959,8 +959,7 @@ def test_the_worker_runs_the_workflow_and_every_step_it_calls():
     for step in ("preview_materialise", "preview_plan", "preview_up", "preview_watch",
                  "preview_logs", "preview_down"):
         assert getattr(activities, step) in worker.WORKER_ACTIVITIES, step
-    src = Path(worker.__file__).read_text()
-    assert "PreviewWorkflow" in src.split("workflows=[")[1].split("]")[0]
+    assert "PreviewWorkflow" in [w.__name__ for w in worker.WORKER_WORKFLOWS]
 
 
 def test_an_activity_heartbeats_the_step_it_is_on(monkeypatch):

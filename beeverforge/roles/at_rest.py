@@ -8,6 +8,10 @@ WHAT STAYS IN THE HOME ITSELF (`STAYS`) is what somebody reads or writes outside
 turn run again after a dead worker must find (the record of its tools' calls, sealed line by
 line), and the work (the Tech Lead's bench and its record of stops). Everything else is packed.
 
+A CONVERSATION DELETED WHILE IT IS ANSWERED takes the marker the turn laid in its home, and the
+turn then writes nothing of it back (`Desk.deleted`) and makes no key for it: the key is had when
+the turn opens, and what is sealed after asks for that one alone.
+
 A WORKER THAT DIED MID-TURN leaves the open folder and its marker (`open.json`). It is packed by
 the next turn of that conversation, or at start-up. Where the folder was in memory and the machine
 or the container started again, it is gone, and the last pack is what the next turn opens.
@@ -22,9 +26,11 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import tarfile
 import tempfile
+import time
 import uuid
 import zlib
 from collections.abc import Iterator
@@ -40,10 +46,16 @@ _MARKER = "open.json"
 #: A file laid in the home while a turn has it open: a deleted conversation takes it, and the turn
 #: that was running then writes nothing back.
 _TAKEN = ".taken-"
+#: How old a folder with no marker is before a start removes it: a turn lays the marker last, so a
+#: young one may be another process's that is opening now.
+_HALF_OPEN_SECONDS = 3600.0
 
-#: The homes this process has open for a turn now, and where. Read and written under the home's
-#: turn lock alone, so an entry met there is this very thread's.
-_OPEN: dict[str, Path] = {}
+#: The name of an open folder: the home's digest and the turn's own (`_open`).
+_BOX = re.compile(r"[0-9a-f]{16}-[0-9a-f]{12}")
+
+#: The homes this process has open for a turn now: where, and the turn's marker. Read and written
+#: under the home's turn lock alone, so an entry met there is this very thread's.
+_OPEN: dict[str, tuple[Path, str, bool]] = {}
 
 STAYS = frozenset({
     PACK, "turn.lock", "a-turn-is-waiting", "untold.jsonl", "turns", "filed.jsonl", "rows.jsonl",
@@ -77,34 +89,65 @@ def answering(desk) -> Iterator[None]:
     open folder until this ends, and `desk.beside` the home itself throughout."""
     home = desk.home
     project, conversation = desk.project, key_of(desk.conversation)
-    if box := _OPEN.get(_digest(home)):
+    if held := _OPEN.get(_digest(home)):
         # A TURN INSIDE A TURN: a tool of the turn that holds this home told something here, and
         # the home's lock lets the same thread in again. It works in the folder that is open, and
         # the turn that opened it packs it.
+        box, taken, keyed = held
         was = desk.home, desk.scratch, desk.shown
         desk.home, desk.scratch, desk.shown = box / home.name, box / "tmp", box / "found"
+        desk.taken, desk.keyed = home / taken, keyed
         try:
             yield
         finally:
+            _ends(desk, home / taken)
             desk.home, desk.scratch, desk.shown = was
         return
+    keyed = sealed.key_ready(project, conversation)
     _recover(home)
     if not sealed.sealing_on():
         _unpack_in_place(project, conversation, home)
-        yield
+        desk.taken = home / _take(home)
+        try:
+            yield
+        finally:
+            taken = desk.taken
+            _ends(desk, taken)
+            taken.unlink(missing_ok=True)
         return
-    box, taken = _open(project, conversation, home)
+    box, taken = _open(project, conversation, home, keyed)
     desk.home, desk.scratch, desk.shown = box / home.name, box / "tmp", box / "found"
-    _OPEN[_digest(home)] = box
+    desk.taken, desk.keyed = home / taken, keyed
+    _OPEN[_digest(home)] = box, taken, keyed
     try:
         yield
     finally:
+        _ends(desk, home / taken)
         desk.home, desk.scratch, desk.shown = home, None, None
         _OPEN.pop(_digest(home), None)
-        _close(box, home, project, conversation, taken)
+        _close(box, home, project, conversation, taken, keyed)
 
 
-def _open(project, conversation: str, home: Path) -> tuple[Path, str]:
+def _take(home: Path) -> str:
+    taken = f"{_TAKEN}{uuid.uuid4().hex}"
+    (home / taken).touch()
+    return taken
+
+
+def _ends(desk, marker: Path) -> None:
+    """Whether the conversation was deleted, kept on the desk before the marker goes with the
+    turn."""
+    desk.gone = not marker.exists()
+    desk.taken = None
+
+
+def _boxes(home: Path) -> list[Path]:
+    """The folders of `home` that are open, or were left open."""
+    return [box for root in in_memory.roots() for box in root.glob(f"{_digest(home)}*")
+            if box.is_dir()]
+
+
+def _open(project, conversation: str, home: Path, keyed: bool) -> tuple[Path, str]:
     """The pack (or, before there was one, the readable files) laid out in a folder of its own."""
     if left := _left_open(home):
         return left
@@ -119,8 +162,9 @@ def _open(project, conversation: str, home: Path) -> tuple[Path, str]:
                    for f in ([one] if one.is_file() else one.rglob("*"))
                    if f.is_file() and not f.is_symlink())
     root, _memory = in_memory.root_for(2 * size)
-    box = root / _digest(home)
-    shutil.rmtree(box, ignore_errors=True)
+    # A NAME OF THIS TURN'S OWN: a turn whose conversation was deleted may still be running when
+    # the next one opens, and must not write into that one's folder
+    box = root / f"{_digest(home)}-{uuid.uuid4().hex[:12]}"
     opened = box / home.name
     for one in (root, box, opened, box / "tmp", box / "found"):
         one.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -133,20 +177,17 @@ def _open(project, conversation: str, home: Path) -> tuple[Path, str]:
                 shutil.copytree(one, opened / one.name, symlinks=True)
             else:
                 shutil.copy2(one, opened / one.name)
-    taken = _TAKEN + uuid.uuid4().hex
-    (home / taken).touch()
-    # LAST: a folder with no marker was never whole, and is thrown away rather than packed
+    taken = _take(home)
     (box / _MARKER).write_text(json.dumps(
         {"scope": sealed._scope(project), "conversation": conversation, "home": str(home),
-         "taken": taken}), encoding="utf-8")
+         "taken": taken, "keyed": keyed}), encoding="utf-8")
     return box, taken
 
 
 def _left_open(home: Path) -> tuple[Path, str] | None:
     """The folder of an earlier turn that `_recover` could not pack just now (a full disk), gone on
     with as it is: it is newer than the pack, and laying the pack over it would lose that turn."""
-    for root in in_memory.roots():
-        box = root / _digest(home)
+    for box in _boxes(home):
         try:
             taken = str(json.loads((box / _MARKER).read_text(encoding="utf-8"))["taken"])
         except (OSError, ValueError, KeyError, TypeError):
@@ -186,7 +227,7 @@ def _readable(home: Path) -> list[Path]:
             and (one.is_dir() or one.is_file())]
 
 
-def _close(box: Path, home: Path, project, conversation: str, taken: str) -> None:
+def _close(box: Path, home: Path, project, conversation: str, taken: str, keyed: bool) -> None:
     """The open folder packed, sealed and put in place whole, then removed with anything readable
     in the home. A pack that cannot be written leaves the folder for the next look; it never
     takes the turn's answer with it."""
@@ -194,10 +235,22 @@ def _close(box: Path, home: Path, project, conversation: str, taken: str) -> Non
         shutil.rmtree(box, ignore_errors=True)
         return
     try:
-        _write_pack(box / home.name, home, project, conversation)
+        blob = _write_pack(box / home.name, home, project, conversation, make=not keyed)
     except Exception as exc:  # noqa: BLE001 — said, and tried again by `_recover`
+        if not (home / taken).exists():     # deleted while it was packed
+            shutil.rmtree(box, ignore_errors=True)
+            return
         log.error("BEEVERFORGE_SESSION_NOT_PACKED %s (%s): it stays open at %s until the next "
                   "turn of this conversation or the next start", home.name, str(exc)[:200], box)
+        return
+    # ASKED AGAIN, because a deletion takes no turn lock: it takes the marker before it erases
+    # anything (`deleting`), so a marker still here means the deletion comes after this pack and
+    # takes it; a marker gone means the pack may have landed behind it, and it is taken out
+    if not (home / taken).exists():
+        with contextlib.suppress(OSError):
+            if (home / PACK).read_bytes() == blob:      # never a later turn's own
+                (home / PACK).unlink()
+        shutil.rmtree(box, ignore_errors=True)
         return
     for one in _readable(home):
         if one.is_dir():
@@ -212,14 +265,14 @@ def _close(box: Path, home: Path, project, conversation: str, taken: str) -> Non
     shutil.rmtree(box, ignore_errors=True)
 
 
-def _write_pack(opened: Path, home: Path, project, conversation: str) -> None:
+def _write_pack(opened: Path, home: Path, project, conversation: str, *, make: bool) -> bytes:
     held = io.BytesIO()
     with tarfile.open(fileobj=held, mode="w:gz", compresslevel=1) as tar:
         for one in sorted(opened.iterdir()):
             # files and folders only: a link or a socket of the harness's says nothing to keep
             tar.add(one, arcname=one.name,
                     filter=lambda m: m if m.isreg() or m.isdir() else None)
-    blob = sealed.seal_bytes(project, conversation, held.getvalue(), place=PLACE)
+    blob = sealed.seal_bytes(project, conversation, held.getvalue(), place=PLACE, make=make)
     fd, tmp = tempfile.mkstemp(dir=home, prefix=".writing-")
     try:
         with os.fdopen(fd, "wb") as out:
@@ -230,14 +283,13 @@ def _write_pack(opened: Path, home: Path, project, conversation: str) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    return blob
 
 
 def _recover(home: Path) -> None:
     """A folder of `home` that a turn left open, packed. Only under the home's turn lock."""
-    for root in in_memory.roots():
-        box = root / _digest(home)
-        if box.is_dir():
-            _put_away(box)
+    for box in _boxes(home):
+        _put_away(box)
 
 
 def _put_away(box: Path) -> None:
@@ -249,7 +301,7 @@ def _put_away(box: Path) -> None:
         return
     log.warning("BEEVERFORGE_SESSION_FOUND_OPEN %s: a turn did not end; it is packed now",
                 home.name)
-    _close(box, home, row["scope"], row["conversation"], taken)
+    _close(box, home, row["scope"], row["conversation"], taken, bool(row.get("keyed")))
 
 
 def _unpack_in_place(project, conversation: str, home: Path) -> None:
@@ -260,20 +312,43 @@ def _unpack_in_place(project, conversation: str, home: Path) -> None:
     (home / PACK).unlink(missing_ok=True)
 
 
+def deleting(home: Path) -> None:
+    """A deletion of `home` begins: the turns running in it are told before anything is erased
+    (`Desk.deleted`), by their markers going."""
+    for marker in home.glob(f"{_TAKEN}*"):
+        with contextlib.suppress(OSError):
+            marker.unlink()
+
+
 def forget(home: Path) -> None:
     """What is open of a home that is being deleted, removed. A process that does not reach the
     folder (another container's memory) leaves it to the turn, which writes nothing back."""
-    for root in in_memory.roots():
-        shutil.rmtree(root / _digest(home), ignore_errors=True)
+    for box in _boxes(home):
+        shutil.rmtree(box, ignore_errors=True)
+
+
+def _half_open(box: Path) -> bool:
+    """A folder whose turn died before it was whole: the home still has everything it holds."""
+    try:
+        return (_BOX.fullmatch(box.name) is not None and box.is_dir() and not box.is_symlink()
+                and not (box / _MARKER).exists()
+                and time.time() - box.stat().st_mtime > _HALF_OPEN_SECONDS)
+    except OSError:
+        return False
 
 
 def sweep() -> int:
-    """Every home left open with no turn running, packed. How many were looked at."""
+    """Every home left open with no turn running, packed, and the scratch folders of processes
+    that are gone, removed. How many were looked at."""
     from beeverforge.locks import Waited
     from beeverforge.roles import places
 
-    found = 0
+    found = in_memory.sweep_scratch()
     for root in in_memory.roots():
+        for box in root.glob("*-*"):
+            if _half_open(box):
+                shutil.rmtree(box, ignore_errors=True)
+                found += 1
         for marker in root.glob(f"*/{_MARKER}"):
             try:
                 home = Path(json.loads(marker.read_text(encoding="utf-8"))["home"])
