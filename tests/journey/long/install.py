@@ -224,15 +224,20 @@ class Installation:
         for project in sorted(projects):
             label = f"label=com.docker.compose.project={project}"
             for kind in ("network", "volume"):
-                found = self._docker(kind, "ls", "-q", "--filter", label).out.split()
+                found = self._docker(kind, "ls", "-q", "--filter", label, check=True).out.split()
                 if found:
                     self._docker(kind, "rm", *found, check=True)
             # the preview's edge network is created beside its compose project, not by it
-            self._docker("network", "rm", f"{project}-edge")
+            edge = f"{project}-edge"
+            if self._docker("network", "ls", "-q", "--filter", f"name=^{edge}$", check=True).out.strip():
+                self._docker("network", "rm", edge, check=True)
 
     def _images(self) -> None:
-        for image in self.built:
-            self._docker("image", "rm", image)
+        # a build that failed left some of them unmade; one that is here and stays is said
+        here = [image for image in self.built
+                if self._docker("image", "ls", "-q", image, check=True).out.strip()]
+        if here:
+            self._docker("image", "rm", *here, check=True)
 
     def _forget(self) -> None:
         (self.dir / ".env.compose").unlink(missing_ok=True)

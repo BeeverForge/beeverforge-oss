@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -124,6 +125,15 @@ def test_a_deploy_records_the_commit_each_environment_runs(product, tmp_path, mo
     with pytest.raises(RuntimeError, match="no room left"):
         product.deploy("staging")
     assert product.record("staging") is None, "a failed deploy still says what it runs"
+
+    # taken down by this checkout's own files, never one of the folder it is called from
+    product.take_down("production")
+    down = asked.read_text().splitlines()[-1]
+    assert " down --volumes " in down and product.record("production") is None
+    given = re.findall(r"-f (\S+)", down)
+    assert [Path(f).relative_to(product.context.checkout.resolve()).as_posix() for f in given] == [
+        ".beeverforge/preview.compose.yml", "deploy/environment.compose.yml"]
+    assert all(Path(f).is_file() for f in given)
 
 
 # ── a preview of a change across two repositories ──

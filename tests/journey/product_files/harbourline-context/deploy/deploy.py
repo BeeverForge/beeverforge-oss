@@ -34,6 +34,12 @@ def compose_project(environment: str, state: Path) -> str:
     return f"harbourline-{environment}-{mark}"
 
 
+def files(context: Path) -> list:
+    """What composes an environment, out of a checkout of the context repository."""
+    return ["-f", context / ".beeverforge" / "preview.compose.yml",
+            "-f", context / "deploy" / "environment.compose.yml"]
+
+
 def main(argv=None) -> None:
     ask = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ask.add_argument("environment", choices=ENVIRONMENTS)
@@ -49,8 +55,10 @@ def main(argv=None) -> None:
     record = state / f"{given.environment}.json"
     source = state / given.environment
     if given.down:
-        run("docker", "compose", "-p", project, "down", "--volumes", "--remove-orphans",
-            "--rmi", "local")
+        # this checkout's own files, never one of the folder it is called from
+        run("docker", "compose", "-p", project, *files(Path(__file__).resolve().parents[1]),
+            "down", "--volumes", "--remove-orphans", "--rmi", "local",
+            env={**os.environ, "API_COMMIT": "", "WEB_COMMIT": ""})
         record.unlink(missing_ok=True)
         shutil.rmtree(source, ignore_errors=True)
         return
@@ -69,9 +77,7 @@ def main(argv=None) -> None:
         commits[name] = sha
 
     context = source / CONTEXT
-    compose = ["docker", "compose", "-p", project,
-               "-f", context / ".beeverforge" / "preview.compose.yml",
-               "-f", context / "deploy" / "environment.compose.yml"]
+    compose = ["docker", "compose", "-p", project, *files(context)]
     env = {**os.environ, "API_COMMIT": commits["harbourline"],
            "WEB_COMMIT": commits["harbourline-web"],
            "WEB_PORT": str(given.web_port or "")}
