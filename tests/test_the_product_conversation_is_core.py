@@ -653,11 +653,16 @@ def test_the_token_gate_handed_NO_transport_builds_the_module_as_the_channel_s(m
 
 
 @pytest.fixture()
-def durable_store(monkeypatch):
+def durable_store(monkeypatch, tmp_path):
     """The store the panel's route reads its pending list from and `remember` mirrors into — in
-    memory, patched at the two seams `messages` itself resolves (the panel test's own fixture)."""
+    memory, patched at the two seams `messages` itself resolves (the panel test's own fixture).
+
+    ONE KEYS FOLDER FOR THE WHOLE TEST: a staged proposal rests sealed with its conversation's
+    key, the folder of keys is beside the registry unless it is named, and the route's test names
+    another registry after the proposal is staged."""
     from tests.test_the_panel_is_a_channel import _Sink
 
+    monkeypatch.setenv("BEEVERFORGE_KEYS_DIR", str(tmp_path / "keys"))
     store = _Sink()
     monkeypatch.setattr(SINK_DOOR, lambda: store)
     monkeypatch.setattr("beeverforge.observability.query.records_of_kind",

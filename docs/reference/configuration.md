@@ -658,6 +658,10 @@ grows. Files an earlier version wrote are cleaned at their next use.
 Each conversation has a key of its own, kept wrapped by the installation's key in the keys folder.
 **Deleting a conversation deletes its key**, so no copy of what it sealed opens again.
 
+**A proposal waiting for its yes is sealed too.** What the role proposes to record is still the
+conversation until somebody says yes to it. Then it is the requirement, the fact or the card: the
+work, which rests readable for whoever does it.
+
 **The installation's key** is looked for in this order:
 
 1. the Azure Key Vault secret whose whole address `BEEVERFORGE_SEAL_VAULT_URL` names

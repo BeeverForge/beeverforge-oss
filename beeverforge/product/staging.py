@@ -678,7 +678,7 @@ def remember(thread: str, entry: dict, *, lang=None, project=None, person: str =
                              _proposal_summary(entry, language=lang)
                              or _labels(lang)["waiting"],
                              token=proposal_token(thread, entry), approve=approve, reject=reject,
-                             channel=where, payload=_freeze(entry))
+                             channel=where, payload=_freeze(entry), said_in=project)
         except Exception:  # noqa: BLE001 — the mirror is additive; the staging is not
             log.info("could not mirror the staged proposal onto the panel", exc_info=True)
         # …AND THE WRITTEN NOTICE WITH THE TOMBSTONE (#452): another process must not tell this
