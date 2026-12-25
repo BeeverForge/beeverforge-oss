@@ -31,11 +31,13 @@ class InstallAndProve:
         installation.install()
         run.state["installed"] = True
 
-        done = platform.cli("preflight", "--json", check=False)
+        done = installation.on_this_machine("preflight", "--json")
         report = parsed(done.out)
         run.records["preflight"] = report
-        self._remedies(run, "preflight", report.get("findings") or report.get("checks") or [])
-        run.require("preflight is green", done.code == 0, done.out[-1500:])
+        findings = report.get("findings") or []
+        self._remedies(run, "preflight", findings)
+        run.require("preflight is green", done.code == 0,
+                    [f for f in findings if f.get("ok") is False] or (done.err or done.out)[-1500:])
 
         product = synthetic.generate(installation.repos / "product")
         run.state["product"] = product

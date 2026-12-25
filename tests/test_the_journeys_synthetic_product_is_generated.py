@@ -164,6 +164,38 @@ def test_a_change_across_two_repositories_is_planned_as_one_preview(product, tmp
         "harbourline", "harbourline-web"]
 
 
+def test_the_proof_brings_up_the_whole_product_its_context_repository_declares(
+        product, tmp_path, monkeypatch):
+    """`preview prove` read the project's own repository alone, and said of this product that it
+    declares no preview (found by the first live run of the long journey)."""
+    from beeverforge.adapters.preview import compose
+    from beeverforge.preview.plan import PreviewUp
+
+    project, _ = bed.a_change_across_two_repositories(product, tmp_path, monkeypatch)
+    proved = []
+
+    class Proves(bed.NothingRuns):
+        def prove(self, planned):
+            proved.append(planned)
+            return PreviewUp(ok=True)
+
+    def recorded(argv, **kw):
+        [root] = (tmp_path / "work").glob("*/base")
+        return subprocess.CompletedProcess(
+            argv, 0, RECORDED.read_text().replace('"/pv/', f'"{root.parent}/'), "")
+
+    monkeypatch.setattr(compose, "_as_run", recorded)
+    up = compose.prove_project(project, Proves())
+
+    assert up.ok, up.why
+    [planned] = proved
+    assert set(planned.expose) == {"api", "web"}
+    assert {t.repo for t in planned.layout.trees.values()} == {
+        "harbourline", "harbourline-web", "harbourline-context"}
+    assert not any(t.has_change for t in planned.layout.trees.values())
+    assert not list((tmp_path / "work").glob("*/base")), "the proof left its checkout behind"
+
+
 def test_the_recorded_document_is_of_the_services_the_product_declares(product):
     from beeverforge.util import yaml_io
 

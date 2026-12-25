@@ -330,6 +330,24 @@ def _product(project, unit, live, forge, *, shape, ctx, world: World) -> Layout 
                                more=more, context=shape.context_dir)
 
 
+def base_of(project, unit, *, world: World | None = None) -> Layout | Refused:
+    """What `preview prove` brings up: the base of what a card of this project is previewed as —
+    the whole product, when the context repository declares its preview, or the project's own
+    repository — with no change in any tree."""
+    world = world or World()
+    try:
+        ctx = world.product(project)
+    except Exception as exc:  # noqa: BLE001 — the reason is the finding
+        return Refused(reasons=(f"the product this project belongs to could not be read: "
+                                f"{demand.redact(str(exc))[:200]}",))
+    shape = _shape(ctx, project)
+    if isinstance(shape, Refused):
+        return shape
+    if shape is None:
+        return compose.materialise(unit, project)
+    return _product(project, unit, [], None, shape=shape, ctx=ctx, world=world)
+
+
 # ── 2. plan ─────────────────────────────────────────────────────────────────────────────────────
 
 
