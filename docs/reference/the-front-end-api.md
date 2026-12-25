@@ -293,6 +293,8 @@ means any credential the deployment issued.
 | GET | `/api/v1/product/{project}/system` | product | one product's system layer as its context repository publishes it — components, links, interfaces and their operations, databases, queues, infrastructure, decision records and what could not be derived, every entry cited, names and never a value; `state` says `published`, `not-published` or `unreadable` with `why`, and the map's fields are null unless it was read; a project with no product role is the same 404 an unknown project is |
 | GET | `/api/v1/projects` | floor | the projects this deployment runs |
 | GET | `/api/v1/promote/{project}/{issue}` | floor | what the production approval asks: the version, the bumps, the approvers |
+| GET | `/api/v1/tasks/{project}` | floor | a project's tasks that went badly between `since` and `until` (the last 30 days when not named), each with why: a repair pass, a park, resumption or adjustment, a review that judged nothing, or a cost at or above `min_cost`; filtered by `reason` and `min_repairs`, paged by `cursor` and `limit` (below) |
+| GET | `/api/v1/tasks/{project}/{ref}` | floor | one task's records: attempts, parks, reviews with the criteria each recorded, gate results and pull request (below) |
 | GET | `/api/v1/temporal/jobs` | floor | the jobs, live, from the durable engine |
 | GET | `/api/v1/version` | floor | which version this deployment runs, and every add-on installed into it (below) |
 | GET | `/api/v1/vocabulary` | every credential | the words the server owns, and the name this deployment gives its panel (below) |
@@ -319,6 +321,22 @@ projects only ([ADR-0057](../adr/0057-who-may-act-is-one-decision-and-a-producti
 `beeverforge audit`, on the host, reads the same function with the same options.
 A confined credential reads the records of its projects only, with `confined_to`. A refusal for a
 project outside a confinement is recorded without the project's name.
+
+**The tasks that went badly.** `GET /api/v1/tasks/{project}` reads the records that already
+exist: the metrics store's passes and jobs, the card record and the job journals on this
+deployment. `repairs` counts repair passes, `interventions` parks, resumptions and adjustments,
+`inconclusive_reviews` reviews that did not complete or never ran, and `cost_usd` the passes that
+reported a price. A number nothing recorded is `null`, never `0`; `not_recorded` counts, over every
+card with something recorded in the window (`in_window`), how many lack each, so a task absent from
+the list is not shown to be fine. A card is in the window when anything recorded about it falls in
+it, and its numbers cover its whole record. A page is `limit` tasks (1 to 200, default 50), newest
+first; `next_cursor` asks for the next. An unreadable store is a 503, and `store` is `none` where
+none is kept. `GET /api/v1/tasks/{project}/{ref}` is one task: `ref` also opens the card
+(`/api/v1/cards/{project}/{ref}`) and its journal (`/api/jobs/{project}/{ref}/events`). Its
+`reviews` and `gates` come from the journal (`journal`: `read`, `absent` or `unreadable`), the
+newest 20 and 50. Each review's `criteria` says what that attempt recorded about the criteria it
+used; no review records them yet, and the configuration in force now is never shown in their place.
+`acceptance` is `null`: the result per criterion is on the pull request, not in these records.
 
 **Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), served
 whether or not the default front end is on, and the same description is committed with the code
