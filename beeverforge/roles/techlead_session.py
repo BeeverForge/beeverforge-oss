@@ -169,7 +169,8 @@ def wake(project, stop: Wake, *, before: int = 0, again: bool = False, module=No
                           getattr(agent, "name", type(agent).__name__))
                 return ""
             desk = Desk(project, person="techlead", conversation=conversation(project),
-                        turn=f"{stop.key}#{before}", home=at_home, shelf=places.shelf(project),
+                        turn=_turn_of(at_home, stop, before), home=at_home,
+                        shelf=places.shelf(project),
                         via="techlead")
             sandbox, ground, desk.ground = _the_ground(module, project, at_home)
 
@@ -191,6 +192,20 @@ def wake(project, stop: Wake, *, before: int = 0, again: bool = False, module=No
                  f"{act.act} {act.on}{'' if act.written else ' (not done)'}".strip()
                  for act in acts), " ".join(text.split())[:400])
     return text
+
+
+def _turn_of(at_home: Path, stop: Wake, before: int) -> str:
+    """The name of the turn this telling is: the stop, how often it was answered before, and SINCE
+    WHEN IT IS TOLD (the `first` of its row, which `_begin` lays and which goes when the stop does).
+
+    SEEN IN USE (#1623). A queue stood idle behind the same card twice, hours apart, with a job in
+    between. Both tellings were `idle:5#0`, and what a turn's tools did is kept under its name, for
+    a turn that is cut and run again: the second read the first's card as an earlier try of itself,
+    refused to write another, and counted that card among its own acts. A turn cut and run again,
+    or told again before it was ever answered, is still the same row, so it keeps its name. The
+    stop is read from what stands before the `#` (`techlead_tools._what_it_was_told_of`)."""
+    since = str(((_read(at_home).get("told") or {}).get(stop.key) or {}).get("first") or "")
+    return f"{stop.key}#{before}" + (f"@{since}" if since else "")
 
 
 def _the_ground(module, project, at_home: Path):
