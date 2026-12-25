@@ -192,3 +192,72 @@ def test_no_two_boots_stage_under_one_name(baked, tmp_path, monkeypatch):  # noq
     toolbox.populate(source=baked, live=tmp_path / "live", force=True)
 
     assert len(set(names)) == 2
+
+
+def test_a_lock_file_whose_boot_died_before_it_copied_goes_and_a_new_one_stays(
+        baked, tmp_path):  # noqa: F811
+    live = tmp_path / "live"
+    live.mkdir()
+    old, new = live / ".toolbox-staging-old.lock", live / ".toolbox-staging-new.lock"
+    for lock in (old, new):
+        lock.write_text("")
+    os.utime(old, (1, 1))
+
+    toolbox.populate(source=baked, live=live)
+
+    assert not old.exists() and new.exists()
+
+
+def test_a_volume_that_holds_no_lock_still_gets_its_toolbox(baked, tmp_path, monkeypatch):  # noqa: F811
+    class _NoLock:
+        def __init__(self, path) -> None:
+            self.path = str(path)
+
+        def acquire(self, timeout=None) -> None:
+            raise OSError("Function not implemented")
+
+    monkeypatch.setattr(toolbox, "lock_for", _NoLock)
+    live = tmp_path / "live"
+    left = live / ".toolbox-staging-7"
+    left.mkdir(parents=True)
+
+    toolbox.populate(source=baked, live=live)
+
+    assert (live / "codex").is_file() and not left.exists()
+
+
+# ── a cancel as the work starts ─────────────────────────────────────────────────────────────────
+
+async def test_a_cancel_that_meets_the_work_starting_never_lets_go_of_a_box_at_work():
+    """Whichever comes first wins whole: the work starts and keeps the box, or it does not start."""
+    started = acts._CardBox("p", "1")
+    await started.take(0)
+    assert started.claim()
+    started.release_if_unclaimed()
+    with pytest.raises(AssertionError):
+        _Process(_the_lock_of(RUN))     # still held
+    started.release()
+
+    cancelled = acts._CardBox("p", "1")
+    await cancelled.take(0)
+    meets: list[bool] = []
+
+    class _Meets:
+        """The work tries to start the moment the cancel has looked."""
+
+        def __init__(self, real) -> None:
+            self.real = real
+
+        def __enter__(self):
+            return self.real.__enter__()
+
+        def __exit__(self, *exc):
+            self.real.__exit__(*exc)
+            if not meets:
+                meets.append(False)
+                meets[0] = cancelled.claim()
+
+    cancelled._mutex = _Meets(cancelled._mutex)
+    cancelled.release_if_unclaimed()
+
+    assert meets == [False], "the work started on a box that was let go"

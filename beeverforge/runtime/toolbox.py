@@ -40,6 +40,7 @@ import logging
 import os
 import platform
 import shutil
+import time
 import uuid
 from pathlib import Path
 
@@ -192,6 +193,8 @@ def populate(*, source: Path | None = None, live: Path | None = None,
     for debris in dst.glob(f"{_STAGING}*"):  # what a boot killed mid-copy or mid-swap left
         if not debris.name.endswith(_LOCK):
             _remove_if_abandoned(debris)
+        elif _is_left_alone(debris):
+            _remove_if_abandoned(debris.with_name(debris.name.removesuffix(_LOCK)))
     # not the process id: two containers on one volume can have the same one
     staging = dst / f"{_STAGING}{uuid.uuid4().hex}"
     with _filling(staging):
@@ -257,9 +260,17 @@ _LOCK = ".lock"
 @contextlib.contextmanager
 def _filling(staging: Path):
     """`staging` held as being filled, from before it exists, so another boot leaves it alone; the
-    kernel lets go of a holder that dies."""
+    kernel lets go of a holder that dies. A volume that holds no lock gets its copy all the same,
+    seen by no other boot as before there was one."""
     lock = lock_for(f"{staging}{_LOCK}")
-    lock.acquire(timeout=0)
+    try:
+        lock.acquire(timeout=0)
+    except OSError as exc:
+        log.warning("BEEVERFORGE_TOOLBOX_UNLOCKED no lock could be taken at %s (%s): a worker that "
+                    "starts now could remove this copy while it is made", lock.path,
+                    str(exc)[:160])
+        yield
+        return
     try:
         yield
     finally:
@@ -268,13 +279,28 @@ def _filling(staging: Path):
         lock.release()
 
 
+#: A lock file with no staging directory is a boot about to make one, or one that died there.
+_LOCK_KEPT = 3600
+
+
+def _is_left_alone(lock: Path) -> bool:
+    try:
+        return (not lock.with_name(lock.name.removesuffix(_LOCK)).exists()
+                and time.time() - lock.stat().st_mtime > _LOCK_KEPT)
+    except OSError:
+        return False
+
+
 def _remove_if_abandoned(staging: Path) -> None:
-    """Remove a staging directory nobody is filling."""
+    """Remove a staging directory nobody is filling, with its lock file. Where the volume holds no
+    lock nobody can say they fill it, and it goes as it did before there was one."""
     lock = lock_for(f"{staging}{_LOCK}")
     try:
         lock.acquire(timeout=0)
     except Waited:
         return
+    except OSError:
+        return _remove(staging)
     try:
         _remove(staging)
         Path(lock.path).unlink(missing_ok=True)

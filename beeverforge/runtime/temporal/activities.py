@@ -434,14 +434,13 @@ class _CardBox:
 
     def release_if_unclaimed(self) -> None:
         """For work cancelled before its thread ever started."""
-        with self._mutex:
-            if self._claimed:
-                return
-        self.release(wait=False)
+        self.release(wait=False, claimed=False)
 
-    def release(self, *, wait: bool = True) -> None:
+    def release(self, *, wait: bool = True, claimed: bool = True) -> None:
+        """Let go, once. `claimed` False leaves it to the work's thread where that one started:
+        decided with `claim` under one lock, or the work could start on a box let go."""
         with self._mutex:
-            if self._let_go:
+            if self._let_go or (self._claimed and not claimed):
                 return
             self._let_go = True
         # queued behind a `take` still waiting; one that never got it has nothing to release
