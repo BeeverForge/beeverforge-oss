@@ -2505,6 +2505,59 @@ PREVIEW: dict[str, dict[str, str]] = {
                  "Abra, experimente e diga no card se é o que foi pedido."},
 }
 
+#: What the list of tasks that went badly says (#19): why a task is on it, and, for each fact,
+#: that it was not recorded — never a zero nobody counted. `observability/task_problems.py`
+#: decides which line and these say it.
+TASKS: dict[str, dict[str, str]] = {
+    "title": {
+        "en": "{project} — tasks that went badly, from {since} to {until}",
+        "pt-BR": "{project} — tarefas que correram mal, de {since} a {until}"},
+    "scope": {
+        "en": "A task is read here when something was recorded about it in the window, and its "
+              "numbers cover its whole record. A task missing from the list is not shown to be "
+              "fine: see how many have a fact that was not recorded.",
+        "pt-BR": "Uma tarefa é lida aqui quando algo sobre ela foi registrado na janela, e os "
+                 "números cobrem todo o registro dela. Uma tarefa fora da lista não está "
+                 "demonstrada como boa: veja quantas têm um fato não registrado."},
+    "not_recorded": {"en": "not recorded", "pt-BR": "não registrado"},
+    "no_store": {
+        "en": "This deployment keeps no readable metrics store, so repairs, people stepping in "
+              "and cost are not recorded.",
+        "pt-BR": "Esta instalação não mantém um armazenamento de métricas legível, então reparos, "
+                 "intervenções e custo não são registrados."},
+    "reason.repair": {"en": "{count} repair pass(es)", "pt-BR": "{count} passada(s) de reparo"},
+    "reason.intervention": {
+        "en": "{count} park(s), resumption(s) or adjustment(s)",
+        "pt-BR": "{count} parada(s), retomada(s) ou ajuste(s)"},
+    "reason.inconclusive_review": {
+        "en": "{count} review(s) that judged nothing",
+        "pt-BR": "{count} revisão(ões) que nada julgaram"},
+    "reason.cost": {
+        "en": "recorded cost of US$ {cost}, at or above the {floor} asked for",
+        "pt-BR": "custo registrado de US$ {cost}, igual ou acima dos {floor} pedidos"},
+    "criteria.none": {
+        "en": "This attempt recorded no review criteria. The configuration in force now is not "
+              "shown in its place.",
+        "pt-BR": "Esta tentativa não registrou os critérios de revisão. A configuração vigente "
+                 "agora não é mostrada no lugar."},
+    "acceptance.none": {
+        "en": "The result per acceptance criterion and the review's dimensions are not in the "
+              "records; the pull request carries the review.",
+        "pt-BR": "O resultado por critério de aceitação e as dimensões da revisão não estão nos "
+                 "registros; o pull request traz a revisão."},
+    "journal.absent": {
+        "en": "No journal of this task is here, so its reviews and gate results are not "
+              "recorded.",
+        "pt-BR": "Não há journal desta tarefa aqui, então revisões e resultados de gates não "
+                 "estão registrados."},
+    "journal.unreadable": {
+        "en": "The journal of this task could not be read, so its reviews and gate results are "
+              "unknown.",
+        "pt-BR": "O journal desta tarefa não pôde ser lido, então revisões e resultados de gates "
+                 "são desconhecidos."},
+}
+
+
 #: What the autonomy reading says to an operator (#85, hole 4): how many cards reached their merge
 #: with no repair pass and nobody stepping in, what the passes cost when they did not, and why
 #: cards parked — `observability/autonomy.py` decides which line and these say it, on the cost

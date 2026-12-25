@@ -827,6 +827,8 @@ def _route_classes() -> dict[tuple[str, str], str]:
              ("GET", "/api/v1/card/{project}/{issue}/requester"),
              ("GET", "/api/v1/cards/{project}/{ref}"),
              ("GET", "/api/v1/cards/{project}/{ref}/comments"),
+             ("GET", "/api/v1/tasks/{project}"),
+             ("GET", "/api/v1/tasks/{project}/{ref}"),
              ("GET", _v1("/api/may")))
     for path in ("/api/projects", "/api/product/projects", "/api/jobs", "/api/attention",
                  "/api/inbox", "/api/decisions", "/api/coordinator/messages",
@@ -4206,6 +4208,142 @@ def _project_language(name: str) -> str | None:
         log.info("no registered project %r to take a language from — the dashboard speaks the "
                  "default", name, exc_info=True)
         return None
+
+
+#: How many tasks one page of `/api/v1/tasks/{project}` carries, the most a caller may ask for,
+#: and the window it reads when none is named.
+TASKS_PAGE = 50
+TASKS_PAGE_MAX = 200
+TASKS_WINDOW_DAYS = 30
+
+_TASKS_REFUSALS = {
+    400: {"model": read_models.Refusal, "description":
+          "a filter was not a valid value: `since` or `until` not ISO-8601 or in the wrong order, "
+          "an unknown `reason`, `min_repairs`, `min_cost` or `limit` out of range, or a cursor "
+          "this read did not give"},
+    404: {"model": read_models.Refusal, "description": "no project of that name in this deployment"},
+    503: {"model": read_models.Refusal, "description":
+          "the deployment's metrics store could not be read"},
+}
+
+
+def _task_rows(project: str) -> tuple[list[dict], bool]:
+    """The project's rows and whether a store is kept at all; a store that would not answer is a
+    503, never a project with no bad task."""
+    from beeverforge.api.metrics_view import _configured_sink
+
+    try:
+        sink = _configured_sink(must_build=True)
+        rows = [] if sink is None else sink.scan()
+    except Exception as exc:  # noqa: BLE001 — whatever a sink raises, it was not read
+        log.warning("the task list could not read the metrics store: %s", exc)
+        raise HTTPException(status_code=503, detail=(
+            "could not read the metrics store, so which tasks went badly is unknown. Try again "
+            "in a moment.")) from exc
+    return [r for r in rows if str(r.get("pk") or r.get("project") or "") == project], \
+        sink is not None
+
+
+def _task_journals(project) -> dict[str, list[dict]]:
+    """Every journal this machine holds for the project, by card ref. One that cannot be read is
+    left out, which reads as not recorded."""
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.paths import project_log_dir
+
+    found: dict[str, list[dict]] = {}
+    for path in sorted(project_log_dir(project).glob("*-events.jsonl")):
+        try:
+            events = _read_events(path)
+        except (OSError, ValueError) as exc:
+            log.warning("a journal could not be read for the task list: %s", exc)
+            continue
+        ref = canonical_ref(events[0].get("ticket_id")) if events else ""
+        if ref:
+            found[ref] = events
+    return found
+
+
+@app.get("/api/v1/tasks/{project}", **_reads(read_models.TasksRead), responses=_TASKS_REFUSALS)
+def problem_tasks(project: str, since: str = "", until: str = "", reason: str = "",
+                  min_repairs: int = 1, min_cost: float | None = None, cursor: str = "",
+                  limit: int = TASKS_PAGE) -> dict:
+    """The project's tasks that went badly in a time window, newest first: those with a repair
+    pass, a park, resumption or adjustment, or a review that judged nothing, each with why.
+
+    `since` and `until` are inclusive ISO-8601 bounds (the last 30 days when not named).
+    `reason` keeps one of `repair`, `intervention`, `inconclusive_review` or `cost`;
+    `min_repairs=2` keeps repeated repair; cost puts a task on the list only against `min_cost`,
+    in US dollars. `limit` is 1 to 200 (default 50) and `cursor` the `next_cursor` of the page
+    before. A number nothing recorded is `null`, never zero, and `not_recorded` counts the tasks
+    of the window it is so for. A floor read, like `/api/metrics`."""
+    from datetime import UTC, datetime, timedelta
+
+    from beeverforge.observability import task_problems
+    from beeverforge.observability.query import _moment
+
+    proj = _project_or_404(project)
+    end = _moment(until) if until else datetime.now(UTC)
+    start = (_moment(since) if since
+             else end - timedelta(days=TASKS_WINDOW_DAYS) if end else None)
+    problem = ""
+    if start is None or end is None:
+        problem = "since and until must be ISO-8601 times"
+    elif start > end:
+        problem = "since must not be after until"
+    elif reason and reason not in task_problems.REASONS:
+        problem = f"reason must be one of {', '.join(task_problems.REASONS)}"
+    elif min_repairs < 1:
+        problem = f"min_repairs must be 1 or more, got {min_repairs}"
+    elif min_cost is not None and not min_cost > 0:
+        problem = "min_cost must be more than 0"
+    elif reason == "cost" and min_cost is None:
+        problem = "reason=cost needs min_cost, the cost a task is listed from"
+    elif limit < 1 or limit > TASKS_PAGE_MAX:
+        problem = f"limit must be between 1 and {TASKS_PAGE_MAX}, got {limit}"
+    elif cursor and not cursor.isdigit():
+        problem = f"that cursor is not one this read gave: {cursor!r}"
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    rows, kept = _task_rows(project)
+    language = _project_language(project)
+    answer = task_problems.task_list(
+        rows, _task_journals(proj), project=project, since=start, until=end,
+        language=language, reason=reason, min_repairs=min_repairs, min_cost=min_cost,
+        offset=int(cursor or 0), limit=limit)
+    if not kept:
+        from beeverforge.techlead import voice
+
+        answer["said"]["store"] = voice.say(voice.TASKS, "no_store", language)
+    return {**answer, "store": "read" if kept else "none"}
+
+
+@app.get("/api/v1/tasks/{project}/{ref}", **_reads(read_models.TaskRead),
+         responses={**_TASKS_REFUSALS, 404: {"model": read_models.Refusal, "description":
+                    "no project of that name, or nothing recorded about that card"}})
+def problem_task(project: str, ref: str) -> dict:
+    """One task's records: why it is on the list, its attempts, parks, reviews with the criteria
+    each recorded, gate results and pull request. `ref` is the card's, as `/api/v1/cards/` and
+    the job journal read take it. The reviews and gates come from the job journal (`journal`:
+    `read`, `absent` or `unreadable`). Nothing here is read from the current configuration."""
+    from beeverforge.actions import _clean_ref
+    from beeverforge.observability import task_problems
+
+    _project_or_404(project)
+    clean, problem = _clean_ref(ref)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    rows, kept = _task_rows(project)
+    journal, unreadable = [], False
+    try:
+        journal = _events(project, clean)
+    except (JournalUnreadable, OSError, ValueError) as exc:
+        log.warning("the journal of %s#%s could not be read: %s", project, clean, exc)
+        unreadable = True
+    found = task_problems.task_detail(rows, clean, journal, journal_unreadable=unreadable,
+                                      language=_project_language(project))
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"nothing is recorded about card {clean}")
+    return {"project": project, "store": "read" if kept else "none", **found}
 
 
 @app.get("/api/jobs/{project}/{issue}/events")
