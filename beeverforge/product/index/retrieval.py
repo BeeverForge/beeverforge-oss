@@ -217,7 +217,8 @@ KNOWLEDGE_OFF = (f"the product's search is turned off on this deployment ({SWITC
 
 
 def search_knowledge(project, *, text: str, limit: int = KNOWLEDGE_LIMIT,
-                     audience: str = INTERNAL) -> Found:
+                     audience: str = INTERNAL, kinds: tuple[str, ...] = PUBLISHED_KINDS
+                     ) -> Found:
     """Search one product's PUBLISHED knowledge for a client's read (#988) — the kinds a product
     publishes in its context repository and on its board (`items.PUBLISHED_KINDS`: documents, the
     decisions a model read in them, the requirements corpus and the board's cards). A line of a
@@ -245,7 +246,12 @@ def search_knowledge(project, *, text: str, limit: int = KNOWLEDGE_LIMIT,
     nothing, without the embedder or the index being asked."""
     from beeverforge.product.key import product_key
 
-    query = Query(text=text, audience=audience, limit=limit, kinds=PUBLISHED_KINDS)
+    # A CALLER NARROWS what is published, and can never widen it: none of its kinds published is
+    # nothing to search, never "every kind", which is what an empty filter means to `search`
+    narrowed = tuple(k for k in kinds if k in PUBLISHED_KINDS)
+    query = Query(text=text, audience=audience, limit=limit, kinds=narrowed)
+    if not narrowed:
+        return Found(query=query, hits=[])
     if not enabled():
         return Found(query=query, hits=[], degraded=KNOWLEDGE_OFF)
     if not str(text or "").strip():

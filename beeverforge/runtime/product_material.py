@@ -213,6 +213,9 @@ class ProductMaterial:
     rubric_text: str | None = None
     rubric_problem: str = ""
     rubric_unread: str = ""
+    #: what a search of the product matched with the card among these files
+    #: (`product_found.found_for`, set by the runner), or None
+    found: object | None = None
 
     def for_the_brief(self):
         """What the brief is handed (`AgentContext.product`): the box's path, never the host's."""
@@ -228,7 +231,9 @@ class ProductMaterial:
             requirement_chars=self.requirement_chars, left_out=list(self.left_out),
             left_out_count=self.left_out_count, requirement_pinned=self.pinned,
             requirement_moved=self.requirement_moved,
-            requirement_at_the_pin=self.requirement_at_the_pin, knowledge=list(self.knowledge))
+            requirement_at_the_pin=self.requirement_at_the_pin, knowledge=list(self.knowledge),
+            found=(self.found.model_copy(update={"root": self.in_box})
+                   if readable and self.found is not None else None))
 
 
 def a_file_of(material: ProductMaterial | None) -> str:

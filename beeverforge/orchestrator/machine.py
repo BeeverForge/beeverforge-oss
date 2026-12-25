@@ -3208,15 +3208,18 @@ class JobRunner:
     def _documents_for_review(self) -> dict:
         """`ReviewInput`'s `documents` and `documents_at`: the product documents the card cites, as
         this pass was lent them (`_lend_the_product`) — less the design records its constraints
-        already carry whole. {} when the project has none to lend."""
+        already carry whole; and `found`, the lent files a search matched with the card. {} when
+        there is neither."""
         material = getattr(self, "_product_material", None)
         cited = list(getattr(self, "_cited_documents", None) or [])
+        found = material.for_the_brief().found if material is not None else None
+        more = {"found": found} if found is not None else {}
         if not cited:
-            return {}
+            return more
         records = getattr(getattr(self, "_lent_records", None), "cited", None) or ()
         whole = {str(getattr(r, "path", "") or "") for r in records}
         return {"documents": [d for d in cited if d.unread or d.path not in whole],
-                "documents_at": str(getattr(material, "commit", "") or "")}
+                "documents_at": str(getattr(material, "commit", "") or ""), **more}
 
     def _review(self, *, sandbox, workspace, review_input: ReviewInput,
                 ran: list[ValidationResult] | None = None, again: bool = False) -> ReviewResult:
@@ -7298,6 +7301,8 @@ class JobRunner:
                 log.warning("BEEVERFORGE_PRODUCT_MATERIAL_UNREAD project=%s card=%s — %s",
                             getattr(self.project, "name", "?"), ticket.id, material.unread)
                 product_material.give_back(material)
+        if material.in_box:
+            self._search_the_product(ticket, material)
         self._product = material.for_the_brief()
         if self._product.root:
             at = "the head of its branch" + (
@@ -7335,6 +7340,18 @@ class JobRunner:
                        f"{pinned.unread[:300]}")
         self._rubric_pinned = pinned
         return pinned
+
+    def _search_the_product(self, ticket: Ticket, material) -> None:
+        """What the product's search matches with the card, among the files this pass was lent and
+        not already in its brief (#1302). It never raises and never waits long."""
+        from beeverforge.runtime import product_found
+
+        already = {material.requirement_path, material.requirement_at_the_pin,
+                   *(d.path for d in self._cited_documents)}
+        records = self._the_records_lent(ticket)
+        already |= {str(getattr(r, "path", "") or "")
+                    for r in getattr(records, "cited", None) or ()}
+        material.found = product_found.found_for(self.project, ticket, material, already=already)
 
     def _the_box_opens_the_product(self, ticket: Ticket, ws: Workspace) -> None:
         """What was lent is opened from inside the box (`_the_box_reads_the_product`), and THE
