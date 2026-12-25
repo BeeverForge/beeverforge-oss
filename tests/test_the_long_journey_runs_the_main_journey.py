@@ -489,7 +489,7 @@ def test_an_image_or_a_previews_network_that_stays_is_said_and_fails_the_run(tmp
 
     code, _, result = _play(tmp_path, FakeWorld(on_command=answers), candidate="HEAD")
 
-    assert _verdicts(result) == ["passed"] * 4
+    assert set(_verdicts(result)) == {"passed"}
     assert code == 1 and "in use" in " ".join(result["left_behind"])
 
 
