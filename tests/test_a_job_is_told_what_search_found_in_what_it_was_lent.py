@@ -172,6 +172,15 @@ def test_a_search_that_did_not_run_whole_and_names_no_file_says_files_may_be_mis
         assert "Pass no criterion" not in said
 
 
+def test_with_search_turned_off_nobody_is_told_that_one_ran(indexed, tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_RETRIEVAL", "off")
+
+    with caplog.at_level(logging.INFO, logger="beeverforge.product_material"):
+        assert product_found.found_for(indexed, _ticket(), _lent(tmp_path)) is None
+
+    assert "nothing was searched" in caplog.text
+
+
 def test_an_older_indexs_words_are_not_quoted_and_the_file_is_still_named(indexed, tmp_path,
                                                                           monkeypatch):
     material = _lent(tmp_path, **{"a.md": "The file arrives at noon."})
