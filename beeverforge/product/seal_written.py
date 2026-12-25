@@ -24,13 +24,15 @@ from beeverforge.product import attachments, case
 from beeverforge.product.index import retrieval, sync
 from beeverforge.product.index.items import conversation_digest
 from beeverforge.product.index.store import Index
-from beeverforge.roles import at_rest, desk, news, places
+from beeverforge.roles import at_rest, desk, news, places, waiting
 
 log = logging.getLogger("beeverforge.product.seal_written")
 
-LINES, SUMMARIES, PROPOSALS, FILES, HOMES, LAID, INDEX, SEARCHES, RECALL, CASES = PLACES = (
-    "record lines", "conversation summaries", "waiting proposals", "files sent",
-    "session homes", "files laid beside a session", "search index lines", "searches recorded",
+(LINES, SUMMARIES, PROPOSALS, DRAFTS, TERMS, QUESTIONS, FILES, HOMES, LAID, INDEX, SEARCHES,
+ RECALL, CASES) = PLACES = (
+    "record lines", "conversation summaries", "waiting proposals", "drafts kept for a yes",
+    "proposal terms", "card questions held", "files sent", "session homes",
+    "files laid beside a session", "search index lines", "searches recorded",
     "recall index files", "intake cases")
 
 #: A token the staging layer makes (`staging.proposal_token`): the key, and the proposal's print.
@@ -247,7 +249,26 @@ def _is_proposal(extra: dict) -> bool:
         and staging._thaw(str(extra.get("payload", ""))) is not None
 
 
+def _is_card_question(extra: dict) -> bool:
+    """A card held on its one question, as versions with the classic conversation wrote it."""
+    from beeverforge.product.waiting import QUESTION_TOKEN
+
+    return extra.get("msg_kind") == messages.HELD \
+        and str(extra.get("token", "")).startswith(QUESTION_TOKEN) \
+        and bool(extra.get("text") or extra.get("payload"))
+
+
 def _proposals(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
+    _said_in_rows(p, tally, walked, act, PROPOSALS, _is_proposal)
+
+
+def _questions(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
+    _said_in_rows(p, tally, walked, act, QUESTIONS, _is_card_question)
+
+
+def _said_in_rows(p: _Product, tally: Tally, walked: Walked, act: bool, place_name: str,
+                  wanted: Callable[[dict], bool]) -> None:
+    """The message rows of one kind that are still the conversation they were said in."""
     from beeverforge.product.staging import DELETED
 
     #: keys made only for proposals of a conversation that was deleted: forgotten again
@@ -260,7 +281,7 @@ def _proposals(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
             extra = row.get("extra") or {}
             conversation = str(extra.get("channel", ""))
             p.knows(conversation)
-            if not _is_proposal(extra):
+            if not wanted(extra):
                 continue
             bare = [(n, place) for n, place in messages._SEALED_PLACES if _bare(extra.get(n))]
             if not bare:
@@ -287,13 +308,36 @@ def _proposals(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
                 elif new:
                     dead.add((scope, conversation))
 
-            _each(walked, PROPOSALS, f"conversation {conversation_digest(conversation)} at "
-                                     f"{row.get('ts', '')}", one)
+            _each(walked, place_name, f"conversation {conversation_digest(conversation)} at "
+                                      f"{row.get('ts', '')}", one)
     for scope, conversation in dead:
         sealed.forget(scope, conversation)
 
 
 # ── the files under the product's state ─────────────────────────────────────────────────────────
+
+def _each_held(p: _Product, tally: Tally, walked: Walked, act: bool, place: str, held: list,
+               seal: Callable) -> None:
+    """`held` is (id, conversation, readable) for each thing a store holds words in."""
+    for ident, conversation, bare in held:
+        p.knows(conversation)
+        tally.readable += bare
+        tally.sealed += not bare
+        if act and bare:
+            _each(walked, place, f"{ident} of conversation {conversation_digest(conversation)}",
+                  lambda ident=ident: seal(ident))
+
+
+def _drafts(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
+    _each_held(p, tally, walked, act, DRAFTS, waiting.words_at_rest(p.project),
+               lambda ident: waiting.seal_row(p.project, ident))
+
+
+def _terms(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
+    where = places.shelf(p.project)
+    if (where / "proposals.jsonl").is_file():
+        shelf = desk.Shelf(where, p.project)
+        _each_held(p, tally, walked, act, TERMS, shelf.words_at_rest(), shelf.seal_proposal)
 
 def _files(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
     by_digest = {attachments._digest(name): name for name in p.candidates()}
@@ -467,9 +511,10 @@ def _cases(p: _Product, tally: Tally, walked: Walked, act: bool) -> None:
 
 #: In the order they are walked: the places that name conversations come before those that are
 #: only found by a conversation's name.
-_WALK = ((LINES, _lines), (SUMMARIES, _summaries), (PROPOSALS, _proposals), (CASES, _cases),
-         (FILES, _files), (HOMES, _homes), (LAID, _laid), (INDEX, _index),
-         (SEARCHES, _searches), (RECALL, _recall))
+_WALK = ((LINES, _lines), (SUMMARIES, _summaries), (PROPOSALS, _proposals), (DRAFTS, _drafts),
+         (TERMS, _terms), (QUESTIONS, _questions), (CASES, _cases), (FILES, _files),
+         (HOMES, _homes), (LAID, _laid), (INDEX, _index), (SEARCHES, _searches),
+         (RECALL, _recall))
 
 
 def walk(name: str | None = None, *, act: bool = False) -> Walked:

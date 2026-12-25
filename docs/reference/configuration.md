@@ -730,11 +730,12 @@ beeverforge seal --apply    # seals, removes the readable copies, counts before 
 `beeverforge seal <project>` looks at that project's product alone; with no name, at every
 registered project. Stop the worker and the panel for the run, and give the command the same key and
 keys folder they have. For each product it says, place by place, how many things rest **readable**
-and how many **sealed**: lines of the record, running summaries, proposals waiting for a yes, files
-sent (one for each conversation that was sent a file), session homes, copies of sent files an earlier
-version left beside a session, conversation lines in the search index, searches recorded with their
-words, `recall-index.json` files and intake cases. The last three of search only remove: nothing is
-sealed there, except in the cases.
+and how many **sealed**: lines of the record, running summaries, proposals waiting for a yes, drafts
+the role keeps for a yes, the terms of proposals, questions a card was held on by an earlier
+version, files sent (one for each conversation that was sent a file), session homes, copies of sent
+files an earlier version left beside a session, conversation lines in the search index, searches
+recorded with their words, `recall-index.json` files and intake cases. The last three of search only
+remove: nothing is sealed there, except in the cases.
 
 A thing is removed only after its sealed copy was read back. What cannot be sealed stays as it is, is
 named, and the command exits 1; run it again once the cause is gone. A file or a session whose

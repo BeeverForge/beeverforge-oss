@@ -514,6 +514,53 @@ class Shelf:
                 out[n] = _GONE.get(n, [])
         return out
 
+    def _lines(self) -> list[tuple[str, dict]]:
+        """Each line of the file with the row it holds; one a crash cut holds none."""
+        out = []
+        for line in self._rows.read_text(encoding="utf-8", errors="replace").split("\n"):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = {}
+            out.append((line, row if isinstance(row, dict) else {}))
+        return out
+
+    def words_at_rest(self) -> list[tuple[int, str, bool]]:
+        """Every proposal that holds words: its number, its conversation, and whether any of them
+        rests readable. Writes nothing."""
+        found: dict[int, tuple[str, bool]] = {}
+        for _line, row in self._lines() if self._rows.is_file() else ():
+            words = [row[n] for n in _WORDED if row.get(n)]
+            if words:
+                number = int(row.get("proposal") or 0)
+                bare = any(not (isinstance(v, str) and sealed.is_sealed(v)) for v in words)
+                found[number] = (str(row.get("conversation") or ""),
+                                 bare or found.get(number, ("", False))[1])
+        return [(number, conversation, bare)
+                for number, (conversation, bare) in sorted(found.items())]
+
+    def seal_proposal(self, number: int) -> None:
+        """A proposal written readable, sealed. RAISES, leaving it as it is, when it cannot be."""
+        from beeverforge.util.filelock import replace_atomically
+
+        with self._alone():
+            out = []
+            for line, row in self._lines():
+                bare = int(row.get("proposal") or 0) == number and any(
+                    row.get(n) and not (isinstance(row[n], str) and sealed.is_sealed(row[n]))
+                    for n in _WORDED)
+                if bare:
+                    terms = {n: v for n, v in row.items()
+                             if not (isinstance(v, str) and sealed.is_sealed(v))}
+                    made = {**row, **self._sealed(terms)}
+                    if any(made.get(n) and not sealed.is_sealed(str(made[n])) for n in _WORDED):
+                        raise sealed.SealError("no conversation to seal it with, or sealing is off")
+                    if self._opened(made) != self._opened(row):
+                        raise sealed.SealError("a sealed proposal did not read back")
+                    line = json.dumps(made, ensure_ascii=False, default=str)
+                out.append(line)
+            replace_atomically(self._rows, "\n".join(out))
+
     @contextlib.contextmanager
     def _alone(self) -> Iterator[None]:
         """One writer of the product's proposals at a time, whichever process it is in: two

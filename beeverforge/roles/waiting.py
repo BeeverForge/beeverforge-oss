@@ -83,6 +83,38 @@ def _every(project) -> list[dict]:
     return out
 
 
+def _bare(value) -> bool:
+    return bool(value) and not (isinstance(value, str) and sealed.is_sealed(value))
+
+
+def words_at_rest(project) -> list[tuple[str, str, bool]]:
+    """Every row that holds words: its id, its conversation, and whether any rests readable.
+    Writes nothing. RAISES when a row cannot be read."""
+    out = []
+    for path in sorted(_dir(project).glob("S*.json")) if _dir(project).is_dir() else ():
+        row = json.loads(path.read_text(encoding="utf-8"))
+        if any(row.get(n) for n in _WORDS):
+            out.append((path.stem, str(row.get("conversation", "")),
+                        any(_bare(row.get(n)) for n in _WORDS)))
+    return out
+
+
+def seal_row(project, row_id: str) -> None:
+    """A row written readable, sealed. RAISES, leaving it as it is, when it cannot be."""
+    with _locked(project):
+        row = _read(project, row_id)
+        if row is None:
+            return
+        conversation = str(row.get("conversation", ""))
+        made = {n: _sealed(project, conversation, n, row[n])
+                for n in _WORDS if _bare(row.get(n))}
+        if not conversation or not all(sealed.is_sealed(value) for value in made.values()):
+            raise sealed.SealError("no conversation to seal it with, or sealing is off")
+        if _opened(project, {**row, **made}) != _opened(project, row):
+            raise sealed.SealError("a sealed row did not read back")
+        _write(project, {**row, **made})
+
+
 def put(project, *, person: str, conversation: str, message: str, draft: dict,
         heard: dict | None = None) -> dict:
     """A proposal kept, not yet shown: `shown` becomes true when the turn ends with the role's own

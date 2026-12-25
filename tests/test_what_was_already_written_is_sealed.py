@@ -21,7 +21,7 @@ from beeverforge.product.index.search import Query
 from beeverforge.product.index.store import Index
 from beeverforge.product.index.sync import sync
 from beeverforge.product.key import product_key
-from beeverforge.roles import at_rest, desk, news, places
+from beeverforge.roles import at_rest, desk, news, places, waiting
 from tests.index_bed import ConceptEmbedder
 from tests.test_what_a_person_says_rests_sealed import ANA, PHRASE, _on_disk, _said, books  # noqa: F401
 
@@ -54,6 +54,12 @@ def _written_before(project, monkeypatch) -> dict:
                      project=project, person="ana")
     staging._PENDING.clear()
     memory = project_memory_dir(project)
+    draft = waiting.put(project, person="ana", conversation=ANA, message="m1",
+                        draft={"title": PHRASE}, heard={"texts": [[1, PHRASE, False]]})
+    number = desk.Shelf(places.shelf(project), project).propose(
+        by="ana", conversation=ANA, turn="m1", title=PHRASE, must_be_true=[PHRASE])
+    assert messages.hold(project.name, PHRASE, token="card-question:c1", channel=ANA,
+                         payload=json.dumps({"request": PHRASE}))
     recall.refresh(project.name, memory, partition=transcript.partition(project))
     sync(Index(key), said=retrieval.said_of(project), embedder=ConceptEmbedder())
     retrieval.run(project, Query(text=PHRASE, own=ANA), by=retrieval.ENGINE, conversation=ANA)
@@ -71,7 +77,7 @@ def _written_before(project, monkeypatch) -> dict:
     (ground / "found" / "attached-1.md").write_text(PHRASE)
     monkeypatch.delenv(sealed.SWITCH_ENV)
     case._reset_for_tests()
-    return {"key": key, "file": sent.id, "proposal": proposal, "home": home}
+    return {"key": key, "draft": draft["id"], "number": number, "file": sent.id, "proposal": proposal, "home": home}
 
 
 def _counts(project) -> dict:
@@ -104,6 +110,7 @@ def test_without_the_flag_it_counts_and_changes_nothing(books, tmp_path, monkeyp
     assert ran.exit_code == 0, ran.output
     assert {place: (t.readable, t.sealed) for place, t in counts.items()} == {
         "record lines": (3, 0), "conversation summaries": (1, 0), "waiting proposals": (1, 0),
+        "drafts kept for a yes": (1, 0), "proposal terms": (1, 0), "card questions held": (1, 0),
         "files sent": (1, 0), "session homes": (1, 0), "files laid beside a session": (1, 0),
         "search index lines": (3, 0), "searches recorded": (1, 0), "recall index files": (1, 0),
         "intake cases": (1, 0)}
@@ -136,6 +143,13 @@ def test_after_it_runs_no_file_holds_the_words_and_the_readers_return_them(books
     assert found.name == f"{WORD}.txt" and attachments.data_of(was["key"], found) == FILE
     assert staging.pending_for(was["proposal"], project=books)["text"] == PHRASE
     assert case.open_cases(books, ANA)[0].facts == [PHRASE]
+    assert waiting.get(books, was["draft"])["draft"] == {"title": PHRASE}
+    assert waiting.get(books, was["draft"])["heard"]["texts"][0][1] == PHRASE
+    kept = desk.Shelf(places.shelf(books), books).proposals()[was["number"]]
+    assert (kept["title"], kept["must_be_true"]) == (PHRASE, [PHRASE])
+    [(question, _closed)] = [h for h in messages.held(books.name)
+                             if h[0].token == "card-question:c1"]
+    assert question.text == PHRASE and json.loads(question.payload) == {"request": PHRASE}
     home = was["home"]
     packed = at_rest._plain(books, ANA, home / at_rest.PACK)
     assert PHRASE.encode() in packed.extractfile(".claude/projects/s.jsonl").read()
@@ -169,7 +183,7 @@ def test_a_second_run_changes_nothing(books, tmp_path, monkeypatch):  # noqa: F8
     again = _run("--apply")
 
     assert again.exit_code == 0, again.output
-    assert [(n[0], n[2]) for n in _numbers(again.output).values()] == [(0, 0)] * 10
+    assert [(n[0], n[2]) for n in _numbers(again.output).values()] == [(0, 0)] * len(seal_written.PLACES)
     assert _state(tmp_path) == before and _counts(books) == counts
 
 
