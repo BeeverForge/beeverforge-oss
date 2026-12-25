@@ -3036,9 +3036,9 @@ def _the_products(project, repo: str) -> str:
         return ""
     if card_repo._is_default_repo(project, repo):
         return card_repo.coordinate(card_repo._default_repo(project))
-    declared = declared_by(project).repos
-    named = ([one for one in declared if repo_match(repo, one) == MATCH_EXACT]
-             or [one for one in declared if repo_match(repo, one)])
+    declared = declared_by(project).sources
+    named = ([spelled for one, spelled in declared if repo_match(repo, one) == MATCH_EXACT]
+             or [spelled for one, spelled in declared if repo_match(repo, one)])
     return named[0] if len(named) == 1 else ""
 
 
