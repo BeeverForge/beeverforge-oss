@@ -99,11 +99,20 @@ def _says_it_is_of(shelf, ref: str, repository: str) -> None:
 def test_the_tech_lead_gives_a_card_its_repository_and_takes_it_away(shelf, roles):
     ref = roles.a_card()
 
-    for repository, recorded in ((API, API), (LIB, LIB), (OWN, "")):
+    for repository, recorded in ((API, API), (OWN, "")):
         text, refused = roles.correct(ref, repository)
 
         assert not refused, text
         _says_it_is_of(shelf, ref, recorded)
+
+
+def test_a_card_written_for_the_wrong_repository_is_moved_to_the_right_one(shelf, roles):
+    ref = roles.a_card(repository=API)
+
+    text, refused = roles.correct(ref, LIB)
+
+    assert not refused, text
+    _says_it_is_of(shelf, ref, LIB)
 
 
 @pytest.mark.parametrize("lead_writes", [False, True], ids=["role-writes", "lead-writes"])
@@ -138,8 +147,7 @@ def test_a_repository_the_product_does_not_declare_changes_nothing(shelf, roles,
 
 @pytest.mark.parametrize("repository", [LIB, OWN])
 def test_a_card_a_job_has_stays_where_the_job_cloned_it(shelf, roles, repository):
-    ref = roles.a_card(repository=API)
-    shelf.board().set_column(issue=f"#{ref}", issue_url="", name="In Progress")
+    ref = shelf.card("The list", belongs_to=API, column="in_progress")
     before = shelf.tracker().get_ticket(ref).raw
 
     text, refused = roles.correct(ref, repository)
