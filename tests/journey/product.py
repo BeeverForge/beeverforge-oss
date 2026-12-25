@@ -91,7 +91,7 @@ class Product:
 
     def deploy(self, environment: str, commits: dict[str, str] | None = None, *,
                web_port: int | None = None) -> dict:
-        """The product's own pipeline (`deploy/deploy.py` of the context repository's `main`),
+        """The product's own pipeline (`deploy/deploy.py`, as the context repository's checkout has it),
         needing Docker: each repository at `commits[name]`, or at its checkout's `main`."""
         said = [f"--commit={name}={sha}" for name, sha in (commits or {}).items()]
         if web_port:
@@ -131,6 +131,8 @@ class Product:
 def generate(directory: str | Path) -> Product:
     """The product, fresh, in `directory`, which must be empty or not there yet."""
     root = Path(directory).resolve()
+    if root.exists() and not root.is_dir():
+        raise RuntimeError(f"{root} is a file — name an empty folder to generate the product into.")
     if root.exists() and any(root.iterdir()):
         raise RuntimeError(f"{root} is not empty — the product is generated fresh: name an empty "
                            f"folder, or remove this one first.")
@@ -165,6 +167,10 @@ def main(argv: list[str] | None = None) -> int:
         product = generate(given[0])
     except RuntimeError as refused:
         print(refused, file=sys.stderr)
+        return 1
+    except OSError as refused:
+        print(f"the product cannot be generated in {given[0]}: {refused} — name an empty folder "
+              f"this account can write to.", file=sys.stderr)
         return 1
     for repo in (*product.repositories.values(), product.context):
         print(f"{repo.name}: {repo.checkout} (forge: {repo.remote}) {repo.head()[:10]}")
