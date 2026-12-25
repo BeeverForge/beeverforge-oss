@@ -89,6 +89,8 @@ class Installation:
             **{k: str(v) for k, v in ports.items()}}
         #: the images this run built, which are the only ones it removes
         self.built: list[str] = []
+        #: the tag of the images it runs, known once `install.sh` is handed one
+        self.version = ""
 
     # ── commands ──
     def command(self, argv: list[str], *, cwd: Path | None = None, env: dict | None = None,
@@ -108,6 +110,28 @@ class Installation:
         return self.command(["docker", "compose", "--env-file", ".env.compose", *args],
                             cwd=self.dir, **more)
 
+    def on_this_machine(self, *args: str):
+        """`beeverforge <args>` about THIS MACHINE: from the CLI image, as this user, in the
+        installation's folder, which is how `install.sh` runs it (`_cli`). The worker is not where
+        to ask: neither that folder nor its `.env.compose` is mounted there."""
+        image, work = f"{REGISTRY}/beeverforge-cli:{self.version}", self.env["BEEVERFORGE_WORK_DIR"]
+        run = ["docker", "run", "--rm", "-u", f"{os.getuid()}:{os.getgid()}"]
+        endpoint = self.command(["docker", "context", "inspect", "--format",
+                                 "{{.Endpoints.docker.Host}}"], check=False).out.strip()
+        if endpoint and not endpoint.startswith("unix://"):
+            reach = ["-e", f"DOCKER_HOST={endpoint}"]
+        else:
+            socket = endpoint.removeprefix("unix://") or "/var/run/docker.sock"
+            reach = ["-v", f"{socket}:/var/run/docker.sock"]
+            # the group the socket has IN a container, which on Docker Desktop is not the host's
+            group = self.command([*run, *reach, "--entrypoint", "stat", image, "-c", "%g",
+                                  "/var/run/docker.sock"], check=False).out.strip()
+            reach += ["--group-add", group] if group.isdigit() else []
+        return self.command([*run, *reach, "-v", f"{self.dir}:/out", "-v", f"{work}:{work}",
+                             "-e", f"BEEVERFORGE_WORK_DIR={work}",
+                             "-e", f"BEEVERFORGE_VERSION={self.version}", image, *args],
+                            check=False)
+
     # ── installing ──
     def install(self) -> None:
         for folder in ("home", "data", "work", "repos", "guidelines", "install"):
@@ -120,6 +144,7 @@ class Installation:
                           "-o", str(installer)])
         else:
             installer, version, env = self._from_a_commit(tag)
+        self.version = version
         said = self.command(
             ["sh", str(installer), "--dir", str(self.dir), "--version", version, "--no-run", "--",
              "--forge", "local", "--tracker", "local", "--harness", "claude_code",

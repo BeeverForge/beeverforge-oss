@@ -182,6 +182,13 @@ class FakeWorld(World):
         return self.docker(argv[1:])
 
     def docker(self, args):
+        if args[0] == "context":
+            return Done(0, self.wrong.get("endpoint", "unix:///run/user/7/docker.sock") + "\n")
+        if args[0] == "run" and "stat" in args:
+            return Done(0, "998\n")
+        if args[0] == "run":
+            image = next(i for i, a in enumerate(args) if "/beeverforge-cli:" in a)
+            return self.cli(args[image + 1:], installed=f"{self.env_file.parent}:/out" in args)
         if args[:2] == ["ps", "-q"]:
             return Done(0, "")
         if args[:2] == ["ps", "-aq"]:
@@ -225,11 +232,15 @@ class FakeWorld(World):
         return Done(0, "a line of the worker's own\n" + json.dumps(
             {"text": answer, "cost_usd": self.wrong.get("cost", 0.01)}))
 
-    def cli(self, args):
+    def cli(self, args, *, installed=False):
+        """`installed`: run where the installation's folder is mounted, as the worker is not."""
         said = " ".join(args)
         if said.startswith("preflight"):
-            return Done(0, json.dumps({"ok": True, "findings": [
-                {"check": "docker_daemon", "ok": True, "answered": True, "remedy": ""}]}))
+            written = installed and self.env_file.exists()
+            return Done(0 if written else 1, json.dumps({"ok": written, "findings": [
+                {"check": "docker_daemon", "ok": True, "answered": True, "remedy": ""},
+                {"check": "env_file", "ok": written, "answered": True,
+                 "remedy": "" if written else "run `beeverforge init`"}]}))
         if said.startswith("doctor"):
             return Done(0, "a banner\n" + json.dumps(
                 {"ok": True, "checks": [{"id": "box", "result": "ok", "remedy": ""}]}))
@@ -401,6 +412,36 @@ def _verdicts(result):
 def _taken_down(world, folder):
     assert any("down" in c and "-v" in c for c in world.calls), "the stack was not taken down"
     assert not (folder / "install" / ".env.compose").exists(), "the credential file was left"
+
+
+@pytest.mark.parametrize("endpoint, reach", [
+    ("unix:///run/user/7/docker.sock",
+     ["-v", "/run/user/7/docker.sock:/var/run/docker.sock", "--group-add", "998"]),
+    ("tcp://10.0.0.2:2375", ["-e", "DOCKER_HOST=tcp://10.0.0.2:2375"])])
+def test_preflight_is_asked_where_the_installation_is_and_not_in_the_worker(
+        tmp_path, endpoint, reach):
+    """Asked in the worker, which mounts neither the folder nor `.env.compose`, it says that the
+    file was never written, and the first live run ended there (2026-12-25)."""
+    world = FakeWorld(endpoint=endpoint)
+    code, folder, _ = _play(tmp_path, world)
+    assert code == 0
+    [asked] = [c for c in world.calls if "preflight" in c]
+    assert asked[:3] == ["docker", "run", "--rm"] and "exec" not in asked
+    assert asked[-3:] == [f"{install.REGISTRY}/beeverforge-cli:v9.9.9", "preflight", "--json"]
+    assert f"{folder.resolve()}/install:/out" in asked
+    assert f"{folder.resolve()}/work:{folder.resolve()}/work" in asked
+    assert " ".join(reach) in " ".join(asked)
+
+
+def test_a_preflight_that_is_not_green_names_the_finding(tmp_path):
+    def unwritten(world, line):
+        if line.endswith("preflight --json"):
+            world.env_file.unlink()
+
+    code, _, result = _play(tmp_path, FakeWorld(on_command=unwritten))
+    assert code == 1
+    why = result["stages"][0]["why"]
+    assert "preflight is green" in why and "env_file" in why and "docker_daemon" not in why
 
 
 # ── a run ──────────────────────────────────────────────────────────────────────────────────────
@@ -688,6 +729,8 @@ def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
 
     ran = [c[c.index("beeverforge") + 1:] for c in world.calls
            if "exec" in c and "beeverforge" in c]
+    ran += [c[i + 1:] for c in world.calls for i, a in enumerate(c)
+            if "/beeverforge-cli:" in a and c[1] == "run" and "stat" not in c]
     assert {"preflight", "project", "product", "box", "preview", "doctor", "onboard",
             "act", "certify"} <= {args[0] for args in ran}
     for args in ran:
