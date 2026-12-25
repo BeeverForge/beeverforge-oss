@@ -374,7 +374,7 @@ What a run does, each step being the one [Making a release](#making-a-release) d
    - `main` moving while it is checked stops the merge. The branch is built again from `main`,
      once, so the notes carry what merged meanwhile.
 3. **The commit to be tagged**: no fragment left in `changes/`, then the upgrade rehearsal, with
-   the CLI built from that commit.
+   the CLI built from that commit, then [the long journey's gate](#the-long-journeys-gate).
 4. **The tag**, pushed by the release App. `release.yml` publishes it as it does a tag made by
    hand; the run waits for it and checks that the release is Latest.
 5. **`main` declares the next development version**, in a second pull request of the App, and the
@@ -385,8 +385,8 @@ What a run does, each step being the one [Making a release](#making-a-release) d
   BeeverForge/beeverforge-website#45.
 - A candidate, and a patch on a release branch. The fixed journey is not left to a person: it is
   the job `journey` of CI, and the tracking issue links the run the release relied on.
-- The journey with a real model (#21). Its ten stages are run by hand (`make e2e-journey`,
-  [long-journey.md](long-journey.md)); no release is held on it yet, and it has no real forge leg.
+- The journey with a real model (#21), while [its gate](#the-long-journeys-gate) is off: no release
+  is held on it. It has no real forge leg.
 
 **It does not lock `main`.** A pull request that merges after the version pull request is not in
 the release. One that merged beside it with a fragment stops the tag (step 3).
@@ -523,8 +523,59 @@ tracking issue.
 - **The fixed journey** (`tests/journey/`, `make journey`) is green on the commit about to be
   tagged: the job `journey` of its CI run, whose link goes in the tracking issue. It runs the
   platform on a real engine with scripted models, so it asks no model and reaches no forge. The
-  journey with a real model (#21) is run by hand and covers its ten stages
-  ([long-journey.md](long-journey.md)); it has no real forge leg.
+  journey with a real model (#21) holds a release only while
+  [its gate](#the-long-journeys-gate) is on; it covers its ten stages
+  ([long-journey.md](long-journey.md)) and has no real forge leg.
+
+### The long journey's gate
+
+The long journey (#21, [long-journey.md](long-journey.md)) installs the commit and drives it with a
+real model, for hours. Two repository variables turn it on, each only at the word `true`, and
+**both are unset until a maintainer sets them**:
+
+| variable | unset | `true` |
+|---|---|---|
+| `LONG_JOURNEY_RUNNER` | `e2e-journey.yml` skips the journey and says why; nothing queues | it runs on the commit about to be tagged, on a `v*-rc*` tag, and on demand |
+| `LONG_JOURNEY_GATE` | `release.yml` and the night each say in one line that the gate is off | a final whose commit has no green run is not published |
+
+**The commit about to be tagged** is the version pull request's merge commit: a push to `main`
+that declares a new final version starts the run by itself. For any other commit on `main` or
+`release/*`:
+
+```bash
+gh workflow run e2e-journey.yml --ref main -f candidate=<the commit>
+```
+
+A green run is a run of `e2e-journey.yml` from `main` that passed and uploaded
+`long-journey-report-<the commit's full sha>`. A run that cannot be read is not green. The report
+is that artifact, and the run's link is written in the tracking issue `Release x.y.z`.
+
+With the gate on:
+
+- **`release.yml`** checks before anything is published, and a refusal names the run to look at or
+  how to start one. Nothing was published then: once a run is green, re-run the release's failed
+  jobs, and do not push the tag again. Candidates are not held.
+- **The night** (job `long_journey`) waits for the run on its commit, or starts one when none shows
+  up within 5 minutes, and tags nothing without a green one. It waits at most 355 minutes. A run
+  that is red is not started again by the night.
+- **What it costs in time.** A night is published hours after 02:00, the Teams alert for 06:00
+  fires, and the runs behind it, a hotfix included, wait. A night stopped here leaves `main`
+  declaring a final with no tag, which the next night does not release over: once a run is green,
+  re-run the failed jobs (an admin), or finish by hand from
+  [step 3](#3-verifying-the-commit-to-be-tagged), or revert the version pull request.
+
+**A hotfix is held by the same gate.** The run takes hours, so a maintainer may release one without
+it, and the tag says so:
+
+- by the workflow: `kind: patch`, with the reason in `without_journey`. It waits for its go as any
+  hotfix a person starts, and the reason is written in the tracking issue and in the tag. A green
+  run that already exists is used, and nothing is overridden;
+- by hand: a line in the annotated tag's message,
+  `git tag -a vx.y.z <commit> -m "BeeverForge x.y.z" -m "Journey-override: <why>"`.
+
+`release.yml` honours the line only for a release whose notes carry fixes alone. **Open for the
+maintainers:** whether a hotfix should be gated like this, by a shorter journey, or not at all,
+given the 6-hour cap (#35).
 
 ### 4. The tag
 
@@ -872,6 +923,9 @@ release manager decides so.
   `backport-0.2`), and
   `no-release-note`, which exempts a pull request from the release-note check.
   The weekly cycle's `release-blocker` is no longer used.
+- **The long journey**, when the maintainers want it: the runner, the environment `long-journey`
+  and the variables `LONG_JOURNEY_RUNNER` and `LONG_JOURNEY_GATE`
+  ([long-journey.md](long-journey.md#in-a-workflow)). All unset by default.
 - **The variable `HOTFIX_LABEL`, if the maintainers want one** (Settings → Secrets and variables →
   Actions → Variables, a repository variable): the label that makes a merged fix start the hotfix
   ([A hotfix](#a-hotfix)). Left unset, which is the default, no merge starts anything. The label
@@ -914,6 +968,7 @@ step's result as a comment. A release made by hand carries this list:
 - [ ] CLI of the commit to be tagged <sha>: <digest of :main, or id of the image built from it>
 - [ ] Upgrade rehearsal from v<previous>, with that CLI: <result>
 - [ ] Fixed journey on that commit (CI job `journey`): <link of the run>
+- [ ] With `LONG_JOURNEY_GATE` on: green long journey on that commit: <link of the run>
 - [ ] vx.y.z tagged and published (Latest for a final, pre-release for a candidate), notes on its page
 - [ ] Fresh install of the published release: <result>
 - [ ] For a final: the site serves its installer (sha256 matches its SHA256SUMS)

@@ -2323,8 +2323,10 @@ def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
         assert job["permissions"].get("contents", "read") == "read", name
         assert set(job["permissions"]) <= {"contents", "actions", "issues", "pull-requests"}, name
         assert job["permissions"].get("pull-requests", "read") == "read", name
-        # The hotfix dispatch and the retry of failed main CI jobs need Actions write.
-        assert (job["permissions"].get("actions") == "write") is (name in {"merge", "plan"}), name
+        # The hotfix dispatch, the retry of failed main CI jobs and the long journey's start (#35)
+        # need Actions write.
+        assert (job["permissions"].get("actions") == "write") is (
+            name in {"merge", "plan", "long_journey"}), name
         for step in _steps(job):
             if writes_as_the_app and str(step.get("uses", "")).startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] is False, name
@@ -2622,7 +2624,9 @@ def test_the_order_the_go_and_one_release_at_a_time_are_the_workflow_s_own():
              for name, job in jobs.items()}
     assert needs == {"merge": set(), "plan": set(), "go": {"plan"}, "refused": {"plan", "go"},
                      "version": {"plan", "go"}, "rehearse": {"plan", "version"},
-                     "tag": {"plan", "version", "rehearse"}, "after": {"plan", "version", "tag"},
+                     "long_journey": {"plan", "version", "rehearse"},
+                     "tag": {"plan", "version", "rehearse", "long_journey"},
+                     "after": {"plan", "version", "tag"},
                      "not-started": {"plan"}}
     # only the word `release` goes through without a wait: a missing or misspelt answer waits
     assert jobs["go"]["environment"] == (

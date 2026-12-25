@@ -2,7 +2,8 @@
 
 `make e2e-journey CANDIDATE=<tag or commit>` installs a candidate the way a user does and drives
 the synthetic product `harbourline` through it, on a **real model**. It spends money and takes
-hours. It is run by hand, and is never part of the test suite. The plan is issue #21: all ten stages
+hours. It is run by hand or by [its workflow](#in-a-workflow), and is never part of the test
+suite. The plan is issue #21: all ten stages
 are written and pass against doubles; none of 5 to 10 has run on a real model yet.
 
 | stage | what happens | what is asserted |
@@ -79,6 +80,55 @@ SIGTERM, it removes its stack and volumes, the boxes and previews started from i
 images it built, and the file holding the credential. Images pulled for a release stay in Docker's
 cache. A process killed outright (`kill -9`) cleans up nothing: remove the `bfj-…` compose project
 by hand (`docker compose -p bfj-… down -v`) and delete the run's folder.
+
+## In a workflow
+
+`.github/workflows/e2e-journey.yml` runs `make e2e-journey` on a runner of the project's own, on
+the commit about to be tagged (a push to `main` that declares a new final version), on a `v*-rc*`
+tag (which starts it on `main`), and on demand:
+
+```bash
+gh workflow run e2e-journey.yml --ref main -f candidate=<tag or commit>
+```
+
+A candidate is a commit on `main` or `release/*`; anything else is refused before the runner sees
+it. The report is the run's artifact `long-journey-report-<sha>`, kept 90 days, and the run is
+linked from the tracking issue `Release x.y.z`. **The repository is public, so whoever has a GitHub
+account can download that artifact**: credentials are withheld from it, and the product is
+synthetic. Whether a release is held on a green run is
+[RELEASING.md](RELEASING.md#the-long-journeys-gate).
+
+GitHub-hosted jobs stop at six hours and so does this one. The workflow ends the harness at 330
+minutes, so that it takes its installation down and writes the report inside the job's 360; such a
+run is red.
+
+### Setting up the runner
+
+1. **A virtual machine of the project's own**, Linux x64, used for nothing else and holding no
+   other credential. What runs on it can use Docker, which is root on the machine: treat the whole
+   machine as disposable. It needs what [the machine needs](#what-the-machine-needs), GNU `timeout`,
+   and outbound network only.
+2. **Keep other workflows off it.** A pull request from a fork can write a workflow that asks for
+   any self-hosted runner. In the organisation, put the runner in a runner group of its own,
+   allowed to this repository only and to the selected workflow
+   `BeeverForge/beeverforge-oss/.github/workflows/e2e-journey.yml@refs/heads/main`. In the
+   repository (Settings → Actions → General), require approval for the workflows of **all outside
+   collaborators**. Do not register the runner until both are set.
+3. **Register it** with the label `long-journey`, as a service of a user of its own.
+4. **The environment `long-journey`** (Settings → Environments), deployed from `main` only, with no
+   required reviewer (the night cannot wait for one). Put in it one secret,
+   `JOURNEY_CLAUDE_CODE_OAUTH_TOKEN` or `JOURNEY_ANTHROPIC_API_KEY`. Make the environment before
+   the variable: GitHub creates a missing one with no rule.
+5. **`LONG_JOURNEY_RUNNER` = `true`** (Settings → Secrets and variables → Actions → Variables).
+   Runs start from then on, and each one spends on the model. A runner that is off leaves a run
+   queued until GitHub fails it after 24 hours.
+6. **The cost cap.** Read the cost of the first two runs in their reports and set the cap from
+   them (#21). **It is not built**: there is nothing to set yet, and it is written once those runs
+   exist.
+7. **`LONG_JOURNEY_GATE` = `true`**, once runs are green: from then on a final needs one.
+
+A job cut off by a cancellation may leave its installation behind: see
+[What it touches](#what-it-touches).
 
 ## Cost and time
 
