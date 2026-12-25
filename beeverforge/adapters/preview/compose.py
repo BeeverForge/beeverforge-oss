@@ -1487,7 +1487,8 @@ def prove_project(project, runtime, *, now: float | None = None,
                   draft: Mapping[str, str] | None = None, cfg=None) -> PreviewUp:
     """Bring the project's BASE product up once, wait for it, take it down — through the same
     reader, admission and runtime a card's preview goes through. Builds nothing an agent wrote:
-    the unit has no change, and the plan says so.
+    the unit has no change, and the plan says so. A product whose context repository declares its
+    preview is brought up whole, as its cards' previews are (`steps.base_of`).
 
     `draft` and `cfg` prove a PROPOSAL (`beeverforge preview propose --prove`, #265 slice 4): the
     drafted files — repository path → text — are written into the fresh base checkout, and `cfg`
@@ -1495,7 +1496,12 @@ def prove_project(project, runtime, *, now: float | None = None,
     merges the proposal, and nothing else: no change of any card is in the checkout. A drafted
     path that climbs out of the checkout is refused, never written."""
     unit = Unit(project=project.name, kind="card", id="the base product", token=PROVE_TOKEN)
-    layout = materialise(unit, project)
+    if draft is None and cfg is None:
+        from beeverforge.preview.steps import base_of
+
+        layout = base_of(project, unit)
+    else:
+        layout = materialise(unit, project)
     if isinstance(layout, Refused):
         return PreviewUp(ok=False, why=" ".join(layout.reasons))
     try:

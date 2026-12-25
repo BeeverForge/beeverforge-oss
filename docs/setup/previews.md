@@ -47,6 +47,8 @@ the work directory the worker writes is the one the daemon mounts — and, per p
 names the registry lists for its previews are in the worker's environment and whether its name
 would share a preview's hosts with another project's. `preview prove` brings the project's base
 product up once, waits until it is ready, and takes it down again: nothing a change wrote is built.
+When the product's context repository declares the preview, the whole product comes up, with every
+repository it needs at its base.
 
 **What a preview reaches here.** Its own services, and the panel's container, which joins the
 preview's edge network to proxy it — nothing else: not the internet, not the engine or the worker,

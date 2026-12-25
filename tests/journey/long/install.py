@@ -35,6 +35,11 @@ CREDENTIALS = {"JOURNEY_CLAUDE_CODE_OAUTH_TOKEN": ("CLAUDE_CODE_OAUTH_TOKEN", "s
 KEPT_ENVIRONMENT = ("PATH", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "LANG", "LC_ALL",
                     "TMPDIR", "SSL_CERT_FILE")
 REQUESTER, ADMIN = "ana", "rui"
+#: the operator's central guidelines: an empty folder named as theirs is a finding of `doctor`
+GUIDELINE = """# How we work
+
+Say in the pull request what changed and why. Add a test for every behaviour that changes.
+"""
 #: seconds each call of the clean-up may take at most, inside `core.CLEANUP_SECONDS` for all
 LOGS_WITHIN, STACK_WITHIN, DOCKER_WITHIN = 60, 420, 120
 _SECRET_NAME = re.compile(r"^(?!#).*(TOKEN|SECRET|PASSWORD|API_KEY|KEY_CONTENT|_PAT$)")
@@ -136,6 +141,7 @@ class Installation:
     def install(self) -> None:
         for folder in ("home", "data", "work", "repos", "guidelines", "install"):
             (self.root / folder).mkdir(parents=True, exist_ok=True)
+        (self.root / "guidelines" / "how-we-work.md").write_text(GUIDELINE)
         (self.dir / "docker-compose.override.yml").write_text(self.override())
         tag = self.run.candidate
         if re.fullmatch(r"v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", tag):
