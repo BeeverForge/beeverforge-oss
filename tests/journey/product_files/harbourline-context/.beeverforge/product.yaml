@@ -1,0 +1,12 @@
+product: harbourline
+requirements_dir: requirements
+sources:
+  - harbourline
+  - harbourline-web
+  - harbourline-pricing
+  - harbourline-tracking
+preview:
+  compose: .beeverforge/preview.compose.yml
+  expose:
+    api: 8000
+    web: 3000
