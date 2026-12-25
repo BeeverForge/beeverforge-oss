@@ -78,9 +78,9 @@ def refuse_unless_sealing() -> None:
         # talks to the engine makes a key
         now = sealed.state()
         if not now.problem and not (sealed._mark() and now.folder_id):
-            raise Refused(f"the keys folder {sealed.keys_dir()} was never used by the "
-                          f"worker: start it once, so that it is ready, or give this command the worker's own "
-                          f"({sealed.KEYS_ENV})")
+            raise Refused(f"the keys folder {sealed.keys_dir()} was never used by the worker: "
+                          f"start it once, so that it is ready, or give this command the worker's "
+                          f"own ({sealed.KEYS_ENV})")
         sealed.derived(b"seal what was written")
     except sealed.SealError as exc:
         raise Refused(f"the installation's key is not available: {exc}") from None
