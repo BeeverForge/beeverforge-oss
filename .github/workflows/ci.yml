@@ -56,6 +56,15 @@ jobs:
         with:
           name: test-ids-collected-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/beeverforge-test-ids/
+      # LAST, because it changes what is installed: the oldest Typer `pyproject.toml` allows starts
+      # the command. The help page builds every command, and every other job has the newest Typer.
+      - name: The oldest Typer allowed starts the command
+        run: |
+          oldest=$(sed -n 's/^ *"typer>=\([0-9.]*\)",$/\1/p' pyproject.toml)
+          test -n "$oldest"
+          pip install --quiet "typer==$oldest"
+          python -c "import sys, typer; sys.exit(typer.__version__ != '$oldest')"
+          python -m beeverforge.cli --help > /dev/null
 
   unit:
     runs-on: ubuntu-latest
