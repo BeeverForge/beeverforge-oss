@@ -561,16 +561,9 @@ def test_the_worker_registers_the_history_and_reconciles_its_schedule_at_boot():
         publish_work_history,
         work_history_projects,
     )
-    from beeverforge.runtime.temporal.worker import WORKER_ACTIVITIES
+    from beeverforge.runtime.temporal.worker import WORKER_ACTIVITIES, WORKER_WORKFLOWS
 
-    tree = parsed(ROOT / "beeverforge/runtime/temporal/worker.py")
-    workflows = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Worker":
-            for kw in node.keywords:
-                if kw.arg == "workflows" and isinstance(kw.value, ast.List):
-                    workflows = {e.id for e in kw.value.elts if isinstance(e, ast.Name)}
-    assert "WorkHistoryWorkflow" in workflows
+    assert "WorkHistoryWorkflow" in [w.__name__ for w in WORKER_WORKFLOWS]
     assert publish_work_history in WORKER_ACTIVITIES
     assert work_history_projects in WORKER_ACTIVITIES
     called = {n.func.id for n in ast.walk(ast.parse(inspect.getsource(schedule.ensure_all)))
