@@ -334,7 +334,6 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `floor/ladder.py::ALSO_CAP` | `3` | causes shown under a headline | the rest are not shown: the headline is what to act on, and the next shows once it clears | `harmless` | — |
 | `floor/reading.py::_PROJECTS_DEADLINE_S` | `20.0` | the wait for the boxes | projects are said as unread | `said` | — |
 | `identity/people.py::READ_LAST` | `5000` | account events one read folds | a window with no account is an error, not "nobody" | `said` | — |
-| `memory/people.py::CARD_ENTRIES` | `40` | entries of a person's card | the rest are not read | `silent` | — |
 | `memory/people.py::TEXT_CHARS` | `300` | one entry | a longer edit is refused | `refused` | — |
 | `runtime/temporal/activities.py::_REPOINT_MEMORY_LIMIT` | `500` | repaired cards one memory row remembers | the rest are never told, which the log says | `logged` | — |
 | `runtime/temporal/asks.py::UNCOUNTED_ROWS` | `200` | questions kept while the ledger is down | the oldest go | `logged` | — |
@@ -409,6 +408,51 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/action_sessions.py::MAX_ANSWER` | `600` | an answer kept on a Needs Action entry | its end is cut | `silent` | — |
 | `product/techlead_asks.py::MAX_TEXT` | `400` | a question and its answer on the list | its end is cut | `silent` | — |
 | `product/techlead_asks.py::MAX_LISTED` | `30` | requests a list shows | older ones are not listed | `silent` | — |
+
+## The sessions of the product role and the Tech Lead
+
+What a session is handed when it opens or when a message arrives, what its tools take, and how long
+a turn of it runs. A session reads the rest with its own tools, unless the row says otherwise.
+
+| bound | value | what it bounds | when it is reached | told | set by |
+|---|---|---|---|---|---|
+| `roles/session.py::PAST` | `24_000` | what was said in a conversation, handed to a session that opens on it | older turns are counted | `said` | — |
+| `roles/session.py::MEANWHILE` | `8_000` | what was said there while the session was away | the earlier part is left out, with a line that says so | `said` | — |
+| `roles/recollection.py::RECENT` | `5` | the person's other conversations that are named | the rest are not, and the line says its tools reach more | `said` | — |
+| `roles/recollection.py::ELSEWHERE` | `4_000` | what the person said in them since | the earlier part is left out, with a line that says so | `said` | — |
+| `roles/recollection.py::SCAN` | `5000` | rows those conversations are read from | older rows are not read | `silent` | — |
+| `roles/said_on_this.py::CHARS` | `2_400` | what people said before that bears on a message | the best are kept, the rest are not handed | `silent` | — |
+| `roles/said_on_this.py::BOUND` | `8.0` | how long a message waits for that, in seconds | it is answered without | `logged` | — |
+| `roles/open_questions.py::SHOWN` | `400` | an open question, repeated at each message | its end is cut, with a mark; the record holds it whole | `said` | — |
+| `roles/open_questions.py::SHOWN_WHOLE` | `600` | the role's words a person's yes is about | it is refused, with the bound | `refused` | — |
+| `roles/desk.py::KEPT_OF_A_READ` | `2000` | what a reading tool answered, in the record of calls | cut, with the whole length | `said` | — |
+| `roles/product_tools.py::DELIVERED_SHOWN` | `12` | delivered cards the overview lists | the rest are counted | `said` | — |
+| `roles/product_tools.py::HOLDS_SHOWN` | `12` | causes that hold the work, there | the rest are counted | `said` | — |
+| `roles/product_tools.py::FOR_THE_TECH_LEAD_MOST` | `6000` | what the product role hands the Tech Lead with a proposal | it is refused, with the bound | `refused` | — |
+| `roles/handed_cards.py::SAID_MOST` | `4000` | the person's words, handed over with a fault | it is refused, with the bound | `refused` | — |
+| `roles/handed_cards.py::FOUND_MOST` | `6000` | what the role found, handed over with it | it is refused, with the bound | `refused` | — |
+| `roles/product_memory_tools.py::DELIVERED_COMPARED` | `40` | delivered cards a new wish is compared with | older ones are not compared | `silent` | — |
+| `roles/product_memory_tools.py::SAME_WISH_SHOWN` | `4` | matches a new wish is told about | the rest are not named | `silent` | — |
+| `roles/running.py::SECONDS` | `13 * 60` | one turn of a conversation's session | it ends, and the person is told | `said` | — |
+| `roles/news.py::SECONDS` | `120` | the turn that tells a piece of news | the platform's own sentence is told instead | `logged` | — |
+| `roles/news.py::WAIT_S` | `30` | how long that turn waits for a busy session | as above | `logged` | — |
+| `roles/asked_by_the_factory.py::SECONDS` | `12 * 60` | one question the factory puts to the product role | the question goes to a person | `said` | — |
+| `roles/breakdown.py::SECONDS` | `45 * 60` | one breakdown | it ends; what it wrote stands and what it lacks is told | `said` | — |
+| `roles/breakdown.py::PASSAGE_CHARS` | `3500` | the conversation a requirement came from, handed to the breakdown | the earlier part is left out | `silent` | — |
+| `roles/techlead_orders.py::SECONDS` | `30 * 60` | the cards of one fault | as a breakdown | `said` | — |
+| `roles/techlead_session.py::SECONDS` | `40 * 60` | one turn of the Tech Lead's session | it ends; the stop is told again | `logged` | — |
+| `roles/techlead_session.py::DEFAULT_AT_ONCE` | `2` | turns of Tech Leads at once, on one deployment | the stop is told at a later look | `logged` | `BEEVERFORGE_TECHLEAD_TURNS` |
+| `roles/techlead_session.py::FAILURE_TOLD` | `8000` | what a failing step printed, told with a stop | the lines around its errors and its end are kept, with a mark; a tool reads the whole log | `said` | — |
+| `roles/techlead_session.py::NOTES_TOLD` | `8000` | its own notes, handed to the next session | the rest is cut, with a mark | `said` | — |
+| `roles/techlead_session.py::SAID_KEPT` | `4000` | its last words on a stop, kept for the person who hears after it | their end is cut | `silent` | — |
+| `roles/what_stopped.py::LINES_TOLD` | `2500` | the lines of a failed pipeline, told with a stop | the first ones are left out | `silent` | — |
+| `roles/what_stopped.py::RUNS_READ` | `60` | runs of the main line read to find a red one | older runs are not read | `silent` | — |
+| `roles/wakes.py::MOST` | `4` | times one stop is told to the session | a person is told | `said` | — |
+| `roles/wakes.py::MOST_SLOW` | `2` | the same, for a red deploy or a red main line | a person is told | `said` | — |
+| `roles/handed_over.py::ACTS_TOLD` | `8` | what the session did on a stop, told to that person | the earlier acts are not told | `silent` | — |
+| `roles/limits.py::SAME_ACT_MOST` | `2` | the same act on the same card in a day | it is refused, with the reason | `refused` | — |
+| `roles/limits.py::CARDS_A_DAY` | `5` | cards of its own it writes in a day, on one project | it is refused, with the bound | `refused` | — |
+| `roles/techlead_tools.py::BENCH_KEPT_DAYS` | `2` | how long a change it took and never handed in is kept | it is removed; `take` brings the change again | `silent` | — |
 
 ## The product role: cards, requirements and breakdowns
 
