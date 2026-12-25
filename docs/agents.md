@@ -11,13 +11,15 @@ Four roles. Three of them judge, one writes code.
 |---|---|---|---|
 | **executor** | *how* to implement | ephemeral box | `beeverforge/org_defaults/roles/executor.md` |
 | **reviewer** | whether the diff meets what was agreed | ephemeral box | `beeverforge/adapters/reviewer/harness.py` → `build_review_prompt` |
-| **tech lead** | what to do when something stops | worker | `beeverforge/org_defaults/roles/techlead.md` |
-| **product** | *what* to build and why | worker | `beeverforge/org_defaults/roles/product.md` |
+| **tech lead** | what to do when something stops | worker | `beeverforge/roles/instructions/techlead.md`, and `techlead_cards.md` when it writes cards |
+| **product** | *what* to build and why | worker | `beeverforge/roles/instructions/product.md` |
 
 Three of the four read a file that ships with the package; the reviewer's is **built**, and that
 is deliberate rather than an omission. Its prompt has to quote the spec and the diff of the job in
 front of it, so there is nothing to put in a file — and keeping it in one harness-agnostic
 function is what stops each engine growing its own idea of what a review is.
+
+The older pages `org_defaults/roles/techlead.md` and `product.md` are still read by a few one-off questions (the diagnosis of an impediment; the product role's survey of the code).
 
 Which engine (harness) serves each role is configuration, not code: `harness: codex` on one line,
 or one per role (ADR-0018). **Four harnesses ship**, and the list is one table —
@@ -213,7 +215,7 @@ because it holds a particular installation's coordinates. It lives wherever
 
 | I want to change | file |
 |---|---|
-| a role's doctrine | `beeverforge/org_defaults/roles/*.md` |
+| a role's doctrine | `beeverforge/roles/instructions/*.md` for the tech lead and the product role; `beeverforge/org_defaults/roles/*.md` for the rest and the one-off questions |
 | what a review asks for | `beeverforge/adapters/reviewer/harness.py` → `build_review_prompt` |
 | how the agent speaks to the client | `beeverforge/product/voice.py` — `AUDIENCE_RULES` and the fixed sentences |
 | what the product role is told, and the acts it can call | `beeverforge/roles/instructions/product.md` and `beeverforge/roles/product_tools.py` |
