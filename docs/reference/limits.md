@@ -417,10 +417,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/cards.py::TITLE_LIMIT` | `80` | a card's title | the role writes it again; then it is shortened with a mark | `said` | — |
 | `product/cards.py::ATTEMPTS` | `2` | drafts of one card | the person is told what is still wrong | `said` | — |
 | `product/adjust.py::INSTRUCTION_LIMIT` | `2000` | an adjust instruction | it is refused, with both sizes | `refused` | — |
-| `product/sizing.py::CONVENTION_CHARS` | `1500` | one convention file in a breakdown (#1008) | cut, with the bound and the path | `said` | — |
-| `product/sizing.py::CONVENTIONS_PER_REPOSITORY` | `6` | convention files in it | the rest are named | `said` | — |
-| `product/sizing.py::ADRS_PER_REPOSITORY` | `80` | decision records in it | the rest are counted | `said` | — |
-| `product/sizing.py::_COMMAND_CHARS` | `160` | one gate's command in it | cut, with a mark | `said` | — |
+| `product/sizing.py::_COMMAND_CHARS` | `160` | one gate's command, as a card is checked against it | cut, with a mark | `silent` | — |
 | `runtime/temporal/io.py::BREAKDOWN_ROUNDS` | `2` | rounds of one breakdown | what is still wrong is told | `said` | — |
 | `runtime/temporal/io.py::BREAKDOWN_RE_RUNS` | `3` | rounds lost to a worker that went away | the breakdown ends and says so | `said` | — |
 | `runtime/temporal/workflow.py::_ROUND_CEILING` | `timedelta(minutes=60)` | one round | it ends and says so | `said` | — |
@@ -510,7 +507,6 @@ card or a review comes to, so each needs one before its default is changed or de
 | `memory/thread.py::KEEP_RECENT` | how far back the details that matter are |
 | `product/cards.py::TITLE_LIMIT` | how long the titles are that a breakdown writes |
 | `product/index/items.py::CARD_CHARS` | where in a card the words are that people search for |
-| `product/sizing.py::CONVENTION_CHARS` | how long the convention files of real projects are |
 | `runtime/product_material.py::REVIEW_DOCUMENT_MAX` | how long the documents are that cards cite |
 | `runtime/product_material.py::REVIEW_DOCUMENTS_MAX` | how many of them one card cites |
 | `runtime/temporal/workflow.py::_CI_REPAIR_MAX` | how often a third repair of a red build succeeds |
