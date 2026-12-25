@@ -91,7 +91,8 @@ tag (which starts it on `main`), and on demand:
 gh workflow run e2e-journey.yml --ref main -f candidate=<tag or commit>
 ```
 
-A candidate is a commit on `main` or `release/*`; anything else is refused before the runner sees
+A tag or a short sha starts a second run named for the whole commit, which is the one to follow. A
+candidate is a commit on `main` or `release/*`; anything else is refused before the runner sees
 it. The report is the run's artifact `long-journey-report-<sha>`, kept 90 days, and the run is
 linked from the tracking issue `Release x.y.z`. **The repository is public, so whoever has a GitHub
 account can download that artifact**: credentials are withheld from it, and the product is

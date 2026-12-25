@@ -19,6 +19,7 @@ Standard library only: it runs before anything is installed.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -67,6 +68,19 @@ def _read(path: str, run: Run):
         raise Stop(f"`gh api {path}` answered no JSON") from unreadable
 
 
+def _of_the_shape_expected(reading):
+    """An answer of GitHub's of another shape is one that cannot be read: `Stop`, as no JSON is,
+    so the night asks again and says so in the tracking issue."""
+    @functools.wraps(reading)
+    def read(sha: str, **asked):
+        try:
+            return reading(sha, **asked)
+        except (KeyError, TypeError, AttributeError) as unreadable:
+            raise Stop(f"GitHub's answer about the long journey on {sha} could not be read: "
+                       f"{unreadable!r}") from unreadable
+    return read
+
+
 def _ours(found: dict, repo: str) -> bool:
     """A run of the journey's workflow as `main` defines it, in this repository."""
     return (found.get("path", "").split("@")[0] == f".github/workflows/{WORKFLOW}"
@@ -75,6 +89,7 @@ def _ours(found: dict, repo: str) -> bool:
             and (found.get("head_repository") or {}).get("full_name") == repo)
 
 
+@_of_the_shape_expected
 def green(sha: str, *, repo: str, run: Run = nightly._command) -> str:
     """The address of a green journey run on `sha`, or ""."""
     name = ARTIFACT.format(sha=sha)
@@ -94,6 +109,7 @@ def green(sha: str, *, repo: str, run: Run = nightly._command) -> str:
     return ""
 
 
+@_of_the_shape_expected
 def runs_on(sha: str, *, repo: str, run: Run = nightly._command) -> list[dict]:
     """The journey's runs on `sha` among the newest 100, newest first."""
     listed = _read(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?per_page=100", run)
@@ -244,6 +260,11 @@ def plan(event: str, ref: str, sha: str, candidate: str, runner: str, *,
         held = [b.strip() for b in run(["git", "branch", "-r", "--contains", sha]).splitlines()]
         if not any(b == f"origin/{nightly.MAIN}" or b.startswith("origin/release/") for b in held):
             raise Stop(f"{sha} is on neither `main` nor a `release/*` branch, so it is not run")
+        if asked != sha:
+            # A RUN IS FOUND BY THE WHOLE SHA IN ITS NAME: one named for a tag or a short sha is
+            # one the night would not see, and it would pay for a second
+            return said | {"dispatch": "true", "sha": sha,
+                           "why": f"`{asked}` is {sha}, and is started by that name."}
         version = version_at(sha)
     else:
         raise Stop(f"the long journey is not started by `{event}`")

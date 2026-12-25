@@ -110,8 +110,8 @@ def test_a_refusal_names_the_run_to_look_at_or_how_to_start_one():
 
 def test_a_run_that_cannot_be_read_is_not_green(monkeypatch, capsys):
     monkeypatch.setattr(gate.nightly, "_command", lambda command: "<html>")
-    monkeypatch.setattr(gate, "release", lambda *a, **k: gate.green(SHA, repo=REPO,
-                                                                    run=lambda c: "<html>"))
+    monkeypatch.setattr(gate.release, "__kwdefaults__",
+                        {**gate.release.__kwdefaults__, "run": lambda c: "<html>"})
     assert gate.main(["release", "--gate", "true", "--tag", "v0.3.1", "--sha", SHA]) == 1
     assert "no JSON" in capsys.readouterr().err
 
@@ -167,6 +167,21 @@ def test_the_night_starts_one_run_on_its_commit_when_none_showed_up():
                                  "--ref", "main", "-f", f"candidate={SHA}"]]
 
 
+@pytest.mark.parametrize("answer", ["{}", "[]", '{"artifacts": [{}]}', "<html>"])
+def test_an_answer_of_another_shape_is_asked_again_and_ends_as_a_stop(answer):
+    asked, clock = [], Clock()
+
+    def odd(command):
+        asked.append(command)
+        return answer
+
+    with pytest.raises(gate.Stop, match="within 60 minutes"):
+        waited(odd, clock)
+    assert len(asked) > 10 and all(c[1] == "api" for c in asked)      # and nothing was started
+    with pytest.raises(gate.Stop):
+        released(odd)
+
+
 def test_a_red_run_stops_the_night_and_is_not_tried_again():
     github = GitHub([journey_run(conclusion="failure")])
     with pytest.raises(gate.Stop, match="not green.*https://run/1"):
@@ -216,8 +231,16 @@ def test_the_commit_about_to_be_tagged_a_candidate_tag_and_a_request_start_it():
         assert planned("push", same_or_dev)["run"] == "false"
     tagged = planned("push", ref="refs/tags/v0.3.1-rc.1")
     assert (tagged["dispatch"], tagged["run"]) == ("true", "false")
-    asked = planned("workflow_dispatch", candidate="v0.3.1-rc.1")
-    assert (asked["run"], asked["sha"]) == ("true", SHA)
+    for asked_for in ("", SHA):
+        asked = planned("workflow_dispatch", candidate=asked_for)
+        assert (asked["run"], asked["dispatch"], asked["sha"]) == ("true", "false", SHA)
+
+
+@pytest.mark.parametrize("named", ["v0.3.1-rc.1", SHA[:9]])
+def test_a_request_by_a_tag_or_a_short_sha_starts_the_run_named_for_the_commit(named):
+    """The night finds a commit's run by the whole sha in its name."""
+    asked = planned("workflow_dispatch", candidate=named)
+    assert (asked["run"], asked["dispatch"], asked["sha"]) == ("false", "true", SHA)
 
 
 @pytest.mark.parametrize("event, more", [

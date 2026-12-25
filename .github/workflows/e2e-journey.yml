@@ -62,7 +62,7 @@ jobs:
         run: python3 -m scripts.journey_gate plan --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --sha "$GITHUB_SHA" --candidate="$CANDIDATE" --runner "$RUNNER"
 
   dispatch:
-    name: a candidate tag starts it on main
+    name: a candidate's name starts it on main, by its commit
     needs: plan
     if: needs.plan.outputs.dispatch == 'true'
     runs-on: ubuntu-latest
