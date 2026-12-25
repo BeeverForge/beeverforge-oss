@@ -16,13 +16,14 @@ from tests.journey import product as synthetic
 from tests.journey.long import pipeline, stages
 from tests.journey.long.core import Run, StageFailed
 from tests.journey.long.install import ADMIN, REQUESTER
-from tests.journey.long.invariants import owe
+from tests.journey.long.invariants import heard, owe
 from tests.journey.long.platform import Platform
 from tests.journey.long.requester import Door, PanelDoor
 from tests.journey.long.stages import PROJECT
 
-#: a job that is here waits on nothing this journey does: the stage ends now
-STOPPED = ("on_hold", "needs_refinement", "paused", "blocked", "failed", "skipped")
+#: a job that is here waits on nothing this journey does: the stage ends now. `paused` is not here:
+#: a rate limit's pause ends by itself, inside the time the stage has or not at all
+STOPPED = ("on_hold", "needs_refinement", "blocked", "failed", "skipped")
 #: a job's pass, its merge, its promotion
 PASS_WITHIN, BUILD_WITHIN, SOON = 5400, 2400, 1800
 
@@ -235,6 +236,8 @@ class Release:
                                         timeout=min(120, run.remaining()))
         run.check("the requester can try staging", status == 200, f"{status}: {page[:300]}")
 
+        # the news of the delivery is newer than this: the cards are named on the way here too
+        run.state["answered"] = heard(run)
         for change in changes:
             run.said("requester (decision)", f"it worked: release card {change['issue']}")
             run.said("product owner",
@@ -284,7 +287,9 @@ def left_running(run: Run) -> list[str]:
     if not ids:
         return []
     found = []
-    for one in json.loads(installation.command(["docker", "inspect", *ids]).out or "[]"):
+    for one in json.loads(installation.command(
+            # one that ended since is answered with an error beside the others
+            ["docker", "inspect", *ids], check=False).out or "[]"):
         labels = (one.get("Config") or {}).get("Labels") or {}
         project = labels.get("com.docker.compose.project", "")
         places = [m.get("Source", "") for m in one.get("Mounts") or []]

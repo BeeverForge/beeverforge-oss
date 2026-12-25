@@ -186,7 +186,10 @@ def _ask_invariants(run: Run, result: StageResult, invariants: Sequence[Invarian
         try:
             breaches += invariant(run)
         except KeyboardInterrupt:
+            # …and the stage did not pass, or the run would go on to the next one and spend more
             run.interrupted = True
+            result.verdict = FAILED
+            result.why = f"{result.why}; interrupted" if result.why else "interrupted"
             break
         except Exception as exc:  # noqa: BLE001 — not asked is not held
             name = getattr(invariant, "__name__", "invariant")

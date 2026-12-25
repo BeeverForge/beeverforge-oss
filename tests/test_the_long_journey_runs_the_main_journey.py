@@ -307,6 +307,9 @@ class FakeWorld(World):
             job["status"], job["state"] = "merged", "awaiting_prod_approval"
             _moves(self.root / "repos" / "product" / "work" / REPO_OF[params["number"]], "merge")
             data = {"head": params["head"], "merging": True}
+            if all(j["status"] == "merged" for j in self.jobs.values()):
+                # names the cards before they are delivered, so it is not the news of the delivery
+                self.agent("#1 and #2 were accepted and are on their way to staging.")
         elif action == "product_release":
             issue = params["issue"]
             self.jobs[issue]["state"] = "done"
@@ -690,6 +693,60 @@ def test_the_scripts_the_worker_runs_call_what_the_package_has(monkeypatch, caps
     inspect.signature(LocalForge.pr_status).bind(None, pr="u")
 
 
+def test_an_interrupt_while_the_invariants_are_asked_ends_the_run():
+    from types import SimpleNamespace
+
+    asked = []
+
+    def interrupted(run):
+        raise core.Interrupted("SIGINT")
+
+    stages = [SimpleNamespace(key=k, title=k, run=lambda run, k=k: asked.append(k)) for k in "ab"]
+    run = core.Run(FakeWorld(), "v9.9.9")
+    core.play(run, stages, [interrupted])
+
+    assert asked == ["a"] and run.interrupted and not run.passed
+    assert [(s.verdict, s.why) for s in run.stages] == [("failed", "interrupted"), ("not run", "")]
+
+
+def test_what_is_left_running_is_a_box_or_a_preview_of_this_run(tmp_path):
+    """Not its own stack, not the product's two environments, not somebody else's container; and
+    one that ended between the two commands does not end the look."""
+    from types import SimpleNamespace
+
+    product = SimpleNamespace(root=tmp_path / "product", context=SimpleNamespace(
+        checkout=ROOT / "tests" / "journey" / "product_files" / "harbourline-context"))
+    staging, _ = (pipeline.compose_project(product, e) for e in synthetic.ENVIRONMENTS)
+
+    def one(name, project="", source="/somewhere"):
+        return {"Id": name, "Name": name, "Mounts": [{"Source": source}],
+                "Config": {"Labels": {"com.docker.compose.project": project} if project else {}}}
+
+    there = [one("stack", "bfj-1", f"{tmp_path}/run/install"), one("environment", staging),
+             one("box", source=f"{tmp_path}/run/work/job-1"),
+             one("preview", f"beeverforge-pv-{delivery.PROJECT}-req0001"),
+             one("theirs", "beeverforge-pv-another-req0001", "/home/somebody")]
+
+    def command(argv, *, check=True):
+        if argv[1] == "ps":
+            return Done(0, "stack environment box preview theirs gone")
+        assert not check, "one that is gone makes `docker inspect` exit 1"
+        return Done(1, json.dumps(there), "No such object: gone")
+
+    installation = SimpleNamespace(name="bfj-1", root=tmp_path / "run", command=command)
+    run = SimpleNamespace(state={"installation": installation, "product": product})
+    assert [f.split()[0] for f in delivery.left_running(run)] == ["box", "preview"]
+
+
+def test_a_zombie_is_told_from_a_process_that_runs(tmp_path, capsys):
+    for pid, said in {"7": "7 (git) Z 1 7", "8": "8 (a (b) c) S 1 8"}.items():
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "stat").write_text(said)
+    exec(compile(delivery.ZOMBIES.replace('"/proc"', repr(str(tmp_path))), "zombies", "exec"), {})
+    assert core.parsed(capsys.readouterr().out) == {"zombies": ["7 (git)"]}
+
+
+@pytest.mark.whole_tree
 def test_the_record_rules_and_the_platforms_error_codes_are_read_in_the_worker(capsys):
     from tests.journey import records
 
@@ -700,8 +757,6 @@ def test_the_record_rules_and_the_platforms_error_codes_are_read_in_the_worker(c
     exec(compile(invariants.KNOWN_CODES, "codes", "exec"), {})
     codes = core.parsed(capsys.readouterr().out)["codes"]
     assert len(codes) > 50 and all(c.startswith("BEEVERFORGE_") for c in codes)
-    exec(compile(delivery.ZOMBIES, "zombies", "exec"), {})
-    assert core.parsed(capsys.readouterr().out) == {"zombies": []}
 
 
 def test_the_manifests_declare_environments_the_platform_takes_and_the_pipeline_names(tmp_path):
