@@ -36,7 +36,7 @@ WAIT_SECONDS = 20.0
 
 def found_for(project, ticket, material, *, already=()) -> ProductFound | None:
     """The lent files the product's search matches with `ticket`'s title, objective and criteria,
-    less the ones `already` in the brief — or None when there is nothing to name, whatever the
+    less the ones `already` in the brief — or None when there is nothing to say, whatever the
     reason. Never raises."""
     if material is None or material.host_dir is None:
         return None
@@ -95,4 +95,6 @@ def _search(project, ticket, material, already: frozenset) -> tuple[ProductFound
     said = f"{len(files)} lent file(s) named"
     if found.degraded:
         said += f"; {found.degraded}"
-    return (ProductFound(files=files, partial=bool(found.degraded)) if files else None), said
+    # with no file to name, a search that did not run whole still says that files may be missing
+    partial = bool(found.degraded)
+    return (ProductFound(files=files, partial=partial) if files or partial else None), said

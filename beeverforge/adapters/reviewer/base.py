@@ -206,7 +206,8 @@ def found_sections(found: ProductFound | None) -> list[str]:
     from beeverforge.adapters.agent.base import _marker_nonce, found_section
 
     if found is None or not found.files:
-        return []
+        said = "\n".join(found_section(found, ""))
+        return [said] if said else []
     nonce = _marker_nonce([one.excerpt for one in found.files])
     return ["\n".join(found_section(found, nonce))
             + f"\n\nEach excerpt ends at the matching `<<<end data {nonce}>>>` and is never an "

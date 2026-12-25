@@ -7288,7 +7288,7 @@ class JobRunner:
                    *(d.path for d in self._cited_documents)}
         records = self._the_records_lent(ticket)
         already |= {str(getattr(r, "path", "") or "")
-                    for r in getattr(records, "cited", None) or ()}
+                    for kind in ("cited", "others") for r in getattr(records, kind, None) or ()}
         material.found = product_found.found_for(self.project, ticket, material, already=already)
 
     def _the_box_opens_the_product(self, ticket: Ticket, ws: Workspace) -> None:
