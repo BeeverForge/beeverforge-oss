@@ -321,9 +321,11 @@ class FakeWorld(World):
 
     @property
     def delivery(self):
-        """The platform's own sentence, said when the role could not be asked: it names no card."""
-        return followup.delivered_text(Loop(kind=followup.DELIVERY, subject="1"),
-                                       language=self.wrong.get("delivered_in", "en"))
+        """In the role's own words, or the platform's when the role could not be asked."""
+        if language := self.wrong.get("delivered_in"):
+            return followup.delivered_text(Loop(kind=followup.DELIVERY, subject="1"),
+                                           language=language)
+        return "Your bookings can be saved as a file now. Does it work for you?"
 
     def turns_after_accept(self):
         return self.accepted and sum(t["role"] == "person" for t in self.turns) > 2
