@@ -234,6 +234,7 @@ class _Order:
 
     def _told(self, again: bool) -> str:
         from beeverforge.product.language import recorded
+        from beeverforge.product.module import _written_rules_said
         from beeverforge.roles import session
 
         order, written_in = self.order, recorded(self.project)
@@ -267,6 +268,7 @@ class _Order:
             existing_cards.told_to_the_tech_lead(self.module, number),
             (f"Already filed for this work, not written again: "
              f"{', '.join(map(ref_label, before))}." if before else ""),
+            _written_rules_said(self.module),
             "Look first: the documents and the code each card will change, and the cards there "
             "are already. Write the cards as your page says"
             + (f", in {written_in}" if written_in else "")

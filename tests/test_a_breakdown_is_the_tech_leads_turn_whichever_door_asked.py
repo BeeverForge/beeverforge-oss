@@ -16,8 +16,10 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import fcntl
+import subprocess
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -681,3 +683,31 @@ def test_the_pages_two_buttons_start_it_and_the_session_writes(world, monkeypatc
     assert world.harness.runs
 
 
+
+
+def test_it_is_told_where_the_repositorys_declared_written_rules_are(world, monkeypatch, tmp_path):
+    # ITS OWN CACHE: a checkout another test brought up moments ago would be served as it was
+    monkeypatch.setenv("BEEVERFORGE_REPO_CACHE", str(tmp_path / "repo-cache"))
+    code = Path(world.project.repo_path)
+    (code / "docs" / "adr").mkdir(parents=True)
+    (code / "docs" / "guidelines.md").write_text("Money is kept in cents.\n")
+    (code / "docs" / "adr" / "0001-one-ledger.md").write_text("# One ledger\n")
+    (code / ".beeverforge" / "project.yaml").write_text(
+        'version: 1\nsetup: []\nvalidate:\n  test: "true"\n'
+        "docs:\n  constraints: docs/adr/*.md\n  guidelines: [docs/guidelines.md, docs/gone.md]\n")
+    for args in (("add", "-A"), ("commit", "-qm", "rules")):
+        subprocess.run(["git", "-C", str(code), *args], check=True)
+    there = []
+
+    def looks(turn, call) -> str:
+        ground = world.harness.runs[-1].ground
+        there.extend(p.relative_to(ground).as_posix()
+                     for p in Path(ground).glob("src/*/docs/guidelines.md"))
+        return writes(card())(turn, call)
+
+    world.run(looks)
+    message = world.harness.runs[0].message
+    [guideline] = there
+    records = guideline.replace("guidelines.md", "adr/*.md")
+    assert f"written rules: {guideline}; decision records: {records}." in message
+    assert "gone.md" not in message and "Money is kept" not in message

@@ -492,6 +492,26 @@ def _gates_of_sources(module, sources: list) -> list:
     return read
 
 
+def _written_rules_said(module) -> str:
+    """What the turn's sources declare as their written rules, by the paths a session reads them at
+    (`src/<folder>/`), for whoever writes the cards: names only, "" when nothing is declared."""
+    from beeverforge.product import sizing
+    from beeverforge.product.config import repo_match
+
+    project, own = getattr(module, "project", None), _own_repo(module)
+    guidelines, records = [], []
+    for repo, checkout in (getattr(module, "_mounted_sources", None) or {}).items():
+        under = f"src/{Path(checkout).name}/"
+        found, glob = sizing.written_rules(
+            checkout, project=project if own and repo_match(repo, own) else None)
+        guidelines += [under + path for path in found]
+        records += [under + glob] if glob else []
+    said = [", ".join(guidelines)] if guidelines else []
+    said += ["decision records: " + ", ".join(records)] if records else []
+    return ("What this product's repositories declare as their written rules: " + "; ".join(said)
+            + ". Read the ones that touch what a card changes.") if said else ""
+
+
 def _gates_known(read) -> list[str] | None:
     """The project's blocking checks as `name: command` — or None when they were not all read, which
     says nothing to the floor (readiness check (c) must never judge on what is not known: a false
