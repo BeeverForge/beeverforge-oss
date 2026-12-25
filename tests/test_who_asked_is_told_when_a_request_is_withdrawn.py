@@ -47,7 +47,7 @@ def told(monkeypatch):
 
 def _kept(world, where: str) -> str:
     """What waits for that person's next message."""
-    return news.untold(places.home(world.project, where))
+    return news.untold(world.project, where)
 
 
 MINUTE = count(10)

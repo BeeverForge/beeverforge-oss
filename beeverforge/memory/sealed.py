@@ -134,14 +134,15 @@ def is_marked(value) -> bool:
     return is_sealed(value) or (isinstance(value, (str, bytes)) and value.startswith(escape))
 
 
-def seal(project, conversation: str, text: str, *, place: str) -> str:
+def seal(project, conversation: str, text: str, *, place: str, make: bool = True) -> str:
     """`text` sealed for this conversation and this place. With sealing off, or nothing to seal,
-    it is stored as it is, behind the escape when it would not be read back as written."""
+    it is stored as it is, behind the escape when it would not be read back as written. Without
+    `make` only a key that exists seals, and `Unopenable` says there is none."""
     if not text:
         return text
     if not sealing_on():
         return ESCAPE + text if is_marked(text) else text
-    sealed = _encrypt(project, conversation, text.encode("utf-8", "surrogatepass"), place)
+    sealed = _encrypt(project, conversation, text.encode("utf-8", "surrogatepass"), place, make)
     return PREFIX + base64.b64encode(sealed).decode("ascii")
 
 
@@ -151,10 +152,24 @@ def unseal(project, conversation: str, value, *, place: str):
     return Opener(project, conversation).text(value, place=place)
 
 
-def seal_bytes(project, conversation: str, data: bytes, *, place: str) -> bytes:
+def seal_bytes(project, conversation: str, data: bytes, *, place: str,
+               make: bool = True) -> bytes:
     if not sealing_on():
         return ESCAPE_BYTES + data if is_marked(data) else data
-    return MAGIC + _encrypt(project, conversation, data, place)
+    return MAGIC + _encrypt(project, conversation, data, place, make)
+
+
+def key_ready(project, conversation: str) -> bool:
+    """The conversation's key, made now if it has none, so that what is sealed later can ask for
+    it without making one. False when it cannot be had just now, or sealing is off."""
+    if not sealing_on():
+        return False
+    try:
+        _conversation_key(_scope(project), str(conversation), make=True)
+    except (SealError, OSError) as exc:
+        log.warning("BEEVERFORGE_SEAL_KEY_NOT_READY (%s)", str(exc)[:160])
+        return False
+    return True
 
 
 def unseal_bytes(project, conversation: str, data: bytes, *, place: str) -> bytes:
@@ -219,11 +234,11 @@ class Opener:
             return None
 
 
-def _encrypt(project, conversation: str, data: bytes, place: str) -> bytes:
+def _encrypt(project, conversation: str, data: bytes, place: str, make: bool) -> bytes:
     scope = _scope(project)
     if not conversation:
         raise SealError("nothing is sealed without a conversation to seal it for")
-    key = _conversation_key(scope, str(conversation), make=True)
+    key = _conversation_key(scope, str(conversation), make=make)
     nonce = os.urandom(12)
     return (nonce + _stamp(nonce)
             + AESGCM(key).encrypt(nonce, data, _aad(scope, str(conversation), place)))
@@ -576,5 +591,8 @@ def say_at_start(logger: logging.Logger) -> None:
                 pass  # said below, by name
         level, sentence = said()
         logger.log(level, "BEEVERFORGE_SEALING %s", sentence)
+        from beeverforge.roles import at_rest
+
+        at_rest.at_start(logger)
     except Exception:  # noqa: BLE001 — a process starts and says what it could not
         logger.error("BEEVERFORGE_SEALING could not be checked", exc_info=True)

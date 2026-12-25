@@ -184,7 +184,7 @@ def _today_in_the_inbox(name: str, day: str) -> list[str] | None:
     from beeverforge.memory import messages
 
     try:
-        return [m.token for m, _closed in messages.asked(name)
+        return [m.token for m, _closed in messages.asked(name, whole=False)
                 if m.token.startswith(f"{TOKEN}{day}:")]
     except Exception as exc:  # noqa: BLE001 — the notice is still logged; the count is unknown
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNREAD project=%s (%s) — today's notices could "
@@ -320,7 +320,7 @@ def _gather(project, day: str, notice_id: str, *, seen: str, words: str, card: s
             token = token_of(name, day=day, card="", conversation="gathered", seen=str(n))
 
             def asked(token=token):
-                return next(((m, closed) for m, closed in messages.asked(name)
+                return next(((m, closed) for m, closed in messages.asked(name, whole=False)
                              if m.token == token), (None, None))
 
             if asked()[0] is None and not _to_the_inbox(
@@ -362,11 +362,11 @@ def raised(project, *ids: str) -> list[dict]:
 
     wanted = {str(i).upper() for i in ids if i}
     name = getattr(project, "name", "") or ""
-    rows = list(messages.asked(name))
+    rows = list(messages.asked(name, whole=False))
     if is_a_session(project):
         # …AND THE ONES THE TECH LEAD'S SESSION HAS OR ANSWERED ITSELF, which no person was asked
         passed_on = {ask.token for ask, _closed in rows}
-        rows = sorted([*rows, *((kept, closed) for kept, closed in messages.held(name)
+        rows = sorted([*rows, *((kept, closed) for kept, closed in messages.held(name, whole=False)
                                 if kept.token.startswith(TOKEN) and kept.token not in passed_on)],
                       key=lambda row: row[0].ts)
     return [{**_record_of(ask), "id": id_of(ask.token), "token": ask.token, "at": ask.ts,
@@ -447,7 +447,7 @@ def add_to(project, notice_id: str, *, words: str, theirs: str = "", who: str = 
     said = line_of(_clean(theirs, 10**6), WORDS_CHARS, "these words")
     line = operator_notice_added(words=added, who=who or "-", theirs=said, language=lang)
     with _LOCK:
-        found = next((p for p in messages.pending(name)
+        found = next((p for p in messages.pending(name, whole=False)
                       if p.token.startswith(TOKEN) and id_of(p.token).upper() == wanted), None)
         kept = (_kept_for_the_session(name, wanted)
                 if found is None and is_a_session(project) else None)
@@ -537,7 +537,7 @@ def _kept_for_the_session(name: str, notice_id: str):
     the messages could not be read."""
     from beeverforge.memory import messages
 
-    return next((kept for kept, closed in messages.held(name)
+    return next((kept for kept, closed in messages.held(name, whole=False)
                  if closed is None and kept.token.startswith(TOKEN)
                  and id_of(kept.token).upper() == str(notice_id).upper()), None)
 
@@ -838,7 +838,7 @@ def withdraw_for_the_tech_lead(stop, why: str) -> bool:
         return False
     try:
         token, record = next(((a.token, json.loads(a.payload or "{}"))
-                              for a in messages.pending(name)
+                              for a in messages.pending(name, whole=False)
                               if a.token.startswith(TOKEN) and id_of(a.token) == wanted),
                              ("", {}))
     except Exception as exc:  # noqa: BLE001 — the notice stands; said in the log
@@ -976,7 +976,7 @@ def unanswered(project) -> list[dict]:
     from beeverforge.memory import messages
 
     found = []
-    for ask in messages.pending(getattr(project, "name", "") or ""):
+    for ask in messages.pending(getattr(project, "name", "") or "", whole=False):
         if ask.token.startswith(TOKEN):
             try:
                 record = json.loads(ask.payload or "{}")
@@ -1117,7 +1117,8 @@ def answered(project, *, token: str, answer: str, by: str = "") -> bool:
     if not str(token or "").startswith(TOKEN):
         return False
     try:
-        row = next((m for m, _closed in messages.asked(name) if m.token == token), None)
+        row = next((m for m, _closed in messages.asked(name, whole=False)
+                    if m.token == token), None)
         record = json.loads(row.payload or "{}") if row is not None else {}
     except Exception as exc:  # noqa: BLE001 — the answer is recorded; only the telling is lost
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNTOLD project=%s token=%s (%s)", name, token,

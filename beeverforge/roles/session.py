@@ -27,6 +27,7 @@ from pathlib import Path
 
 from beeverforge.adapters.agent.base import converses
 from beeverforge.roles import (
+    at_rest,
     door,
     open_questions,
     places,
@@ -59,7 +60,6 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
     """What the product role says to the message `ex` holds (`engine.Exchange`), through its
     conversation's session: a reply, with the proposal laid beside it and every act it performed."""
     from beeverforge.product import voice
-    from beeverforge.product.engine import Reply
     from beeverforge.product.semaphore import refuse_a_model_here
 
     name = getattr(ex.project, "name", "?")
@@ -80,45 +80,58 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
                   "harness for this role", name, getattr(agent, "name", type(agent).__name__))
         return voice.cannot_answer(alerted=_the_team_is_told(
             ex.project, "the role's harness cannot hold a session"), language=ex.lang)
-    with one_turn_at_a_time(home):
-        sandbox, ground, desk.ground = lay_the_ground(ex.module, ex.project, ex.thread)
-        sent = _files_of(ex, ground)
-        # WHAT IT REMEMBERS, by who is in front (`recollection`): read inside the turn's lock, so a
-        # message that waited is answered from what is true when it runs
-        remembered = recollection.of_a_message(ex.project, thread=ex.thread, user=ex.user,
-                                               message=ex.text, module=ex.module)
-        state = _Plan(remembered)
-        # WHAT THE PLATFORM ASKED AND IS STILL OPEN, read as the message is about to be answered:
-        # the same questions are looked for again when it has been
-        asked = open_questions.open_now(desk)
+    try:
+        with one_turn_at_a_time(home), at_rest.answering(desk):
+            return _answered(ex, desk, agent, arrival_ts=arrival_ts, again=again)
+    finally:
+        ex.deleted = desk.deleted()     # for the engine, which records what comes back
 
-        def words(opens: bool, kept: Kept) -> str:
-            # THE MOMENT THESE WORDS WERE COMPOSED, kept beside the turn: what the platform says
-            # while the turn works is recorded after this and before the answer ends, and the next
-            # message must bring it
-            composed = datetime.now(UTC).isoformat()
-            known = recollection.told(
-                ex.project, memory=state.memory, thread=ex.thread, home=home, session=kept.session,
-                opens=opens, last_here=_last_spoke_here(ex, arrival_ts) if opens else None)
-            state.told = known
-            said = said_to_it(ex, kept, opens=opens, again=again,
-                              arrival_ts=arrival_ts, sent=sent, home=home,
-                              known=known.text,
-                              asked=_what_is_open(ex, desk, asked), looking=_looking_at(ex),
-                              bearing=known.bearing)
-            _append(home / "composed.jsonl", {"turn": desk.turn, "at": composed})
-            return said
 
-        watched = _Watched(agent, desk)
-        role = Role(phase=PHASE, instructions=page_of(ex.project), tools=tools_of(ex.project))
+def _answered(ex, desk: Desk, agent, *, arrival_ts: str, again: bool):
+    """The turn itself, inside its hold: everything it reads of the home is read here, while the
+    home is open."""
+    from beeverforge.product import voice
+    from beeverforge.product.engine import Reply
 
-        def ask_once() -> str:
-            text = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
-            if text and state.told is not None:
-                state.told.keep(home)        # it heard it: what is told next is only what changed
-            return text
+    home = desk.home
+    sandbox, ground, desk.ground = lay_the_ground(ex.module, ex.project, ex.thread)
+    sent = _files_of(ex, ground, desk.shown)
+    # WHAT IT REMEMBERS, by who is in front (`recollection`): read inside the turn's lock, so a
+    # message that waited is answered from what is true when it runs
+    remembered = recollection.of_a_message(ex.project, thread=ex.thread, user=ex.user,
+                                           message=ex.text, module=ex.module)
+    state = _Plan(remembered)
+    # WHAT THE PLATFORM ASKED AND IS STILL OPEN, read as the message is about to be answered:
+    # the same questions are looked for again when it has been
+    asked = open_questions.open_now(desk)
 
-        text = ask_once()
+    def words(opens: bool, kept: Kept) -> str:
+        # THE MOMENT THESE WORDS WERE COMPOSED, kept beside the turn: what the platform says
+        # while the turn works is recorded after this and before the answer ends, and the next
+        # message must bring it
+        composed = datetime.now(UTC).isoformat()
+        known = recollection.told(
+            ex.project, memory=state.memory, thread=ex.thread, home=home, session=kept.session,
+            opens=opens, last_here=_last_spoke_here(ex, arrival_ts) if opens else None)
+        state.told = known
+        said = said_to_it(ex, kept, opens=opens, again=again,
+                          arrival_ts=arrival_ts, sent=sent, home=home,
+                          known=known.text,
+                          asked=_what_is_open(ex, desk, asked), looking=_looking_at(ex),
+                          bearing=known.bearing)
+        _append(home / "composed.jsonl", {"turn": desk.turn, "at": composed})
+        return said
+
+    watched = _Watched(agent, desk)
+    role = Role(phase=PHASE, instructions=page_of(ex.project), tools=tools_of(ex.project))
+
+    def ask_once() -> str:
+        text = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
+        if text and state.told is not None:
+            state.told.keep(home)        # it heard it: what is told next is only what changed
+        return text
+
+    text = ask_once()
     ran = watched.ran
     # WHAT WAS DONE IS SAID WHATEVER THE ANSWER IS: a session that fails after a write leaves the
     # write, and the person is shown it beside the line that says the answer failed
@@ -139,10 +152,11 @@ def answer(ex, *, arrival_ts: str = "", again: bool = False):
     # but the receipt of what was done. What the role put in front of them is staged ONCE as the
     # reply goes out (`door.stage`), for `confirm` to perform. A TURN WHOSE WORDS DID NOT REACH THEM
     # (the usage limit, an error, a stop) SHOWS NOTHING: nothing waits for a yes
-    if spoke:
+    if spoke and not desk.deleted():
         waiting.mark_shown(ex.project, desk.turn)
         # THE ROLE HEARD WHAT ITS MESSAGE GAVE IT; what was kept while it worked waits for the next
-        told, heard = home / "untold.jsonl", max(r["at"] for r in _rows(home / "composed.jsonl"))
+        told = desk.beside / "untold.jsonl"
+        heard = max(r["at"] for r in _rows(home / "composed.jsonl"))
         if all(r["at"] <= heard for r in _rows(told)):
             told.unlink(missing_ok=True)
     return Reply(text=text)
@@ -321,8 +335,9 @@ def _what_is_open(ex, desk: Desk, asked: open_questions.Found) -> str:
     language = "Answer in the language their message is written in."
     from beeverforge.roles import news
 
-    return "\n\n".join(x for x in (news.untold(desk.home), open_questions.told(asked),
-                                   waiting.told(desk), language) if x)
+    untold = news.untold(desk.project, desk.conversation)
+    return "\n\n".join(x for x in (untold, open_questions.told(asked), waiting.told(desk),
+                                   language) if x)
 
 
 def _looking_at(ex) -> str:
@@ -456,7 +471,7 @@ def _said_meanwhile(ex, kept: Kept, arrival_ts: str, home: Path | None = None) -
 
 # ── the files sent with a message ────────────────────
 
-def _files_of(ex, ground: Path) -> str:
+def _files_of(ex, ground: Path, shown: Path | None = None) -> str:
     """The files sent with this message, and the ones sent earlier in the conversation, read into
     `found/`, and the lines that say so. The ground is laid again at every message, so a file read
     for an earlier one is laid again too: the session was told its name."""
@@ -474,6 +489,10 @@ def _files_of(ex, ground: Path) -> str:
         earlier = []
     if not idents and not earlier:
         return ""
+    if shown is not None:
+        # IN MEMORY, AND REACHED FROM THE GROUND BY A LINK: the ground stays on the disk between
+        # two messages, and what a person sent must not stay with it
+        (ground / "found").symlink_to(shown.resolve(), target_is_directory=True)
     lines: list[str] = []
     own = 0
     if idents:
