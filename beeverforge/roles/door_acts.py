@@ -24,6 +24,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 from beeverforge.contracts.refs import ref_label
 from beeverforge.roles.door_says import say
@@ -418,10 +419,19 @@ def _its_fault(project, module, loop, entry, user: str, lang) -> tuple[str, list
         return {"nothing": "", "what": say("fault.what", lang), "theirs": say(
             "fault.theirs", lang, who=", ".join(approvers_of(project)) or "-")}[why], []
     context, words = loop.context or {}, " ".join(str(entry["text"]).split())
-    return _handed_for_the_fault(project, entry, user, lang, words, cards, context)
+    return _handed_for_the_fault(project, entry, user, lang, words, cards, context,
+                                 _delivered_in(module, cards))
 
 
-def _handed_for_the_fault(project, entry, user, lang, words, cards, context):
+def _delivered_in(module, cards: list) -> str:
+    """The repository of the delivered cards, when they are all in one that is not the project's
+    own; `""` otherwise, and the Tech Lead names it from what it finds."""
+    homes = {module._home_of(SimpleNamespace(target_repo=module._repository_of_card(n)))
+             for n in cards}
+    return homes.pop() if len(homes) == 1 else ""
+
+
+def _handed_for_the_fault(project, entry, user, lang, words, cards, context, repository):
     """THE TECH LEAD WRITES EVERY CARD: a "no" to a delivery is handed over as a fault, with the
     person's words and the delivery it is about, and never written here."""
     from beeverforge.roles import handing, outbox
@@ -431,7 +441,7 @@ def _handed_for_the_fault(project, entry, user, lang, words, cards, context):
              "card": cards[0], "started": False, "build": False, "linked": ",".join(cards),
              "by": user, "asked_in": str(entry["asked_in"]), "turn": "",
              "language": lang or "", "channel": str(entry["asked_in"]), "actor": user,
-             "id": handing.order_id()}
+             "id": handing.order_id(), "repository": repository}
     got = outbox.start(project, {
         "kind": outbox.HANDED, "id": order["id"], "order": order, "turn": "", "build": False,
         "conversation": order["asked_in"], "room": order["asked_in"], "actor": user,

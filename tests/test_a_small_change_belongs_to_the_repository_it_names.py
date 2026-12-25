@@ -8,10 +8,15 @@ board and real git."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from beeverforge.adapters.tracker.parse import front_matter_of
 from beeverforge.memory import transcript
+from beeverforge.product.module import ProductModule
+from beeverforge.product.speaker import sealed
+from beeverforge.roles import door_acts, outbox, techlead_orders
 from beeverforge.roles.hands import Hands
 from beeverforge.roles.techlead_tools import TOOLS
 from beeverforge.runtime.card_repo import _ref_repo
@@ -96,3 +101,30 @@ def test_one_title_in_two_repositories_is_two_cards(shelf, fault):
         assert not refused, text
 
     assert sorted(shelf.tracker().repositories().values()) == [API, LIB]
+
+
+# ── what a card is judged against, and where the fault of a "no" goes (#1336) ───────────────────
+
+@pytest.mark.parametrize("delivered, goes_to", [(API, API), ("", "")],
+                         ids=["another-repository", "the-projects-own"])
+def test_the_fault_of_a_no_goes_to_the_repository_of_the_delivered_card(shelf, monkeypatch,
+                                                                        delivered, goes_to):
+    text, refused = _write(shelf, **({"repository": delivered} if delivered else {}))
+    assert not refused, text
+    card = _the_card(shelf).id.lstrip("#")
+    orders = []
+    monkeypatch.setattr(outbox, "start", lambda project, row: (
+        orders.append(row["order"]), outbox.BEGUN)[1])
+    module = ProductModule(shelf.project, via="api")
+    door_acts._its_fault(shelf.project, module, SimpleNamespace(context={
+        "issues": card, "requester": sealed("ana")}), {
+        "text": "the filter is still lost", "asked_in": "room"}, "ana", "en")
+
+    desk = Session(project=shelf.project, root=shelf.root / "session").desk(
+        person="techlead", conversation="techlead", turn="m9")
+    work = techlead_orders._Order(shelf.project, module, orders[0], run="")
+    work.place.home.mkdir(parents=True, exist_ok=True)
+    work._write(desk, [{**CARD, "title": "The filter is still lost"}])
+
+    [made] = [t for t in shelf.tracker().list_tickets() if t.ref.lstrip("#") != card]
+    assert shelf.tracker().repository_of(made.ref.lstrip("#")) == goes_to

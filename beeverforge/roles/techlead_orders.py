@@ -173,6 +173,10 @@ class _Order:
                           f"filed {', '.join(map(ref_label, others))}. Read them, and call again.")
         module = desk.module(fresh=True)
         requirement, fault = self._requirement(module), bool(self.order.get("fault"))
+        # THE FAULT OF A DELIVERY IS OF THE REPOSITORY IT WAS DELIVERED IN, unless a card names one
+        if there := self.order.get("repository"):
+            cards = [{**c, "repository": c.get("repository") or there}
+                     if isinstance(c, dict) else c for c in cards]
         drafts, warnings = product_tools.checked_cards(self.project, module, cards, requirement,
                                                        fault=fault)
         filed = product_tools.file_cards(
@@ -262,6 +266,9 @@ class _Order:
             ("It is a FAULT: the product does not do what it should. Find the cause in the code "
              "first, then write the card that repairs it." if order.get("fault") else
              "It is a change, not a fault."),
+            (f"What was delivered is in `{order['repository']}`: a card that names no "
+             "`repository` is filed there. Name another of the product's repositories when the "
+             "cause is in it." if order.get("repository") else ""),
             f"It is about REQ-{number:04d}." if number else "",
             about,
             existing_cards.told_to_the_tech_lead(self.module, number),
