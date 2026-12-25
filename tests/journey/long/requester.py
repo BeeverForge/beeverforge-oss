@@ -22,14 +22,20 @@ class Scenario:
     decision: str = "approve"
     #: what they say after accepting, to check that no second door files the same work
     ask_again: str = "Ask the product owner to write the card for the requirement just accepted."
+    #: what they ask to be changed after trying it, one pass each
+    adjustments: tuple[str, ...] = ()
     max_turns: int = 12
 
 
 SCENARIOS = {
     "en": Scenario("I want customers to export their bookings as a file they can open in a "
-                   "spreadsheet, from a button on the bookings page.", "en"),
+                   "spreadsheet, from a button on the bookings page.", "en",
+                   adjustments=("Name the downloaded file bookings.csv.",
+                                "Put the shipper in the first column of the file.")),
     "pt-BR": Scenario("Quero que os clientes exportem suas reservas em um arquivo que abra numa "
-                      "planilha, por um botão na página de reservas.", "pt-BR"),
+                      "planilha, por um botão na página de reservas.", "pt-BR",
+                      adjustments=("O arquivo baixado deve se chamar reservas.csv.",
+                                   "A primeira coluna do arquivo deve ser o embarcador.")),
 }
 
 
@@ -44,6 +50,10 @@ class Door(Protocol):
     def say(self, message: str) -> Reply: ...
     def answer(self, token: str, decision: str) -> str: ...
     def accept(self, number: int) -> str: ...
+    def act(self, action: str, **params: object) -> tuple[str, dict]:
+        """A button of the product's pages: `(what it said, its data)`."""
+        ...
+
     def turns(self) -> list[dict]:
         """The person's conversation as the platform records it: `{role, actor, text}`."""
         ...
@@ -57,29 +67,31 @@ class PanelDoor:
     #: how long an answer handed off past the turn's bound may take to land
     ANSWER_WITHIN = 1800
 
-    def __init__(self, run: Run, installation: Installation, project: str) -> None:
-        self.run, self.installation, self.project = run, installation, project
+    def __init__(self, run: Run, installation: Installation, project: str,
+                 who: str = REQUESTER) -> None:
+        self.run, self.installation, self.project, self.who = run, installation, project, who
 
-    def _act(self, action: str, **params: object) -> tuple[str, dict]:
+    def act(self, action: str, **params: object) -> tuple[str, dict]:
         status, body = self.run.world.http(
             "POST", f"{self.installation.url}/api/act/{action}",
-            token=self.installation.tokens[REQUESTER],
+            token=self.installation.tokens[self.who],
             body={"params": {"project": self.project, **params}},
             timeout=min(1800, self.run.remaining()))
         if status != 200 or not isinstance(body, dict) or not body.get("ok"):
             said = body.get("message") or body.get("detail") if isinstance(body, dict) else body
-            raise StageFailed(f"the requester's {action} was refused ({status}): {said}")
+            self.run.refused(f"{self.who}'s {action}", str(said))
+            raise StageFailed(f"{self.who}'s {action} was refused ({status}): {said}")
         return body.get("message", ""), body.get("data") or {}
 
     def turns(self) -> list[dict]:
-        return self._act("product_thread")[1].get("turns") or []
+        return self.act("product_thread")[1].get("turns") or []
 
     def room(self) -> list[dict]:
-        return self._act("product_thread", thread=self.project)[1].get("turns") or []
+        return self.act("product_thread", thread=self.project)[1].get("turns") or []
 
     def say(self, message: str) -> Reply:
         before = len([t for t in self.turns() if t["role"] == "agent"])
-        text, data = self._act("product_say", message=message)
+        text, data = self.act("product_say", message=message)
         if not data.get("pending"):
             return Reply(text, data.get("token") or "")
 
@@ -88,15 +100,15 @@ class PanelDoor:
             return said[before:]
 
         late = self.run.wait_for("the product role's answer", answered, within=self.ANSWER_WITHIN)
-        waiting = self._act("product_pending")[1]
+        waiting = self.act("product_pending")[1]
         tokens = [r.get("token") for r in waiting.get("pending") or [] if r.get("token")]
         return Reply(late[-1]["text"], tokens[-1] if tokens else "")
 
     def answer(self, token: str, decision: str) -> str:
-        return self._act("product_answer", token=token, answer=decision, yes=True)[0]
+        return self.act("product_answer", token=token, answer=decision, yes=True)[0]
 
     def accept(self, number: int) -> str:
-        return self._act("product_accept", number=str(number), yes=True)[0]
+        return self.act("product_accept", number=str(number), yes=True)[0]
 
 
 def phrase(scenario: Scenario, turns: list[tuple[str, str]], what: str) -> str:

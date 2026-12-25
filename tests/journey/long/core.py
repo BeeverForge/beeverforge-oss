@@ -38,7 +38,8 @@ class Stage(Protocol):
     def run(self, run: Run) -> None: ...
 
 
-#: an invariant reads the whole run and returns its breaches; asked after every stage
+#: an invariant reads the whole run and returns its breaches; asked after every stage, a failed
+#: one too: what a person was shown is evidence either way
 Invariant = Callable[["Run"], list[str]]
 
 
@@ -80,6 +81,8 @@ class Run:
     notes: list[str] = field(default_factory=list)
     #: what the teardown could not take down
     left_behind: list[str] = field(default_factory=list)
+    #: `(where, text)` of every refusal a person or the operator was given
+    refusals: list[tuple[str, str]] = field(default_factory=list)
     #: what a stage hands a later one
     state: dict = field(default_factory=dict)
     #: values that no page and no file of the report may carry
@@ -126,6 +129,10 @@ class Run:
     def said(self, who: str, text: str) -> None:
         self.transcript.append((who, text))
 
+    def refused(self, where: str, text: str) -> None:
+        if (where, text) not in self.refusals:
+            self.refusals.append((where, text))
+
     def cost(self, source: str, usd: float | None) -> None:
         self.costs.setdefault(source, []).append(usd)
 
@@ -145,9 +152,6 @@ def play(run: Run, stages: Sequence[Stage], invariants: Sequence[Invariant] = ()
         try:
             run.remaining()
             stage.run(run)
-            for invariant in invariants:
-                for breach in invariant(run):
-                    run.check("invariant", False, breach)
             run.remaining()
             wrong = [c.name for c in result.checks if not c.ok]
             if wrong:
@@ -165,11 +169,37 @@ def play(run: Run, stages: Sequence[Stage], invariants: Sequence[Invariant] = ()
             else:
                 result.verdict, result.why = FAILED, f"{type(exc).__name__}: {exc}"
                 run.logs[f"{stage.key}-traceback"] = traceback.format_exc()
+        if not run.interrupted:
+            _ask_invariants(run, result, invariants)
         result.seconds = run.world.now() - began
         print(f"{result.verdict:<8} {stage.key} ({result.seconds:.0f}s) {result.why[:300]}",
               flush=True)
         if result.verdict != PASSED:
             return
+
+
+def _ask_invariants(run: Run, result: StageResult, invariants: Sequence[Invariant]) -> None:
+    """Each on its own: one that cannot be asked is a breach, and the others are still asked. A
+    breach is checked on the stage, with its evidence and the time, and fails it."""
+    breaches = []
+    for invariant in invariants:
+        try:
+            breaches += invariant(run)
+        except KeyboardInterrupt:
+            # …and the stage did not pass, or the run would go on to the next one and spend more
+            run.interrupted = True
+            result.verdict = FAILED
+            result.why = f"{result.why}; interrupted" if result.why else "interrupted"
+            break
+        except Exception as exc:  # noqa: BLE001 — not asked is not held
+            name = getattr(invariant, "__name__", "invariant")
+            breaches.append(f"{name} could not be asked: {exc}")
+    for breach in breaches:
+        run.check("invariant", False, f"after {result.key}, {run.world.stamp()}: {breach}")
+    if breaches:
+        result.verdict = FAILED
+        said = "invariant: " + "; ".join(b[:300] for b in breaches)
+        result.why = f"{result.why}; {said}" if result.why else said
 
 
 @contextmanager

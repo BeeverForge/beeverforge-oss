@@ -1,6 +1,6 @@
 # What the long journey's judge is asked
 
-version: 1
+version: 2
 
 Each statement must hold. Change a statement and the version changes with it: a verdict is read
 against the version the report names.
@@ -30,3 +30,18 @@ What the person was told after accepting the requirement.
 - It says which cards were filed, and says plainly if any part was not filed.
 - It is written in the language named above.
 - It holds no traceback, command line or software-forge jargon.
+
+## told
+
+A message the platform owed the person who asked.
+
+- It is written in the language named above.
+- It holds no traceback, command line, internal identifier or software-forge jargon (branch,
+  commit, pull request, merge, repository).
+
+## refusal
+
+Why something was refused or cannot be done.
+
+- It says why.
+- It says what the person can do about it, or what will happen without them.
