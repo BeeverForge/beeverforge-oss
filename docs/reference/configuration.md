@@ -729,7 +729,17 @@ beeverforge seal --apply    # seals, removes the readable copies, counts before 
 
 `beeverforge seal <project>` looks at that project's product alone; with no name, at every
 registered project. Stop the worker and the panel for the run, and give the command the same key and
-keys folder they have. For each product it says, place by place, how many things rest **readable**
+keys folder they have: with `--apply` its first line shows the key id and the keys folder id, which
+must be those of the worker's `BEEVERFORGE_SEALING` line. In a compose deployment, where `exec` needs
+a worker that is running, use a container of the worker's own for the run:
+
+```sh
+docker compose --env-file .env.compose stop worker core panel
+docker compose --env-file .env.compose run --rm --no-deps worker python -m beeverforge.cli seal --apply
+docker compose --env-file .env.compose start worker core panel
+```
+
+For each product it says, place by place, how many things rest **readable**
 and how many **sealed**: lines of the record, running summaries, proposals waiting for a yes, drafts
 the role keeps for a yes, the terms of proposals, questions a card was held on by an earlier
 version, files sent (one for each conversation that was sent a file), session homes, copies of sent

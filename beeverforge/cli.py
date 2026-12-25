@@ -1064,11 +1064,13 @@ def seal_command(
     cannot be sealed stays as it is, is named, and the command exits 1. It can be run again.
     Stop the worker and the panel first; they and this command need the same key and keys
     folder."""
+    from beeverforge.memory import sealed
     from beeverforge.product import seal_written
 
     try:
         if apply:
             seal_written.refuse_unless_sealing()
+            typer.echo(sealed.said()[1])    # the ids to hold against the worker's own line
         before = seal_written.walk(name)
         done = seal_written.walk(name, act=True) if apply else None
         after = seal_written.walk(name) if apply else before

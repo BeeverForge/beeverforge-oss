@@ -360,3 +360,46 @@ def test_what_failed_is_said_without_what_a_person_wrote(books, monkeypatch):  #
 
     assert ran.exit_code == 1 and "intake cases" in ran.output
     assert WORD not in ran.output and "ValidationError" in ran.output
+
+
+def test_a_line_of_a_proposal_a_crash_cut_is_counted_and_goes(books, tmp_path, monkeypatch):  # noqa: F811
+    was = _written_before(books, monkeypatch)
+    rows = places.shelf(books) / "proposals.jsonl"
+    rows.write_text('{"proposal": 7, "title": "' + PHRASE + "\n" + rows.read_text())
+
+    assert _counts(books)["proposal terms"].readable == 2
+    ran = _run("--apply")
+
+    assert ran.exit_code == 0, ran.output
+    assert _on_disk(tmp_path, WORD) == []
+    assert desk.Shelf(places.shelf(books), books).proposals()[was["number"]]["title"] == PHRASE
+
+
+def test_naming_a_project_leaves_the_other_product_as_it_is(books, monkeypatch):  # noqa: F811
+    from beeverforge.contracts.product import ProductConfig
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+
+    other = Project(name="films", repo_path="/work/films", language="en",
+                    tracker=ProviderRef(kind="local", repo="films", options={}),
+                    product=ProductConfig(docs_repo="acme/films-docs", admins=["ana"]))
+    ProjectRegistry().add(other)
+    _written_before(books, monkeypatch)
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")
+    _said(other, "films", PHRASE, actor="ana")
+    monkeypatch.delenv(sealed.SWITCH_ENV)
+
+    ran = _run("books", "--apply")
+
+    assert ran.exit_code == 0, ran.output
+    assert product_key(other) not in ran.output
+    assert _counts(other)["record lines"].readable == 1
+    assert _counts(books)["record lines"].readable == 0
+
+
+def test_the_run_shows_the_key_it_seals_with(books, monkeypatch):  # noqa: F811
+    _written_before(books, monkeypatch)
+
+    ran = _run("--apply")
+
+    assert f"key id {sealed.state().key_id}" in ran.output.splitlines()[0]
