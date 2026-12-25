@@ -75,8 +75,9 @@ READY_WITHIN_S = 60.0
 PREVIEW_HOST = "web--acme--7.preview.localhost"
 
 #: The rows that went back to the core's old page for one release, as a file may still hold them.
+#: The core's port is the one the way back asked for: 8786 was every file's, and is not named.
 LEFT_FROM_THE_WAY_BACK = {"BEEVERFORGE_PANEL_REPLICAS": "0", "BEEVERFORGE_PANEL_PULL": "never",
-                          "BEEVERFORGE_CORE_PAGE": "on", "BEEVERFORGE_CORE_PORT": "8786",
+                          "BEEVERFORGE_CORE_PAGE": "on", "BEEVERFORGE_CORE_PORT": "8787",
                           "BEEVERFORGE_DEFAULT_FRONT_END": "off"}
 #: The addresses the core's old page had: in a bookmark, a card's comment, a chat.
 KEPT_ADDRESSES = ["/", "/p/acme", "/p/acme/board", "/p/acme/card/acme%2Fweb%2312", "/p/acme/pr/12",
