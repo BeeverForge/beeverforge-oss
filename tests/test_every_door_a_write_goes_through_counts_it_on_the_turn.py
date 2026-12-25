@@ -392,6 +392,9 @@ DOORS = {
 #: function named here that no longer writes is reported.
 NOT_A_TURNS = {
     ("testing/vendors.py", "card"): "a card of the board a test made for itself",
+    ("product/module.py", "forget_the_distillates_of"):
+        "the round that writes the conversations' summaries takes out those of a deleted one "
+        "(`sessions.take_summaries_out`): no message started it and no person waits on it",
     ("product/semaphore.py", "check_and_write"):
         "the product record's door is its one caller, `ProductModule._checked_write`, which "
         "counts what the semaphore let run",

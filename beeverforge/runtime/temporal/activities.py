@@ -12646,6 +12646,7 @@ def _do_distil_conversations(inp: KnowledgeRefreshInput) -> str:
     from beeverforge.product.distil import distil
     from beeverforge.product.index.retrieval import said_of
     from beeverforge.product.module import ProductModule
+    from beeverforge.product.sessions import take_summaries_out
 
     try:
         project = ProjectRegistry().get(inp.project)
@@ -12659,6 +12660,13 @@ def _do_distil_conversations(inp: KnowledgeRefreshInput) -> str:
         ctx = module.context()
         if not ctx.available or not ctx.docs_path:
             return "no-context"
+        try:
+            take_summaries_out(project, module=module)
+        except Exception as exc:  # noqa: BLE001 — still noted, and the next round asks again
+            activity.logger.warning(
+                "BEEVERFORGE_PRODUCT_SUMMARIES_NOT_TAKEN_OUT product=%s (%s) — the summaries of "
+                "deleted private conversations are still in the context repository; every round "
+                "asks again", inp.project, str(exc)[:200])
         recall.refresh(project.name, project_memory_dir(project),
                        partition=transcript.partition(project))
         report = distil(project, module=module, root=Path(ctx.docs_path), said=said_of(project),

@@ -670,6 +670,10 @@ cannot open what that command sends to the engine: run it where the keys are.
 
 Each conversation has a key of its own, kept wrapped by the installation's key in the keys folder.
 **Deleting a conversation deletes its key**, so no copy of what it sealed opens again.
+Deleting or sharing a private one also takes any summary made of it out of the product's context
+repository: the next round that writes summaries does it, in a commit that names nobody, and asks
+again until the repository takes it. The history of that repository keeps the summary, and the
+person is told so.
 
 **A proposal waiting for its yes is sealed too.** What the role proposes to record is still the
 conversation until somebody says yes to it. Then it is the requirement, the fact or the card: the
