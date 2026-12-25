@@ -11,6 +11,7 @@ On the real `JobWorkflow` in a time-skipping engine, with the merge gate's harne
 from __future__ import annotations
 
 import time
+import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -25,7 +26,8 @@ from temporalio.worker import Replayer, Worker
 from beeverforge import gate_seal
 from beeverforge.contracts import JobState, RunResult, stop
 from beeverforge.contracts.checks import WAIT, CiDecision
-from beeverforge.runtime.temporal.io import AdjustInput, RunJobInput
+from beeverforge.runtime.temporal.io import AdjustInput, JobParams, RunJobInput
+from beeverforge.runtime.temporal.vocabulary import LEAD_HAS_IT
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 
 pytestmark = pytest.mark.owns_its_engine
@@ -92,9 +94,36 @@ async def notify(inp) -> None:
     return None
 
 
+@activity.defn(name="wake_tech_lead")
+async def wake(project: str) -> str:
+    return ""
+
+
+@activity.defn(name="say_who_acts")
+async def who_acts(inp) -> bool:
+    return True
+
+
 MOCKS = [*(m for m in gate.MOCKS
            if getattr(m, "__temporal_activity_definition").name != "run_job"),
-         run_job, adjust_pr, card_adjusted, tell, notify]
+         run_job, adjust_pr, card_adjusted, tell, notify, wake, who_acts]
+
+
+async def _a_session_s(client):
+    """A job whose stops are the Tech Lead's session's before any person's."""
+    return await client.start_workflow(
+        JobWorkflow.run, JobParams(project="p", issue="12", promote=False, merge_deadline_days=3650,
+                                   impediment_deadline_days=1, lead_is_a_session=True),
+        id=f"wf-{uuid.uuid4()}", task_queue=gate.TQ)
+
+
+async def _passed_and_waiting(h, env) -> None:
+    for _ in range(200):
+        waits = await h.query(JobWorkflow.awaiting_merge)
+        if waits and not waits.get("working") and (
+                _ADJUSTS or await h.query(JobWorkflow.gate_refused)):
+            return
+        await env.sleep(timedelta(seconds=1))
 
 
 @pytest.fixture(autouse=True)
@@ -237,6 +266,68 @@ async def test_words_a_job_took_before_they_were_checked_at_the_stop_replay(env,
     await replayer.replay_workflow(history)
 
     # THE TWO WAYS WRITE DIFFERENT HISTORIES, so the replay above proves something
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", lambda name: True if name == checked_here else real(name))
+        with pytest.raises(Exception, match="(?i)nondeterminism"):
+            await replayer.replay_workflow(history)
+
+
+async def test_words_given_while_the_stop_is_the_sessions_are_good_after_a_long_run(env, monkeypatch):
+    _PATCH[0], _LATER[0] = monkeypatch, 3600
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
+        h = await _a_session_s(env.client)
+        parked = await _stopped(h, env)
+        assert parked.get("lead") == LEAD_HAS_IT and parked.get("hears_adjust") is True, parked
+        _STANDS[0] = False
+        await answer_merge_gate(h, "adjust", "keep both columns", "ana")
+        await _passed_and_waiting(h, env)
+
+        assert await h.query(JobWorkflow.gate_refused) == ""
+        assert [a.instruction for a in _ADJUSTS] == ["keep both columns"]
+        await answer_merge_gate(h, "discard", "", "ana")
+        await h.result()
+
+
+async def test_unsealed_words_while_the_stop_is_the_sessions_leave_it_to_people(env):
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
+        h = await _a_session_s(env.client)
+        await _stopped(h, env)
+        ran = len(_RUNS)
+        await h.signal(JobWorkflow.human_merge_gate, args=["adjust", "do it", "ana", "not a seal"])
+        for _ in range(60):
+            parked = await h.query(JobWorkflow.awaiting_action)
+            if await h.query(JobWorkflow.gate_refused) and parked and "lead" not in parked:
+                break
+            await env.sleep(timedelta(seconds=1))
+
+        assert await h.query(JobWorkflow.gate_refused) and "lead" not in parked, parked
+        assert len(_RUNS) == ran and not _ADJUSTS
+        await h.signal(JobWorkflow.act_on_impediment, args=["skip", ""])
+        await h.result()
+
+
+async def test_the_sessions_words_taken_before_they_were_checked_at_the_stop_replay(env, monkeypatch):
+    from temporalio import workflow as tw
+
+    checked_here = "words-at-a-stop-of-the-tech-leads-are-checked-when-given"
+    real = tw.patched
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", lambda name: False if name == checked_here else real(name))
+        async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow],
+                          activities=MOCKS):
+            h = await _a_session_s(env.client)
+            await _stopped(h, env)
+            _STANDS[0] = False
+            await answer_merge_gate(h, "adjust", "keep both columns", "ana")
+            await _passed_and_waiting(h, env)
+            assert [a.instruction for a in _ADJUSTS] == ["keep both columns"]
+            await answer_merge_gate(h, "discard", "", "ana")
+            await h.result()
+        history = await h.fetch_history()
+
+    replayer = Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter)
+    await replayer.replay_workflow(history)
+
     with monkeypatch.context() as m:
         m.setattr(tw, "patched", lambda name: True if name == checked_here else real(name))
         with pytest.raises(Exception, match="(?i)nondeterminism"):

@@ -196,17 +196,38 @@ def _post(rows: list[dict]) -> str:
     return ""
 
 
+#: The rows already said to be set aside, so one is said once by a process and not at every batch.
+_set_aside: set[str] = set()
+
+
+def _next_batch() -> list[tuple[str, Any]]:
+    """The oldest rows that can be read, decoded. ONE THAT CANNOT IS SET ASIDE WHERE IT IS: passed
+    over and said, never deleted here, so it holds back none of the rows behind it."""
+    batch: list[tuple[str, Any]] = []
+    with _outbox() as conn:
+        for row_id, raw in conn.execute("SELECT id, CAST(row AS BLOB) FROM outbox ORDER BY seq"):
+            try:
+                batch.append((row_id, json.loads(raw)))
+            except (ValueError, RecursionError) as exc:
+                if row_id not in _set_aside:
+                    _set_aside.add(row_id)
+                    log.warning("BEEVERFORGE_FORWARD_ROW_SET_ASIDE id=%s — a row of the outbox "
+                                "could not be decoded (%s): it stays there, unsent", row_id,
+                                type(exc).__name__)
+            if len(batch) >= BATCH_ROWS:
+                break
+    return batch
+
+
 def send_batch(post: Callable[[list[dict]], str] | None = None) -> tuple[int, str]:
     """Send the oldest batch: `(rows the collector took, why it took none)`."""
     if not enabled() or not outbox_path().exists():
         return 0, ""
     try:
-        with _outbox() as conn:
-            waiting = conn.execute("SELECT id, row FROM outbox ORDER BY seq LIMIT ?",
-                                   (BATCH_ROWS,)).fetchall()
+        waiting = _next_batch()
         if not waiting:
             return 0, ""
-        why = (post or _post)([{"id": i, "row": json.loads(row)} for i, row in waiting])
+        why = (post or _post)([{"id": i, "row": row} for i, row in waiting])
         if why:
             return 0, why
         with _outbox() as conn:

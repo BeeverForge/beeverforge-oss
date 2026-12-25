@@ -1003,8 +1003,11 @@ def _gate_verdict(path: str, credential: str, query: str = "",
         # applies to it, below
         opened = (_the_product_owners_board(path, scopes, query)
                   or _a_product_operators_door(path, method, subject))
-        if opened is None:
-            return _Refusal(503, {"detail": _UNREADABLE})
+        if opened is None or isinstance(opened, str):
+            # the cause that could not be read: the registry, or a grant source (`_operated_by`)
+            said = opened or (_UNREADABLE if method in ("GET", "HEAD") else
+                              _UNREADABLE.replace("was shown", "was done"))
+            return _Refusal(503, {"detail": said})
         if not opened:
             log.warning("DENIED_SCOPE_READ %s (%s) for a credential scoped to %s",
                         path, wanted, ", ".join(sorted(scopes)) or "nothing")
@@ -1242,9 +1245,10 @@ _PRODUCT_OPERATOR_READS = re.compile(
     r"^/api/(?:floor/([^/]+)|jobs/([^/]+)/[^/]+/detail)$")
 
 
-def _operated_by(subject, name: str | None = None) -> bool | None:
+def _operated_by(subject, name: str | None = None) -> bool | str | None:
     """Whether `subject` operates the project `name` — or, with none, any — as its product admin.
-    None when the registry or a grant source could not be read, so nobody can tell."""
+    None when the registry could not be read, and the sentence saying why when a grant source
+    could not: either way nobody can tell."""
     from beeverforge.policy import authz
 
     try:
@@ -1256,8 +1260,8 @@ def _operated_by(subject, name: str | None = None) -> bool | None:
         return None
     if any(authz.operates(subject, project) for project in found):
         return True
-    unread = any(authz.operator_grants_unread(subject, p, env=os.environ) for p in found)
-    return None if unread else False
+    whys = (authz.operator_grants_unread(subject, p, env=os.environ) for p in found)
+    return next(filter(None, whys), False)
 
 
 def _operated_read(path: str, method: str) -> str:
@@ -1267,10 +1271,10 @@ def _operated_read(path: str, method: str) -> str:
     return (found.group(1) or found.group(2)) if found else ""
 
 
-def _a_product_operators_door(path: str, method: str, subject) -> bool | None:
+def _a_product_operators_door(path: str, method: str, subject) -> bool | str | None:
     """Whether a credential of the product area passes the AREA check here because its person
     operates their own product (#489). For an act, the area only: which project, and whether this
-    row, is the admission's to say (`actions.admit`). None when that could not be read."""
+    row, is the admission's to say (`actions.admit`). Unread is as `_operated_by` says it."""
     from beeverforge.policy import authz
 
     name = _operated_read(path, method)

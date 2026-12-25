@@ -250,6 +250,10 @@ def test_what_cannot_be_read_is_unavailable_and_never_out_of_scope(projects, mon
     acted = client.post("/api/act/resume", json={"params": {"project": "acme", "issue": "1"}})
 
     assert (read.status_code, acted.status_code) == (503, 503), (read.text, acted.text)
+    # the cause is named, and an act is not answered about what was shown
+    cause = "could not read the grant source" if source == "grants" else "registry could not be read"
+    assert cause in read.json()["detail"] and cause in acted.json()["detail"]
+    assert "nothing was shown" not in acted.json()["detail"], acted.text
 
 
 def test_a_project_nobody_registered_is_refused_and_not_called_unreadable(projects, monkeypatch):
