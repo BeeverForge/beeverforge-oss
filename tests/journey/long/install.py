@@ -35,6 +35,8 @@ CREDENTIALS = {"JOURNEY_CLAUDE_CODE_OAUTH_TOKEN": ("CLAUDE_CODE_OAUTH_TOKEN", "s
 KEPT_ENVIRONMENT = ("PATH", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "LANG", "LC_ALL",
                     "TMPDIR", "SSL_CERT_FILE")
 REQUESTER, ADMIN = "ana", "rui"
+#: seconds each call of the clean-up may take at most, inside `core.CLEANUP_SECONDS` for all
+LOGS_WITHIN, STACK_WITHIN, DOCKER_WITHIN = 60, 420, 120
 _SECRET_NAME = re.compile(r"^(?!#).*(TOKEN|SECRET|PASSWORD|API_KEY|KEY_CONTENT|_PAT$)")
 
 
@@ -92,6 +94,8 @@ class Installation:
     def command(self, argv: list[str], *, cwd: Path | None = None, env: dict | None = None,
                 stdin: str | None = None, timeout: float | None = None, check: bool = True):
         self.run.commands.append(" ".join(argv[:-1] + [argv[-1][:200]]))
+        if self.run.cleanup_until is not None:
+            timeout = self.run.within(timeout or DOCKER_WITHIN)
         done = self.run.world.run(argv, env=env or self.env, cwd=str(cwd or self.root),
                                   stdin=stdin,
                                   timeout=timeout or self.run.remaining())
@@ -192,15 +196,16 @@ class Installation:
 
     def _logs(self) -> None:
         if (self.dir / "docker-compose.yml").exists() and (self.dir / ".env.compose").exists():
-            done = self.compose("logs", "--no-color", "--tail", "5000", timeout=300, check=False)
+            done = self.compose("logs", "--no-color", "--tail", "5000", timeout=LOGS_WITHIN,
+                                check=False)
             self.run.logs["compose"] = done.out + done.err
 
     def _stack(self) -> None:
         if (self.dir / "docker-compose.yml").exists() and (self.dir / ".env.compose").exists():
-            self.compose("down", "-v", "--remove-orphans", timeout=900)
+            self.compose("down", "-v", "--remove-orphans", timeout=STACK_WITHIN)
 
     def _docker(self, *args: str, check: bool = False):
-        return self.command(["docker", *args], timeout=300, check=check)
+        return self.command(["docker", *args], timeout=DOCKER_WITHIN, check=check)
 
     def _leftovers(self) -> None:
         """The worker starts boxes and previews on the host's daemon, outside the stack. Ours are

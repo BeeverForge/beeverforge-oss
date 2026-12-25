@@ -5,6 +5,7 @@
   release   may `release.yml` publish this tag
   nightly   the nightly release's wait: a green run on its commit, started when there is none
   report    the run's link, in the release's tracking issue
+  notice    what whoever gives a hotfix's go reads: it asks to be released without the journey
 
 Two repository variables turn it on, each only at the word `true`: `LONG_JOURNEY_RUNNER` (there is
 a runner to run it) and `LONG_JOURNEY_GATE` (a final needs a green run on its commit).
@@ -214,6 +215,17 @@ def wait(sha: str, *, repo: str, runner: str, run: Run = nightly._command,
         sleep(poll)
 
 
+def notice(gate: str, kind: str, without: str) -> str:
+    """What the tracking issue says before the go of a hotfix that asks to skip the journey, or
+    "": the go approves that too."""
+    reason = " ".join(without.split())
+    if not (on(gate) and kind == "patch" and reason):
+        return ""
+    return (f"**This hotfix asks to be released without a green long journey:** {reason}\n\n"
+            f"Whoever gives its go approves that too: unless the commit to be tagged already has a "
+            f"green run, it is tagged without one, and the reason is kept in the tag.")
+
+
 def night(gate: str, sha: str, kind: str, without: str, *, repo: str, runner: str,
           run: Run = nightly._command, **waiting) -> tuple[str, str]:
     """`(what to say, the override to record in the tag)` for the nightly release."""
@@ -320,6 +332,9 @@ def main(argv: list[str] | None = None) -> int:
     reporting = commands.add_parser("report")
     for option in ("--version", "--sha", "--result", "--run-url"):
         reporting.add_argument(option, required=True)
+    noticing = commands.add_parser("notice")
+    for option in ("--gate", "--kind", "--without", "--issue"):
+        noticing.add_argument(option, default="")
     args = parser.parse_args(argv)
     repo = os.environ.get("GITHUB_REPOSITORY", "")
 
@@ -347,6 +362,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise
             _write("GITHUB_OUTPUT", f"override={override}\n")
             if on(args.gate):
+                comment(said)
+        elif args.command == "notice":
+            said = notice(args.gate, args.kind, args.without)
+            if said:
                 comment(said)
         else:
             said = report(args.version, args.sha, args.result, args.run_url, repo=repo)

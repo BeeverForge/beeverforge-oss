@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from beeverforge.adapters.tracker.parse import depends_on_fields
+from beeverforge.adapters.tracker.parse import depends_on_fields, repository_named
 from beeverforge.contracts.refs import canonical_ref
 from tests.journey import product as synthetic
 from tests.journey.long import pipeline
@@ -219,11 +219,15 @@ class AcceptAndBreakDown:
         refs = {c["ref"] for c in filed}
         # the board writes `#1` and a card's `depends_on` reads `1`: one spelling to compare
         spelled = {canonical_ref(r) for r in refs}
-        waits = {}
+        waits, homes = {}, {}
         for card in filed:
             body = (platform.act("product_board", project=PROJECT,
                                  card=card["ref"]).get("card") or {}).get("body", "")
             waits[card["ref"]] = depends_on_fields(body, card["ref"])["depends_on"]
+            # as the platform reads it: a card that names none is the project's own
+            named = repository_named(body, card["ref"]).rstrip("/").rsplit("/", 1)[-1]
+            homes[canonical_ref(card["ref"])] = named or PROJECT
+        run.state["repositories"] = run.records["where each card's change goes"] = homes
         run.records["what each card waits for"] = waits
         early = [f"{ref} was filed before {base}" for ref, bases in waits.items()
                  for base in bases

@@ -568,8 +568,9 @@ With the gate on:
 it, and the tag says so:
 
 - by the workflow: `kind: patch`, with the reason in `without_journey`. It waits for its go as any
-  hotfix a person starts, and the reason is written in the tracking issue and in the tag. A green
-  run that already exists is used, and nothing is overridden;
+  hotfix a person starts, and the reason is written in the tracking issue before that go, which
+  approves it too, and later in the tag. A green run that already exists is used, and nothing is
+  overridden;
 - by hand: a line in the annotated tag's message,
   `git tag -a vx.y.z <commit> -m "BeeverForge x.y.z" -m "Journey-override: <why>"`.
 

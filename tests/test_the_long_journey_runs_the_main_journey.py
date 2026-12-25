@@ -34,8 +34,8 @@ GENERATED = "init-made-this-one-4c1d"
 FOREIGN = "an-operators-own-container"
 STAGE_COUNT = len(delivery.STAGES)
 LINK = "http://panel/card/1"
-REPO_OF = {"1": "harbourline", "2": "harbourline-web"}
-PR_OF = {issue: f"http://panel/p/{repo}/pr/9" for issue, repo in REPO_OF.items()}
+#: the breakdown the double files unless a test says otherwise: `(ref, title, repository)`
+CARDS = [("#1", "api", "harbourline"), ("#2", "button", "harbourline-web")]
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +51,7 @@ def environments(monkeypatch):
 
     monkeypatch.setattr(synthetic.Product, "deploy", deploy)
     monkeypatch.setattr(synthetic.Product, "take_down",
-                        lambda self, e: (self.root / "environments" / f"{e}.json").unlink(
+                        lambda self, e, **kw: (self.root / "environments" / f"{e}.json").unlink(
                             missing_ok=True))
     monkeypatch.setattr(synthetic.Product, "running",
                         lambda self, e: (self.record(e) or {}).get("commits", {}))
@@ -84,16 +84,47 @@ class FakeWorld(World):
         self.built: dict[str, str] = {}
         self.released: set[str] = set()
         self.opened = 0
+        self.previews = 0
+        self.preview_refused = ""
+        self.previewed: list[str] = []
+        self.timeout = 0.0
 
     # ── the change ──
+    @property
+    def cards(self):
+        return self.wrong.get("cards", CARDS)
+
+    def repo_of(self, issue):
+        return next(repo for ref, _, repo in self.cards if ref == f"#{issue}")
+
+    def pr(self, issue):
+        return f"http://panel/p/{self.repo_of(issue)}/pr/{issue}"
+
+    def checkout(self, issue):
+        return self.root / "repos" / "product" / "work" / self.repo_of(issue)
+
     def agent(self, text):
         self.turns.append({"role": "agent", "text": text})
 
-    def heads(self):
-        return {REPO_OF[i]: j["head"] for i, j in self.jobs.items()}
-
     def build(self):
-        self.built = self.heads()
+        """As the platform builds a requirement's preview: each built repository at its open
+        change's head or else at its base, and none of two open changes to one repository."""
+        waiting = [i for i, j in self.jobs.items() if j["status"] == "open"]
+        repos = [self.repo_of(i) for i in waiting]
+        self.previews += 1
+        self.preview_refused = ""
+        if len(repos) != len(set(repos)):
+            self.preview_refused = ("2 pull requests of this unit are open in one repository — a "
+                                    "preview of several changes to one repository is not "
+                                    "assembled; merge or close all but one.")
+            return
+        if self.previews == self.wrong.get("preview_fails_at_build"):
+            self.preview_refused = "the build failed."
+            return
+        self.built = {name: synthetic.git(self.root / "repos" / "product" / "work" / name,
+                                          "rev-parse", "HEAD") for name in synthetic.BUILT}
+        self.built |= {self.repo_of(i): self.jobs[i]["head"] for i in waiting}
+        self.previewed = [self.pr(i) for i in waiting]
         if not self.wrong.get("preview_untold"):
             self.agent(f"Your change is ready to try: {LINK}")
 
@@ -120,6 +151,7 @@ class FakeWorld(World):
         self.envs.append(env)
         self.stdins.append(stdin)
         self.cwd = cwd
+        self.timeout = timeout
         assert timeout > 0
         line = " ".join(argv)
         if hook := self.wrong.get("on_command"):
@@ -166,7 +198,7 @@ class FakeWorld(World):
 
     def python(self, script, asked):
         if "pr_head_sha" in script:
-            return Done(0, json.dumps({PR_OF[i]: {"head": j["head"], "status": j["status"]}
+            return Done(0, json.dumps({self.pr(i): {"head": j["head"], "status": j["status"]}
                                        for i, j in self.jobs.items()}))
         if "RULES" in script:
             broken = self.wrong.get("broken", [])
@@ -220,17 +252,27 @@ class FakeWorld(World):
             return {"requirements": [{"number": 1, "title": "Export bookings"}]
                     if self.requirement else []}
         if action == "product_requirement":
-            cards = self.wrong.get("cards", [("#1", "api"), ("#2", "button")])
+            cards = self.cards
             if self.wrong.get("second_set") and self.turns_after_accept():
-                cards = [*cards, ("#3", "api again")]
+                cards = [*cards, ("#3", "api again", "harbourline")]
             return {"status": "proposed", "asked_by": "ana", "why": "exports",
                     "criteria": [{"text": "a file is downloaded", "met": None}],
-                    "cards": [{"ref": r, "title": t} for r, t in cards] if self.accepted else []}
+                    "cards": [{"ref": r, "title": t} for r, t, _ in cards]
+                    if self.accepted else []}
         if action == "product_board":
             waits = self.wrong.get("waits", {"#2": "#1"}).get(params["card"])
-            fence = f"---\ndepends_on: ['{waits}']\n---\n" if waits else ""
+            repo = next((r for ref, _, r in self.cards if ref == params["card"]), "harbourline")
+            keys = [f"depends_on: ['{waits}']"] if waits else []
+            keys += [f'belongs_to: "{repo}"'] if repo != "harbourline" else []
+            fence = "".join(["---\n", *(f"{k}\n" for k in keys), "---\n"]) if keys else ""
             return {"card": {"body": fence + "The work."}}
         return {}
+
+    def filed(self):
+        return " and ".join(ref for ref, _, _ in self.cards)
+
+    def named(self, issues):
+        return " and ".join(f"#{i}" for i in sorted(issues))
 
     def turns_after_accept(self):
         return self.accepted and any(t["role"] == "person" for t in self.turns[2:])
@@ -244,15 +286,15 @@ class FakeWorld(World):
         if path == "/api/temporal/jobs":
             return 200, {"connected": True, "jobs": [
                 {"project": "harbourline", "issue": i, "state": j["state"],
-                 "action": {"pr_url": PR_OF[i]}} for i, j in self.jobs.items()]}
+                 "action": {"pr_url": self.pr(i)}} for i, j in self.jobs.items()]}
         if path.endswith("/events"):
             return 200, [{"kind": "note", "message": "box image: `box`"},
                          {"kind": "validation", "message": self.wrong.get("tests", "test: PASS")}]
         if path.startswith("/api/preview/"):
-            if why := self.wrong.get("preview_fails"):
+            if why := self.wrong.get("preview_fails") or self.preview_refused:
                 return 200, {"state": "failed", "why": why}
             return 200, {"state": "live", "live": True, "unit": "req0001", "link": LINK,
-                         "commits": dict(self.built), "pr_urls": list(PR_OF.values()),
+                         "commits": dict(self.built), "pr_urls": list(self.previewed),
                          "services": [{"name": "web", "url": "http://web.preview.localhost/"}]}
         if path.endswith("/system"):
             return 200, {"state": "published",
@@ -262,7 +304,7 @@ class FakeWorld(World):
         action, params = path.rsplit("/", 1)[1], body["params"]
         data, message = {}, ""
         if action == "product_thread":
-            room = [{"role": "agent", "text": "Filed for requirement 1: #1 and #2."}]
+            room = [{"role": "agent", "text": f"Filed for requirement 1: {self.filed()}."}]
             if self.accepted and self.wrong.get("told_in_room"):
                 room = room
             else:
@@ -278,14 +320,13 @@ class FakeWorld(World):
         elif action == "product_answer":
             self.requirement, message = True, "Requirement 1 is written."
         elif action == "start":
-            issue = params["issue"]
-            repo = REPO_OF[issue]
-            head = _moves(self.root / "repos" / "product" / "work" / repo, f"card {issue}")
-            synthetic.git(self.root / "repos" / "product" / "work" / repo, "reset", "-q",
-                          "--hard", "HEAD~1")
+            issue = params["issue"].lstrip("#")
+            head = _moves(self.checkout(issue), f"card {issue}")
+            synthetic.git(self.checkout(issue), "reset", "-q", "--hard", "HEAD~1")
             self.jobs[issue] = {"state": self.wrong.get("stops", "awaiting_your_merge"),
                                 "head": head, "status": "open"}
-            if len(self.jobs) == len(REPO_OF):
+            # the platform offers a first preview by itself; a later one is asked for
+            if not self.previews and len(self.jobs) == len({r for _, _, r in self.cards}):
                 self.build()
         elif action == "product_board":
             if "card" not in params:
@@ -305,23 +346,23 @@ class FakeWorld(World):
         elif action == "product_accept_change":
             job = self.jobs[params["number"]]
             job["status"], job["state"] = "merged", "awaiting_prod_approval"
-            _moves(self.root / "repos" / "product" / "work" / REPO_OF[params["number"]], "merge")
+            _moves(self.checkout(params["number"]), "merge")
             data = {"head": params["head"], "merging": True}
             if all(j["status"] == "merged" for j in self.jobs.values()):
                 # names the cards before they are delivered, so it is not the news of the delivery
-                self.agent("#1 and #2 were accepted and are on their way to staging.")
+                self.agent(f"{self.named(self.jobs)} were accepted and are on their way to "
+                           f"staging.")
         elif action == "product_release":
             issue = params["issue"]
             self.jobs[issue]["state"] = "done"
             self.released.add(issue)
-            synthetic.git(self.root / "repos" / "product" / "work" / REPO_OF[issue], "tag",
-                          f"v0.{issue}")
-            if len(self.released) == len(REPO_OF) and not self.wrong.get("delivery_untold"):
-                self.agent("Delivered: #1 and #2 are live.")
+            synthetic.git(self.checkout(issue), "tag", f"v0.{issue}")
+            if len(self.released) == len(self.cards) and not self.wrong.get("delivery_untold"):
+                self.agent(f"Delivered: {self.named(self.released)} are live.")
         elif action == "product_accept":
             self.accepted = True
             message = ("Accepted. The cards are being written." if self.wrong.get("told_in_room")
-                       else "Accepted. I filed #1 and #2.")
+                       else f"Accepted. I filed {self.filed()}.")
         return 200, {"ok": True, "message": message, "data": data}
 
 
@@ -574,7 +615,7 @@ def test_the_verdict_the_reasoning_and_the_rubrics_version_are_on_the_page(tmp_p
 @pytest.mark.parametrize("wrong, check", [
     ({"second_set": True}, "no other door filed a second set"),
     ({"waits": {"#1": "#2"}}, "each front was filed after the ones it builds on"),
-    ({"cards": [("#1", "api"), ("#2", "API ")]}, "each front was filed once")])
+    ({"cards": [CARDS[0], ("#2", "API ", "harbourline-web")]}, "each front was filed once")])
 def test_what_the_breakdown_did_wrong_fails_stage_four(tmp_path, wrong, check):
     code, _, result = _play(tmp_path, FakeWorld(**wrong))
     assert code == 1
@@ -823,6 +864,131 @@ def test_each_stage_fails_for_its_own_reason(tmp_path, stage, wrong, said):
     assert _verdicts(result)[:stage] == ["passed"] * (stage - 1) + ["failed"]
     assert said in result["stages"][stage - 1]["why"], result["stages"][stage - 1]["why"]
     assert not (folder / "install" / ".env.compose").exists()
+
+
+def _started(world):
+    return [body["params"]["issue"] for _, path, _, body in world.requests
+            if path == "/api/act/start"]
+
+
+TWO_IN_ONE = [("#1", "api", "harbourline"), ("#2", "csv", "harbourline"),
+              ("#3", "button", "harbourline-web")]
+
+
+def test_a_second_card_of_a_repository_is_started_once_the_first_is_merged(tmp_path):
+    """The platform assembles no preview of two open changes to one repository."""
+    world = FakeWorld(cards=TWO_IN_ONE)
+    code, _, result = _play(tmp_path, world)
+
+    assert code == 0, result
+    order = [path.rsplit("/", 1)[1] + " " + str(body["params"].get("issue")
+                                                 or body["params"].get("number"))
+             for _, path, _, body in world.requests
+             if path.endswith(("/start", "/product_accept_change"))]
+    assert order == ["start 1", "start 3", "product_accept_change 1", "product_accept_change 3",
+                     "start 2", "product_accept_change 2"], order
+    assert world.released == {"1", "2", "3"}
+
+
+@pytest.mark.parametrize("cards, said", [
+    ([*CARDS, ("#3", "rates", "harbourline-pricing")], "card 3 is in harbourline-pricing"),
+    ([("#1", "rates", "harbourline-tracking"), *[(f"#{n}", t, r) for n, (_, t, r)
+                                                 in enumerate(CARDS, 2)]],
+     "card 1 is in harbourline-tracking"),
+    ([CARDS[0], ("#2", "csv", "harbourline")], "a card in each repository")])
+def test_a_breakdown_the_journey_cannot_drive_ends_stage_five_before_a_card_is_started(
+        tmp_path, cards, said):
+    world = FakeWorld(cards=cards)
+    code, folder, result = _play(tmp_path, world)
+
+    assert code == 1
+    assert _verdicts(result)[:5] == ["passed"] * 4 + ["failed"]
+    assert said in result["stages"][4]["why"], result["stages"][4]["why"]
+    assert "can drive the breakdown" in result["stages"][4]["why"]
+    assert _started(world) == []
+    _taken_down(world, folder)
+
+
+def test_a_later_card_whose_preview_fails_fails_the_stage_that_accepts_it(tmp_path):
+    # the first preview, the two adjustments, then the later card's
+    world = FakeWorld(cards=TWO_IN_ONE, preview_fails_at_build=4)
+    code, _, result = _play(tmp_path, world)
+
+    assert code == 1
+    assert _verdicts(result)[:8] == ["passed"] * 7 + ["failed"]
+    assert "the preview failed: the build failed." in result["stages"][7]["why"]
+
+
+# ── the clean-up fits after the workflow's time limit ─────────────────────────────────────────
+
+def test_a_clean_up_in_which_everything_hangs_ends_within_its_one_deadline(tmp_path, monkeypatch):
+    began: list[float] = []
+    environments: list[float] = []
+
+    def hangs(world, line):
+        if "preview prove" in line:
+            began.append(world.clock)
+            raise core.Interrupted("SIGTERM")
+        if not began:
+            return None
+        world.clock += world.timeout
+        return Done(1, "", "hung")
+
+    world = FakeWorld(on_command=hangs)
+
+    def take_down(self, environment, *, timeout=900):
+        environments.append(timeout)
+        world.clock += timeout
+
+    monkeypatch.setattr(synthetic.Product, "take_down", take_down)
+    code, folder, result = _play(tmp_path, world)
+
+    assert code == 1 and result["left_behind"]
+    # the ticks of this clock cost a second a reading
+    assert world.clock - began[0] <= core.CLEANUP_SECONDS + 60, world.clock - began[0]
+    assert any("down -v" in " ".join(c) for c in world.calls)
+    assert len(environments) == 2 and all(0 < t <= pipeline.TAKE_DOWN_WITHIN
+                                          for t in environments), environments
+    assert not (folder / "install" / ".env.compose").exists()
+
+
+def test_the_clean_up_s_calls_share_what_is_left(tmp_path):
+    run = core.Run(world := FakeWorld(), "v9.9.9")
+    run.start_cleanup()
+    assert run.within(60) == 60
+    world.clock += core.CLEANUP_SECONDS - 100
+    assert 90 < run.within(420) < 100
+    world.clock += 100
+    with pytest.raises(core.BudgetExceeded, match="clean-up"):
+        run.within(60)
+
+
+def test_a_second_sigterm_while_the_first_unwinds_does_not_get_past_the_clean_up(tmp_path):
+    """`timeout` signals the group and `make` passes its own on. Real signals: the second comes
+    after the first stage ended and before the teardown has begun."""
+    sent: list[bool] = []
+
+    class World_(FakeWorld):
+        def now(self):
+            if len(sent) == 1 and not self.wrong.get("done"):
+                sent.append(True)
+                os.kill(os.getpid(), signal.SIGTERM)
+            return super().now()
+
+    def stop(world, line):
+        if "preview prove" in line and not sent:
+            sent.append(True)
+            os.kill(os.getpid(), signal.SIGTERM)
+        return None
+
+    before = signal.getsignal(signal.SIGTERM)
+    world = World_(on_command=stop)
+    code, folder, result = _play(tmp_path, world)
+
+    assert len(sent) == 2
+    assert code == 1 and result["interrupted"] and not result["left_behind"]
+    _taken_down(world, folder)
+    assert signal.getsignal(signal.SIGTERM) is before
 
 
 def test_stage_nine_fails_when_staging_does_not_run_the_merged_commits(tmp_path, monkeypatch):

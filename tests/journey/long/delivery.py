@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import re
 
-from beeverforge.contracts.refs import canonical_ref
 from tests.journey import product as synthetic
 from tests.journey.long import pipeline, stages
 from tests.journey.long.core import Run, StageFailed
@@ -56,9 +55,23 @@ def forge(run: Run) -> dict[str, dict]:
 
 
 def heads(run: Run) -> dict[str, str]:
-    """Repository → the head of the change waiting in it."""
+    """Repository → the head of the change waiting in it: the wave holds one per repository."""
     read = forge(run)
-    return {c["repo"]: read[c["pr"]]["head"] for c in run.state["changes"]}
+    return {c["repo"]: read[c["pr"]]["head"] for c in run.state["wave"]}
+
+
+def waves(cards: list[str], repositories: dict[str, str]) -> list[list[str]]:
+    """The cards in number order, cut so that no cut holds two of one repository: the platform
+    assembles no preview of two open changes to one repository (`preview/steps.py::materialise`),
+    so a later card of a repository is started once the earlier one is merged."""
+    cut: list[list[str]] = []
+    seen: dict[str, int] = {}
+    for issue in sorted(cards, key=stages._number):
+        nth = seen[repositories[issue]] = seen.get(repositories[issue], -1) + 1
+        if nth == len(cut):
+            cut.append([])
+        cut[nth].append(issue)
+    return cut
 
 
 def card_view(run: Run, issue: str) -> dict:
@@ -70,38 +83,57 @@ def card_view(run: Run, issue: str) -> dict:
     return view
 
 
+def start(run: Run, cards: list[str]) -> None:
+    """The admin starts each card and its pull request is waited for; they are the wave."""
+    platform: Platform = run.state["platform"]
+    admin = PanelDoor(run, run.state["installation"], PROJECT, who=ADMIN)
+    changes, wave = run.state["changes"], []
+    run.state["wave"] = wave
+    for issue in cards:
+        repo = run.state["repositories"][issue]
+        # a later card may build on one that is not in yet: the admin starts it anyway, so the
+        # changes of both repositories wait together and one preview holds them
+        admin.act("start", issue=issue, durable=True, **({"force": "yes"} if changes else {}))
+        job = run.wait_for(f"card {issue}'s pull request waiting on a person",
+                           lambda issue=issue: at(run, issue, ("awaiting_your_merge",)),
+                           within=PASS_WITHIN, every=30)
+        pr = (job.get("action") or {}).get("pr_url") or job.get("pr_url") or ""
+        found = re.search(r"/p/([^/]+)/pr/", pr)
+        run.require(f"card {issue} opened a pull request", found, job)
+        run.require(f"card {issue}'s pull request is in its repository", found.group(1) == repo,
+                    f"{pr}, where the card says {repo}")
+        change = {"issue": issue, "repo": repo, "pr": pr}
+        changes.append(change)
+        wave.append(change)
+        events = platform.get(f"/api/jobs/{PROJECT}/{issue}/events")
+        run.records[f"events {issue}"] = events
+        run.check(f"card {issue} ran in the box",
+                  any("box image" in e.get("message", "") for e in events), events[-5:])
+        run.check(f"card {issue}'s tests ran and passed",
+                  any(e.get("kind") == "validation"
+                      and e.get("message", "").startswith("test: PASS") for e in events),
+                  [e for e in events if e.get("kind") == "validation"])
+
+
 class Start:
     key, title = "5-start", "Start the work"
 
     def run(self, run: Run) -> None:
-        platform: Platform = run.state["platform"]
-        admin = PanelDoor(run, run.state["installation"], PROJECT, who=ADMIN)
-        changes = run.state["changes"] = []
-        cards = sorted(run.state["cards"], key=lambda c: stages._number(c["ref"]))
-        for nth, card in enumerate(cards):
-            issue = canonical_ref(card["ref"])
-            # a later card builds on one that is not in yet: the admin starts it anyway, so both
-            # repositories' changes wait together and one preview holds them
-            admin.act("start", issue=issue, durable=True, **({"force": "yes"} if nth else {}))
-            job = run.wait_for(f"card {issue}'s pull request waiting on a person",
-                               lambda issue=issue: at(run, issue, ("awaiting_your_merge",)),
-                               within=PASS_WITHIN, every=30)
-            pr = (job.get("action") or {}).get("pr_url") or job.get("pr_url") or ""
-            found = re.search(r"/p/([^/]+)/pr/", pr)
-            run.require(f"card {issue} opened a pull request", found, job)
-            changes.append({"issue": issue, "repo": found.group(1), "pr": pr})
-            events = platform.get(f"/api/jobs/{PROJECT}/{issue}/events")
-            run.records[f"events {issue}"] = events
-            run.check(f"card {issue} ran in the box",
-                      any("box image" in e.get("message", "") for e in events), events[-5:])
-            run.check(f"card {issue}'s tests ran and passed",
-                      any(e.get("kind") == "validation"
-                          and e.get("message", "").startswith("test: PASS") for e in events),
-                      [e for e in events if e.get("kind") == "validation"])
-            if set(synthetic.BUILT) <= {c["repo"] for c in changes}:
-                break
-        run.require("pull requests are open in both repositories",
-                    set(synthetic.BUILT) <= {c["repo"] for c in changes}, changes)
+        repositories = run.state["repositories"]
+        # BEFORE ANYTHING IS SPENT. What the preview and the environments are not built from, this
+        # journey can neither try nor see deployed; and the requirement is delivered only with
+        # every one of its cards, so such a card cannot be left out either
+        elsewhere = {i: r for i, r in repositories.items() if r not in synthetic.BUILT}
+        run.require("this journey can drive the breakdown: every card is in a repository the "
+                    "preview is built from", not elsewhere,
+                    "; ".join(f"card {i} is in {r}" for i, r in elsewhere.items())
+                    + f"; it drives {' and '.join(synthetic.BUILT)} alone")
+        run.require("this journey can drive the breakdown: it has a card in each repository the "
+                    "preview is built from", set(synthetic.BUILT) <= set(repositories.values()),
+                    repositories)
+        run.state["changes"] = []
+        first, *run.state["later"] = waves(list(repositories), repositories)
+        start(run, first)
 
 
 def preview(run: Run) -> dict:
@@ -110,7 +142,7 @@ def preview(run: Run) -> dict:
     button the card has."""
     platform: Platform = run.state["platform"]
     door: Door = run.state["door"]
-    issue = run.state["changes"][0]["issue"]
+    issue = run.state["wave"][0]["issue"]
     wanted = heads(run)
 
     def up():
@@ -129,14 +161,14 @@ def preview(run: Run) -> dict:
             door.act("preview_rebuild", unit=body["unit"])
         return None
 
-    return run.wait_for("a preview of both changes at their heads", up, within=BUILD_WITHIN,
+    return run.wait_for("a preview of the changes at their heads", up, within=BUILD_WITHIN,
                         every=30)
 
 
 def open_it(run: Run, body: dict) -> None:
     """The requester opens it from the card, over HTTP: there is no browser here."""
-    run.check("one preview holds both changes",
-              {c["pr"] for c in run.state["changes"]} <= set(body.get("pr_urls") or []), body)
+    run.check("one preview holds the changes that wait",
+              {c["pr"] for c in run.state["wave"]} <= set(body.get("pr_urls") or []), body)
     web = next((s for s in body.get("services") or [] if s.get("name") == "web"), None)
     run.require("the preview offers the web front end", web and web.get("url"), body)
     status, page = run.world.browse(web["url"], timeout=min(120, run.remaining()))
@@ -159,7 +191,7 @@ class Adjust:
     def run(self, run: Run) -> None:
         door: Door = run.state["door"]
         scenario = run.state["scenario"]
-        changes = run.state["changes"]
+        changes = run.state["wave"]
         run.require("two adjustments are scripted", len(scenario.adjustments) == 2)
         for nth, instruction in enumerate(scenario.adjustments):
             change = changes[nth % len(changes)]
@@ -183,28 +215,38 @@ class Adjust:
                 [str(body.get("link") or "").rstrip("/")])
 
 
+def accept(run: Run) -> None:
+    """The requester's yes on each card of the wave, and the merges that follow."""
+    door: Door = run.state["door"]
+    # WHAT THE LAST PREVIEW WAS BUILT FROM, not the forge's heads now: one that moved since is
+    # a head nobody tried
+    tried = run.records["preview"]["commits"]
+    for change in run.state["wave"]:
+        issue = change["issue"]
+        offered = card_view(run, issue).get("accept") or {}
+        run.require(f"card {issue} offers the yes", offered.get("offered"), offered)
+        run.require(f"card {issue}'s yes is about the head that was tried",
+                  offered.get("head") == tried[change["repo"]],
+                  f"{offered.get('head')} offered, {tried[change['repo']]} previewed")
+        said, data = door.act("product_accept_change", number=issue, head=offered["head"])
+        run.said("product owner", said)
+        run.require(f"card {issue}'s yes is recorded and merges",
+                    data.get("head") == tried[change["repo"]] and data.get("merging"), data)
+    run.wait_for("the pull requests merged",
+                 lambda: all(forge(run)[c["pr"]]["status"] == "merged" for c in run.state["wave"]),
+                 within=SOON, every=30)
+
+
 class Accept:
     key, title = "8-accept-change", "Accept the change"
 
     def run(self, run: Run) -> None:
-        door: Door = run.state["door"]
-        # WHAT THE LAST PREVIEW WAS BUILT FROM, not the forge's heads now: one that moved since is
-        # a head nobody tried
-        tried = run.records["preview"]["commits"]
-        for change in run.state["changes"]:
-            issue = change["issue"]
-            offered = card_view(run, issue).get("accept") or {}
-            run.require(f"card {issue} offers the yes", offered.get("offered"), offered)
-            run.require(f"card {issue}'s yes is about the head that was tried",
-                      offered.get("head") == tried[change["repo"]],
-                      f"{offered.get('head')} offered, {tried[change['repo']]} previewed")
-            said, data = door.act("product_accept_change", number=issue, head=offered["head"])
-            run.said("product owner", said)
-            run.require(f"card {issue}'s yes is recorded and merges",
-                        data.get("head") == tried[change["repo"]] and data.get("merging"), data)
-        run.wait_for("both pull requests merged",
-                     lambda: all(p["status"] == "merged" for p in forge(run).values()),
-                     within=SOON, every=30)
+        accept(run)
+        # the later cards of a repository, each on the earlier one that is now in
+        for cards in run.state["later"]:
+            start(run, cards)
+            open_it(run, preview(run))
+            accept(run)
 
 
 def _tagged(repo, commit: str) -> bool:

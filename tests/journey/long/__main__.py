@@ -54,6 +54,7 @@ def journey(candidate: str, *, environ: dict[str, str], world: World,
             play(run, stages, invariants)
         finally:
             with uninterruptible():
+                run.start_cleanup()
                 _platform_costs(run)
                 installation.down()
                 # after the stack: the worker is joined to their networks
@@ -63,6 +64,10 @@ def journey(candidate: str, *, environ: dict[str, str], world: World,
     return 0 if run.passed else 1
 
 
+#: seconds the clean-up gives the platform's own cost records
+COSTS_WITHIN = 60
+
+
 def _platform_costs(run: Run) -> None:
     """What the platform itself recorded spending, read before it is taken down. What cannot be
     read stays unknown."""
@@ -70,7 +75,7 @@ def _platform_costs(run: Run) -> None:
     if "product" not in run.state:
         return
     try:
-        run.deadline = max(run.deadline, run.world.now() + 120)
+        run.deadline = run.world.now() + run.within(COSTS_WITHIN)
         for project in run.state["product"].repositories:
             for one in platform.get(f"/api/metrics?project={project}").get("runs") or []:
                 run.cost("platform", one["cost_usd"] if one.get("cost_reported") else None)
