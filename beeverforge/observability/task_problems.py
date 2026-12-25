@@ -22,6 +22,7 @@ from datetime import datetime
 
 from beeverforge.contracts.refs import canonical_ref
 from beeverforge.contracts.review import UNREAD_WORDS
+from beeverforge.contracts.rubric import TOP_LEVEL
 from beeverforge.lifecycle import record
 from beeverforge.observability.autonomy import INTERVENTIONS, PARKED, PROMOTED, REPAIR_ROLES
 
@@ -52,14 +53,20 @@ def review_criteria(review: Mapping, language: str | None = None) -> dict:
     seen = seen if isinstance(seen, Mapping) else {}
     used = {name: str(seen[name]) if seen.get(name) else None
             for name in ("id", "version", "hash", "source")}
+    levels = seen.get("levels") if used["id"] else None
+    # a record with no level is a review that did not score every criterion
+    levels = {str(k): v for k, v in levels.items()} if isinstance(levels, Mapping) else {}
     if used["id"]:
         said = _said("criteria.used", language, id=used["id"], version=used["version"] or "?",
                      source=used["source"] or "?")
+        said += " " + (_said("criteria.levels", language, top=TOP_LEVEL, levels=", ".join(
+            f"{k} {v}" for k, v in levels.items())) if levels
+            else _said("criteria.no_levels", language))
     elif used["source"]:
         said = _said("criteria.refused", language, source=used["source"])
     else:
         said = _said("criteria.none", language)
-    return {"recorded": bool(used["id"]), **used, "said": said}
+    return {"recorded": bool(used["id"]), **used, "levels": levels or None, "said": said}
 
 
 def inconclusive(event: Mapping) -> bool:

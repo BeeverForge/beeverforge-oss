@@ -802,6 +802,8 @@ class TaskCriteria(ReadModel):
     version: str | None = None
     hash: str | None = None
     source: str | None = None
+    #: the level the review gave each criterion; `null` when it did not score every one
+    levels: dict[str, int] | None = None
     said: str | None = None
 
 

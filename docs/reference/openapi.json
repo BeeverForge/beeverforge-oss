@@ -7193,6 +7193,18 @@
               }
             ],
             "title": "Opened By Product"
+          },
+          "pull_request": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Request"
           }
         },
         "additionalProperties": true,
@@ -7323,6 +7335,18 @@
               }
             ],
             "title": "Words"
+          },
+          "pull_request": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Request"
           },
           "comments_count": {
             "anyOf": [
@@ -13326,6 +13350,20 @@
               }
             ],
             "title": "Source"
+          },
+          "levels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Levels"
           },
           "said": {
             "anyOf": [
