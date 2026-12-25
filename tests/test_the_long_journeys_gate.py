@@ -327,10 +327,12 @@ def test_nothing_is_published_before_the_gate():
 
 
 def _as_the_runner(tmp_path: Path, step: dict, values: dict, *, answer: str = "",
-                   code: int = 0) -> tuple[str, list[str]]:
+                   code: int = 0, answers: dict[str, str] | None = None,
+                   more: dict[str, str] | None = None) -> tuple[str, list[str]]:
     """A step's `run`, under bash, with every expression of its `env` answered from `values` ("" as
     GitHub answers an unset variable) and `gh` and `git` that write down what they are asked and say
-    `answer`."""
+    the one of `answers` whose words are in the call, else `answer`. `more` is the runner's own
+    environment."""
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     log = tmp_path / "calls"
@@ -338,7 +340,10 @@ def _as_the_runner(tmp_path: Path, step: dict, values: dict, *, answer: str = ""
     for name in ("gh", "git"):
         (tools / name).write_text(f'#!/bin/sh\nprintf "{name}"  >> "{log}"\n'
                                   f'printf " [%s]" "$@" >> "{log}"\necho >> "{log}"\n'
-                                  f"printf '%s' '{answer}'\n")
+                                  + 'case "$*" in\n'
+                                  + "".join(f"*'{words}'*) printf '%s' '{said}' ;;\n"
+                                            for words, said in (answers or {}).items())
+                                  + f"*) printf '%s' '{answer}' ;;\nesac\n")
         (tools / name).chmod(0o755)
     if not (tools / "python3").exists():
         (tools / "python3").symlink_to(sys.executable)
@@ -346,7 +351,7 @@ def _as_the_runner(tmp_path: Path, step: dict, values: dict, *, answer: str = ""
            else str(v) for key, v in step.get("env", {}).items()}
     env |= {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "GITHUB_REPOSITORY": REPO,
             "PYTHONPATH": str(ROOT), "GITHUB_REF_NAME": "v0.3.1", "GITHUB_SHA": SHA,
-            "GITHUB_OUTPUT": str(tmp_path / "out")}
+            "GITHUB_OUTPUT": str(tmp_path / "out")} | (more or {})
     done = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=ROOT, env=env,
                           capture_output=True, text=True)
     assert done.returncode == code, done.stderr
@@ -413,3 +418,110 @@ BEFORE = {
 def test_the_release_s_own_jobs_keep_their_steps_in_their_order():
     jobs = load("nightly-release.yml")["jobs"]
     assert {name: [s.get("id") for s in jobs[name]["steps"]] for name in BEFORE} == BEFORE
+
+
+# ── the journey's own steps, as the workflow has them ────────────────────────
+
+
+def _step(workflow: str, job: str, **named) -> dict:
+    (key, value), = named.items()
+    step, = [s for s in load(workflow)["jobs"][job]["steps"] if s.get(key) == value]
+    return step
+
+
+@pytest.mark.parametrize("event, ref, candidate, said", [
+    ("push", "refs/tags/v0.3.1-rc.1", "", {"run": "false", "dispatch": "true", "sha": SHA}),
+    ("workflow_dispatch", "refs/heads/main", "v0.3.1-rc.1",
+     {"run": "false", "dispatch": "true", "sha": "b" * 40}),
+    ("workflow_dispatch", "refs/heads/main", "b" * 40,
+     {"run": "true", "dispatch": "false", "sha": "b" * 40, "version": "0.3.1"})])
+def test_the_plan_step_as_the_workflow_has_it(tmp_path, event, ref, candidate, said):
+    _as_the_runner(tmp_path, _step("e2e-journey.yml", "plan", id="plan"),
+                   {"vars.LONG_JOURNEY_RUNNER": "true", "inputs.candidate": candidate},
+                   answers={"rev-parse": "b" * 40, "branch -r": "  origin/main",
+                            "show": 'version = "0.3.1"'},
+                   more={"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref})
+    outputs = dict(line.split("=", 1) for line in (tmp_path / "out").read_text().splitlines())
+    assert said.items() <= outputs.items()
+
+
+def test_the_dispatch_step_as_the_workflow_has_it(tmp_path):
+    _, calls = _as_the_runner(tmp_path, _step("e2e-journey.yml", "dispatch", name="start the run"),
+                              {"needs.plan.outputs.sha": SHA})
+    assert calls == [f"gh [workflow] [run] [e2e-journey.yml] [--repo] [{REPO}] [--ref] [main] "
+                     f"[-f] [candidate={SHA}]"]
+
+
+def test_the_report_step_as_the_workflow_has_it(tmp_path):
+    step = _step("e2e-journey.yml", "report", name="link it")
+    step = step | {"env": step["env"] | {"RUN": "https://run/1"}}
+    _, calls = _as_the_runner(
+        tmp_path, step, {"needs.plan.outputs.version": "0.3.1", "needs.plan.outputs.sha": SHA,
+                         "needs.journey.result": "failure"},
+        answers={"issue list": '[{"number": 7, "title": "Release 0.3.1"}]'})
+    said = "\n".join(calls)
+    assert "gh [issue] [comment] [7]" in said
+    assert "NOT green (failure)" in said and "https://run/1" in said
+
+
+def _minutes(said: str) -> int:
+    assert said.endswith("m"), said
+    return int(said[:-1])
+
+
+def test_the_harness_s_time_limit_and_the_steps_around_it_fit_in_the_job_s_cap():
+    from tests.journey.long import core
+
+    job = load("e2e-journey.yml")["jobs"]["journey"]
+    harness, = [s for s in job["steps"] if "make e2e-journey" in s.get("run", "")]
+    found = re.search(r"\btimeout --kill-after=(\S+) (\S+) make e2e-journey\b", harness["run"])
+    kill, limit = _minutes(found[1]), _minutes(found[2])
+    around = [s for s in job["steps"] if s is not harness]
+    assert all("timeout-minutes" in s for s in around), "a step with no cap may take the job's all"
+    assert limit + kill + sum(s["timeout-minutes"] for s in around) <= job["timeout-minutes"]
+    # and the harness ends its own clean-up before it would be killed, with room for the report
+    assert core.CLEANUP_SECONDS <= (kill - 5) * 60
+
+
+# ── whoever gives a hotfix's go is told ──────────────────────────────────────
+
+
+def test_a_notice_that_cannot_be_posted_says_why_the_hotfix_stopped(tmp_path, monkeypatch):
+    def down(argv, **_):
+        raise gate.Stop("GitHub did not\nanswer")
+
+    monkeypatch.setattr(gate.nightly, "_command", down)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    assert gate.main(["notice", "--gate", "true", "--kind", "patch",
+                      "--without", "data loss", "--issue", "7"]) == 1
+    assert (tmp_path / "out").read_text() == "stopped=GitHub did not answer\n"
+    plan = load("nightly-release.yml")["jobs"]["plan"]
+    told = _step("nightly-release.yml", "plan", name="the go is told of a hotfix without the "
+                                                     "long journey")
+    assert f"steps.{told['id']}.outputs.stopped" in plan["outputs"]["stopped"]
+
+
+def test_the_go_of_a_hotfix_without_the_journey_is_told_before_it_is_given(tmp_path):
+    jobs = load("nightly-release.yml")["jobs"]
+    # `go` waits for the whole of `plan`, so what `plan` writes is there before the approval
+    assert jobs["go"]["needs"] == "plan"
+    ids = [s.get("id") for s in jobs["plan"]["steps"]]
+    step = _step("nightly-release.yml", "plan", name="the go is told of a hotfix without the "
+                                                     "long journey")
+    assert jobs["plan"]["steps"].index(step) > ids.index("track")
+    assert "vars.LONG_JOURNEY_GATE == 'true'" in step["if"]
+    assert "inputs.without_journey != ''" in step["if"]
+    values = {"vars.LONG_JOURNEY_GATE": "true", "steps.kind.outputs.kind": "patch",
+              "inputs.without_journey": "data loss", "steps.track.outputs.issue": "7"}
+
+    said, calls = _as_the_runner(tmp_path, step, values,
+                                 more={"GITHUB_STEP_SUMMARY": str(tmp_path / "summary")})
+    assert "data loss" in (tmp_path / "summary").read_text()
+    [comment] = [c for c in calls if c.startswith("gh [issue] [comment] [7]")]
+    assert "without a green long journey:** data loss" in "\n".join(calls) and comment
+    assert "data loss" in said
+
+    for off in ({"vars.LONG_JOURNEY_GATE": ""}, {"steps.kind.outputs.kind": "nightly"},
+                {"inputs.without_journey": "  "}):
+        _, calls = _as_the_runner(tmp_path, step, values | off)
+        assert calls == [], off
