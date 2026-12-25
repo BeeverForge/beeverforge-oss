@@ -724,7 +724,7 @@ def test_the_role_reads_the_fixture_through_its_tools_and_never_the_operators_fo
         told["found"], _ = call("find", do="documents", text="invoice numbers")
         return "No: one sequence (REQ-0009)."
 
-    run(_suite().model_copy(update={"questions": _suite().questions[:1]}),
+    record = run(_suite().model_copy(update={"questions": _suite().questions[:1]}),
         fixture=DEFAULT_FIXTURE, workdir=tmp_path / "run", agent=Scripted(looks),
         judge=_Harness(lambda p: "{}"))
 
@@ -734,9 +734,39 @@ def test_the_role_reads_the_fixture_through_its_tools_and_never_the_operators_fo
     assert "REQ-0009" in told["found"]
     assert not [k for k, text in told.items() if "not known this turn" in text
                 or "could not be read" in text or "Not read just now" in text]
+    assert record.unread == []
     assert not [r.message for r in caplog.records
                 if "UNREAD" in r.message or "clone failed" in r.message]
     assert list(home.iterdir()) == [], "the run wrote in the operator's home"
+
+
+def test_a_run_whose_role_could_not_read_the_product_is_no_measure_and_is_not_ranked(
+        tmp_path, monkeypatch, capsys):
+    """The control: a run broken on purpose has a plausible score, and is said to be none."""
+    import shutil
+
+    from beeverforge import namespace
+    from beeverforge.product.evaluation import run as running
+
+    def breaks(turn, call):
+        shutil.rmtree(namespace.operator_path("context"))
+        call("look", do="overview")
+        return "7 days (REQ-0002)."
+
+    broken = _one(tmp_path / "broken", breaks)
+    sane = _one(tmp_path / "sane", "7 days (REQ-0002).")
+
+    assert broken.answers[0].correct.passed and broken.unread and sane.unread == []
+    assert str(tmp_path) not in str(broken.unread), "a committed record names no path of a machine"
+    assert "NOT A MEASURE" in running.summary(broken) and "NOT A" not in running.summary(sane)
+    unknown = sane.model_copy(update={"unread": None})
+    for other in (broken, unknown):
+        assert not comparison.compare(sane, other).comparable
+        assert not comparison.compare(other, sane).comparable
+    assert comparison.compare(sane, sane).comparable
+    monkeypatch.setattr(cli, "run", lambda *a, **k: broken)
+    assert cli.main(["--results", str(tmp_path / "out")]) == 2
+    assert "NOT A MEASURE" in capsys.readouterr().err
 
 
 # ══ 7. what a later comparison needs ═══════════════════════════════════════════════════════════

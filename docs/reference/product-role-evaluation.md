@@ -158,7 +158,9 @@ Commit the pair you want to keep as the baseline.
 - `1` when there was nothing to run: no questions, a question file that does not validate, or a
   fixture the product module does not accept.
 - `2` when the role could not answer some question (a harness not signed in, a usage limit, a
-  crash). The record is written, those verdicts are `undecided`, and it is not a baseline.
+  crash). The record is written, those verdicts are `undecided`, and it is not a baseline. It is
+  `2` as well when the platform could not read something while the role answered: the record says
+  what (`unread`), and it measures a broken installation and not the role.
 
 **What the record says of the run.**
 
@@ -168,6 +170,7 @@ Commit the pair you want to keep as the baseline.
 | `fixture_sha256`, `questions_sha256` | the two repositories of the fixture, and the question file |
 | `judging_sha256` | the question format and the scorer |
 | `cost_usd`, `judge_cost_usd` | what the harness reported; `null` means unknown, never zero |
+| `unread` | what the platform logged that it could not read during the run; `null` means unknown. A record with anything here, or `null`, is not ranked by the comparison |
 | `answers[].failed` | why the role gave no answer of its own |
 
 ## Trying a change: baseline, one change, compare, decide
