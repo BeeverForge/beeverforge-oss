@@ -913,6 +913,20 @@ def _gates(module) -> list[str] | None:
         module.release()
 
 
+def _undeclared(module, repository: str) -> str:
+    """Why `repository` is not one a card can be filed for, "" when the product declares it: one
+    it does not declare was filed in the default repository, and nobody was told."""
+    from beeverforge.product.config import repo_match
+
+    declared = [s for s in module._sources() if s]
+    if any(repo_match(repository.strip().strip("/"), s)
+           for s in [*declared, module._source_repo()] if s):
+        return ""
+    return (f"`repository` ({repository}) is not one of this product's repositories. The product's "
+            f"repositories are {', '.join(f'`{s}`' for s in declared)}. Give one of them, or "
+            f"leave it out for the project's own")
+
+
 def _plain_body(draft) -> str:
     return (f"## Objective\n\n{draft.objective}\n\n## Acceptance criteria\n\n"
             + "\n".join(f"- [ ] {c}" for c in draft.acceptance_criteria)
@@ -1063,11 +1077,8 @@ def checked_cards(project, module, cards: list, requirement, *,
             waits=bool(draft.builds_on or draft.depends_on))
         refuses, warns = _what_stops_a_card(
             found, tech_lead=who_writes_cards.the_tech_lead(project))
-        if draft.target_repo and not (requirement.number and not fault):
-            refuses.append(f"`repository` ({draft.target_repo}) is not taken for a fault or a "
-                           f"small change yet: it would be filed in the default repository and "
-                           f"the card would not say so. Leave it out, and name the repository in "
-                           f"`objective`")
+        if draft.target_repo and (no := _undeclared(module, draft.target_repo)):
+            refuses.append(no)
         bad = [p for p in draft.builds_on if not isinstance(p, int) or p >= position or p < 1]
         if bad:
             refuses.append(f"builds_on {bad}: a card can only build on one listed before it "
@@ -1319,22 +1330,27 @@ def _file_plain(module, tracker, draft, base: tuple, violates: int, fault: bool,
     be written onto the card is added to `unsaid`, for the answer."""
     from dataclasses import replace
 
+    named = {}
+    if draft.target_repo:
+        named["repository"] = draft.target_repo
+        # its paths, as the repository it is filed in reads them
+        draft = module._in_repository_terms(draft, module._filing_repo(draft, tracker)[0])
     if fault:
         made = module.file_defect(restated=draft.objective, reported_by=person,
                                   violates=violates or None, card=_plain_body(draft),
                                   title=draft.title, conversation=conversation, requester=person,
-                                  **({"linked": linked} if linked else {}))
+                                  **({"linked": linked} if linked else {}), **named)
     else:
         made = module.file_ticket(title=draft.title, described=draft.objective,
                                   reported_by=person, card=_plain_body(draft),
-                                  conversation=conversation, requester=person)
+                                  conversation=conversation, requester=person, **named)
     if made.ok and not made.existed:
         ref = str(made.ref).lstrip("#")
         # THE CARD BY ITS OWN REF: a board that lists a new card some seconds late is not a card
         # that has no waits
         try:
             card = tracker.get_ticket(ref)
-            waits = [f"#{str(w).lstrip('#')}" for w in [*base, *(draft.depends_on or [])]]
+            waits = [_ref(w) for w in [*base, *(draft.depends_on or [])]]
             body = with_depends_on(card.raw, waits, by=PRODUCT_OWNER,
                                    at=datetime.now(UTC).isoformat(timespec="seconds"))
             card_text.write(tracker, ref, card.raw, with_proves_with(body, list(draft.proves_with)))
@@ -1345,7 +1361,7 @@ def _file_plain(module, tracker, draft, base: tuple, violates: int, fault: bool,
             unsaid.append(f"{_ref(ref)}: what it waits for and how its criteria are proven could "
                           f"NOT be written on it ({type(exc).__name__}). Do not tell the person it "
                           f"waits for anything; tell them it does not yet")
-        made = replace(made, ref=f"#{ref}")
+        made = replace(made, ref=_ref(ref))
     return made
 
 
@@ -1856,8 +1872,7 @@ CARD = arguments({
                             "`after-merge`, or `manual-verify` only when the person asked to "
                             "check it by hand")}, ["must", "proof"])},
     "out_of_scope": TEXTS,
-    "repository": said(TEXT, "the source repository it changes; empty when the product has only "
-                             "one"),
+    "repository": said(TEXT, "the source repository it changes; empty for the project's own"),
     "builds_on": {"type": "array", "items": NUMBER, "description":
                   "positions (1 = first) of cards in this same list that must be delivered first"},
     "waits_for": said(TEXTS, "cards already on the board that must be delivered first, e.g. #12"),
