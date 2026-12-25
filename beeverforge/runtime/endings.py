@@ -95,7 +95,7 @@ _NOT_OF_THE_CHANGE = _A_CONFLICT | _A_RED_CHECK | frozenset({
     stops.DELIVERY_UNDECIDED, stops.PLANNER_OVER_TIME, stops.OPEN_CHANGE_UNREAD,
     stops.CHECKS_UNREAD, stops.BRANCH_MOVED, stops.MERGE_SET_BY_SOMEBODY, stops.PUSH_HELD_BACK,
     stops.REBASE_FAILED, stops.MERGE_REFUSED, stops.BEHIND_ITS_BASE, stops.NOT_MERGED_IN_TIME,
-    stops.MERGE_UNANSWERED, stops.NO_PLACE_IN_TIME})
+    stops.MERGE_UNANSWERED, stops.NO_PLACE_IN_TIME, stops.NO_LOG_TO_ACT_ON})
 #: The forge's words for a pull request that conflicts with nothing (`behind` is not one: a forge
 #: may say it before it looked for a conflict).
 _NO_CONFLICT = frozenset({"clean", "unstable", "has_hooks", "blocked"})

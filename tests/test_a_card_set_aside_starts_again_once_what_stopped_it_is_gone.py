@@ -128,6 +128,14 @@ def test_a_card_that_stopped_for_something_else_is_not_asked_of_the_forge(door):
     assert forge.asked == []
 
 
+def test_a_repair_that_found_no_failing_log_holds_no_card_whose_change_is_ready(door):
+    history = set_aside(stops.NO_LOG_TO_ACT_ON)
+    opened = History(rows=(Row(card="67", seq=0, event_id="e0", event="pr_opened", by="w",
+                               facts={}, ts=ENDED_AT), *history.rows))
+    assert door(opened, Forge(mergeable="clean", checks="success")) is None
+    assert door(opened, Forge(mergeable="clean", checks="failure")) is not None
+
+
 def test_the_sentence_says_a_conflict_or_a_red_check_gone_counts():
     held = endings.judge("67", set_aside(stops.CONFLICT), card(), thread=[])
     assert "no longer conflicts or that check is green" in endings.said(held, language="en")
