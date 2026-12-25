@@ -3252,6 +3252,58 @@ def _role_requirements(checkout: Path) -> list[str]:
     return sorted(dict.fromkeys(found))
 
 
+def forget_the_distillates_of(*, docs_repo: str, clone_url: str, digests,
+                              base: str = "main") -> ContextForgotten:
+    """The distillates of the PRIVATE conversations of these `digests` removed from the context
+    repository's base in one commit, with the marks of their spans that kept nothing (ADR-0070:
+    they go with the conversation).
+
+    THE REPOSITORY'S HISTORY KEEPS THEM, and whoever deleted the conversation is told so: writing
+    again the history of a repository people work in is not this platform's to do. The commit says
+    what went and never whose it was. The caller holds the product's semaphore."""
+    import shutil
+
+    from beeverforge.product.documents.record import DIRECT, DISTILLATES, MARKED
+
+    folders = [f"{tree}/{DIRECT}/{digest}" for digest in sorted(digests)
+               for tree in (DISTILLATES, MARKED)]
+    tmp = Path(tempfile.mkdtemp(prefix="beeverforge-forget-"))
+    try:
+        rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
+                                      "--", clone_url, str(tmp)]))
+        if rc != 0:
+            return ContextForgotten(ok=False,
+                                    detail=f"could not clone {docs_repo}: {_tail(out)}")
+        rc, listed = _git(["ls-files", "-z", "--", *folders], cwd=tmp)
+        if rc != 0:
+            return ContextForgotten(ok=False, detail=f"could not list the distillates in "
+                                                     f"{docs_repo}: {_scrub(listed)[-200:]}")
+        gone = [path for path in listed.split("\0") if path]
+        if not gone:
+            return ContextForgotten(ok=True)
+        rc, out = _git(["rm", "-q", "--", *gone], cwd=tmp)
+        if rc != 0:
+            return ContextForgotten(ok=False, detail=f"could not remove the distillates: "
+                                                     f"{_tail(out)}")
+        refused = _refused_staging(tmp, folders, docs_repo=docs_repo,
+                                   writer="forget_the_distillates_of")
+        if refused:
+            return ContextForgotten(ok=False, detail=refused.detail)
+        rc, out = _git(["commit", "-m", "a private conversation's distillates, forgotten\n\n"
+                                        "The person whose conversation it was deleted it."],
+                       cwd=tmp)
+        if rc != 0:
+            return ContextForgotten(ok=False, detail=f"nothing to commit: {_tail(out)}")
+        rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
+        if rc != 0:
+            return ContextForgotten(ok=False, detail=f"the repository does not take a direct "
+                                                     f"commit on {base} ({_scrub(out)[-120:]})")
+        return ContextForgotten(ok=True, distillates=tuple(
+            path for path in gone if path.startswith(f"{DISTILLATES}/")))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def forget_distillates(*, docs_repo: str, clone_url: str, base: str = "main") -> ContextForgotten:
     """The conversations' distillates removed from the context repository's base in one commit —
     and the requirements the role wrote from conversations FOUND AND LEFT (#453).
