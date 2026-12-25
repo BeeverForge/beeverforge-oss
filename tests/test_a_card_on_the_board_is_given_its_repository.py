@@ -189,6 +189,7 @@ def _asked(roles, who: str, ref: str, repository: str) -> tuple[str, bool]:
     if who == "owner":
         return roles.owner("change_card", number=ref, title="Another", repository=repository)
     desk = roles._desk(ADMIN)
+    Hands(TOOLS, desk).call(next(t for t in TOOLS if t.name == "look"), {"number": ref})
     card = roles.shelf.tracker().get_ticket(ref)
     try:
         techlead_tools._corrected(desk, SimpleNamespace(number=ref, title=card.title), "Another",

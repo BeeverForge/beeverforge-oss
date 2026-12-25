@@ -283,9 +283,11 @@ def _missing_said(raw: dict) -> Missing | Note | None:
 
 def in_another_repository(missing: Iterable[Missing], *, here: str,
                           declared: Callable[[str], str]) -> tuple[Missing, ...]:
-    """WHAT IS IN ANOTHER REPOSITORY OF THE PRODUCT IS NOT OUT OF THE FACTORY'S REACH (#1609): the
-    card does not say where it belongs, so it is the card's content, its writer's, with the
-    repository to give it. `here` is the repository the card was rehearsed in; `declared` gives
+    """WHAT IS IN A REPOSITORY OF THE PRODUCT IS NOT OUT OF THE FACTORY'S REACH (#1609). In ANOTHER
+    one than the card was rehearsed in: the card does not say where it belongs, so it is the card's
+    content, its writer's, with the repository to give it. In THE VERY ONE it was rehearsed in:
+    nothing is out of reach at all, and what stood in the way is what the card says, its writer's
+    too, with what was found. `here` is the repository the card was rehearsed in; `declared` gives
     the product's own spelling of the repository a name means, `""` when a card given it would not
     run there. Read from the `repository` the answer gave, never from its sentences: an entry with
     none, or with one the product does not declare, is as it was."""
@@ -293,12 +295,17 @@ def in_another_repository(missing: Iterable[Missing], *, here: str,
     for item in missing:
         there = (declared(item.repository)
                  if item.kind in _MAY_BE_ELSEWHERE and item.repository else "")
-        if there and not repo_match(there, here):
+        here_too = bool(there and repo_match(there, here))
+        # what a person must supply is not found by reading again the repository it was missed in
+        if there and (item.kind == contract.NEED_OUT_OF_REACH or not here_too):
             found = replace(item, repository=there, cause=refinement.CARD_CONTENT,
                             who=contract.TECH_LEAD,
-                            kind=contract.NEED_IN_ANOTHER_REPOSITORY,
+                            kind=(contract.NEED_WHERE_IT_WAS_READ if here_too
+                                  else contract.NEED_IN_ANOTHER_REPOSITORY),
                             what=(("repository", there), ("found", item.needed)),
-                            proposed=f"Give the card the repository `{there}`.")
+                            proposed=(f"The card has `{there}` and was read in it. Correct on the "
+                                      f"card what the check found in the way." if here_too
+                                      else f"Give the card the repository `{there}`."))
             item = replace(found, needed=contract.in_words(found))
         out.append(item)
     return tuple(out)

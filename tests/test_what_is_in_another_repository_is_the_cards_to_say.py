@@ -52,13 +52,32 @@ def test_whatever_the_answer_calls_the_need_the_repository_it_names_is_read(call
 
 
 def test_a_wait_for_a_card_stays_a_wait():
-    [item] = _judged(_parsed(kind="dependency", card="#7", repository=API))
+    [item] = _judged(_parsed(kind="dependency", who="tech-lead", card="#7", repository=API))
 
     assert item.cause == refinement.WAIT and not item.repository
 
 
-@pytest.mark.parametrize("named", [{}, {"repository": "acme/elsewhere"}, {"repository": OWN}],
-                         ids=["none", "not-the-products", "the-one-rehearsed"])
+def test_material_missed_in_the_repository_it_was_read_in_is_still_a_persons_to_supply():
+    [before] = _parsed(kind="material", who="requester", repository=OWN)
+
+    assert _judged((before,)) == (before,)
+
+
+def test_what_is_in_the_repository_it_was_read_in_is_the_cards_content_too():
+    [before] = _parsed(repository=OWN)
+    [item] = _judged((before,))
+
+    assert (item.cause, item.who, item.kind) == (
+        refinement.CARD_CONTENT, contract.TECH_LEAD, contract.NEED_WHERE_IT_WAS_READ)
+    assert dict(item.what) == {"repository": OWN, "found": before.needed}
+    for language in ("en", "pt-BR"):
+        assert OWN in contract.sentence([item], language)
+        assert OWN in contract.proposed_wording([item], None, language)
+    assert contract.Missing.from_dict(item.as_dict()) == item
+
+
+@pytest.mark.parametrize("named", [{}, {"repository": "acme/elsewhere"}],
+                         ids=["none", "not-the-products"])
 def test_anything_else_stays_the_operators(named):
     [before] = _parsed(**named)
 

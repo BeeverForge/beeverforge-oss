@@ -104,6 +104,9 @@ NEED_IN_A_COMMENT = "need_in_a_comment"
 NEED_OUT_OF_REACH = "need_out_of_reach"
 #: What the card needs is in another repository the product declares: the card's to say (#1609).
 NEED_IN_ANOTHER_REPOSITORY = "need_in_another_repository"
+#: What the card is said to need is in the very repository it has and was read in: nothing is out
+#: of reach, and what stood in the way is what the card says (#1609).
+NEED_WHERE_IT_WAS_READ = "need_where_it_was_read"
 CHECK_NOT_EXECUTABLE = "check_not_executable"
 DELIVERABLE_NO_PLACE = "deliverable_no_place"
 WAIT_UNDECIDED = "wait_undecided"
@@ -1223,6 +1226,9 @@ _NEEDS = {
                            "the builder will have carries “{identifier}” in its name{types}",
         NEED_IN_ANOTHER_REPOSITORY: "what is in `{repository}`, another of the product's "
                                     "repositories: give the card that repository ({found})",
+        NEED_WHERE_IT_WAS_READ: "what is in `{repository}`, and that is the repository the card "
+                                "has and the one it was read in, so nothing is out of reach: "
+                                "correct on the card what stood in the way ({found})",
         UNCLEAR: "an answer to: {question}",
         TOO_LARGE: "to be split by hand into smaller cards ({titles}): it is too large for one "
                    "run, and the factory could not split it itself ({why})",
@@ -1230,6 +1236,9 @@ _NEEDS = {
     "pt-BR": {
         NEED_IN_ANOTHER_REPOSITORY: "do que está em `{repository}`, outro repositório do produto: "
                                     "indique esse repositório no cartão ({found})",
+        NEED_WHERE_IT_WAS_READ: "do que está em `{repository}`, e esse é o repositório que o "
+                                "cartão tem e onde foi lido, logo nada está fora de alcance: "
+                                "corrija no cartão o que ficou no caminho ({found})",
         NEED_NOT_SUPPLIED: "“{phrase}”, o insumo com que trabalha, que ninguém forneceu: nenhum "
                            "arquivo que o construtor terá traz “{identifier}” no nome{types}",
         UNCLEAR: "uma resposta a: {question}",
@@ -1245,11 +1254,15 @@ _PROPOSES = {
     "en": {NEED_NOT_SUPPLIED: "Attach the {identifier} material to the requirement in the "
                               "product's documents (or commit it under the repository's test "
                               "data), and cite it on the card as `context:<path>`.",
-           NEED_IN_ANOTHER_REPOSITORY: "Give the card the repository `{repository}`."},
+           NEED_IN_ANOTHER_REPOSITORY: "Give the card the repository `{repository}`.",
+           NEED_WHERE_IT_WAS_READ: "The card has `{repository}` and was read in it. Correct on "
+                                   "the card what the check found in the way."},
     "pt-BR": {NEED_NOT_SUPPLIED: "Anexe o material {identifier} ao requisito nos documentos do "
                                  "produto (ou faça commit dele nos dados de teste do repositório) "
                                  "e cite-o no cartão como `context:<caminho>`.",
-              NEED_IN_ANOTHER_REPOSITORY: "Indique no cartão o repositório `{repository}`."},
+              NEED_IN_ANOTHER_REPOSITORY: "Indique no cartão o repositório `{repository}`.",
+              NEED_WHERE_IT_WAS_READ: "O cartão tem `{repository}` e foi lido nele. Corrija no "
+                                      "cartão o que a verificação encontrou no caminho."},
 }
 
 
