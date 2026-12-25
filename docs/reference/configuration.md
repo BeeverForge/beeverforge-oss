@@ -664,7 +664,9 @@ engine's retention ends it. The engine's web page and the `temporal` command lin
 payloads, while the factory's own reads (the panel, `beeverforge` commands) still show what they
 showed. **Every process that talks to the engine** (the worker, the panel, a `beeverforge` command,
 a chat add-on) therefore needs the same installation key and keys folder. A worker that cannot have
-the key does not start: it says why and exits, and the work waits for it in the engine.
+the key does not start: it says why and exits, and the work waits for it in the engine. A
+`beeverforge` command run where the keys folder is empty makes a key of its own, and the worker
+cannot open what that command sends to the engine: run it where the keys are.
 
 Each conversation has a key of its own, kept wrapped by the installation's key in the keys folder.
 **Deleting a conversation deletes its key**, so no copy of what it sealed opens again.
@@ -727,7 +729,9 @@ remembers which key wrapped the conversation keys, and any other one is refused,
 value of the secret, or naming another vault or secret with a different value, stops sealing and
 reading until the old value is back. The one change that moves by itself is from the factory's own
 file to a vault or a secret you name: name it for **both** the worker and the panel, and at their
-next start the conversation keys are wrapped again and `installation.key` is removed.
+next start the conversation keys are wrapped again and `installation.key` is removed. The former key
+stays in the keys folder, wrapped by the new one, because the engine still holds what it sealed.
+Restart every process that was running with it.
 
 **What was written before is sealed by one command.** An upgrade seals what is written from then on;
 what was already there stays readable until this is run:

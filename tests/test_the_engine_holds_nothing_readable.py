@@ -446,6 +446,34 @@ async def test_what_was_sealed_opens_after_the_key_moves_to_one_the_operator_nam
     assert await _converter().decode([*written, *fresh]) == [ASKED, "after the move"]
 
 
+@pytest.mark.parametrize("text", ["bf1: see the notes. Thanks", "bf1:QUJD.QUJD. And so on"])
+def test_a_message_that_looks_sealed_is_shown_to_the_room_whole(registry, monkeypatch, text):  # noqa: F811
+    from beeverforge.product import engine_words
+
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")
+    product = product_key(registry["books"])
+    sent = engine_words.seal_text(product, "sala", text)
+
+    shown = engine_words.open_watched({"entries": [{"type": "said", "text": sent}]}, product, "sala")
+
+    assert shown["entries"][0]["text"] == text
+
+
+async def test_a_worker_whose_keys_folder_cannot_be_written_says_so(monkeypatch):
+    import errno
+
+    from beeverforge.runtime.temporal import worker
+
+    def read_only(path, data):
+        raise OSError(errno.EROFS, "Read-only file system", str(path))
+
+    monkeypatch.setattr(sealed, "_write", read_only)
+
+    with pytest.raises(SystemExit) as stopped:
+        await worker.born()
+    assert "keys folder" in str(stopped.value) and "Read-only" in str(stopped.value)
+
+
 async def test_a_process_without_its_key_seals_nothing_and_a_worker_does_not_start(monkeypatch):
     from beeverforge.runtime.temporal import worker
 
