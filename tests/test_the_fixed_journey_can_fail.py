@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ import yaml
 
 from beeverforge.memory import store
 from beeverforge.observability import logs
-from tests.journey import across, records, run
+from tests.journey import across, bed, records, run
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -129,6 +130,67 @@ def test_an_engine_that_cannot_be_fetched_is_said_and_fails_the_run(monkeypatch,
 
     assert run.main() != 0
     assert "the download did not answer" in capsys.readouterr().out
+
+
+#: A dev server as CI saw it: it could not take one of its own ports, says so, says its name all the
+#: same, answers, and dies. The next one takes its ports.
+_ENGINE = """#!{python}
+import pathlib, socket, sys, time
+again = pathlib.Path("{home}/started").exists()
+pathlib.Path("{home}/started").touch()
+s = socket.create_server(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])))
+if not again:
+    print('level=ERROR msg="Failed to start gRPC listener" error="bind: address already in use"')
+print("Temporal Server:      localhost", flush=True)
+time.sleep(30)
+"""
+
+
+def test_an_engine_that_could_not_listen_is_started_again(monkeypatch, tmp_path):
+    program = tmp_path / "temporal"
+    program.write_text(_ENGINE.format(python=sys.executable, home=tmp_path))
+    program.chmod(0o755)
+    monkeypatch.setattr(bed, "engine", lambda: str(program))
+    monkeypatch.setattr(bed.os, "environ", dict(bed.os.environ))
+    b = bed.Bed(tmp_path)
+    try:
+        b.start_engine()
+        assert "Failed to start" in (tmp_path / "engine-1.log").read_text()
+        assert "Failed to start" not in (tmp_path / "engine.log").read_text()
+    finally:
+        b.stop()
+
+
+def test_a_leg_whose_engine_is_gone_still_says_why_it_failed(monkeypatch, tmp_path, capsys):
+    class Gone:
+        worker = True
+
+        def __init__(self, home, **_):
+            self.home = home
+
+        def start_worker(self):
+            raise TimeoutError("the worker did not come in 60 s")
+
+        def waits_for(self):
+            raise RuntimeError("Failed client connect: Connection refused")
+
+        def stand_up(self, *_):
+            pass
+
+        start_engine = stop = command = stand_up
+
+        def cards(self):
+            return {}
+
+        changes = cards
+
+    monkeypatch.setattr(run, "Bed", Gone)
+    monkeypatch.setenv("JOURNEY_RUNS", str(tmp_path))
+
+    assert run.one("power")
+    said = capsys.readouterr().out
+    assert "the worker did not come" in said and "could not be asked: RuntimeError" in said
+    assert "---- power" in said
 
 
 def test_a_red_journey_stops_a_merge_and_the_release_names_the_run_it_relies_on():
