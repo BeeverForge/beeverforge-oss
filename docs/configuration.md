@@ -1515,8 +1515,9 @@ rubric's id, version, source, commit and hash; one from before rubrics says `una
 
 **Calibration.** `make eval-review` asks the configured reviewer the examples of
 `beeverforge/review/calibration_cases.yaml` and writes `calibration-results/<time>.json` and `.md`:
-mistaken approvals, mistaken rejections and inconclusive outcomes, with the rubric, harness and
-model. It spends tokens, and CI never runs it.
+mistaken approvals, mistaken rejections, inconclusive outcomes and the examples nobody judged (a limit
+reached, a refused credential), with the rubric, harness and model, and in the JSON the criteria and
+findings of each. It spends tokens, and CI never runs it.
 
 ## 12. The product module (PO/BA/PM) — optional per client
 

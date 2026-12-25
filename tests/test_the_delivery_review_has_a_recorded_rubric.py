@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -504,6 +506,58 @@ def test_a_calibration_nobody_answered_is_not_as_expected(unread):
     assert silent.inconclusive == [c.id for c in cases]
     assert silent.mistaken_approvals == silent.mistaken_rejections == []
     assert not calibration.as_expected(silent)
+
+
+def test_an_inconclusive_example_nobody_judged_is_not_as_expected():
+    """Three examples are there to come out inconclusive, which is also what a limit reached in
+    the middle of the run comes out as: that one was measured by nobody."""
+    cases = {c.id: c for c in calibration.load_cases()}
+    report = calibration.calibrate(list(cases.values()), lambda ri: (
+        ReviewResult(decision="rejected", score=0, pause_reason="rate_limit")
+        if ri.ticket.id == "missing-verification" else
+        ReviewResult(**cases[ri.ticket.id].answer)), rubric.default())
+
+    assert all(c["got"] == c["expected"] for c in report.cases)
+    assert report.never_judged == ["missing-verification"] and not calibration.as_expected(report)
+    assert "Never judged: 1 (missing-verification)" in calibration.markdown(report)
+
+
+#: The harness's program as the command starts it: it reads the prompt the box staged, and answers
+#: each example with the reading a person wrote as correct.
+_CLAUDE = """#!{python}
+import json, os, re, sys
+said = sys.stdin.read()
+answers = json.load(open({answers!r}))
+one = re.search(r"# Ticket (\\S+):", said).group(1)
+assert os.path.isdir(".git") and "--model=the-reviewers-model" in sys.argv
+print(json.dumps({{"type": "result", "is_error": False, "result": json.dumps(answers[one]),
+                  "total_cost_usd": 0.01, "num_turns": 1}}))
+"""
+
+
+def test_the_command_asks_the_configured_reviewer_every_example(monkeypatch, tmp_path, capsys):
+    """THE WHOLE COMMAND, with nothing stood in for but the harness's program: `make eval-review`
+    ended in a TypeError before its first question, and every test above handed it a reviewer."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    answers = tmp_path / "answers.json"
+    answers.write_text(json.dumps({c.id: c.answer for c in calibration.load_cases()}))
+    program = tmp_path / "bin" / "claude"
+    program.parent.mkdir()
+    program.write_text(_CLAUDE.format(python=sys.executable, answers=str(answers)))
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("BEEVERFORGE_HARNESS_REVIEWER", "claude_code")
+    monkeypatch.setenv("BEEVERFORGE_REVIEWER_MODEL", "the-reviewers-model")
+
+    assert calibration.main(["--out", str(tmp_path / "out")]) == 0, capsys.readouterr()
+    [kept] = (tmp_path / "out").glob("*.json")
+    record_ = json.loads(kept.read_text())
+    assert [c["id"] for c in record_["cases"]] == [c.id for c in calibration.load_cases()]
+    assert record_["reviewer"] == {"harness": "claude_code", "model": "the-reviewers-model"}
+    # why each came out as it did is in the record, not only what
+    unmet = next(c for c in record_["cases"] if c["id"] == "unmet-requirement")
+    assert unmet["acceptance"][0]["status"] == "failed" and unmet["findings"]
+    assert unmet["cost_usd"] == 0.01 and unmet["judged"]
 
 
 def test_the_command_succeeds_only_when_every_example_is_as_expected(monkeypatch, tmp_path):
