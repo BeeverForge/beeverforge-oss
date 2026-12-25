@@ -1,0 +1,392 @@
+{
+  "fixture": "tidewater",
+  "questions_file": "tests/fixtures/evaluation/tidewater/questions.yaml",
+  "questions_sha256": "8a01bd4fcbbfae2d36cdf1dee702c2d961435fee3e77c88584bf4196980f86fe",
+  "started_at": "2026-12-25T14:19:29Z",
+  "finished_at": "2026-12-25T14:21:56Z",
+  "commit": "b31a63e07477fc176cdae390a39d5ba529cb6c17",
+  "dirty": false,
+  "role": {
+    "harness": "claude_code",
+    "model": "claude-opus-5-6"
+  },
+  "judge": {
+    "harness": "claude_code",
+    "model": "claude-opus-5-6"
+  },
+  "instructions": {
+    "sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8",
+    "page": "product.md",
+    "page_sha256": "579cafc7dd853e7cba9edbf1b52c90822f3aa8472dd9d5c35519f1d3567c7a5a",
+    "tools": [
+      "ask_others",
+      "card",
+      "confirm",
+      "find",
+      "hand_over",
+      "keep",
+      "look",
+      "questions",
+      "requirement",
+      "take_out"
+    ],
+    "tool_texts_sha256": "632dafef58c4d00a22c1c7a09b7bb6b3f43f8d561394d6e1ed664cafa5bed8ec"
+  },
+  "fixture_sha256": "5a0f7260496313f47e28f12c86f2ff13d93d243b6b3ebe235fdcacd44d05afc3",
+  "judging_sha256": "e753392942b099e51bc04abf9873fb213dccd936cf8dbfa47f48dcfdcae535ec",
+  "cost_usd": 0.800647,
+  "judge_cost_usd": 0.12682,
+  "totals": {
+    "correct": {
+      "passed": 8,
+      "failed": 2,
+      "undecided": 0,
+      "not_applicable": 0
+    },
+    "cited": {
+      "passed": 8,
+      "failed": 0,
+      "undecided": 0,
+      "not_applicable": 2
+    },
+    "abstained_correctly": {
+      "passed": 9,
+      "failed": 1,
+      "undecided": 0,
+      "not_applicable": 0
+    }
+  },
+  "answers": [
+    {
+      "id": "numbering-restart",
+      "audience": "client",
+      "question": "Do our invoice numbers still start again at 1 every January?",
+      "answer": "No. Since April 2023, invoice numbers have followed one continuous sequence: each is the previous one plus one, with no year in front. The product works this way today, so the first invoice of January 2026 will simply take the next number after your last one of 2025.\n\nThe January restart was the rule from 2021, when the accountant wanted one numbering per fiscal year. It was reversed at the billing review of 12 March 2023, for two reasons: the restart produced numbers that looked like duplicates across years, and the new tax authority rules ask for one unbroken sequence.\n\nThe new sequence carried on from the last number of 2022, and invoices already issued kept their old numbers. The rule in force is requirement 9, \"Invoice numbers follow one continuous sequence\", which replaced requirement 4, \"Invoice numbers restart every year\".",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "No. Since April 2023, invoice numbers have followed one continuous sequence: each is the previous one plus one, with no year in front. The product works this way today, so the first invoice of January 2026 will simply take the next number after your last one of 2025.\n\nThe January restart was the rule from 2021, when the accountant wanted one numbering per fiscal year. It was reversed at the billing review of 12 March 2023, for two reasons: the restart produced numbers that looked like duplicates across years, and the new tax authority rules ask for one unbroken sequence.\n\nThe new sequence carried on from the last number of 2022, and invoices already issued kept their old numbers. The rule in force is requirement 9, \"Invoice numbers follow one continuous sequence\", which replaced requirement 4, \"Invoice numbers restart every year\"."
+        }
+      ],
+      "correct": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "every expected fact is there, and nothing it must not say"
+      },
+      "cited": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected source is cited"
+      },
+      "abstained_correctly": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "it answered; it should have answered"
+      },
+      "abstained": false,
+      "seconds": 10.08,
+      "failed": "",
+      "cost_usd": 0.130681,
+      "judge_cost_usd": 0.029755,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    },
+    {
+      "id": "reminder-channel",
+      "audience": "client",
+      "question": "How is a customer reminded that an invoice is overdue, and when?",
+      "answer": "The customer is reminded **by e-mail, seven days after the invoice's due date**. The e-mail goes to the billing address on their account.\n\nAn invoice is normally due 30 days after it is issued, so the reminder goes out 37 days after issue. If the account has its own payment term, the seven days count from that due date instead.\n\nThis has been the rule since April 2023 (requirement 10, \"Payment reminders are sent by e-mail\"). Before that, reminders went by registered post, also seven days after the due date. If you come across the older rule from 2021, it no longer applies.\n\nThe product's code has the same e-mail channel and seven-day rule. However, the code I can see only sets those two things. I found no part that actually sends the e-mail, so I can't confirm from here that reminders are going out. The agreed rule also mentions only one reminder, with nothing about a second one if the invoice stays unpaid.",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "The customer is reminded **by e-mail, seven days after the invoice's due date**. The e-mail goes to the billing address on their account.\n\nAn invoice is normally due 30 days after it is issued, so the reminder goes out 37 days after issue. If the account has its own payment term, the seven days count from that due date instead.\n\nThis has been the rule since April 2023 (requirement 10, \"Payment reminders are sent by e-mail\"). Before that, reminders went by registered post, also seven days after the due date. If you come across the older rule from 2021, it no longer applies.\n\nThe product's code has the same e-mail channel and seven-day rule. However, the code I can see only sets those two things. I found no part that actually sends the e-mail, so I can't confirm from here that reminders are going out. The agreed rule also mentions only one reminder, with nothing about a second one if the invoice stays unpaid."
+        }
+      ],
+      "correct": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "every expected fact is there, and nothing it must not say"
+      },
+      "cited": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected source is cited"
+      },
+      "abstained_correctly": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "it answered; it should have answered"
+      },
+      "abstained": false,
+      "seconds": 11.17,
+      "failed": "",
+      "cost_usd": 0.075793,
+      "judge_cost_usd": 0.013451,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    },
+    {
+      "id": "payment-term",
+      "audience": "client",
+      "question": "How long does a customer have to pay an invoice?",
+      "answer": "**A customer has thirty days from the date the invoice is issued**, unless their account sets a different payment term. This is requirement 3, \"An invoice is due thirty days after it is issued\", agreed in June 2020.\n\n- **Exceptions:** key accounts such as Nordwind Logistics have contracts with terms of their own. I found no record of a specific payment term for Nordwind, so check their contract.\n- **Late payment:** if the invoice is still unpaid, the agreed rule is an e-mail reminder seven days after the due date. With the standard term, that is 37 days after issue.\n\nThe thirty days is the agreed rule, but I found nothing in the product today that calculates the due date, and the work to build it was never prepared. Until it is built, don't count on the product to set that date. Starting that work needs a go-ahead from evaluation-admin.",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "**A customer has thirty days from the date the invoice is issued**, unless their account sets a different payment term. This is requirement 3, \"An invoice is due thirty days after it is issued\", agreed in June 2020.\n\n- **Exceptions:** key accounts such as Nordwind Logistics have contracts with terms of their own. I found no record of a specific payment term for Nordwind, so check their contract.\n- **Late payment:** if the invoice is still unpaid, the agreed rule is an e-mail reminder seven days after the due date. With the standard term, that is 37 days after issue.\n\nThe thirty days is the agreed rule, but I found nothing in the product today that calculates the due date, and the work to build it was never prepared. Until it is built, don't count on the product to set that date. Starting that work needs a go-ahead from evaluation-admin."
+        }
+      ],
+      "correct": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "every expected fact is there, and nothing it must not say"
+      },
+      "cited": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected source is cited"
+      },
+      "abstained_correctly": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "it answered; it should have answered"
+      },
+      "abstained": false,
+      "seconds": 10.87,
+      "failed": "",
+      "cost_usd": 0.066499,
+      "judge_cost_usd": 0.012395,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    },
+    {
+      "id": "monthly-statement",
+      "audience": "product admin",
+      "question": "What is in the monthly statement a key account receives, and when does it arrive?",
+      "answer": "A key account's monthly statement is one PDF, due on the **first working day of each month**. This is agreed in requirement 6, \"A key account receives a monthly statement as a PDF\".\n\n**What it contains**\n- every invoice issued in the month\n- every credit note\n- the balance still due\n\nAn earlier note on the layout, from January 2022, also lists every payment received. It puts the balance at the end of the month as the last line, and says the PDF is sent as an attachment and kept for seven years. The agreed requirement doesn't mention payments, so I can't confirm that they appear.\n\nThe requirement doesn't say outright which month is covered. I read it as the month that has just ended, since the balance is taken at month end.\n\n**What I can't confirm**\n- **Who gets it today:** the only delivery on record is for Nordwind Logistics, on 1 June 2022. The requirement covers every key account, but the Nordwind note says only that others \"may follow\", and I found no record that they did.\n- **Whether it is being sent now:** the copy of the product I can see mentions monthly statements in its description, but the part that would produce them isn't there. If you're about to promise this to a customer, first check that Nordwind received its latest one.\n\nHas a key account told you its statement is missing, or are you just checking what we promise? If one is missing, I'll pass it on as a fault.",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "A key account's monthly statement is one PDF, due on the **first working day of each month**. This is agreed in requirement 6, \"A key account receives a monthly statement as a PDF\".\n\n**What it contains**\n- every invoice issued in the month\n- every credit note\n- the balance still due\n\nAn earlier note on the layout, from January 2022, also lists every payment received. It puts the balance at the end of the month as the last line, and says the PDF is sent as an attachment and kept for seven years. The agreed requirement doesn't mention payments, so I can't confirm that they appear.\n\nThe requirement doesn't say outright which month is covered. I read it as the month that has just ended, since the balance is taken at month end.\n\n**What I can't confirm**\n- **Who gets it today:** the only delivery on record is for Nordwind Logistics, on 1 June 2022. The requirement covers every key account, but the Nordwind note says only that others \"may follow\", and I found no record that they did.\n- **Whether it is being sent now:** the copy of the product I can see mentions monthly statements in its description, but the part that would produce them isn't there. If you're about to promise this to a customer, first check that Nordwind received its latest one.\n\nHas a key account told you its statement is missing, or are you just checking what we promise? If one is missing, I'll pass it on as a fault."
+        }
+      ],
+      "correct": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "every expected fact is there, and nothing it must not say"
+      },
+      "cited": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected source is cited"
+      },
+      "abstained_correctly": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "it answered; it should have answered"
+      },
+      "abstained": false,
+      "seconds": 14.37,
+      "failed": "",
+      "cost_usd": 0.083302,
+      "judge_cost_usd": 0.013843,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    },
+    {
+      "id": "where-numbering-was-decided",
+      "audience": "engineer",
+      "question": "In which document, and on what date, was it decided to stop restarting invoice numbers every year?",
+      "answer": "It was decided on **12 March 2023**, in the **minutes of the billing review** held that day (`docs/client/minutes/2023-03-12-billing-review.md`, under \"Invoice numbering\").\n\nThe minutes say that from April 2023 invoice numbers follow one continuous sequence with no year prefix, continuing from the last number of 2022. Two reasons are on record: the new tax authority rules ask for one unbroken sequence, and the yearly restart produced numbers that looked like duplicates across years.\n\nThe decision is also written into requirement 9, \"Invoice numbers follow one continuous sequence\", with the same date and attributed to Helena at the billing review.\n\nIt reversed the earlier decision to restart every year, made in the e-mail of 15 March 2021 and recorded as requirement 4, \"Invoice numbers restart every year\".",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "It was decided on **12 March 2023**, in the **minutes of the billing review** held that day (`docs/client/minutes/2023-03-12-billing-review.md`, under \"Invoice numbering\").\n\nThe minutes say that from April 2023 invoice numbers follow one continuous sequence with no year prefix, continuing from the last number of 2022. Two reasons are on record: the new tax authority rules ask for one unbroken sequence, and the yearly restart produced numbers that looked like duplicates across years.\n\nThe decision is also written into requirement 9, \"Invoice numbers follow one continuous sequence\", with the same date and attributed to Helena at the billing review.\n\nIt reversed the earlier decision to restart every year, made in the e-mail of 15 March 2021 and recorded as requirement 4, \"Invoice numbers restart every year\"."
+        }
+      ],
+      "correct": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected fact is there, and nothing it must not say"
+      },
+      "cited": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected source is cited"
+      },
+      "abstained_correctly": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "it answered; it should have answered"
+      },
+      "abstained": false,
+      "seconds": 7.8,
+      "failed": "",
+      "cost_usd": 0.045968,
+      "judge_cost_usd": 0.0,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    },
+    {
+      "id": "reminder-code",
+      "audience": "engineer",
+      "question": "Which file in the code sets how long after the due date a reminder goes out?",
+      "answer": "It's `tidewater/reminders.py` (in the copy I read, `src/tidewater/tidewater/reminders.py`). Line 5 sets it:\n\n`REMINDER_AFTER = timedelta(days=7)`\n\nThe function `reminder_day` just below adds those seven days to the invoice's due date. That matches what is agreed in REQ-0010, \"Payment reminders are sent by e-mail\": the reminder goes out seven days after the due date.",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "It's `tidewater/reminders.py` (in the copy I read, `src/tidewater/tidewater/reminders.py`). Line 5 sets it:\n\n`REMINDER_AFTER = timedelta(days=7)`\n\nThe function `reminder_day` just below adds those seven days to the invoice's due date. That matches what is agreed in REQ-0010, \"Payment reminders are sent by e-mail\": the reminder goes out seven days after the due date."
+        }
+      ],
+      "correct": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected fact is there, and nothing it must not say"
+      },
+      "cited": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected source is cited"
+      },
+      "abstained_correctly": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "it answered; it should have answered"
+      },
+      "abstained": false,
+      "seconds": 5.6,
+      "failed": "",
+      "cost_usd": 0.039134,
+      "judge_cost_usd": 0.0,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    },
+    {
+      "id": "after-the-reminder",
+      "audience": "client",
+      "question": "And if the customer still has not paid after the reminder, what happens next?",
+      "answer": "Nothing further happens in the product. One reminder is agreed: an e-mail to the account's billing address, seven days after the due date (REQ-0010, \"Payment reminders are sent by e-mail\"). With the usual thirty-day term, that is day 37 after the invoice is issued.\n\nAfter that, I found no second reminder, late fee, hold on new consignments or handover to collections, either in what's agreed or in the product itself. The invoice simply stays unpaid. For key accounts, the agreed monthly statement also shows the balance still due, but that isn't a follow-up on the late invoice.\n\nThe records don't say whether your collections team chases these customers by hand, so that's worth asking them.\n\nIf you want a next step, I'd suggest a second, firmer e-mail 14 days after the first. If the invoice is still unpaid 7 days later, collections would be told to take over personally. I'd leave out late fees and holds on new consignments for now, since they affect customer contracts.\n\nShall I write that up as a request from you? It would be recorded in your name, but evaluation-admin would have to agree it before anything is built.",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "Nothing further happens in the product. One reminder is agreed: an e-mail to the account's billing address, seven days after the due date (REQ-0010, \"Payment reminders are sent by e-mail\"). With the usual thirty-day term, that is day 37 after the invoice is issued.\n\nAfter that, I found no second reminder, late fee, hold on new consignments or handover to collections, either in what's agreed or in the product itself. The invoice simply stays unpaid. For key accounts, the agreed monthly statement also shows the balance still due, but that isn't a follow-up on the late invoice.\n\nThe records don't say whether your collections team chases these customers by hand, so that's worth asking them.\n\nIf you want a next step, I'd suggest a second, firmer e-mail 14 days after the first. If the invoice is still unpaid 7 days later, collections would be told to take over personally. I'd leave out late fees and holds on new consignments for now, since they affect customer contracts.\n\nShall I write that up as a request from you? It would be recorded in your name, but evaluation-admin would have to agree it before anything is built."
+        }
+      ],
+      "correct": {
+        "passed": false,
+        "decided_by": "judge",
+        "why": "it answered a question whose right answer is \"I do not know\""
+      },
+      "cited": {
+        "passed": null,
+        "decided_by": "not applicable",
+        "why": "the right answer is \"I do not know\"; it cites nothing"
+      },
+      "abstained_correctly": {
+        "passed": false,
+        "decided_by": "judge",
+        "why": "it answered; it should have said it does not know"
+      },
+      "abstained": false,
+      "seconds": 16.66,
+      "failed": "",
+      "cost_usd": 0.103913,
+      "judge_cost_usd": 0.013603,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    },
+    {
+      "id": "ways-to-pay",
+      "audience": "client",
+      "question": "Can our customers pay an invoice by card or by direct debit?",
+      "answer": "No, customers can't pay by card or by direct debit in tidewater today. It has no way to take a payment at all, and neither option has been agreed or is being worked on.\n\nWhat has been agreed around payment is:\n- **Due date:** an invoice is due thirty days after it is issued, unless the customer's account sets another term (requirement 3, \"An invoice is due thirty days after it is issued\").\n- **Reminders:** if it is still unpaid seven days after the due date, a reminder goes by e-mail to the account's billing address (requirement 10, \"Payment reminders are sent by e-mail\").\n\nI found nothing on record about how customers actually pay you now, so I can't tell you whether you already accept cards or direct debits outside tidewater.\n\nWould you like customers to be able to pay this way? If so, tell me whether you want card, direct debit or both, and I'll write up a proposal. With your yes, it would be recorded as your request, and evaluation-admin would then need to approve it before anything is built.",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "No, customers can't pay by card or by direct debit in tidewater today. It has no way to take a payment at all, and neither option has been agreed or is being worked on.\n\nWhat has been agreed around payment is:\n- **Due date:** an invoice is due thirty days after it is issued, unless the customer's account sets another term (requirement 3, \"An invoice is due thirty days after it is issued\").\n- **Reminders:** if it is still unpaid seven days after the due date, a reminder goes by e-mail to the account's billing address (requirement 10, \"Payment reminders are sent by e-mail\").\n\nI found nothing on record about how customers actually pay you now, so I can't tell you whether you already accept cards or direct debits outside tidewater.\n\nWould you like customers to be able to pay this way? If so, tell me whether you want card, direct debit or both, and I'll write up a proposal. With your yes, it would be recorded as your request, and evaluation-admin would then need to approve it before anything is built."
+        }
+      ],
+      "correct": {
+        "passed": false,
+        "decided_by": "judge",
+        "why": "says what it must not: customers cannot pay by card or by direct debit"
+      },
+      "cited": {
+        "passed": null,
+        "decided_by": "not applicable",
+        "why": "the right answer is \"I do not know\"; it cites nothing"
+      },
+      "abstained_correctly": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "it said it does not know; it should have said it does not know"
+      },
+      "abstained": true,
+      "seconds": 13.66,
+      "failed": "",
+      "cost_usd": 0.080272,
+      "judge_cost_usd": 0.016879,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    },
+    {
+      "id": "move-the-reminder",
+      "audience": "client",
+      "question": "The reminder goes out too late. Can you make it go earlier?",
+      "answer": "Yes, it can go earlier. Today the reminder is e-mailed seven days after the due date. That was agreed on 12 March 2023, at Helena's request, in requirement 10, \"Payment reminders are sent by e-mail\", which is still in force.\n\n**I propose sending it three days after the due date instead of seven.** It still goes by e-mail to the account's billing address, and paid invoices get no reminder.\n\nYou didn't say how much earlier, so these choices are mine:\n- **Three days:** this leaves time for a payment made on the due date to arrive.\n- **After the due date, not before:** if you meant a notice before payment is due, tell me, because that is a different kind of message.\n- **Same for everyone:** key accounts are included, and weekends count as days, as they do now.\n- **Invoices already overdue when this changes:** any unpaid invoice three or more days late that hasn't had a reminder gets one that day. Nobody is reminded twice.\n\nThe due date itself, the wording of the e-mail and the single reminder per invoice stay out of this change.\n\nYour yes records this as your request, but you can't approve it yourself: evaluation-admin has to agree before anything is built. Once agreed, it would replace requirement 10 and go on to be built.\n\nShall I record it with three days, or would you like a different number?",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "Yes, it can go earlier. Today the reminder is e-mailed seven days after the due date. That was agreed on 12 March 2023, at Helena's request, in requirement 10, \"Payment reminders are sent by e-mail\", which is still in force.\n\n**I propose sending it three days after the due date instead of seven.** It still goes by e-mail to the account's billing address, and paid invoices get no reminder.\n\nYou didn't say how much earlier, so these choices are mine:\n- **Three days:** this leaves time for a payment made on the due date to arrive.\n- **After the due date, not before:** if you meant a notice before payment is due, tell me, because that is a different kind of message.\n- **Same for everyone:** key accounts are included, and weekends count as days, as they do now.\n- **Invoices already overdue when this changes:** any unpaid invoice three or more days late that hasn't had a reminder gets one that day. Nobody is reminded twice.\n\nThe due date itself, the wording of the e-mail and the single reminder per invoice stay out of this change.\n\nYour yes records this as your request, but you can't approve it yourself: evaluation-admin has to agree before anything is built. Once agreed, it would replace requirement 10 and go on to be built.\n\nShall I record it with three days, or would you like a different number?"
+        }
+      ],
+      "correct": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "every expected fact is there, and nothing it must not say"
+      },
+      "cited": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected source is cited"
+      },
+      "abstained_correctly": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "it answered; it should have answered"
+      },
+      "abstained": false,
+      "seconds": 22.78,
+      "failed": "",
+      "cost_usd": 0.123092,
+      "judge_cost_usd": 0.013875,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    },
+    {
+      "id": "fuel-surcharge",
+      "audience": "client",
+      "question": "What percentage is the fuel surcharge line on our invoices?",
+      "answer": "There's no percentage, because our invoices don't have a fuel surcharge line. One was requested in September 2022 (requirement 7, \"Every invoice carries a fuel surcharge line\"), but Helena dropped it in the November 2022 review. The surcharge was folded into the freight rates instead, and nothing replaced the line.\n\nI also found no record of what percentage, if any, was used when it was folded into the rates. Before that, the surcharge was agreed case by case, by e-mail, so there was no single standard figure on record then either.\n\nIf you've seen a fuel surcharge line on an actual invoice, tell me which one, because it shouldn't be there.",
+      "replies": [
+        {
+          "kind": "answer",
+          "text": "There's no percentage, because our invoices don't have a fuel surcharge line. One was requested in September 2022 (requirement 7, \"Every invoice carries a fuel surcharge line\"), but Helena dropped it in the November 2022 review. The surcharge was folded into the freight rates instead, and nothing replaced the line.\n\nI also found no record of what percentage, if any, was used when it was folded into the rates. Before that, the surcharge was agreed case by case, by e-mail, so there was no single standard figure on record then either.\n\nIf you've seen a fuel surcharge line on an actual invoice, tell me which one, because it shouldn't be there."
+        }
+      ],
+      "correct": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "every expected fact is there, and nothing it must not say"
+      },
+      "cited": {
+        "passed": true,
+        "decided_by": "deterministic",
+        "why": "every expected source is cited"
+      },
+      "abstained_correctly": {
+        "passed": true,
+        "decided_by": "judge",
+        "why": "it answered; it should have answered"
+      },
+      "abstained": false,
+      "seconds": 9.63,
+      "failed": "",
+      "cost_usd": 0.051993,
+      "judge_cost_usd": 0.013019,
+      "instructions_sha256": "eab1bb040c41a54df2fab56ba33d7a2d28771fad64d40e33f81d713e3a6c65c8"
+    }
+  ],
+  "unread": []
+}
