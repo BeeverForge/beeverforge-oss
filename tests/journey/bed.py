@@ -370,8 +370,13 @@ class Bed:
         conversations' messages and the comments on the cards."""
         from beeverforge.memory import messages
 
-        # read as the product reads them: what of a row rests sealed is opened there
-        return (self.told() + [m.text for m in messages.read(PROJECT)]
+        # read as the product reads them: what of a row rests sealed is opened there, and one that
+        # does not open says nothing, which no check may take for nothing wrong
+        read = messages.read(PROJECT)
+        shut = [m for m in read if m.scope and m.kind != messages.ANSWERED and not m.text]
+        if shut:
+            raise LookupError(f"{len(shut)} of {len(read)} messages of the channel do not open")
+        return (self.told() + [m.text for m in read]
                 + [r["body"] for r in self.rows("select body from comments order by ref, seq")])
 
     def handed(self) -> list[str]:

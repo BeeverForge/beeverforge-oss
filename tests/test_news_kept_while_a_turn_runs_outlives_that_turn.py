@@ -53,8 +53,7 @@ def test_work_that_ends_while_a_turn_runs_is_told_on_the_next_message(handed, mo
 
     harness = Scripted(runs_the_hand_over_mid_turn)
     _say(handed, harness, "what about something else?")
-    home = places.home(handed.project, HERE)
-    assert news.untold(home), "the news arrived, and the turn that was already answering kept it"
+    assert news.untold(handed.project, HERE), "the news arrived, and the turn that was already answering kept it"
     harness2 = Scripted("ok")
     _say(handed, harness2, "anything else?")
     given = harness2.runs[0].message

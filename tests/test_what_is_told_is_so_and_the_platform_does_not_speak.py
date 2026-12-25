@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from beeverforge.product import events
-from beeverforge.roles import news, pickup_held, places
+from beeverforge.roles import news, pickup_held
 from beeverforge.roles.pickup_held import Held
 from tests.a_product_session import ADMIN, git_bed, session  # noqa: F401
 from tests.test_the_tech_lead_writes_the_cards_of_a_session_project import (  # noqa: F401
@@ -204,7 +204,7 @@ def test_a_change_to_try_is_kept_when_the_role_could_not_be_asked(world, told, a
     where, address, happens = _tries(world.project)[which]
     happens()
     assert told == []
-    assert address in news.untold(places.home(world.project, where))
+    assert address in news.untold(world.project, where)
 
 
 def test_the_room_is_not_said_to_know_what_the_role_did_not_tell_it(world, told, asked_by_ana,

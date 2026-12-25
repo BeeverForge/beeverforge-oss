@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -59,6 +60,40 @@ def test_a_line_is_still_found_inside_its_conversation(books):  # noqa: F811
 
     assert [line.said.text for line in found.lines] == [PHRASE]
     assert "not searched by meaning" in found.note
+
+
+def test_a_record_that_cannot_be_read_fails_the_scheduled_readings_by_name(books, monkeypatch):  # noqa: F811
+    """Neither the distil nor the memory step takes it for a product nobody spoke in."""
+    from beeverforge.product import distil, remember
+    from beeverforge.product.module import ProductModule
+    from beeverforge.runtime.temporal import activities
+
+    held = recall.MemoryIndex(project=books.name)
+    held.stale = "the stores could not be read just now"
+    monkeypatch.setattr(recall, "refresh", lambda *a, **k: held)
+    with pytest.raises(OSError, match="could not be read: the stores"):
+        retrieval.said_of(books)
+
+    assert "could not be read" in said_before.look(books, ANA, "the merger").note
+
+    def never(*_a, **_k):
+        raise AssertionError("a step went on with no lines")
+
+    monkeypatch.setattr(distil, "distil", never)
+    monkeypatch.setattr(remember, "run", never)
+    monkeypatch.setattr(activities, "ProjectRegistry",
+                        lambda: SimpleNamespace(get=lambda _name: books))
+    monkeypatch.setattr(ProductModule, "context",
+                        lambda self, **_k: SimpleNamespace(available=True, docs_path="/docs"))
+    said = []
+    monkeypatch.setattr(activities.activity.logger, "warning",
+                        lambda text, *a, **_k: said.append(str(sys.exc_info()[1])))
+    tick = SimpleNamespace(project=books.name)
+
+    assert activities._do_distil_conversations(tick) == "failed"
+    assert activities._remember_conversations(books) == "memory: failed"
+    assert activities._do_remember_more(tick) == {"said": "memory: failed", "more": False}
+    assert len(said) == 3 and all("could not be read: the stores" in one for one in said)
 
 
 def test_an_index_built_before_loses_its_lines_at_its_next_sync(books, tmp_path, monkeypatch,  # noqa: F811

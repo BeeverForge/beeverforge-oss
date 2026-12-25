@@ -351,13 +351,13 @@ def test_a_conversation_in_which_something_was_told_in_confidence_teaches_nobody
 
 def test_what_the_role_could_not_be_asked_to_tell_is_kept_and_handed_with_the_next_message(
         session, monkeypatch):
-    from beeverforge.roles import news, places
+    from beeverforge.roles import news
 
     monkeypatch.setattr(news, "_written", lambda *a, **k: None)
     facts = news.Facts(kind="ready", asked="the pack is ready", cards=["#4 Pack"], needs="",
                        questions=["which colour?"])
     assert news.write(session.project, conversation="person:ana", event_id="e1", facts=facts) == ""
-    told = news.untold(places.home(session.project, "person:ana"))
+    told = news.untold(session.project, "person:ana")
     assert "the pack is ready" in told and "which colour?" in told and "NOT told" in told
 
 

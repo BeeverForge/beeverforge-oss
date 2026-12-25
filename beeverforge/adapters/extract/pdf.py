@@ -40,11 +40,11 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from beeverforge.adapters.extract.base import Extraction, Source, unreadable
 from beeverforge.adapters.extract.text import TITLE_CHARS, iso_date, normalise
+from beeverforge.memory import in_memory
 
 #: The child's wall clock and CPU ceiling, per PDF.
 PDF_SECONDS = 120
@@ -267,7 +267,8 @@ class OcrRow:
         if not tesseract:
             return unreadable("OCR not available: tesseract is not installed on this machine",
                               row=self.kind)
-        with tempfile.TemporaryDirectory(prefix="beeverforge-ocr-") as scratch:
+        with in_memory.scratch("beeverforge-ocr-",
+                               size=4 * len(source.data) + (16 << 20)) as scratch:
             room = Path(scratch)
             if source.type == "image":
                 image = room / f"image{Path(source.path).suffix.lower() or '.png'}"

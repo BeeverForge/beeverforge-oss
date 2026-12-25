@@ -6,7 +6,8 @@ breakdown wrote new go in it (`queueing.put_in_queue`, with its start check), an
 WHAT THE PERSON READS WHEN IT IS READY is one message of the product role, handed the facts and its
 reading tools alone (`news.py`), with the decision only they can take in it.
 
-WHEN IT FAILS, the people who run the factory are told, and preparing it again is one word."""
+WHEN IT FAILS, the Tech Lead's session and whoever asked are told, and preparing it again is
+one word."""
 
 from __future__ import annotations
 

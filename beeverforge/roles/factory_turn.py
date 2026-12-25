@@ -29,7 +29,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from beeverforge.adapters.agent.base import converses
-from beeverforge.roles import places, recollection, session
+from beeverforge.roles import at_rest, places, recollection, session
 from beeverforge.roles.desk import Desk
 from beeverforge.roles.running import Kept, Role, ask, lay_the_ground, one_turn_at_a_time
 
@@ -85,11 +85,11 @@ def take(project, module, *, place: Place, turn: str, role: Role, about: str,
                             f"hold one")
     _sweep(project)
     home = place.home
-    again = (home / "session.json").is_file()
+    again = at_rest.began(home)
     desk = Desk(project, person="", conversation=place.name, turn=turn, home=home,
                 shelf=places.shelf(project), via=via)
     watched = session._Watched(agent, desk)
-    with one_turn_at_a_time(home):
+    with one_turn_at_a_time(home), at_rest.answering(desk):
         sandbox, ground, desk.ground = lay_the_ground(module, project, place.name)
         memory = recollection.of_a_message(project, thread=place.name, user="", message=about,
                                            module=module)
@@ -99,8 +99,8 @@ def take(project, module, *, place: Place, turn: str, role: Role, about: str,
 
         def words(opens: bool, kept: Kept) -> str:
             plan.told = known = recollection.told(
-                project, memory=plan.memory, thread=place.name, home=home, session=kept.session,
-                opens=opens, last_here=None)
+                project, memory=plan.memory, thread=place.name, home=desk.home,
+                session=kept.session, opens=opens, last_here=None)
             did = session._done_so_far(desk)
             return "\n\n".join(x for x in (
                 session._who_you_are(ex) if opens else "", known.text, known.bearing,
@@ -110,7 +110,7 @@ def take(project, module, *, place: Place, turn: str, role: Role, about: str,
         def ask_once() -> str:
             answered = ask(watched, role, desk, sandbox=sandbox, ground=ground, words=words)
             if answered and plan.told is not None:
-                plan.told.keep(home)
+                plan.told.keep(desk.home)
             return answered
 
         text = ask_once()

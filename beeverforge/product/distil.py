@@ -56,7 +56,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -67,6 +66,7 @@ from typing import Protocol, runtime_checkable
 from pydantic import BaseModel, Field
 
 from beeverforge.contracts.document import CLIENT
+from beeverforge.memory import in_memory
 from beeverforge.memory.transcript import ANSWER
 from beeverforge.product.documents.record import (
     DIRECT,
@@ -420,7 +420,7 @@ class ModelDistiller:
         harness = self._asker()
         if harness is None:
             return Distilled(error=self._why or "no model can distil conversations here")
-        with tempfile.TemporaryDirectory(prefix="beeverforge-distil-") as scratch:
+        with in_memory.scratch("beeverforge-distil-") as scratch:
             room = Path(scratch)
             (room / "conversation.txt").write_text(
                 "\n".join(f"[{line.ts[:16]}] {line.who}: {line.text}" for line in span.lines),

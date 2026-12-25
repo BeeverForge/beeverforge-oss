@@ -625,6 +625,10 @@ class SessionTurn:
     tools: tuple[str, ...]
     seconds: int
     edits: Path | None = None
+    #: where the harness puts its own temporary files, when they must not be where it would
+    scratch: Path | None = None
+    #: a directory outside the ground it may also read: the files people sent, kept in memory
+    shown: Path | None = None
 
 
 def private_home(path: Path) -> Path:

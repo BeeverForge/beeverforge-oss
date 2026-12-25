@@ -11,13 +11,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from beeverforge.contracts.labels import label_key, labels_of
+from beeverforge.memory import in_memory
 from beeverforge.product import readiness
 from beeverforge.util.bounded import BoundedDict
 
@@ -298,7 +298,7 @@ def in_a_room(project, harness, phase: str) -> Judge:
         # is read of a run that ended as the person pressed Stop (#1016): what the role's one
         # `_ask` does, done here because these two calls do not pass it
         stop.checkpoint()
-        with tempfile.TemporaryDirectory(prefix="beeverforge-card-") as room:
+        with in_memory.scratch("beeverforge-card-") as room:
             # A Path, whatever the box does with a str: correct at every merge order, and harmless
             # beside the box's own normalisation (#380, in #382) — review of #390
             sandbox = judging_worktree(project, root=Path(room))
