@@ -1,14 +1,13 @@
-"""On a project whose product role is a session, an agreed requirement is turned into cards by that
-role, whichever door asked for it (ADR-0061).
+"""An agreed requirement is turned into cards by the Tech Lead's turn, whichever door asked for it
+(ADR-0061): the conversation's yes, the page's "Break down", its Accept, the command line.
 
-THE CHECK. The page's "Break down" and its Accept started the other role's breakdown on every
-project: cards written by a run that knew nothing of what was said about the requirement, under a
-role nobody on that project talks to any more.
+What is held here is the turn itself: what it is told, what it may write, a part it leaves out or
+that waits for a person, a list refused whole, a round cut by its worker and run again. What the
+person reads when it ends is the product role's to say, and is held where that is
+(`test_the_tech_lead_writes_the_cards_of_a_session_project.py`).
 
-The doors and what is said before and after are the ones there were: the row answers at once that
-it is running, the workflow's activity does the work, the conversation is told, and what has no card
-is kept. Here the activity is run whole, on the real module and the local board, with a harness of
-this test's that holds a session.
+The activity is run whole, on the real module and the local board, with a harness of this test's
+that holds a session.
 """
 # ruff: noqa: F811 — `session` and `git_bed` are fixtures, imported by name
 
@@ -59,16 +58,17 @@ def world(session, monkeypatch):
     """The product set to a session, its harness, the conversation's announcements, and one way to
     run the breakdown as its workflow does."""
     ProjectRegistry().set_conversation("acme", "session")
-    # …WHICH WRITES THE CARDS ITSELF: the way back (`cards.author: product`). The default, where the
-    # Tech Lead writes them, is `test_the_tech_lead_writes_the_cards_of_a_session_project.py`
-    ProjectRegistry().set_mode("acme", "cards.author", "product")
-    harness, told = Scripted(), []
+    harness, product, told = Scripted(), Scripted(), []
 
     async def announce(project, *, id, conversation, text, room="", **_k):
         told.append((conversation, text))
 
     monkeypatch.setattr(door, "announce", announce)
-    monkeypatch.setattr("beeverforge.adapters.agent.build_product", lambda project: harness)
+    # THE TECH LEAD'S HARNESS WRITES THE CARDS (`harness`); the product role's only tells the
+    # person when the work is ready
+    monkeypatch.setattr("beeverforge.adapters.agent.build_product", lambda project: product)
+    monkeypatch.setattr("beeverforge.adapters.agent.build_asker",
+                        lambda project, role="": harness if role == "techlead" else product)
 
     def run(*plans, **given):
         harness.plans += plans
@@ -119,17 +119,13 @@ def refs(rows) -> list[str]:
 
 # ── the cards, and who writes them ──────────────────────────────────────────────────────────────
 
-def test_the_sessions_role_writes_the_cards_and_the_classic_one_is_not_asked(world):
+def test_the_cards_are_in_the_backlog_each_citing_its_requirement_and_what_it_builds_on(world):
     rows = world.run(writes(card(), card(TITLES[1], builds_on=[1])))
     assert [(r["ok"], r["front"]) for r in rows] == [(True, TITLES[0]), (True, TITLES[1])]
     one, two = world.session.board()
     assert refs(rows) == [str(one.number), str(two.number)]
     assert {one.column, two.column} == {"Backlog"} and one.title == TITLES[0]
     assert "REQ-0001" in one.body and f"#{one.number}" in two.body
-    # WHOEVER ASKED IS TOLD, where it was asked, in the sentence a breakdown always ended with
-    [(where, said)] = world.told
-    assert where == ROOM and "requirement 1" in said.lower()
-    assert all(r["ref"] in said for r in rows), said
 
 
 def test_it_is_told_whose_yes_it_is_and_the_requirement_whole(world):
@@ -229,9 +225,6 @@ def test_a_part_that_waits_for_a_person_is_said_with_the_question_and_kept(world
     rows = world.run(asks)
     assert [(r["front"], r["ok"]) for r in rows] == [
         ("Closing pack: who signs it", False), (TITLES[0], True)]
-    [(_, said)] = world.told
-    assert "1 of 2 filed" in said and "because nobody said who signs the pack." in said
-    assert "Who signs the pack? My proposal: the finance lead." in said
     [kept] = unfiled.left_out(world.project)[AGREED]
     assert kept["front"] == "Closing pack: who signs it"
     assert kept["why"] == "nobody said who signs the pack"
@@ -263,7 +256,7 @@ def test_a_part_first_left_out_and_then_written_is_the_card(world):
 def test_a_session_that_writes_nothing_where_all_is_there_says_what_is_there(world):
     world.run(writes(card()))
     [row] = world.run("Everything is in that card.")
-    assert row["ok"] and row["existed"] and "already" in world.told[-1][1]
+    assert row["ok"] and row["existed"]
 
 
 def test_a_session_that_writes_nothing_and_says_nothing_filed_nothing(world):
@@ -465,8 +458,8 @@ def test_a_board_nobody_can_read_is_said_and_nothing_is_written(world, monkeypat
 # ── when it does not end ────────────────────────────────────────────────────────────────────────
 
 def test_a_session_that_cannot_be_asked_filed_nothing_and_says_so(world, monkeypatch, caplog):
-    monkeypatch.setattr("beeverforge.adapters.agent.build_product",
-                        lambda project: SimpleNamespace(name="other"))
+    monkeypatch.setattr("beeverforge.adapters.agent.build_asker",
+                        lambda project, role="": SimpleNamespace(name="other"))
     [row] = world.run()
     assert not row["ok"] and "recorded nothing" in row["detail"]
     assert "BEEVERFORGE_ROLE_SESSION_UNAVAILABLE" in caplog.text
@@ -499,7 +492,7 @@ def test_a_card_that_could_not_be_written_says_why_in_the_persons_words(world, m
 
 def test_a_round_waits_for_the_one_before_it_to_let_go(world):
     """An attempt given up for dead may still be ending: two of them on one session fork it."""
-    place = factory_turn.Place.of(world.project, f"breakdown:{AGREED}:run-1")
+    place = factory_turn.Place.of(world.project, f"techlead-breakdown:{AGREED}:run-1")
     place.home.mkdir(parents=True)
     world.harness.plans.append(writes(card()))
     rows: list = []

@@ -16,7 +16,6 @@ import pytest
 from temporalio import activity
 from temporalio.worker import Worker
 
-from beeverforge.product import confirm
 from beeverforge.product.voice import breakdown_said
 from beeverforge.runtime.temporal.io import (
     BREAKDOWN_GOES_ON,
@@ -102,9 +101,7 @@ async def test_each_rounds_telling_is_an_item_of_its_own(monkeypatch):
         ids.append(id)
 
     monkeypatch.setattr("beeverforge.product.door.announce", announce)
-    # a role that writes its own cards is told of them by the breakdown's sentence
-    monkeypatch.setattr("beeverforge.roles.who_writes_cards.the_tech_lead", lambda _p: False)
-    monkeypatch.setattr(confirm, "breakdown_told", lambda *a, **k: "x")
+    monkeypatch.setattr(acts, "_the_work_is_told", lambda *a, **k: "x")
     for gone_on in (0, 1, 2):
         await acts._tell_the_breakdown(SimpleNamespace(), ProductBreakdownInput(
             project="acme", number=6, conversation="C", rounds_left=1, gone_on=gone_on), [])

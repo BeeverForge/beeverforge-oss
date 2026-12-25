@@ -670,7 +670,7 @@ criteria of their own:
 
 ### The Tech Lead writes the cards (ADR-0061)
 
-Where `cards.author` is `techlead` (the default), a person's yes to a
+A person's yes to a
 proposal writes and agrees the requirement and answers at once; the work of turning it into cards is started after it
 as `ProductBreakdownWorkflow` (the same workflow and id as a page's "Break down" and the command line) and runs as the
 Tech Lead's turn on the worker. A fault, a small change or a card to correct is `TechLeadCardsWorkflow` (one id per
@@ -684,7 +684,9 @@ hand-over, so the same message asked twice is one). What to look at:
   before the queue does not leave them in the backlog. A hand-over that was told is marked in `handed/`.
 - **Did not finish:** the operators get a notice (`technical`), and the person is told who has it.
   `BEEVERFORGE_ROLE_BREAKDOWN_NOT_QUEUED` and `BEEVERFORGE_ROLE_WRITTEN_NOT_KEPT` are the lines to grep.
-- **The way back** is `cards: {author: product}` in the project's registry entry: the next proposal has its cards again and the role writes them, exactly as before.
+- **There is no setting that has the product role write the cards.** `cards: {author: product}` was that way back
+  until #1636: an entry that still says it loads, is named in the log as ignored, and its cards are the Tech Lead's.
+  The way back is the version before.
 
 ## Acceptance criteria
 - a test covers each rule

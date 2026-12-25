@@ -34,8 +34,6 @@ CSV = {"title": "Closing pack: write the CSV",
 MAIL = {"title": "Closing pack: send it by mail",
         "objective": "Finance receives the pack on the first day of the month.",
         "criteria": [{"must": "the pack of March is sent on 1 April", "proof": "test"}]}
-TERMS = {"title": "Monthly closing pack", "why": "Finance closes the month by hand today.",
-         "must_be_true": ["closing the month produces one pack with every ledger line"]}
 
 
 @pytest.fixture(autouse=True)
@@ -152,62 +150,12 @@ def test_a_record_that_does_not_take_it_costs_no_card_and_is_said_in_the_log(ses
     assert "BEEVERFORGE_ROLE_OWED_NOT_KEPT project=acme req=1" in caplog.text
 
 
-# ── the cards that go with a proposal's yes ─────────────────────────────────────────────────────
-
-def _the_role_writes_the_cards(session: Session) -> None:
-    """`cards.author: product`: the proposal carries its cards, and the yes files them."""
-    cards = session.project.cards.model_copy(update={"author": "product"})
-    session.project = session.project.model_copy(update={"cards": cards})
-
-
-def _proposed(session: Session, *cards: dict):
-    _the_role_writes_the_cards(session)
-    session.wrote("finance closes the month by hand, we need a closing pack")
-    desk = session.desk(turn="m1")
-    text, refused = session.call(desk, "propose_requirement", **TERMS, cards=list(cards))
-    assert not refused, text
-    return desk
-
-
-def test_a_card_the_board_refused_after_the_yes_is_owed_on_the_requirement_just_agreed(
-        session, monkeypatch):
-    desk = _proposed(session, LINES, MAIL)
-    _fails_on(monkeypatch, MAIL["title"], detail="the board is full")
-    _after, did = session.yes(desk)
-    assert did["outcome"] == "done", did
-    assert _owed(session, 2) == {MAIL["title"]: {"front": MAIL["title"],
-                                                "why": "the board is full"}}
-
-
 def test_the_reason_is_in_the_products_language(session, monkeypatch):
     session.project = session.project.model_copy(update={"language": "pt-BR"})
-    _the_role_writes_the_cards(session)
-    session.wrote("o financeiro fecha o mês à mão, precisamos de um pacote de fecho")
-    desk = session.desk(turn="m1")
-    session.call(desk, "propose_requirement", **TERMS, cards=[LINES, CSV])
     _fails_on(monkeypatch, LINES["title"], detail="o quadro está cheio")
-    _after, did = session.yes(desk, "sim")
-    why = f"depende de “{LINES['title']}”, que não foi escrito"
-    assert _owed(session, 2)[CSV["title"]]["why"] == why
-    assert f"NÃO escrito: “{CSV['title']}”: {why}." in did["said"], did["said"]
-
-
-
-
-def _breaks(*_a, **_k):
-    raise AttributeError("'NoneType' object has no attribute 'by_number'")
-
-
-
-
-def test_a_refusal_after_the_check_is_kept_once_as_the_writer_of_the_cards_said_it(session,
-                                                                                  monkeypatch):
-    desk = _proposed(session, LINES)
-    monkeypatch.setattr(ProductModule, "_born_in_the_queue", lambda *a, **k: WriteResult(
-        ok=False, detail="this board starts every new card"))
-    session.yes(desk)
-    assert _owed(session, 2) == {LINES["title"]: {
-        "front": LINES["title"], "why": "this board starts every new card"}}
+    _write(session, LINES, CSV)
+    assert _owed(session)[CSV["title"]]["why"] == (
+        f"depende de “{LINES['title']}”, que não foi escrito")
 
 
 @pytest.mark.parametrize("refusal, position, said", [

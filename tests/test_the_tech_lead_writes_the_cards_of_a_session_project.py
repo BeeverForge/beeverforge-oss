@@ -5,8 +5,8 @@ yes writes and agrees the requirement and starts the Tech Lead's work through th
 breakdown goes through; that work is the Tech Lead's turn, with its page, its harness and its own
 name for what it costs; the cards it wrote that the yes asked to have built are queued, and no
 other; and the person reads one short message of the product role when it is ready. A fault, a
-small change and a card to correct are handed over the same way. `cards.author: product` is the way
-back, and keeps everything as it was.
+small change and a card to correct are handed over the same way. A registry that still says
+`cards: {author: product}` loads, and its product role is given what every other is (#1636).
 
 Every model here is a stand-in that does what the test wrote, through the platform's real relay.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -91,7 +92,7 @@ def world(session, monkeypatch):
         return breaking.STARTED
 
     monkeypatch.setattr(breaking, "start_now", start)
-    session.project = on_a_session(session.project, tech_lead=True)
+    session.project = on_a_session(session.project)
 
     def run(*plans, run_id: str = "", **given):
         lead.plans += plans
@@ -305,12 +306,9 @@ def test_the_tech_lead_is_not_switched_on_to_act_on_stops_to_write_the_cards(wor
     assert world.run(writes(card()))[0]["ok"]
 
 
-def test_the_page_the_product_role_reads_has_no_card_to_write_and_the_way_back_has(world):
+def test_the_page_the_product_role_reads_has_no_card_to_write(world):
     product_page = role_session.page_of(world.project).read_text()
     assert "`do: cards`" not in product_page and "`do: hand`" in product_page
-    back = on_a_session(world.project)
-    assert role_session.page_of(back) == who_writes_cards.PRODUCT_WRITES
-    assert "# How you write a card" in who_writes_cards.PRODUCT_WRITES.read_text()
 
 
 # ── 4. build: yes or no ─────────────────────────────────────────────────────────────────────────
@@ -513,24 +511,24 @@ def test_nothing_is_promised_a_refusal_keeps_the_breakdowns_own_words(world):
     assert prepared.did_not_finish([WriteResult(ok=False, detail="x")])
 
 
-# ── 7. cards.author: product IS THE WAY BACK ────────────────────────────────────────────────────
+# ── 7. A REGISTRY THAT STILL NAMES THE PRODUCT ROLE AS THE WRITER ──────────────────────────────
 
-@pytest.fixture
-def back(world):
+def test_a_registry_that_still_says_the_product_role_writes_the_cards_loads_and_changes_nothing(
+        world, caplog):
+    """`cards: {author: product}` was the way back until #1636. An entry that still says it is
+    read, said in the log as ignored, and its product role is given the page and the tools of any
+    other: a proposal with cards is refused there too."""
+    plain = role_session.page_of(world.project), [t.name for t in tools(world)]
     ProjectRegistry().set_mode("acme", "cards.author", "product")
-    world.session.project = on_a_session(world.session.project)
-    return world
-
-
-
-
-def test_author_product_yes_writes_the_cards_in_the_turn_of_the_yes(back, monkeypatch):
-    desk = back.session.desk(turn="p1")
-    back.session.wrote("I need the month's closing in one pack")
-    call(back, desk, "propose_requirement", **TERMS, cards=[card()])
-    _after, did = back.session.yes(desk)
-    assert did["outcome"] == "done" and not back.started
-    assert [t.title for t in back.session.board()] == [TITLES[0]]
+    with caplog.at_level(logging.WARNING, logger="beeverforge.registry"):
+        [said] = [one for one in ProjectRegistry().list() if one.name == "acme"]
+    assert said.cards.author == "product"
+    assert [r.args for r in caplog.records if "cards: {author: product}" in r.msg] == [("acme",)]
+    world.session.project = on_a_session(said)
+    assert (role_session.page_of(said), [t.name for t in tools(world)]) == plain
+    desk = world.session.desk(turn="p1")
+    _text, refused = call(world, desk, "propose_requirement", **TERMS, cards=[card()])
+    assert refused and not desk.proposals()
 
 
 # ── 8. FAULTS, SMALL CHANGES, A CARD TO CORRECT ─────────────────────────────────────────────────
@@ -878,20 +876,16 @@ def test_a_hand_over_that_did_not_finish_is_told_with_what_starts_it_again(world
 #: `checked_cards`), and why it is allowed to. A function added here is looked at by a person.
 THE_PENS = {"file_ticket", "file_defect", "_file_one", "file_cards", "checked_cards"}
 WHO_WRITES = {
-    ("product_tools.py", "propose_requirement"): "the way back: its cards are checked as shown",
-    ("product_tools.py", "write_cards"): "the way back: the role's own cards (not offered)",
-    ("product_tools.py", "_file_plain"): "the way back: a fault or a small change",
+    ("product_tools.py", "write_cards"): "the Tech Lead's session, through its tool of that name",
+    ("product_tools.py", "_file_plain"): "…the same, for a fault or a small change",
     ("product_tools.py", "file_cards"): "the one door of every list of cards",
-    ("door_acts.py", "_its_cards"): "the way back: the cards of a proposal that has them",
-    ("breakdown.py", "_write"): "the Tech Lead's breakdown turn (and the role's, on the way back)",
+    ("breakdown.py", "_write"): "the Tech Lead's breakdown turn",
     ("techlead_orders.py", "_write"): "the Tech Lead's hand-over turn",
-    ("door_acts.py", "_its_fault"): "their own \"no\" files the fault with THEIR words, by the "
-                                  "platform: no model words it",
 }
 
 
 @pytest.mark.whole_tree
-def test_nothing_of_the_roles_writes_a_card_from_the_product_roles_words_but_the_way_back():
+def test_nothing_of_the_roles_writes_a_card_from_the_product_roles_words():
     import ast
     from pathlib import Path
 
@@ -907,13 +901,13 @@ def test_nothing_of_the_roles_writes_a_card_from_the_product_roles_words_but_the
                 if called & THE_PENS:
                     found.setdefault((path.name, node.name), set()).update(called & THE_PENS)
     assert set(found) == set(WHO_WRITES), (set(found) ^ set(WHO_WRITES))
-    # …and of those, the tools the role is given reach only the ones its Tech Lead's list leaves
+    # …and the tools the product role is given reach none of them
     given = {t.run.__name__ for t in product_tools.for_the_tech_lead(PARTS)}
     reached = {name for (_file, name) in WHO_WRITES if name in given}
-    assert reached == {"propose_requirement"}, reached
+    assert reached == set(), reached
 
 
-def test_no_tool_of_the_product_role_takes_a_cards_text_where_the_tech_lead_writes_them():
+def test_no_tool_of_the_product_role_takes_a_cards_text():
     from beeverforge.roles import product_tools
 
     given = product_tools.for_the_tech_lead(PARTS)

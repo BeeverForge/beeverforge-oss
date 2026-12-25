@@ -997,6 +997,10 @@ def test_every_confirmation_writes_when_it_is_confirmed(kind, monkeypatch):
     # WHO MAY SAY YES is not this walk's question: an answer for the Tech Lead is the person
     # asked's alone, an admin included (`test_a_needs_action_is_a_conversation.py`)
     monkeypatch.setattr(confirm_module, "_may_say_yes", lambda *a, **k: "")
+    # …and neither is the work the Tech Lead prepares AFTER an agreement is written, which is
+    # started through the engine (`test_the_tech_lead_writes_the_cards_of_a_session_project.py`)
+    monkeypatch.setattr("beeverforge.roles.door_acts._the_work_is_prepared",
+                        lambda *a, **k: ("", []))
 
     confirm_module.confirm(project, key="walk", entry=entry, module=module, user="helena")
 

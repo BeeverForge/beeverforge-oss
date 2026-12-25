@@ -10580,7 +10580,7 @@ async def product_role_break_down(inp: ProductBreakdownInput) -> list[dict]:
     difference between "filed three" and "filed two, and the third already existed" is the whole
     content of the sentence a client reads afterwards — a boolean here would throw it away."""
     from beeverforge.product.stop import TurnStop, holding
-    from beeverforge.roles import breakdown, prepared, who_writes_cards
+    from beeverforge.roles import breakdown, prepared
 
     project, inp = await _spoken_where_it_was_asked(ProjectRegistry().get(inp.project), inp)
     # THE ROLE'S SESSION WRITES THE CARDS (ADR-0061), whichever door asked: here, so that everything
@@ -10610,11 +10610,10 @@ async def product_role_break_down(inp: ProductBreakdownInput) -> list[dict]:
     if outbox.stopped(project, outbox.breakdown_id(project, inp.number)):
         # TAKEN BACK BY THE PERSON: it ends quietly, nothing is queued, nobody is told it failed,
         # and what this turn had written already comes out
-        if who_writes_cards.the_tech_lead(project):
-            await asyncio.to_thread(prepared.take_back, project, prepared._fresh(results),
-                                    by=inp.actor, why="they took it back")
+        await asyncio.to_thread(prepared.take_back, project, prepared._fresh(results),
+                                by=inp.actor, why="they took it back")
         return [_breakdown_row(r) for r in (results or [])]
-    if inp.build and who_writes_cards.the_tech_lead(project):
+    if inp.build:
         # THE YES THAT AGREED THE REQUIREMENT SAID IT IS BUILT TOO: what this breakdown wrote new
         # goes in the queue, and nothing else (`prepared.queue`)
         queued = await asyncio.to_thread(
@@ -10623,7 +10622,7 @@ async def product_role_break_down(inp: ProductBreakdownInput) -> list[dict]:
             key=f"{inp.number}-{run}" if run else "", number=int(inp.number))
     await _tell_the_breakdown(project, inp, results, queued=queued)
     await _keep_what_was_not_filed(project, inp, results)
-    if run and who_writes_cards.the_tech_lead(project):
+    if run:
         await asyncio.to_thread(prepared.forget_rows, project, f"{inp.number}-{run}")
         from beeverforge.roles import outbox
 
@@ -10691,7 +10690,7 @@ async def product_breakdown_did_not_finish(inp: ProductBreakdownInput) -> bool:
     died, or a breakdown past its ceiling or its heartbeat never reaches that line, and on one
     attempt the workflow just failed — the conversation heard "started" and then nothing. The
     workflow runs this whenever the breakdown's activity failed, for whatever reason."""
-    from beeverforge.roles import outbox, prepared, who_writes_cards
+    from beeverforge.roles import outbox, prepared
 
     project, inp = await _spoken_where_it_was_asked(ProjectRegistry().get(inp.project), inp)
     # SAID AS FAILED IS FAILED: the row goes, and nothing starts it again but the person; one they
@@ -10700,14 +10699,12 @@ async def product_breakdown_did_not_finish(inp: ProductBreakdownInput) -> bool:
     if outbox.stopped(project, row_id):
         return True
     await asyncio.to_thread(outbox.let_go, project, row_id, "the work did not finish")
-    # WHERE THE TECH LEAD WRITES THE CARDS, IT IS TOLD, with or without a conversation to tell
-    lead = None
-    if who_writes_cards.the_tech_lead(project):
-        lead = await asyncio.to_thread(
-            prepared.tell_the_tech_lead, project, what=(
-                f"the work of REQ-{int(inp.number):04d} did not finish: the Tech Lead's session "
-                f"ended before it was done, or could not be started"),
-            conversation=inp.conversation, language=inp.language or None, who=inp.actor)
+    # THE TECH LEAD, WHO WRITES THE CARDS, IS TOLD, with or without a conversation to tell
+    lead = await asyncio.to_thread(
+        prepared.tell_the_tech_lead, project, what=(
+            f"the work of REQ-{int(inp.number):04d} did not finish: the Tech Lead's session "
+            f"ended before it was done, or could not be started"),
+        conversation=inp.conversation, language=inp.language or None, who=inp.actor)
     await _tell_the_breakdown(project, inp, None, lead_told=lead)
     return True
 
@@ -10736,18 +10733,11 @@ async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results, *, q
     not the telling worked, and the door logs a telling it refused."""
     if not inp.conversation:
         return
-    from beeverforge.product.confirm import breakdown_told
     from beeverforge.product.door import announce
-    from beeverforge.roles import who_writes_cards
 
     try:
-        if who_writes_cards.the_tech_lead(project):
-            # THE PRODUCT ROLE SAYS THE WORK IS READY, in business words, and not a list of cards
-            text = await asyncio.to_thread(_the_work_is_told, project, inp, results, queued,
-                                           lead_told)
-        else:
-            text = await asyncio.to_thread(breakdown_told, project, inp.number, results,
-                                           asked_for=inp.asked_for, language=inp.language or None)
+        # THE PRODUCT ROLE SAYS THE WORK IS READY, in business words, and not a list of cards
+        text = await asyncio.to_thread(_the_work_is_told, project, inp, results, queued, lead_told)
         if not text.strip():
             return
         # THE HAPPENING'S ID, so a retried telling is one item the conversation drops — and EACH
@@ -13691,11 +13681,9 @@ def _start_what_a_yes_owed(project) -> int:
     """The work a person's yes asked to have prepared and that never began, started through the
     one door under its one id (`outbox.pump`). Never raises. HOURLY, and silent
     when nothing is owed."""
-    from beeverforge.roles import outbox, who_writes_cards
+    from beeverforge.roles import outbox
 
     try:
-        if not who_writes_cards.the_tech_lead(project):
-            return 0
         return len(outbox.pump(project))
     except Exception as exc:  # noqa: BLE001 — the round's other steps are not its price
         activity.logger.warning("BEEVERFORGE_ROLE_OWED_START_UNREAD project=%s (%s)",

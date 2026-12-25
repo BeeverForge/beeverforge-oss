@@ -39,8 +39,8 @@ class AcceptanceCriterion(BaseModel):
 #: THE NAME THE TECH LEAD DECIDES UNDER, written as `depends_on_decided_by` when the decision about
 #: what a card waits for is its own (#1025): the breakdown's, a split's, or its judgement at start.
 TECH_LEAD = "tech-lead"
-#: …and the product role's, for a project that keeps its breakdown the product role's
-#: (`cards.author: product`).
+#: …and the name the tools that write a card from a session record it under. The two read alike
+#: (`product/new_text.py`), and the cards on the boards carry it.
 PRODUCT_OWNER = "product-owner"
 
 #: The front-matter keys the decision is written under, beside `depends_on`.

@@ -49,7 +49,7 @@ from beeverforge.product.authoring import (
     with_proves_with,
 )
 from beeverforge.product.conversation import is_private
-from beeverforge.roles import door, own_work, who_writes_cards
+from beeverforge.roles import door, own_work
 from beeverforge.roles.desk import Desk
 from beeverforge.roles.door_says import say
 from beeverforge.roles.open_questions import held_by_a_question
@@ -491,8 +491,7 @@ def _work_never_prepared(desk: Desk, found, cards: list) -> str:
     """An agreed requirement no card was ever written for, where the Tech Lead writes them: written
     before the work was prepared by a yes, or whose start failed. Said to whoever asks, with the
     one word that starts it."""
-    if not (who_writes_cards.the_tech_lead(desk.project) and found.is_promise and not cards
-            and not found.came_from_the_code):
+    if not (found.is_promise and not cards and not found.came_from_the_code):
         return ""
     return (f"\n\nITS WORK WAS NEVER PREPARED: it is agreed and no card was written for it. Tell "
             f"them so, and that one word starts it: call `hand_over` `do: prepare` with "
@@ -546,8 +545,7 @@ def propose_requirement(desk: Desk, title: str, why: str, must_be_true: list,
         raise Refused(f"{desk.person} may ask and may not have it built: leave `cards` out. It is "
                       f"recorded as proposed and waits for {desk.who_may()}. Nothing was kept.")
     build = bool(build) and not own
-    by_the_tech_lead = who_writes_cards.the_tech_lead(desk.project)
-    if by_the_tech_lead and cards:
+    if cards:
         raise Refused("A proposal here has no cards: the Tech Lead writes them after their yes. "
                       "Give what you found for it in `for_the_tech_lead`. Nothing was kept.")
     if len(str(for_the_tech_lead or "")) > FOR_THE_TECH_LEAD_MOST:
@@ -570,34 +568,24 @@ def propose_requirement(desk: Desk, title: str, why: str, must_be_true: list,
              "must_be_true": criteria,
              "out_of_scope": [str(x) for x in out_of_scope or []],
              "decided_by_you": [str(x) for x in decided_by_you or []], "replaces": replaces}
-    warnings: list[str] = []
-    if cards:
-        # AS THEY WILL BE WRITTEN, checked before the person reads them: a card that cannot be
-        # built is mended now, not after their yes
-        module = desk.module()
-        _drafts, warnings = checked_cards(desk.project, module, cards, _ToBeAgreed(
-            terms, int(replaces) if revises_one(desk, terms) else module.next_requirement_number()))
     if not at_once:
-        return _kept(desk, terms, cards, build, for_the_tech_lead, warnings, instead_of)
-    number = desk.propose(lay=False, **terms, cards=_as_given(cards or []), queue=bool(build),
-                          **({"tech_lead": True,
-                              "for_the_tech_lead": str(for_the_tech_lead or "").strip()}
-                             if by_the_tech_lead else {}))
+        return _kept(desk, terms, build, for_the_tech_lead, instead_of)
+    number = desk.propose(lay=False, **terms, cards=[], queue=bool(build), tech_lead=True,
+                          for_the_tech_lead=str(for_the_tech_lead or "").strip())
     _the_intake(desk, number)
     # THE PLATFORM LOOKS FOR THE SAME WISH, whether or not the model noticed a title in `look`:
     # what it finds goes back WITH the proposal, before the person is shown anything
     wish = [title, why, must_be_true]
-    more = "".join(f"\nWarning, {w}" for w in warnings)
     found = on_record_or_nothing(desk, _join(wish), skip=number)
     try:
         told = _put_in_front(desk, number, heard)
     except Refused as no:
-        raise Refused(with_the_record(Done(f"{no}{more}"), found).text) from no
-    return with_the_record(Done(told.text + more, told.acts), found)
+        raise Refused(with_the_record(Done(str(no)), found).text) from no
+    return with_the_record(Done(told.text, told.acts), found)
 
 
-def _kept(desk: Desk, terms: dict, cards, build: bool, for_the_tech_lead: str,
-          warnings: list[str], instead_of: str) -> Done:
+def _kept(desk: Desk, terms: dict, build: bool, for_the_tech_lead: str,
+          instead_of: str) -> Done:
     """THE ROLE'S OWN TERMS, kept under an id until the person agrees (`roles/waiting.py`): nothing
     is written, nothing is shown, and no other row is touched; `instead_of` names the one these
     replace, and only that one is dropped."""
@@ -611,13 +599,12 @@ def _kept(desk: Desk, terms: dict, cards, build: bool, for_the_tech_lead: str,
                           f"{instead_of} is not. Nothing was kept.")
     row = waiting.put(
         desk.project, person=desk.person, conversation=desk.conversation, message=desk.turn,
-        draft={**terms, "cards": _as_given(cards or []), "build": bool(build),
+        draft={**terms, "cards": [], "build": bool(build),
                "for_the_tech_lead": str(for_the_tech_lead or "").strip()},
         heard=what_it_touches(desk, terms).read)
     if instead_of:
         waiting.settle(desk.project, instead_of, waiting.DROPPED, "replaced by " + row["id"])
-    more = "".join(f"\nWarning, {w}" for w in warnings)
-    more += "" if desk.may_agree() else (
+    more = "" if desk.may_agree() else (
         f"\n{desk.person} may ask for this and may not agree to it: their yes records it as their "
         f"request, and nothing is built until it is agreed by {desk.who_may()}. Say so.")
     found = on_record_or_nothing(desk, _join([terms["title"], terms["why"], terms["must_be_true"]]))
@@ -626,23 +613,6 @@ def _kept(desk: Desk, terms: dict, cards, build: bool, for_the_tech_lead: str,
         f"propose, what you decided yourself, what their yes will do, and ask. When their next "
         f"message agrees to it, call `confirm` with `{row['id']}`; it writes it exactly as it is "
         f"kept. Other terms are another proposal (`instead_of` drops this one).{more}"), found)
-
-
-class _ToBeAgreed:
-    """The requirement a proposal becomes, as its cards are checked against it before it is
-    written: its own text, and the number it keeps or will most likely have."""
-
-    title, asked_by, path, status, is_promise = "", "", "", "accepted", True
-
-    def __init__(self, terms: dict, number: int) -> None:
-        self.number = number
-        self.title = terms["title"]
-        self.body = "\n".join([terms["why"], *(f"- {t}" for t in terms["must_be_true"])])
-
-
-def _as_given(cards: list) -> list[dict]:
-    """The cards of a proposal as plain data: what is staged, shown and written is this."""
-    return json.loads(json.dumps(cards, ensure_ascii=False, default=str))
 
 
 
@@ -668,8 +638,9 @@ def _put_in_front(desk: Desk, number: int, heard: dict | None = None) -> Done:
              **{k: kept.get(k) for k in ("title", "why", "must_be_true", "out_of_scope",
                                          "decided_by_you", "replaces")},
              "cards": kept.get("cards") or [], "queue": bool(kept.get("queue", True)),
-             **({"tech_lead": True, "for_the_tech_lead": kept.get("for_the_tech_lead") or ""}
-                if kept.get("tech_lead") else {}),
+             # (`tech_lead` is read by a worker of a version before #1636, beside which a new one
+             # may run during an upgrade: without it that worker prepares no work at the yes)
+             "tech_lead": True, "for_the_tech_lead": kept.get("for_the_tech_lead") or "",
              "revises": does.number, "by": kept.get("by") or desk.person,
              # WHAT THEY READ OF WHAT THEIR YES TOUCHES, held against what is there at the write
              "as_read": heard or does.read, "touches": _beside_the_terms(
@@ -687,22 +658,16 @@ def _put_in_front(desk: Desk, number: int, heard: dict | None = None) -> Done:
         raise Refused(f"Nothing was done: {no}")
     desk.answering()        # …or the refusal: a turn that no message of theirs began
     told = door._now(desk, entry, str(kept.get("title") or _handle(number)))
-    return Done(told.text + ("" if entry["cards"] or entry.get("tech_lead") else
-                             " ITS CARDS ARE NOT IN IT, so this builds nothing yet.")
-                + _cards_to_write_again(does, tech_lead=bool(entry.get("tech_lead"))), told.acts)
+    return Done(told.text + _cards_to_write_again(does), told.acts)
 
 
-def _cards_to_write_again(does, *, tech_lead: bool = False) -> str:
-    """What the role has to do with the cards written from the text of before."""
+def _cards_to_write_again(does) -> str:
+    """What becomes of the cards written from the text of before, as the role is told it."""
     if does.cards is None or not does.cards.waiting:
         return ""
     cards = "; ".join(f"{_ref(t.number)} “{t.title}”" for t in does.cards.waiting)
-    if tech_lead:
-        return (f" WRITTEN FROM THE TEXT OF BEFORE, and stopped by their yes: {cards}. The Tech "
-                f"Lead writes them again from the new text, over themselves.")
-    return (f" WRITTEN FROM THE TEXT OF BEFORE, and stopped by their yes until each is written "
-            f"again: {cards}. A card of `cards` under the same title is written over it; change "
-            f"the others with `card` `do: change`, with their criteria, or close them.")
+    return (f" WRITTEN FROM THE TEXT OF BEFORE, and stopped by their yes: {cards}. The Tech "
+            f"Lead writes them again from the new text, over themselves.")
 
 
 def revises_one(desk: Desk, terms: dict) -> int:
@@ -824,11 +789,10 @@ def record_requirement(desk: Desk, requirement_number: int = 0, proposal: str | 
                            "title": found.title or found.slug,
                            # WHERE THE TECH LEAD WRITES THE CARDS the yes has the work prepared
                            # right after, as a proposal's does (nothing built until they ask)
-                           **({"tech_lead": True, "asked_in": desk.conversation,
-                               "by": found.asked_by or desk.person}
-                              if who_writes_cards.the_tech_lead(desk.project) else {})}, on=on)
-    if who_writes_cards.the_tech_lead(desk.project) and not any(
-            a.act == "started" and a.written for a in done.acts):
+                           # (`tech_lead`: for a worker of a version before #1636, as above)
+                           "tech_lead": True, "asked_in": desk.conversation,
+                           "by": found.asked_by or desk.person}, on=on)
+    if not any(a.act == "started" and a.written for a in done.acts):
         # NOTHING WAS STARTED (it was agreed already, or the start did not go): not said to be
         return done
     return _and_then(done, _after_the_agreement(desk))
@@ -836,11 +800,9 @@ def record_requirement(desk: Desk, requirement_number: int = 0, proposal: str | 
 
 def _after_the_agreement(desk: Desk) -> str:
     """What follows an agreement made here, as the role is told it: the work is prepared by the Tech
-    Lead where it writes the cards, and the role writes none."""
-    if who_writes_cards.the_tech_lead(desk.project):
-        return ("Its work is prepared by the Tech Lead right after, and nothing of it is built "
-                "until they ask: you write no card.")
-    return "Its cards are written with `hand_over` `do: cards`, now."
+    Lead, and the role writes no card."""
+    return ("Its work is prepared by the Tech Lead right after, and nothing of it is built "
+            "until they ask: you write no card.")
 
 
 def _and_then(done: Done, more) -> Done:
@@ -877,10 +839,8 @@ def record_decision(desk: Desk, requirement_number: int, decision: str,
     return Done(f"{done.text}\n" + (held or _read_after(lambda: (
         "Its cards, which have to say the same now:\n"
         + ("\n".join(_card_line(t) for t in _board(desk) if _cited(t) == number) or "- none")
-        + ("\nHand them to the Tech Lead with `hand_over` `do: hand` (`requirement_number`)."
-           if who_writes_cards.the_tech_lead(desk.project) else
-           "\nCorrect now, with `card`, the ones not started; for what is being built or "
-           "delivered, write one new card that waits for it.")))), done.acts)
+        + "\nHand them to the Tech Lead with `hand_over` `do: hand` (`requirement_number`)."))),
+        done.acts)
 
 
 def _read_after(read) -> str:
@@ -951,7 +911,7 @@ def _each_with_its_proof(criteria: list | None) -> None:
                       "Nothing was changed.")
 
 
-def _what_stops_a_card(found, *, tech_lead: bool = False) -> tuple[list[str], list[str]]:
+def _what_stops_a_card(found) -> tuple[list[str], list[str]]:
     """The floor's problems for a card, split into what REFUSES it and what is only said."""
     from beeverforge.product import readiness
     from beeverforge.product.cards import TITLE_LIMIT
@@ -960,9 +920,8 @@ def _what_stops_a_card(found, *, tech_lead: bool = False) -> tuple[list[str], li
     for problem in found:
         kind = getattr(problem, "kind", "")
         if kind == "title_too_long":
-            warns.append(f"the title is over {TITLE_LIMIT} characters: shorten it" + (
-                " (the card was written as it is)" if tech_lead else
-                " with `card` `do: change` (the card was written as it is)"))
+            warns.append(f"the title is over {TITLE_LIMIT} characters: shorten it (the card "
+                         f"was written as it is)")
         elif kind == readiness.NO_CHECK and getattr(problem, "fields", {}).get(
                 "problem", readiness.Problem("", "")).inferred:
             continue
@@ -1012,9 +971,7 @@ def _not_the_fault_already_filed(desk: Desk, number: int) -> None:
     if answered and there and (not number or f"REQ-{int(number):04d}" in answered):
         raise Refused(f"The fault of that delivery is filed already, as {there[-1]}, with their "
                       f"words, by their answer. Nothing was written. What you found about its "
-                      + ("cause is for the Tech Lead's turn on that card; say nothing more of it."
-                         if who_writes_cards.the_tech_lead(desk.project) else
-                         "cause goes on that card, with `card` `do: change`."))
+                      "cause is for the Tech Lead's turn on that card; say nothing more of it.")
 
 
 def checked_cards(project, module, cards: list, requirement, *,
@@ -1065,8 +1022,7 @@ def checked_cards(project, module, cards: list, requirement, *,
             gates=gates, board=states, product_reach=reach, requirement=requirement.body,
             records=_records_home(module), reach=spelled,
             waits=bool(draft.builds_on or draft.depends_on))
-        refuses, warns = _what_stops_a_card(
-            found, tech_lead=who_writes_cards.the_tech_lead(project))
+        refuses, warns = _what_stops_a_card(found)
         if undeclared := module._not_declared_said(draft.target_repo):
             refuses.append(undeclared)
         bad = [p for p in draft.builds_on if not isinstance(p, int) or p >= position or p < 1]

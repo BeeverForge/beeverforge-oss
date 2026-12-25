@@ -180,8 +180,12 @@ lasts for weeks.
    | what the person reads | one sentence after the yes; one message of the role when it is ready (at most three lines, no card text); who has it when it fails | nothing is promised that the code does not do |
    | what a person decides about a card | the role's: its place in the queue, stopping, withdrawing, what it waits for | no technical word |
 
-   `cards.author: product` keeps exactly what the role did before: its proposal carries its cards, it
-   writes a fault's cards, and a breakdown asked for on a page is its turn too.
+   **There is one writer of cards (amended 2026-12-25, #1636).** `cards.author: product` was the way
+   back: with it the product role proposed a requirement with its cards, wrote a fault's cards, and
+   took a breakdown asked for on a page as its turn too. It is withdrawn. A second writer is a way
+   round the gate the Tech Lead is for a card, and a second place to mend when cards come out badly
+   written. A registry entry that still says it loads, is said in the log as ignored, and its cards
+   are the Tech Lead's. The way back is the version before.
 
 4. **The server is the platform's process, on the platform's side.** A harness starts its tool
    server as its own child, so whatever that child holds is within reach of a role that has a

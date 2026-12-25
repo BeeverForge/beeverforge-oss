@@ -1630,13 +1630,12 @@ def ask_the_product_owner(project, tracker, ticket, reason: str, *, twice: bool,
 
 
 def the_tech_lead_corrects_it(project, card: str, reason: str, finding: object = None) -> bool:
-    """A card that cannot be built AS IT IS WRITTEN, told to who wrote it: where the Tech Lead
-    writes the cards and its session looks, it corrects the card and queues it again, and asks a
-    person only what is theirs. Whether it was told; False is the product owner's, as before."""
+    """A card that cannot be built AS IT IS WRITTEN, told to who wrote it, the Tech Lead: where
+    its session looks, it corrects the card and queues it again, and asks a person only what is
+    theirs. Whether it was told; False is the product owner's, as before."""
     from beeverforge.ops import notice
-    from beeverforge.roles import who_writes_cards
 
-    if not (who_writes_cards.the_tech_lead(project) and notice.a_session_looks(project)):
+    if not notice.a_session_looks(project):
         return False
     words, parts = _words(getattr(project, "language", None)), refinement.parts_of(finding)
     why = _found(parts, reason, words) if parts else _norm(reason) or words["no_reason"]

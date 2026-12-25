@@ -1555,12 +1555,12 @@ product:
   enabled: true                                       # optional (the incident switch)
 ```
 
-`cards: {author: techlead | product}` (default `techlead`), beside `product:` in the project's entry, says who writes the cards of
-a requirement's breakdown, of a fault and of a small change: the Tech Lead, or the product role. Read as set
-in the registry.
+`cards: {author: ...}`, beside `product:` in the project's entry, is **ignored**: the Tech Lead writes the cards of a
+requirement's breakdown, of a fault and of a small change, on every project (ADR-0061). An entry that says `techlead`
+or `product` still loads; one that says `product`, which was the way back until #1636, is named in the log as ignored.
 
 The product role answers through one continuing session per conversation, and the same role answers what the factory
-asks it by itself. **The Tech Lead writes the cards** (`cards.author: techlead`, the default): the product role speaks
+asks it by itself. **The Tech Lead writes the cards**: the product role speaks
 business language and writes the requirement, and its proposal has no cards (only `for_the_tech_lead`, what it found
 while it looked, which is never shown in the chat). The person's yes writes and agrees the requirement and starts the
 Tech Lead's work through the one door every breakdown goes through; that work is the Tech Lead's own turn, with its own
@@ -1568,8 +1568,7 @@ page, its own harness and model (`harness.techlead`) and its own name in the cos
 `techlead_cards`), and it does not need `tech_lead.mode: session`. What the yes said about building decides whether the
 cards that work wrote new go in the queue when it ends (the ones it found already on the board never do); a fault, a
 small change and a card to correct are handed to the Tech Lead the same way (`hand_to_the_tech_lead`), in the background
-and told when they end. `cards.author: product` has the product role propose the requirement with its cards, write the
-cards of a fault itself, and take a breakdown asked for on the page as its turn too.
+and told when they end.
 
 The role needs a harness that can hold a session (`BEEVERFORGE_HARNESS_PRODUCT`, or the project's `harness:`);
 `beeverforge doctor` reports one that cannot.

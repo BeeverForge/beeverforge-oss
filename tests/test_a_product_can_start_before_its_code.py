@@ -527,13 +527,12 @@ def test_the_breakdown_itself_files_nothing_and_asks_no_model(started, monkeypat
     assert [(r.ok, r.waits_for_code) for r in results] == [(False, True)]
 
 
-def test_the_worker_reports_the_wait_as_the_module_said_it_and_files_no_front_as_left_out():
-    from beeverforge.product import confirm, unfiled
+def test_a_wait_for_the_code_files_no_front_as_left_out():
+    from beeverforge.product import unfiled
     from beeverforge.product.authoring import WriteResult
 
     waiting = [WriteResult(ok=False, waits_for_code=True, detail="it waits")]
 
-    assert confirm.breakdown_told(_codeless(), 1, waiting, asked_for=False) == "it waits"
     assert unfiled.not_filed(waiting) == []
 
 

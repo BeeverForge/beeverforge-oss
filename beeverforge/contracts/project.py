@@ -307,12 +307,11 @@ def _names_by_service(v) -> dict[str, dict[str, str]]:
 
 
 class CardsConfig(BaseModel):
-    """Who writes the cards of a confirmed requirement's breakdown (flow v2, lot 3 slice S3).
+    """IGNORED: the Tech Lead writes every card (ADR-0061, #1636), so there is nothing to choose.
 
-    `techlead` (the default): the tech-lead's harness, with its own instructions, drafts the cards
-    and they pass the floor and the card judge of ADR-0054 like any card. `product`: the product
-    role drafts them, exactly as before the slice, kept as the project's rollback. A person's own
-    request or defect card is the product role's whichever this says."""
+    `author: product` had the product role write them, and was the way back. Both words still
+    load, so a registry written before names either and is not refused; one that says `product`
+    is told that it is ignored (`ProjectRegistry._report_keys`)."""
 
     author: Literal["techlead", "product"] = "techlead"
 
@@ -643,8 +642,8 @@ class Project(BaseModel):
     #: policy; the MANIFEST's `preview:` block is what says a project can be previewed at all.
     preview: PreviewPolicy | None = None
 
-    #: Who authors a requirement's cards (`CardsConfig`): the tech-lead unless the project says
-    #: `cards: {author: product}`. Absent is the default, which is the tech-lead.
+    #: IGNORED (`CardsConfig`): the Tech Lead writes every card. Kept so that a registry written
+    #: before still loads.
     cards: CardsConfig = Field(default_factory=CardsConfig)
 
     #: How many more passes one change may be sent back for once its pull request waits on a

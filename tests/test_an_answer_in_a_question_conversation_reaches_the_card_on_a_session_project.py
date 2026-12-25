@@ -118,11 +118,9 @@ def a_question_about(session: Session, *, stopped: bool = True) -> tuple[str, st
 
 
 def on_a_session(session: Session):
-    """The project, with its product role set to a continuing session. Its role writes the cards
-    (`cards.author: product`, the way back): what these tests are about is not who writes them."""
+    """The project, with its product role set to a continuing session."""
     product = session.project.product.model_copy(update={"conversation": "session"})
-    cards = session.project.cards.model_copy(update={"author": "product"})
-    return session.project.model_copy(update={"product": product, "cards": cards})
+    return session.project.model_copy(update={"product": product})
 
 
 @pytest.fixture

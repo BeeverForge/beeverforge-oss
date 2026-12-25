@@ -231,9 +231,9 @@ def decision_message_if_held(desk, number: int, said_so: str) -> str:
     the same door and the same treatment a hand-over does — carried, never read here, kept
     (`wait_behind`) and applied once that breakdown ends, said plainly instead of "its cards:
     none"."""
-    from beeverforge.roles import handing, who_writes_cards
+    from beeverforge.roles import handing
 
-    if not (who_writes_cards.the_tech_lead(desk.project) and _running(desk.project, number)):
+    if not _running(desk.project, number):
         return ""
     order = {"said": said_so, "found": "", "fault": False, "requirement": number, "card": "",
              "started": False, "build": False, "linked": "", "by": desk.person,

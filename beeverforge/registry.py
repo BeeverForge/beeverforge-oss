@@ -558,6 +558,11 @@ class ProjectRegistry:
                                 "is IGNORED, so the %s that role was meant to run on is not "
                                 "configured (roles: %s, plus `%s`)", name, key, field,
                                 field, ", ".join(known_roles()), FALLBACK_KEY)
+        # THE WAY BACK THAT IS NO MORE (#1636): it loads, and whoever wrote it is told what it does
+        cards = raw.get("cards")
+        if isinstance(cards, dict) and cards.get("author") == "product":
+            log.warning("registry: project %r says `cards: {author: product}` — it is IGNORED: "
+                        "the Tech Lead writes every card, and the product role writes none", name)
 
     def _report_old_keys(self, name: str, raw: dict) -> None:
         """THE KEYS A VENDOR NAMED, each said ONCE, BY NAME, as deprecated (#266 slice 6, ADR-0051
