@@ -388,6 +388,8 @@ class CardDetail(ReadModel):
     comments: list[CardComment] | None = None
     state: str | None = None
     opened_by_product: str | None = None
+    #: `{"url", "merged"}` as the card's record names it; None when no job opened one
+    pull_request: dict[str, Any] | None = None
 
 
 class PullRequestDetail(ReadModel):
@@ -462,6 +464,8 @@ class CardRead(ReadModel):
     removes: bool | None = None
     open: bool | None = None
     words: dict[str, Any] | None = None
+    #: `{"url", "merged"}` as the card's record names it; None when no job opened one
+    pull_request: dict[str, Any] | None = None
     comments_count: int | None = None
 
 

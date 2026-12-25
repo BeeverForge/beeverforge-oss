@@ -232,6 +232,25 @@ def test_the_board_shows_an_overlap_as_waiting_not_parked(monkeypatch, tmp_path)
     assert shown["parked"] == []
 
 
+def test_the_floor_says_which_card_waits_for_a_card_it_depends_on(monkeypatch, tmp_path):
+    """The hold is said where the lane is (#965), through the floor's own walk: the lane has room,
+    and the card does not start until what it needs is done."""
+    from beeverforge.floor.ladder import FloorInputs, state
+
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path))
+    lanes.record("shop", {"58": ["56"]}, depends={"58": ["56"], "60": ["51", "57"], "61": ["51"]})
+    row = {"name": "shop", "enabled": True, "lane": 1, "lane_waits": lanes.recorded("shop"),
+           "lane_depends": lanes.recorded("shop", "depends"), "language": "en"}
+    jobs = [{"project": "shop", "status": "running", "issue": issue} for issue in ("56", "61")]
+
+    lane = state(FloorInputs(projects=[row], jobs=jobs), "").per_project["shop"]["lane"]
+
+    assert [(w["card"], w["behind"], w["said"]) for w in lane["waiting"]] == [
+        ("58", ["56"], lanes.said_waits("shop", 1, "58", ["56"], language="en")),
+        ("60", ["51", "57"], "#60 depends on #51, #57 and starts by itself once that is done.")]
+    assert "depende de #51" in lanes.said_depends("60", ["51"], language="pt-BR")
+
+
 def test_a_lane_wait_is_still_said_as_the_lane_says_it(monkeypatch, tmp_path):
     monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path))
     lanes.record("shop", {"58": ["56"]})
