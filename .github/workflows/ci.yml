@@ -72,6 +72,7 @@ jobs:
           cache: pip
       - run: make install
       - run: make test-unit
+        timeout-minutes: 20
         env:
           TEST_SHARD: ${{ matrix.shard }}
           TEST_SHARDS: 4
@@ -114,7 +115,10 @@ jobs:
           docker build -t beeverforge-ci-base:local -f docker/base-python.Dockerfile .
           docker build -t beeverforge-ci-worker:local --build-arg EMBED_MODEL=none -f docker/worker.Dockerfile .
           docker build -t beeverforge-ci-sandbox:local --build-arg BEEVERFORGE_BASE_IMAGE=beeverforge-ci-base:local -f docker/sandbox.Dockerfile .
+      # twenty minutes when it is well. A test that waits for ever held `main`'s CI for an hour and
+      # stopped a night (2026-12-25); at the limit the step fails, which the night runs once more
       - run: make test-integration
+        timeout-minutes: 40
         env:
           TEST_IDS: ${{ runner.temp }}/beeverforge-test-ids/ran-integration.txt
           # Temporal Cloud is a tested engine target when the repository holds these secrets;

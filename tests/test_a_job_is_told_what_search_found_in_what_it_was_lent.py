@@ -169,6 +169,7 @@ def test_a_search_that_did_not_run_whole_and_names_no_file_says_files_may_be_mis
     for said in (ticket_brief(AgentContext(ticket=_ticket(), product=lent)),
                  "\n".join(found_sections(lent.found))):
         assert "names no file" in said and "files may well be missing" in said
+        assert lent.root and f"`{lent.root}`" in said, "and the reviewer is told which folder"
         assert "Pass no criterion" not in said
 
 
@@ -245,6 +246,18 @@ def test_a_slow_search_is_left_behind(indexed, tmp_path, monkeypatch, caplog):
         release.set()
 
     assert "took longer than" in caplog.text
+
+
+def test_a_search_that_cannot_be_started_costs_the_run_nothing(indexed, tmp_path, monkeypatch, caplog):
+    def none_left(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", none_left)
+
+    with caplog.at_level(logging.INFO, logger="beeverforge.product_material"):
+        assert product_found.found_for(indexed, _ticket(), _lent(tmp_path)) is None
+
+    assert "was not started" in caplog.text
 
 
 def test_a_machine_with_no_index_searches_nothing_and_makes_none(tmp_path, monkeypatch, caplog):

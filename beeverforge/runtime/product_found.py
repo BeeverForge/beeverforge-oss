@@ -52,8 +52,12 @@ def found_for(project, ticket, material, *, already=()) -> ProductFound | None:
     # holds whether a model may be called here
     searching = threading.Thread(target=contextvars.copy_context().run, args=(run,), daemon=True,
                                  name="job-search")
-    searching.start()
-    searching.join(WAIT_SECONDS)
+    try:
+        searching.start()
+    except RuntimeError as exc:     # a machine that has no thread left to give
+        outcome.append((None, f"the search was not started ({str(exc)[:160]})"))
+    else:
+        searching.join(WAIT_SECONDS)
     found, said = outcome[0] if outcome else (
         None, f"the search took longer than {WAIT_SECONDS:g} s")
     log.info("BEEVERFORGE_JOB_SEARCH project=%s card=%s — %s", getattr(project, "name", "?"),

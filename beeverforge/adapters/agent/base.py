@@ -1529,12 +1529,12 @@ def found_section(found: ProductFound | None, nonce: str) -> list[str]:
     words FENCED as data — nothing when it found none and ran whole."""
     if found is None or not (found.files or found.partial):
         return []
+    root = _one_line(found.root, 400).rstrip("/")
     if not found.files:
         return ["", "## A search of the product's documents", "",
                 "The platform searched the product's index with this card's title, objective and "
                 "criteria and names no file. The search did not run whole by meaning this time, "
-                "so files may well be missing: search the folder too."]
-    root = _one_line(found.root, 400).rstrip("/")
+                f"so files may well be missing: search the folder too (`{root}`)."]
     lines = ["", f"## Files of the product's documents that a search matched with this card — "
                  f"{_DATA}", "",
              "The platform searched the product's index with this card's title, objective and "

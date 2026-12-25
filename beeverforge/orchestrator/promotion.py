@@ -51,7 +51,7 @@ Why = Literal["", "pending", "unread"]
 #: which looks again (`waited`): a deploy longer than the box was held as "not reached", and
 #: nothing ever read that it had ended well.
 REACH_WINDOW_SECONDS = 20 * 60
-#: Between two reads of a pending deploy — the deploy watch's own pace (`_DEPLOY_POLL`): a deploy
+#: Between two reads of a pending deploy. Slower than the deploy watch (`_DEPLOY_POLL`): a deploy
 #: is minutes, and every read is a request against the credential every running job shares.
 REACH_POLL_SECONDS = 60
 

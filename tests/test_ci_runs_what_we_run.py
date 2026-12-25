@@ -32,6 +32,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests import the_git_bed
 from tests.the_tree_read_once import parsed
@@ -630,3 +631,15 @@ def test_the_hand_off_pushes_nothing_when_main_already_holds_the_table(tmp_path,
     assert _branches(remote) == ["main"], _branches(remote)
     assert "/compare/" not in summary, summary
     assert "::warning" not in ran.stdout, ran.stdout
+
+
+@pytest.mark.parametrize("job, target", [("unit", "make test-unit"),
+                                         ("integration", "make test-integration")])
+def test_a_test_that_waits_for_ever_ends_the_step_and_is_named(job, target):
+    """The STEP's limit, not the job's: a job out of time is cancelled, and the night runs only a
+    failed one again. Python prints every thread before it."""
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+    [step] = [s for s in jobs[job]["steps"] if s.get("run") == target]
+    limits = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    said_after = limits["tool"]["pytest"]["ini_options"]["faulthandler_timeout"]
+    assert said_after < step["timeout-minutes"] * 60 / 2
