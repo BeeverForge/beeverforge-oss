@@ -350,3 +350,19 @@ def test_the_cards_detail_shows_the_pull_request_its_record_names(
     assert deployment.get(url).json()["pull_request"] == shown
     board = deployment.get("/api/board/acme", params={"card": ref}).json()
     assert board["card"]["pull_request"] == shown
+
+
+def test_a_merged_pull_request_is_said_as_merged_on_a_card_reopened_since():
+    """With no new pull request, the reopening undoes no merge of the one shown (#1336)."""
+    from types import SimpleNamespace
+
+    from beeverforge.lifecycle import reading
+
+    def history(*events):
+        return SimpleNamespace(rows=[SimpleNamespace(event=e, facts={"pr_url": e}) for e in events])
+
+    reopened = history("pr_opened", "merged", "closed", "reopened")
+    assert reading.its_pull_request(reopened) == {"url": "pr_opened", "merged": True}
+    assert not reading.its_pull_request_merged(reopened)    # what a close asks is as it was
+    again = history("pr_opened", "merged", "reopened", "pr_opened")
+    assert reading.its_pull_request(again)["merged"] is False
