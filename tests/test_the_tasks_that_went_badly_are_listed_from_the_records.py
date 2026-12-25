@@ -18,7 +18,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from beeverforge.contracts.review import ReviewResult, unread_words
+from beeverforge.contracts.review import DimensionScore, ReviewResult, unread_words
 from beeverforge.contracts.rubric import record
 from beeverforge.observability import task_problems
 from beeverforge.observability.events import FileEventSink, JobEvent
@@ -179,7 +179,7 @@ def test_a_task_shows_its_park_review_gates_links_and_no_criteria_it_did_not_rec
     assert review["verdict"] == "the review did not complete"
     assert review["criteria"] == {
         "recorded": False, "id": None, "version": None, "hash": None, "source": None,
-        "said": review["criteria"]["said"]}
+        "levels": None, "said": review["criteria"]["said"]}
     assert "recorded no review criteria" in review["criteria"]["said"]
     assert "todays-rubric" not in json.dumps(detail)
     assert detail["gates"] == [{"ts": f"{DAY}T12:00:00+00:00", "result": "tests: PASS",
@@ -280,8 +280,16 @@ def test_a_review_shows_the_rubric_its_own_attempt_recorded():
                           rubric_source=source, rubric_revision="c" * 40)
     used = task_problems.review_criteria({"rubric": record(review)})
     assert used == {"recorded": True, "id": "payments", "version": "1.2.0", "hash": "ab" * 32,
-                    "source": source, "said": used["said"]}
+                    "source": source, "levels": None, "said": used["said"]}
     assert "payments 1.2.0" in used["said"] and source in used["said"]
+    assert "Not every criterion was scored" in used["said"]
+
+    scored = review.model_copy(update={"dimensions": [
+        DimensionScore(id="correctness", level=3),
+        DimensionScore(id="tests", level=0)]})
+    used = task_problems.review_criteria({"rubric": record(scored)})
+    assert used["levels"] == {"correctness": 3, "tests": 0}
+    assert "from 0 to 4: correctness 3, tests 0." in used["said"]
 
     refused = task_problems.review_criteria(
         {"rubric": record(ReviewResult(decision="rejected", score=0, rubric_source=source))})
