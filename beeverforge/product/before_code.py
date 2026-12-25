@@ -455,8 +455,8 @@ def _list_in_context(project, would_be, entry: str, *, write: bool = True) -> bo
                                            f"nothing was written")
             from beeverforge.product.loader import _read_docs_manifest
 
-            # LISTED IN ANY SPELLING IS LISTED: `plan` merges by the written string, so `MyApp` in
-            # the file and `myapp` here would be one repository listed twice
+            # LISTED IN ANY SPELLING IS LISTED: `MyApp` in the file and `myapp` here are one
+            # repository, already listed, so nothing is written and nothing below refuses it
             docs, _ = _read_docs_manifest(root)
             if docs is not None and any(repo_match(entry, s) == MATCH_EXACT
                                         for s in docs.sources):

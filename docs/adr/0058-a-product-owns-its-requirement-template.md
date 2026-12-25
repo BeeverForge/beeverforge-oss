@@ -29,6 +29,9 @@ has two lists:
 - `sections`: `name`, `required`, `help`. A section is `## Name`, written after *Open questions* and
   before the decision register.
 
+*Amended 2026-12-25 (#1336): `cards/template.md` is no longer read (ADR-0054 D7, amended the same
+day). `template.yaml` itself is unchanged.*
+
 **D2. The core's own never change.** A field may not take the name of a header line the core reads
 (`Status`, `Asked by`, `Date`, `Supersedes`, `Source`, `Evidence`, `Observed at commit`) nor a
 section the name of one it writes. Statuses, provenance and the decisions register stay the core's;

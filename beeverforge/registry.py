@@ -52,9 +52,9 @@ from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.registry")
 
-#: The old keys already named in this process — `(registry file, project, key)` — so each is said
-#: ONCE. `list()` runs on every tick of the poller and on most requests; a deprecation said on each
-#: of them is a log nobody reads, and one said once is a line somebody acts on.
+#: The old and ignored keys already named in this process — `(registry file, project, key)` — so
+#: each is said ONCE. `list()` runs on every tick of the poller and on most requests; a warning said
+#: on each of them is a log nobody reads, and one said once is a line somebody acts on.
 _NAMED: set[tuple[str, str, str]] = set()
 _NAMED_LOCK = threading.Lock()
 
@@ -560,7 +560,8 @@ class ProjectRegistry:
                                 field, ", ".join(known_roles()), FALLBACK_KEY)
         # THE WAY BACK THAT IS NO MORE (#1636): it loads, and whoever wrote it is told what it does
         cards = raw.get("cards")
-        if isinstance(cards, dict) and cards.get("author") == "product":
+        if (isinstance(cards, dict) and cards.get("author") == "product"
+                and _first_time(str(self.path), name, "cards.author")):
             log.warning("registry: project %r says `cards: {author: product}` — it is IGNORED: "
                         "the Tech Lead writes every card, and the product role writes none", name)
 

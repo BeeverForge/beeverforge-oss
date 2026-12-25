@@ -158,11 +158,17 @@ def its_pull_request_merged(history) -> bool:
 
 def its_pull_request(history) -> dict | None:
     """The card's latest pull request as its record names it, `{"url", "merged"}`, or None when it
-    names none: the record alone, so a page that shows a card asks no forge for it (#965)."""
+    names none: the record alone, so a page that shows a card asks no forge for it (#965).
+
+    `merged` is of THAT pull request: a reopening after its merge, with no new one, undoes no
+    merge, though `its_pull_request_merged` answers no for the work that starts again."""
+    merged = False
     for row in reversed(getattr(history, "rows", ()) or ()):
-        if str(getattr(row, "event", "") or "") == "pr_opened":
+        event = str(getattr(row, "event", "") or "")
+        merged = merged or event == "merged"
+        if event == "pr_opened":
             url = str((getattr(row, "facts", None) or {}).get("pr_url") or "")
-            return {"url": url, "merged": its_pull_request_merged(history)} if url else None
+            return {"url": url, "merged": merged} if url else None
     return None
 
 

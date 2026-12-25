@@ -8,15 +8,22 @@ board and real git."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from beeverforge import namespace
 from beeverforge.adapters.tracker.parse import front_matter_of
 from beeverforge.memory import transcript
+from beeverforge.product.module import ProductModule
+from beeverforge.product.speaker import sealed
+from beeverforge.roles import door_acts, outbox, techlead_orders
 from beeverforge.roles.hands import Hands
 from beeverforge.roles.techlead_tools import TOOLS
+from beeverforge.runtime import builders_reach
 from beeverforge.runtime.card_repo import _ref_repo
 from tests.a_product_session import Session, a_requirement_agreed
-from tests.several_repositories import API, CONTEXT, LIB, OWN, commit
+from tests.several_repositories import API, CONTEXT, LIB, MANIFEST, OWN, commit
 from tests.several_repositories import shelf as _shelf
 from tests.the_git_bed import git_bed  # noqa: F401 — the fixture, by name
 
@@ -96,3 +103,71 @@ def test_one_title_in_two_repositories_is_two_cards(shelf, fault):
         assert not refused, text
 
     assert sorted(shelf.tracker().repositories().values()) == [API, LIB]
+
+
+# ── what a card is judged against, and where the fault of a "no" goes (#1336) ───────────────────
+
+def _gated(gate: str) -> str:
+    return MANIFEST + f"validate:\n  {gate}: make {gate}\n"
+
+
+def test_a_card_of_another_repository_is_judged_against_that_repositorys_checks_and_files(
+        shelf, monkeypatch):
+    # the code is read for real: a loaded machine must not leave the card unjudged
+    monkeypatch.setattr(builders_reach, "WRITING_SECONDS", 300)
+    commit(shelf.paths[OWN], {namespace.MANIFEST: _gated("own-check")}, "a check")
+    commit(shelf.paths[API], {namespace.MANIFEST: _gated("api-check"),
+                              "docs/rates.csv": "a,b\n"}, "a check and the rates")
+
+    def write(must: str, proof: str, turn: str):
+        card = {**CARD, "criteria": [{"must": must, "proof": proof}]}
+        desk = Session(project=shelf.project, root=shelf.root / "session").desk(
+            person="techlead", conversation="techlead", turn=turn)
+        tool = next(t for t in TOOLS if t.name == "write_cards")
+        return Hands(TOOLS, desk).call(tool, {"cards": [{**card, "repository": API}],
+                                              "fault": True})
+
+    text, refused = write("the list is checked", "gate:own-check", "m1")
+    assert refused and "own-check" in text, text
+    assert shelf.tracker().list_tickets() == []
+
+    text, refused = write("the rates are those of `docs/rates.csv`", "gate:api-check", "m2")
+    assert not refused, text
+
+
+@pytest.mark.parametrize("delivered, goes_to", [(API, API), ("", "")],
+                         ids=["another-repository", "the-projects-own"])
+def test_the_fault_of_a_no_goes_to_the_repository_of_the_delivered_card(shelf, monkeypatch,
+                                                                        delivered, goes_to):
+    text, refused = _write(shelf, **({"repository": delivered} if delivered else {}))
+    assert not refused, text
+    card = _the_card(shelf).id.lstrip("#")
+    orders = []
+    monkeypatch.setattr(outbox, "start", lambda project, row: (
+        orders.append(row["order"]), outbox.BEGUN)[1])
+    module = ProductModule(shelf.project, via="api")
+    door_acts._its_fault(shelf.project, module, SimpleNamespace(context={
+        "issues": card, "requester": sealed("ana")}), {
+        "text": "the filter is still lost", "asked_in": "room"}, "ana", "en")
+
+    desk = Session(project=shelf.project, root=shelf.root / "session").desk(
+        person="techlead", conversation="techlead", turn="m9")
+    work = techlead_orders._Order(shelf.project, module, orders[0], run="")
+    work.place.home.mkdir(parents=True, exist_ok=True)
+    work._write(desk, [{**CARD, "title": "The filter is still lost"}])
+
+    [made] = [t for t in shelf.tracker().list_tickets() if t.ref.lstrip("#") != card]
+    assert shelf.tracker().repository_of(made.ref.lstrip("#")) == goes_to
+
+
+def test_a_delivery_in_two_repositories_or_one_that_cannot_be_read_names_none(shelf, monkeypatch):
+    module = ProductModule(shelf.project, via="api")
+    monkeypatch.setattr(module, "_repository_of_card", lambda n: {"1": API, "2": ""}[n])
+    assert door_acts._delivered_in(module, ["1"]) == API
+    assert door_acts._delivered_in(module, ["1", "2"]) == ""
+
+    def unread():
+        raise OSError("the product's sources could not be read")
+
+    monkeypatch.setattr(module, "_sources", unread)
+    assert door_acts._delivered_in(module, ["1"]) == ""

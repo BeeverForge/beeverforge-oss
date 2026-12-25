@@ -748,10 +748,11 @@ beeverforge seal --apply    # seals, removes the readable copies, counts before 
 
 `beeverforge seal <project>` looks at that project's product alone; with no name, at every
 registered project. Stop the worker and the panel for the run, and give the command the same key and
-keys folder they have. The worker has to have started once since the upgrade: `--apply` refuses beside a
-keys folder that was never used, because the worker could not read what it sealed there. Its first line shows the key id and the keys folder id, which
-must be those of the worker's `BEEVERFORGE_SEALING` line. In a compose deployment, where `exec` needs
-a worker that is running, use a container of the worker's own for the run:
+keys folder they have. The worker has to have started once since the upgrade: `--apply` refuses
+beside a keys folder that neither the worker nor the panel started with, because the worker could
+not read what it sealed there. Its first line shows the key id and the keys folder id, which must be
+those of the worker's `BEEVERFORGE_SEALING` line. In a compose deployment, where `exec` needs a
+worker that is running, use a container of the worker's own for the run:
 
 ```sh
 docker compose --env-file .env.compose stop worker core panel

@@ -852,44 +852,6 @@ def _answer(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
     return session.answer(ex, arrival_ts=arrival_ts, again=ex.again)
 
 
-# ── what a delivery and an acceptance are read against ──────────────────────────────────────────
-
-
-def _violated_promise(loop, module) -> int | None:
-    """The requirement a delivery's defect breaks: the number a requirement's delivery was owed
-    against — None for a defect's or a card's delivery, and for a requirement since removed, whose
-    number may be another text's now (#490): the defect then links the cards it delivered."""
-    from beeverforge.product.followup import a_requirements_loop
-
-    violates = int(loop.subject) if a_requirements_loop(loop) else None
-    if violates is not None and _filed_from_a_removed_requirement(loop, module):
-        violates = None  # another text carries its number now (#490): the cards are linked
-    return violates
-
-
-def _filed_from_a_removed_requirement(loop, module) -> bool:
-    """Whether the requirement `loop` was filed from is gone from the corpus — its number may be
-    another text's now (#490, `followup.gone_from`). False when the corpus cannot be read: the
-    defect then cites the number as it always did."""
-    from beeverforge.product.followup import gone_from
-
-    corpus = _the_corpus(module)
-    return corpus is not None and gone_from(loop, corpus)
-
-
-def _the_corpus(module):
-    """The module's corpus, or None when it cannot be read — what a delivery's requirement is
-    resolved against (#490). Never raises: a reply is said whatever the corpus says, as before."""
-    try:
-        ctx = module.context() if module is not None else None
-    except Exception as exc:  # the reply goes out whatever the corpus says
-        log.info("could not read the corpus to resolve the delivery's requirement (%s)", exc)
-        return None
-    if ctx is None or not getattr(ctx, "available", False):
-        return None
-    return getattr(ctx, "corpus", None)
-
-
 # ── the conversation's turns ────────────────────────────────────────────────────────────────────
 
 

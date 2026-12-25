@@ -104,7 +104,7 @@ def parse_decision(text: str) -> DecisionRequest | None:
     if not text:
         return None
     for d in json_objects(text):
-        if "options" not in d or not d.get("question"):
+        if not isinstance(d.get("options"), list) or not d.get("question"):
             continue
         opts = [
             DecisionOption(
@@ -113,7 +113,7 @@ def parse_decision(text: str) -> DecisionRequest | None:
                 consequence=str(o.get("consequence", ""))[:400],
                 recommended=bool(o.get("recommended")),
             )
-            for i, o in enumerate(d.get("options") or [])
+            for i, o in enumerate(d["options"])
             if isinstance(o, dict)
         ][:4]
         if len(opts) < 2:  # a real decision needs a genuine choice

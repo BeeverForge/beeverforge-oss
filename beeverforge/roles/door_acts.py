@@ -24,6 +24,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 from beeverforge.contracts.refs import ref_label
 from beeverforge.roles.door_says import say
@@ -225,29 +226,6 @@ def _drafted(entry):
         supersedes=[int(entry["replaces"])] if entry.get("replaces") else []))
 
 
-def _checked_by_hand(module, refs: list[str], user: str,
-                     lang) -> tuple[set[str], list[tuple[dict, str]], list[str]]:
-    """Of `refs`: the cards that do not start until whoever asked for them accepts that a person
-    checks them by hand; the question for each that is this person's to answer; and what is said of
-    the ones that are somebody else's."""
-    from beeverforge.product import readiness
-    from beeverforge.product.voice import manual_verify_question
-
-    held, theirs, waits, tracker = set(), [], [], module._tracker()
-    for ref in refs:
-        if not readiness.awaits_acceptance(tracker.get_ticket(ref)):
-            continue
-        held.add(ref)
-        entry, why = module.prepare_manual_verify(ref, actor=user, language=lang)
-        if entry is None:
-            waits.append(why)
-            continue
-        entry = {**entry, "number": ref}
-        theirs.append((entry, manual_verify_question(ref=ref, criteria=entry["criteria"],
-                                                     language=lang)))
-    return held, theirs, waits
-
-
 def ways_here(desk, refs) -> dict[str, list[str]]:
     """`ways_told` for this turn's person here, with the pass they are shown: a card that is
     nobody's to be told of is theirs once their yes sends it back (`_do_another_pass`)."""
@@ -260,17 +238,10 @@ def said_of(ways: dict[str, list[str]], lang) -> str:
                     for way, cards in ways.items())
 
 
-def told_when_delivered(project, refs, user: str, conversation: str, lang) -> list[str]:
-    """WHO THE PLATFORM WILL TELL when each of these cards is delivered, READ FROM THE RECORD that
-    makes it happen (`events.requester_of`): here, where somebody else asked, or nobody. A role
-    promised "I will tell you when it is done" for cards nobody's conversation was recorded on."""
-    ways = ways_told(project, refs, user, conversation)
-    return [said_of({way: cards}, lang) for way, cards in ways.items()]
-
-
 def ways_told(project, refs, user: str, conversation: str) -> dict[str, list[str]]:
-    """`{the sentence that says it: the cards}`: `told` (this person, here), `told.others`,
-    `told.nobody`."""
+    """WHO THE PLATFORM WILL TELL when each card is delivered, read from the record that makes it
+    happen (`events.requester_of`): `{the sentence that says it: the cards}`: `told` (this person,
+    here), `told.others`, `told.nobody`."""
     from beeverforge.product import events
     from beeverforge.product.speaker import sealed
 
@@ -418,10 +389,25 @@ def _its_fault(project, module, loop, entry, user: str, lang) -> tuple[str, list
         return {"nothing": "", "what": say("fault.what", lang), "theirs": say(
             "fault.theirs", lang, who=", ".join(approvers_of(project)) or "-")}[why], []
     context, words = loop.context or {}, " ".join(str(entry["text"]).split())
-    return _handed_for_the_fault(project, entry, user, lang, words, cards, context)
+    return _handed_for_the_fault(project, entry, user, lang, words, cards, context,
+                                 _delivered_in(module, cards))
 
 
-def _handed_for_the_fault(project, entry, user, lang, words, cards, context):
+def _delivered_in(module, cards: list) -> str:
+    """The repository of the delivered cards, when they are all in one that is not the project's
+    own; `""` otherwise, and the Tech Lead names it from what it finds. Never raises: their "no"
+    is handed over whatever could be read of the product."""
+    try:
+        homes = {module._home_of(SimpleNamespace(target_repo=module._repository_of_card(n)))
+                 for n in cards}
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.warning("the repository of a delivery that did not work could not be read (%s): the "
+                    "fault is handed over without it", str(exc)[:160])
+        return ""
+    return homes.pop() if len(homes) == 1 else ""
+
+
+def _handed_for_the_fault(project, entry, user, lang, words, cards, context, repository):
     """THE TECH LEAD WRITES EVERY CARD: a "no" to a delivery is handed over as a fault, with the
     person's words and the delivery it is about, and never written here."""
     from beeverforge.roles import handing, outbox
@@ -431,7 +417,7 @@ def _handed_for_the_fault(project, entry, user, lang, words, cards, context):
              "card": cards[0], "started": False, "build": False, "linked": ",".join(cards),
              "by": user, "asked_in": str(entry["asked_in"]), "turn": "",
              "language": lang or "", "channel": str(entry["asked_in"]), "actor": user,
-             "id": handing.order_id()}
+             "id": handing.order_id(), "repository": repository}
     got = outbox.start(project, {
         "kind": outbox.HANDED, "id": order["id"], "order": order, "turn": "", "build": False,
         "conversation": order["asked_in"], "room": order["asked_in"], "actor": user,

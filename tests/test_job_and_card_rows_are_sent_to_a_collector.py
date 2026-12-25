@@ -315,3 +315,23 @@ def test_the_otel_sink_sends_a_card_records_transition_and_not_its_words():
 
     assert "started" in sent and "running" in sent
     assert "the client's own words" not in sent and TITLE not in sent and "maple" not in sent
+
+
+def test_a_row_that_cannot_be_decoded_is_set_aside_and_the_rest_are_sent(collector, by_hand,
+                                                                        monkeypatch, caplog):
+    monkeypatch.setattr(forward_sender, "_set_aside", set())
+    monkeypatch.setattr(forward_sender, "BATCH_ROWS", 2)
+    with sqlite3.connect(forward_sender.outbox_path()) as conn:
+        conn.executescript(forward_sender._SCHEMA)
+        conn.executemany("INSERT INTO outbox (id, row) VALUES (?, ?)",
+                         [("cut", '{"project": "ac'), ("bytes", b"\xff\xfe\x00")])
+    _write_a_job_and_a_card_row()
+
+    with caplog.at_level(logging.WARNING):
+        assert forward_sender.send_batch() == (2, "")
+        assert forward_sender.send_batch() == (0, "")
+
+    assert [entry["row"]["kind"] for entry in collector.rows()] == ["job", CARD_TRANSITION]
+    assert _waiting() == 2      # the two are still there
+    assert caplog.text.count("BEEVERFORGE_FORWARD_ROW_SET_ASIDE id=cut ") == 1
+    assert caplog.text.count("BEEVERFORGE_FORWARD_ROW_SET_ASIDE id=bytes ") == 1

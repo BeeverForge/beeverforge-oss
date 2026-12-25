@@ -101,9 +101,9 @@ def _said(text: str) -> str:
 
 
 class Problem(str):
-    """A problem the floor found: the string itself is the instruction the redraft reads, written
-    for a model, in English; `kind` and `fields` say what it is, so a person can be told it in
-    their own language (#677) — the redraft's instruction is never what a person reads."""
+    """A problem the floor found: the string itself is the instruction the role reads when the card
+    is refused, written for a model, in English; `kind` and `fields` say what it is, so a person can
+    be told it in their own language (#677) — the instruction is never what a person reads."""
 
     kind: str
     fields: dict
@@ -145,7 +145,7 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
     what the builder will have — the product's documents the writer reads, the requirement's text
     (`requirement`) — every check it names must be one the project can execute, and the document
     it writes must have a place. A reference that does not resolve refuses the card and names
-    itself, so the redraft fixes exactly that.
+    itself, so the role writes it again with exactly that fixed.
 
     THE CODE IS JUDGED HERE TOO, as the door judges it: `reach` is what the builder will have, built
     by the one function every door builds it with (`runtime/builders_reach.py`) — the code at the
@@ -284,7 +284,7 @@ def in_a_room(project, harness, phase: str) -> Judge:
         refuse_a_model_here(phase)
         # A STOPPED TURN ASKS NOTHING MORE, its run is one the turn's stop can kill, and nothing
         # is read of a run that ended as the person pressed Stop (#1016): what the role's one
-        # `_ask` does, done here because these two calls do not pass it
+        # `_ask` does, done here because a call in a room does not pass it
         stop.checkpoint()
         with in_memory.scratch("beeverforge-card-") as room:
             # A Path, whatever the box does with a str: correct at every merge order, and harmless
@@ -334,7 +334,7 @@ def as_json(ask: Judge) -> Callable[[str], dict | None]:
 
 @dataclass(frozen=True)
 class OpenQuestion:
-    """A card the loop could not show yet, waiting for the person's answer to one question."""
+    """A card that was not shown yet, waiting for the person's answer to one question."""
 
     request: str
     ask: str
@@ -365,7 +365,7 @@ TAKEN, EXPIRED, REPLACED, TOLD = "taken", "expired", "replaced", "told"
 
 def held_question(key: str, *, project=None) -> OpenQuestion | None:
     """The question held under `key` — or None when there is none or it is too old. Read, not
-    taken: the answer closes it (`close_question`) once its redraft is in hand.
+    taken: the answer closes it (`close_question`).
 
     THE STORE'S RECORD FIRST (#452), so the process the answer reaches — a restarted worker, a
     second one — finds the question another process asked. This process's copy decides only where
@@ -386,13 +386,10 @@ def held_question(key: str, *, project=None) -> OpenQuestion | None:
 
 
 def close_question(key: str, *, project=None) -> None:
-    """The question held under `key`, closed: answered, or declined.
+    """The question held under `key`, closed: answered.
 
-    CLOSED WITH THE REDRAFT IN HAND, NOT WHEN IT IS READ (#452). The redraft is minutes of
-    model calls, and a worker that dies in them has its turn run again on another
-    (`conversation.TURN_RETRY`). A question closed on read was gone for that retry, and the
-    person's answer reached it as a new message: the restart this record exists for, inside one
-    turn."""
+    Its one caller (`roles/open_questions.py::_answer_held`) has read the question first, and
+    hands the draft it was held on to the role in the same answer, to write the card."""
     _OPEN.pop(key, None)
     if project is None:
         return

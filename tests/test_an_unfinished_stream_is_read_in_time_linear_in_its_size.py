@@ -151,3 +151,11 @@ def test_a_pass_at_its_turn_cap_with_no_final_message_goes_on_to_recovery(git_be
 
     assert builder.recovered, (result.state, result.note)
     assert result.state is JobState.PR_OPEN, (result.state, result.note)
+
+
+@pytest.mark.parametrize("options", [3, True, None, "A or B", {"A": "x"}])
+def test_options_that_are_not_a_list_are_no_question_and_raise_nothing(options):
+    """`parse_decision` never raises (#1336): the block before it is still the one read."""
+    bad = "\n```json\n" + json.dumps({"question": "q", "options": options}) + "\n```"
+    assert parse_decision(bad) is None
+    assert parse_decision(ASKED + bad).question == QUESTION["question"]
