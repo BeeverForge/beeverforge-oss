@@ -204,11 +204,11 @@ def untold(project, conversation: str) -> str:
 
 def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str | None:
     """What the session writes to tell `facts`: "" for nothing, None when it could not. No raise."""
-    from beeverforge.product import stop
+    from beeverforge.product import engine, stop
     from beeverforge.product.module import ProductModule
 
     name = getattr(project, "name", "?")
-    desk = None
+    desk = module = None
     try:
         module = ProductModule(project)
         if not module.context().available:
@@ -267,6 +267,9 @@ def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str 
     except Exception as exc:  # noqa: BLE001 — the delivery stands; only its wording falls back
         log.warning("BEEVERFORGE_NEWS_NOT_BY_THE_SESSION project=%s conversation=%s: %s", name,
                     conversation, str(exc)[:300])
+    finally:
+        # the sources it read are held until then, and a held source is read as it was (#92)
+        engine.release(module)
     # nothing to keep for later of a conversation deleted while it was told
     return "" if desk is not None and desk.deleted() else None
 
