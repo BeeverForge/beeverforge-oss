@@ -13,8 +13,7 @@ that identity: a different file under the same number is not the requirement it 
 A loop opened before this, with no path, resolves by its number as it always did.
 
 Driven on real parts: the module's promise and the card's door's own effect (`loops.owe`) over the
-ledger on SQLite, the real chat turn and staging for the "did not work", the real local tracker.
-The model is the one thing stood in for (the judge, recorded).
+ledger on SQLite, the real local tracker.
 """
 
 from __future__ import annotations

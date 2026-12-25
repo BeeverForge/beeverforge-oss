@@ -16,7 +16,6 @@ import yaml
 from beeverforge.roles import open_questions
 from tests.a_product_session import ADMIN, OUTSIDER, ROOM, Session, git_bed, session  # noqa: F401
 from tests.test_an_act_that_spends_is_done_on_an_order_or_on_a_yes_to_what_was_shown import _cards
-from tests.test_the_product_roles_tools_refuse_before_they_write import AGREED, CARD, _board
 
 
 @pytest.fixture(autouse=True)
@@ -49,20 +48,6 @@ def test_an_order_of_a_card_not_on_the_board_is_refused(session):
     session.wrote("put #99 first")
     text, refused = session.call(session.desk(), "order_cards", cards=["99"])
     assert refused and "Not on it: #99" in text
-
-
-
-
-# ── a check by hand ─────────────────────────────────────────────────────────────────────────────
-
-def _checked_by_hand(session: Session) -> str:
-    card = {**CARD, "title": "Pack: printed as the paper form",
-            "criteria": [{"must": "the printed pack matches the paper form",
-                          "proof": "manual-verify"}]}
-    text, refused = session.call(session.desk(turn="card"), "write_cards", cards=[card],
-                                 fault=True, requirement_number=AGREED)
-    assert not refused, text
-    return next(str(t.number) for t in _board(session) if t.title == card["title"])
 
 
 

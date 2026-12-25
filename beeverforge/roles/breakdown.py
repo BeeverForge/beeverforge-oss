@@ -458,6 +458,7 @@ class _Work:
         """What the session is told: whose yes this is, the requirement whole, what there is, what
         is missing, and how to say what it writes no card for."""
         from beeverforge.product.language import recorded
+        from beeverforge.product.module import _written_rules_said
 
         number, written_in = f"REQ-{self.number:04d}", recorded(self.project)
         only = self.named is not None
@@ -483,6 +484,7 @@ class _Work:
             self._passage(),
             f"Cards there already for it. What one of them carries is not written again:\n{there}"
             if there else "No card was written for it yet.",
+            _written_rules_said(self.module),
             (("ONLY THESE PARTS were asked for, and no other card may be written. Each is one "
               "card, or is answered with `no_card_for`:\n" if only else
               "Parts of it known to have no card. Write each, or answer for it with "

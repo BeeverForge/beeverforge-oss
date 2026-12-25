@@ -521,6 +521,7 @@ def test_a_registry_that_still_says_the_product_role_writes_the_cards_loads_and_
     plain = role_session.page_of(world.project), [t.name for t in tools(world)]
     ProjectRegistry().set_mode("acme", "cards.author", "product")
     with caplog.at_level(logging.WARNING, logger="beeverforge.registry"):
+        ProjectRegistry().list()            # read twice, said once
         [said] = [one for one in ProjectRegistry().list() if one.name == "acme"]
         ProjectRegistry().list()  # read on every tick: said once, not at each
     assert said.cards.author == "product"

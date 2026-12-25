@@ -11,13 +11,15 @@ Four roles. Three of them judge, one writes code.
 |---|---|---|---|
 | **executor** | *how* to implement | ephemeral box | `beeverforge/org_defaults/roles/executor.md` |
 | **reviewer** | whether the diff meets what was agreed | ephemeral box | `beeverforge/adapters/reviewer/harness.py` → `build_review_prompt` |
-| **tech lead** | what to do when something stops | worker | `beeverforge/org_defaults/roles/techlead.md` |
-| **product** | *what* to build and why | worker | `beeverforge/org_defaults/roles/product.md` |
+| **tech lead** | what to do when something stops | worker | `beeverforge/roles/instructions/techlead.md`, and `techlead_cards.md` when it writes cards |
+| **product** | *what* to build and why | worker | `beeverforge/roles/instructions/product.md` |
 
 Three of the four read a file that ships with the package; the reviewer's is **built**, and that
 is deliberate rather than an omission. Its prompt has to quote the spec and the diff of the job in
 front of it, so there is nothing to put in a file — and keeping it in one harness-agnostic
 function is what stops each engine growing its own idea of what a review is.
+
+The older pages `org_defaults/roles/techlead.md` and `product.md` are still read by a few one-off questions (the diagnosis of an impediment; the product role's survey of the code).
 
 Which engine (harness) serves each role is configuration, not code: `harness: codex` on one line,
 or one per role (ADR-0018). **Four harnesses ship**, and the list is one table —
@@ -86,24 +88,14 @@ commitment.
 | *"I tried it — the button is still under the menu"*, about a change waiting on you | another pass, with the card's criteria as the bar it must meet — drafted from the conversation | corrects the card's criteria (the old ones kept in a comment) and sends one more pass on the same change. Confirmed by the person who asked for the card, needing no `admins` entry; the same act is **Send back for another pass** on the card. Past the project's `adjust_passes`, it says a person decides now, and sends nothing (#448) |
 | *"That's it — it works the way I asked"*, about a change waiting on you | your yes, recorded against the version you tried in its preview | records who accepted which head (`card_accepted` in the metrics store) and notes it on the card; the person merging sees it. Under `merge_policy: auto` with `preview.required`, when the look is all that holds the merge, it gives the gate its merge. Refused by name when nothing was tried or the change moved since; the same act is **This is it — accept** on the card (#448) |
 
-**A breakdown sizes every card before it files it.** Before drafting, the breakdown reads, from
-the checkout mounted for the turn (`beeverforge/product/sizing.py`), what each source repository
-declares, and hands it to the role as facts:
-
-- its ADR index (number, title, status, path), from the records its manifest's `docs.constraints`
-  names — the ones the job's executor is held to — or, when nothing is declared, from the usual ADR
-  directories;
-- its conventions, the files `docs.guidelines` and each component's `guidelines` name, at most 6
-  files of 1500 characters each, the rest named by path;
-- the gates its manifest declares. The project's own source is read where the registry says its
-  manifest lives (`manifest_path`), validated as a job validates it; every other source is read at
-  `.beeverforge/project.yaml`.
-
-The prompt then sizes every card as one change that can pass every declared gate, split along the
-ADRs' boundaries, with a new dependency that needs cross-language tests on its own card, and UI and
-backend split when both are large. When a repository's ADRs, conventions or manifest could not be
-read, the prompt says so and why, and the breakdown goes on without them; a declared ADR path that
-finds nothing is said as "could not be shown", never as "no ADRs".
+**What the repositories declare reaches the cards.** Where the tech lead writes the cards, its
+session reads the source under `src/` and is told where each repository's declared written rules
+are: the guideline files of `docs.guidelines` and of each component's `guidelines`, and the decision
+records `docs.constraints` names. Paths only; it reads the ones that touch what a card changes. A
+card's criteria are also checked against the gates each repository's manifest declares
+(`beeverforge/product/sizing.py`): the project's own source is read where the registry says its
+manifest lives (`manifest_path`), every other source at `.beeverforge/project.yaml`. A repository
+that cannot be read stops nothing.
 
 ### What it never does
 
@@ -223,7 +215,7 @@ because it holds a particular installation's coordinates. It lives wherever
 
 | I want to change | file |
 |---|---|
-| a role's doctrine | `beeverforge/org_defaults/roles/*.md` |
+| a role's doctrine | `beeverforge/roles/instructions/*.md` for the tech lead and the product role; `beeverforge/org_defaults/roles/*.md` for the rest and the one-off questions |
 | what a review asks for | `beeverforge/adapters/reviewer/harness.py` → `build_review_prompt` |
 | how the agent speaks to the client | `beeverforge/product/voice.py` — `AUDIENCE_RULES` and the fixed sentences |
 | what the product role is told, and the acts it can call | `beeverforge/roles/instructions/product.md` and `beeverforge/roles/product_tools.py` |
