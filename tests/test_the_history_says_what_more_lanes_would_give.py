@@ -9,16 +9,13 @@ The pure half (`lane_history.from_changes`) is held on the script's arithmetic a
 of a second and a third lane; the git half on the shape `the_git_bed.a_repository_with_a_lane_history`
 builds (a bot's change, a 41-file change, an empty commit and a merge), on the options the platform
 reads git with, and on an unreadable or short history being said and never raised. The last rows
-hold the command (`beeverforge autonomy`) and the panel (`/api/metrics`'s autonomy block, drawn by
-`_renderAutonomy`) to one function's answer, and hold a one-lane project's scan to reading no
-history at all.
+hold the command (`beeverforge autonomy`) and the API (`/api/metrics`'s autonomy block) to one function's answer,
+and hold a one-lane project's scan to reading no history at all.
 """
 
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -487,65 +484,6 @@ def test_a_short_or_unreadable_history_on_the_command_is_said_and_exits_zero(mon
     block = json.loads(unread.stdout)["lane_history"]
     assert (block["readable"], block["enough"], block["reason"]) == (False, False, "unread")
     assert "could not be read" in block["said"]["headline"]
-
-
-def _panel_autonomy(payload: dict) -> str:
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not on PATH — the panel's JavaScript cannot be executed here")
-    from tests.test_a_refusal_is_not_an_answer import CODE, _function
-
-    esc = next(line for line in CODE.splitlines() if line.startswith("const esc="))
-    program = "\n".join([
-        'const nodes={"#dAuto":{innerHTML:""}};',
-        'function $(s){return nodes[s]||null}',
-        esc,
-        _function("_renderAutonomy"),
-        f"_renderAutonomy({json.dumps(payload)});",
-        'console.log(JSON.stringify(nodes["#dAuto"].innerHTML));',
-    ])
-    done = subprocess.run([node, "-e", program], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr[-1200:]
-    return json.loads(done.stdout)
-
-
-def test_the_panel_draws_the_lane_history_from_the_servers_words():
-    labels = {"title": "LH-TITLE", "second": "LH-SECOND", "third": "LH-THIRD", "hot": "LH-HOT",
-              "changes": "LH-CHANGES"}
-    said = {"labels": labels, "headline": "LH-HEADLINE", "second": "LH-SECOND-SAID",
-            "third": "LH-THIRD-SAID", "hot": "LH-HOT-SAID", "without_hot": "LH-WITHOUT-HOT"}
-    enough = {"readable": True, "enough": True, "changes": 41, "second_lane": 55,
-              "third_lane": 44, "hot": 1, "said": said}
-    page = {"readable": True, "said": {"headline": "AUTONOMY", "labels": {}},
-            "lane_history": enough}
-
-    drawn = _panel_autonomy(page)
-
-    for text in ("LH-TITLE", "LH-HEADLINE", "LH-SECOND", "LH-SECOND-SAID", "LH-THIRD",
-                 "LH-THIRD-SAID", "LH-HOT", "LH-HOT-SAID", "LH-CHANGES", "LH-WITHOUT-HOT"):
-        assert text in drawn, f"the panel dropped {text!r} from the reading"
-    assert ">55%</div>" in drawn and ">44%</div>" in drawn
-    assert ">1</div>" in drawn and ">41</div>" in drawn
-
-    for lane in (
-        {**enough, "enough": False, "changes": 3,
-         "said": {**said, "headline": "LH-ONLY-3"}},
-        {**enough, "readable": False, "enough": False, "changes": 0,
-         "said": {**said, "headline": "LH-UNREAD"}},
-    ):
-        short = _panel_autonomy({**page, "lane_history": lane})
-        assert "LH-TITLE" in short and lane["said"]["headline"] in short
-        for detail in ("LH-SECOND", "LH-THIRD", "LH-HOT", "LH-CHANGES", "LH-SECOND-SAID",
-                       "LH-THIRD-SAID", "LH-HOT-SAID", "LH-WITHOUT-HOT"):
-            assert detail not in short, "a short history drew a lane figure"
-
-    portuguese = _panel_autonomy({
-        **page,
-        "lane_history": {**enough, "said": {
-            **said, "headline": "LH-FRASE", "labels": {**labels, "title": "LH-TITULO"}}}})
-    assert "LH-FRASE" in portuguese and "LH-TITULO" in portuguese
-    for word in ("second lane", "third lane", "hot path", "could not be read"):
-        assert word not in portuguese, f"{word!r} is welded into the page in one language"
 
 
 def test_a_project_with_one_lane_reads_no_history_in_its_scan(monkeypatch, tmp_path):

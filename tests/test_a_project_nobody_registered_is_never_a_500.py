@@ -87,7 +87,7 @@ def test_the_sweep_found_the_routes_it_is_for():
     """An enumeration that quietly finds nothing passes every case below."""
     gets = {r.path for r in GETS}
     assert {"/api/promote/{project}/{issue}", "/api/board/{project}",
-            "/api/jobs/{project}/{issue}/events", "/p/{project}"} <= gets
+            "/api/jobs/{project}/{issue}/events"} <= gets
     assert "/api/promote/{project}/{issue}" in {r.path for r in POSTS}
 
 

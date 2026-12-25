@@ -1,82 +1,26 @@
-"""The default front end is a module of its own, on the API contract alone, and the guide to
-building another one works (#22).
+"""The guide to building a front end works (#22).
 
-The API installs the front end and knows nothing else about the page; the front end takes from the
-server only what `/api/v1/vocabulary` publishes to anybody. The guide's example page is run here
-against the real routes, so a path or a field that changes under it fails this file.
+Its example page is run here against the real routes, so a path or a field that changes under it
+fails this file.
 """
 
 from __future__ import annotations
 
-import ast
 import json
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from beeverforge import frontend
 from beeverforge.api.app import app
 from beeverforge.contracts.project import Project
 from beeverforge.registry import ProjectRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs" / "reference" / "building-a-front-end.md"
-
-
-def _page_routes() -> list:
-    return [r for r in app.routes
-            if getattr(getattr(r, "endpoint", None), "__module__", "") == frontend.__name__]
-
-
-def test_every_page_address_is_the_front_ends_and_goes_away_with_it(monkeypatch):
-    paths = {r.path for r in _page_routes()}
-    assert paths == {"/", "/p/{project}", "/p/{project}/board", "/p/{project}/card/{ref:path}",
-                     "/p/{project}/pr/{ref}", "/p/{project}/preview/{ref:path}", "/logs",
-                     "/logs/{project}", "/logs/{project}/{issue}", "/product/{project}"}
-    monkeypatch.setenv("BEEVERFORGE_DEFAULT_FRONT_END", "off")
-    client = TestClient(app)
-    for path in paths:
-        answer = client.get(re.sub(r"\{[^}]+\}", "x", path))
-        assert answer.status_code == 404 and "BEEVERFORGE_DEFAULT_FRONT_END=off" in answer.text, path
-
-
-def test_the_api_module_does_not_name_the_page():
-    source = (ROOT / "beeverforge" / "api" / "app.py").read_text(encoding="utf-8")
-    assert "_read_panel" not in source and "panel.html" not in source
-
-
-def test_the_front_end_takes_from_the_server_only_what_the_contract_gives():
-    tree = ast.parse(Path(frontend.__file__).read_text(encoding="utf-8"))
-    taken = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
-    taken |= {a.name for node in ast.walk(tree) if isinstance(node, ast.Import) for a in node.names}
-    # the three modules the published vocabulary is made of, and no other part of the server
-    assert {name for name in taken if name.startswith("beeverforge")} == {
-        "beeverforge.api.events", "beeverforge.product.corpus",
-        "beeverforge.runtime.temporal.vocabulary"}
-
-    published = TestClient(app).get("/api/v1/vocabulary").json()
-    given = frontend._panel_vocabulary()
-    assert given.pop("alarm") == sorted(published["attention"])
-    assert given == {key: published[key] for key in given}
-
-
-def test_the_front_end_serves_its_page_without_the_api_module_or_the_engines_client():
-    code = ("import sys\n"
-            "from fastapi import FastAPI\n"
-            "from fastapi.testclient import TestClient\n"
-            "from beeverforge import frontend\n"
-            "app = FastAPI()\n"
-            "frontend.install_pages(app)\n"
-            "assert TestClient(app).get('/').status_code == 200\n"
-            "print([m for m in ('beeverforge.api.app', 'temporalio') if m in sys.modules])\n")
-    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "[]"
 
 
 def _example() -> str:

@@ -508,7 +508,7 @@ def test_an_addon_that_declares_nothing_is_shown_by_its_own_kind(a_project_watch
 
 
 async def test_and_it_reaches_the_payload_the_panel_draws(a_project_watched_by, monkeypatch):
-    """`panel.html` writes `"CI checks (" + d.ci_provider + ")"` from this field and nothing else."""
+    """The panel heads a run's CI checks with this field and nothing else."""
     project = a_project_watched_by(_acme_observer)
     monkeypatch.setattr(tv, "_memo_title", lambda desc: _async("t"))
     monkeypatch.setattr(tv, "_true_status",
@@ -855,20 +855,3 @@ def test_and_the_route_carries_it(tmp_path, monkeypatch) -> None:
     body = TestClient(api.app).get("/api/factory/podbeam").json()
 
     assert body["hosted_boards"] == api._hosted_boards() != []  # noqa: SLF001
-
-
-def _what_the_page_says() -> str:
-    """`panel.html` with its comments removed — what is left is what a browser runs and shows."""
-    text = (PACKAGE / "api" / "panel.html").read_text(encoding="utf-8")
-    text = re.sub(r"<!--.*?-->|/\*.*?\*/", "", text, flags=re.DOTALL)
-    return re.sub(r"""(?<![:"'])//[^\n]*""", "", text)
-
-
-def test_the_page_spells_no_board_and_draws_the_servers_list() -> None:
-    page = _what_the_page_says()
-    assert "this panel holds one itself" in page and len(page) > 100_000, "the how-to moved"
-
-    spelled = [name for name in boards.board_names(hosted=False) if name in page]
-
-    assert not spelled, f"panel.html spells {spelled}: an add-on's board is not in that sentence"
-    assert "f.hosted_boards" in page, "the how-to no longer draws the list the server sends"

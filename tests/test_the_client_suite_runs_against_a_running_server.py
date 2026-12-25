@@ -1,7 +1,7 @@
 """The core is held to its own client contract suite over HTTP (#37).
 
 A real `beeverforge serve` process on a free port, a seeded local board, and the command a third
-party runs, with the default front end's manifest. This is where the event stream is read through a
+party runs, with the manifest of a whole front end. This is where the event stream is read through a
 socket: its envelope, its ordering and its resume.
 """
 
@@ -76,16 +76,16 @@ def server(tmp_path):
         log.close()
 
 
-def test_the_default_front_end_holds_against_a_running_server(server):
+def test_a_whole_front_end_holds_against_a_running_server(server):
     address, env, cwd = server
 
     done = subprocess.run(
         [sys.executable, "-m", "beeverforge.cli", "conformance-client", address,
-         "--token-env", "CLIENT_TOKEN", "--param", "project=demo"],
+         "--manifest", str(ROOT / "tests" / "fixtures" / "a_front_end.json"), "--token-env", "CLIENT_TOKEN", "--param", "project=demo"],
         cwd=cwd, env=env, capture_output=True, text=True, timeout=180)
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "CONFORMANT — the default front end" in done.stdout
+    assert "CONFORMANT — a whole front end" in done.stdout
     # a fresh server: everything the first connection read is in the journal, so all of it comes
     # again on a resume — a count short of it is a loss, and "not checked" is no pass here
     stream = next(line for line in done.stdout.splitlines() if line.startswith("STREAM"))

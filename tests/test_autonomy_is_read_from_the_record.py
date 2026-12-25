@@ -399,23 +399,6 @@ def test_every_sentence_exists_in_both_languages_and_none_says_first_pass():
     assert "first pass" not in said and "primeira passada" not in said
 
 
-def test_the_panel_draws_the_servers_words():
-    """The tiles' labels and the sentences arrive in the project's language; the page keeps no
-    English of its own for them."""
-    from pathlib import Path
-
-    from beeverforge.api import app as api
-
-    page = (Path(api.__file__).parent / "panel.html").read_text()
-    drawn = page[page.index("function _renderAutonomy("):]
-    drawn = drawn[:drawn.index("\n}\n")]
-    assert "_renderAutonomy(d.autonomy)" in page
-    assert "a.readable===false" in drawn, "an unreadable store would draw as an empty record"
-    assert "a.conflicts_ended" in drawn and "s.endings" in drawn
-    for word in ("merged untouched", "before the record", "classified from the recorded note"):
-        assert word not in drawn, f"{word!r} is welded into the page in one language"
-
-
 def test_histories_is_cards_over_rows_already_read(store):
     life(store, "A", "promoted", "merged")
     life(store, "B", "promoted")

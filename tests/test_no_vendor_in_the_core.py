@@ -393,22 +393,6 @@ def test_the_panels_room_detects_a_mention_its_own_way(text, mentioned):
     assert mentions_the_role(text, _project()) is mentioned
 
 
-def test_the_ask_button_names_the_role_in_words_the_room_can_see():
-    """The product page's "Ask" is a question to the role: in the room it writes the mention into
-    the message itself — so everybody reading sees who it was for, and the server reads it from the
-    words like any other — unless the words already name the role; in a person's own conversation
-    it adds nothing, because everything there is for the role."""
-    from tests.test_the_panel_is_a_chat import _run
-
-    got = _run("""nodes['#prodAsk']=node();nodes['#prodThread']=node();
-      _pc.sock={readyState:1,send(x){sent.push(JSON.parse(x))}};_pc.live=true;_pc.project='books';
-      _pc.room=true;nodes['#prodAsk'].value='e o PDF?';askProduct();
-      nodes['#prodAsk'].value='@Product já pedi';askProduct();
-      _pc.room=false;nodes['#prodAsk'].value='só eu';askProduct();
-      return sent.map(s=>s.text)""", pathname="/product/books")
-    assert got == ["@po e o PDF?", "@Product já pedi", "só eu"]
-
-
 async def test_the_row_says_the_role_was_named_unless_its_transport_says_otherwise(monkeypatch):
     """`product_say` IS the role's own row, so calling it names the role — the CLI's `product say`
     and every direct caller. The panel's room is the one caller that knows better, and says so."""

@@ -936,10 +936,12 @@ on the new one). `docker compose down`, `stop` and `restart` cut it too, and
 ## Web panel (observability + management)
 
 ```bash
-beeverforge serve            # http://127.0.0.1:8787
+beeverforge serve            # the core's API, on http://127.0.0.1:8787
 ```
 
-A self-contained page (no build step) served by FastAPI. It reads the registry
+The panel is an image of its own in front of that API
+([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)), which the
+compose stack starts; the core serves no page. The API reads the registry
 (projects) and the job journal (what each job is doing, live via SSE) and triggers
 runs — it is a *view* over the journal, not a separate system. From the panel you
 can: register a project, trigger a job, watch the live event feed of the agent's

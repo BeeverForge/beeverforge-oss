@@ -50,7 +50,7 @@ import unicodedata
 #: THE ROLE'S HANDLES in a room, besides its own name: the word on the panel's dock button, and the
 #: role's function — words nobody in a room says to a person. The panel's room reads them as naming
 #: the role (`api/product_chat.py::mentions_the_role`), and writes the first in front of a room
-#: message that names nobody (`api/panel.html::pchatAddressed`).
+#: message that names nobody.
 HANDLES = ("po", "product")
 
 #: A MENTION: `@` and a name, not joined to a word before it (`a@b.com` is an address), with the

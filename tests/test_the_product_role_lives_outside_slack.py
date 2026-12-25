@@ -28,17 +28,14 @@ from __future__ import annotations
 
 import ast
 import copy
-import json
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
 import textwrap
 
 import pytest
 
-from beeverforge.product.corpus import status_words
 from tests.the_card_at_its_last_gate import at_its_last_gate
 from tests.the_tree_read_once import parsed
 
@@ -1510,229 +1507,6 @@ async def test_product_baseline_carries_the_workers_own_sentence(monkeypatch):
     assert outcome.data["url"] == "https://forge/pr/9" and outcome.data["existed"] is True
 
 
-# ── the PO can actually click it ─────────────────────────────────────────────────────────────────
-
-def _rows_named_by_the_panel() -> set[str]:
-    """Every `product_*` row the panel names, whatever the call shape.
-
-    Scanned by LITERAL rather than by `act("…")`, because the reading buttons go through a shared
-    helper and the row arrives as a variable — a scan written against one call shape stops seeing
-    the rows the moment somebody factors the duplication out, which is the refactor you WANT."""
-    html = (ROOT / "beeverforge/api/panel.html").read_text()
-    return set(re.findall(r"""["']\s*(product_[a-z_]+)\s*["']""", html))
-
-
-def _without_panel_comments(page: str) -> str:
-    """Keep the JavaScript the browser executes, not prose around the functions."""
-    page = re.sub(r"/\*.*?\*/", "", page, flags=re.S)
-    return "\n".join(re.sub(r"(^|\s)//.*$", r"\1", line) for line in page.splitlines())
-
-
-_PANEL_CODE = _without_panel_comments((ROOT / "beeverforge/api/panel.html").read_text())
-
-
-def _panel_function(name: str) -> str:
-    """Extract one complete production function for execution under node."""
-    start = _PANEL_CODE.index(f"function {name}(")
-    if _PANEL_CODE[max(0, start - 6):start] == "async ":
-        start -= 6
-    opening = _PANEL_CODE.index("{", start)
-    depth = 0
-    for pos in range(opening, len(_PANEL_CODE)):
-        if _PANEL_CODE[pos] == "{":
-            depth += 1
-        elif _PANEL_CODE[pos] == "}":
-            depth -= 1
-            if depth == 0:
-                return _PANEL_CODE[start:pos + 1]
-    raise AssertionError(f"could not find the end of panel function {name}")
-
-
-_PANEL_ESC = next(line for line in _PANEL_CODE.splitlines() if line.startswith("const esc="))
-
-
-def _requirements_views(*responses: dict) -> list[str]:
-    """Run the panel's loader and painter with API answers, returning rendered HTML.
-
-    This is deliberately the real `loadRequirements` and `paintRequirements`, with only the DOM
-    and action call stubbed. Calling the painter again after each load also makes the assertion
-    about the rendered page independent of the loader's incidental first paint.
-    """
-    node = shutil.which("node")
-    if not node:
-        pytest.skip(
-            "node is not on PATH — executable panel tests use the repository's skip behavior")
-
-    script = (
-        "const responses = " + json.dumps(responses) + ";\n"
-        "const nodes = {\"#prodReqs\": {innerHTML: \"\"}, "
-        "\"#prodCount\": {textContent: \"\"}};\n"
-        "let _prod = {project: \"acme\", reqs: null, reqMessage: \"\", "
-        "reqFindings: []};\n"
-        "function $(selector) { return nodes[selector] || null; }\n"
-        "async function act() { return responses.shift(); }\n"
-        # the words the page is handed at render time (#1335)
-        + "const VOCAB = {requirement_statuses: " + json.dumps(status_words()) + "};\n"
-        + _PANEL_ESC + "\n"
-        + _panel_function("loadRequirements") + "\n"
-        + _panel_function("paintRequirements") + "\n"
-        # the status table and the filed counts it draws from (#488)
-        + _panel_function("reqStatusRules") + "\n"
-        + _panel_function("reqFiledLine") + "\n"
-        + _panel_function("reqNotFiledWhy") + "\n"
-        + "(async () => { const views = [];\n"
-        + f"  for (let i = 0; i < {len(responses)}; i++) {{\n"
-        + "    await loadRequirements(); paintRequirements();\n"
-        + "    views.push(nodes[\"#prodReqs\"].innerHTML);\n"
-        + "  }\n  console.log(JSON.stringify(views));\n})();\n"
-    )
-    done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr[:800]
-    return json.loads(done.stdout)
-
-
-def test_requirements_panel_keeps_the_actions_diagnosis_and_findings():
-    """Execute the product panel against action answers and inspect what its page renders.
-
-    A refusal's sentence belongs to the action, while corpus findings belong to the successful
-    read even when there are no requirements. Both paths must escape data before putting it in the
-    DOM. The node check follows the executable panel tests beside this one and skips only where
-    that runtime is unavailable.
-    """
-    finding = {"level": "error", "message": "requirements.yaml is invalid",
-               "path": "requirements.yaml"}
-    views = _requirements_views(
-        {"ok": False, "message": "The requirements directory is missing.", "data": {}},
-        {"ok": False, "message": "", "data": {}},
-        {"ok": True, "message": "", "data": {"requirements": [], "findings": [finding]}},
-        {"ok": True, "message": "", "data": {
-            "requirements": [{"number": 7, "title": "Ship it", "status": "open"}],
-            "findings": [finding]}},
-        {"ok": True, "message": "", "data": {
-            "requirements": [],
-            "findings": [{"level": "error", "message": "<img src=x onerror=alert(1)>"}]}},
-    )
-
-    invented = "documentation repository may need a credential"
-    assert "The requirements directory is missing." in views[0]
-    assert invented not in views[0]
-    assert "I could not read the requirements." in views[1]
-    assert invented not in views[1]
-
-    assert "nothing written yet" in views[2]
-    assert "<b>error</b>" in views[2]
-    assert "requirements.yaml is invalid" in views[2]
-    assert "Ship it" in views[3]
-    assert "requirements.yaml is invalid" in views[3]
-
-    assert "<img" not in views[4]
-    assert "&lt;img src=x onerror=alert(1)&gt;" in views[4]
-
-
-def test_every_row_the_panel_NAMES_exists_in_the_catalogue():
-    """A misspelled row is a button that does nothing, and nothing anywhere says so — the POST
-    404s, the surface shows a refusal it cannot explain, and the client concludes the product
-    role is broken.
-
-    This is the half of "reachable" the generic `POST /api/act/{name}` cannot give you: the route
-    exists for every row, so a reachability guard written against the ROUTE is green while the
-    button points at nothing."""
-    from beeverforge import actions
-
-    named = _rows_named_by_the_panel()
-    assert named, "the panel names no product row at all — the scan has broken"
-    unknown = sorted(n for n in named if n not in actions.CATALOG)
-    assert not unknown, (
-        f"the panel offers {unknown}, which the catalogue does not have — those buttons 404")
-
-
-def test_the_POs_page_can_reach_what_the_role_can_DO_not_only_what_it_can_say():
-    """Five rows landed in one session and not one of them was reachable from `/product/<name>`.
-
-    That is this repository's signature defect — built, tested, reached by nothing — committed
-    five times in a row by the person writing the guards against it, because every reachability
-    check in the suite is satisfied by the generic action route. The PO's page is where a client
-    without a terminal and without Slack does their work; a capability that is not on it is one
-    they do not have."""
-    named = _rows_named_by_the_panel()
-    # THE FAST ONES ARE BUTTONS. `product_needs_action` and `product_baseline` are NOT, and that
-    # is a measurement rather than an omission: they await 20- and 40-minute workflows inside one
-    # HTTP request, which no deployment can be asked to hold open — the work carries on, the
-    # client reads a refusal, and the money is spent on a report nobody sees. They are
-    # `beeverforge product` verbs until the PO's surface has a way to be told something later;
-    # the panel's message feed
-    # is not it, because `_scope_of_path` classifies `/api/messages/` as FLOOR and a product
-    # credential is refused it.
-    expected = {"product_triage", "product_pending"}
-    missing = sorted(expected - named)
-    assert not missing, (
-        f"{missing} exist, are guarded, and cannot be reached by the client they were written "
-        f"for — the PO's page never names them")
-    # THE THREAD IS READ OVER THE PRODUCT CHAT'S SOCKET (#266 slice 5), not by the page naming
-    # `product_thread`: every subscription is handed the conversation from the transcript, under
-    # the same key rule — so the read is reached, and its row stays for the CLI
-    html = (ROOT / "beeverforge/api/panel.html").read_text()
-    chat = (ROOT / "beeverforge/api/product_chat.py").read_text()
-    assert "/api/product/stream" in html and "transcript.page(project, thread=key" in chat, (
-        "the PO's page cannot read the conversation it writes into")
-
-
-#: Rows whose EXPECTED duration outlives an HTTP request, with the measurement beside each. Named
-#: rather than derived, and the first attempt at deriving it is why: "the row dispatches a
-#: workflow" also condemns `product_say` (`product_ask` until #266 slice 2), which has shipped on
-#: this page for weeks and answers in under a minute. A `start_to_close_timeout` is a CEILING, not a duration — reading it as one
-#: makes the guard confidently wrong about the row it was not written for.
-_TOO_SLOW_FOR_A_BUTTON = {
-    # one `role.ask_json` per parked ticket, up to `limit` (module.py) — minutes, not seconds
-    "product_needs_action",
-    # one whole-repository agent survey, then a pull request (module.py) — tens of minutes
-    "product_baseline",
-}
-
-
-def test_the_panel_does_not_offer_a_pass_that_outlives_the_request():
-    """A button may not await work that outlives the request it was clicked in. On either of these
-    the client reads a refusal while the worker keeps spending, and the report is discarded — the
-    money is gone and nobody reads the answer.
-
-    THE RULE IS ABOUT THE DESIGN, NOT ABOUT A HOSTING PROVIDER, and the first version of this
-    docstring got that backwards: it opened with "App Runner drops a request at 120 seconds", so a
-    rule the framework must keep everywhere read as a fact about one deployment's vendor. This
-    product is sold as agnostic; a guard whose stated reason is our own bill is a guard the next
-    deployment is entitled to ignore.
-
-    The number varies and the failure does not: a proxy, a load balancer and a browser tab each
-    have their own ceiling, and a laptop lid has none at all. WORSE, `uvicorn` on a developer's
-    machine has no ceiling either — so a ten-minute request passes locally and fails wherever a
-    client actually runs, which is this repository's signature defect rather than a limitation.
-    120 seconds is simply where we measured it first.
-
-    They are `beeverforge product` verbs until the PO's surface has a way to be told something
-    later. The panel's message feed is not that way: `_scope_of_path` classifies `/api/messages/`
-    as FLOOR, so a product credential is refused it, and `bootProduct` never mounts the chat.
-
-    `product_say` is deliberately NOT here. It spends ONE pass and answers in under a minute; its
-    ten-minute ceiling is a bound on the pathological case, not a description of the normal one.
-    The difference between it and the two above is how many agent passes the verb spends, which
-    is the thing that was actually measured."""
-    offered = _rows_named_by_the_panel() & _TOO_SLOW_FOR_A_BUTTON
-    assert not offered, (
-        f"the panel offers {sorted(offered)}: the client waits two minutes, reads a refusal, and "
-        f"the pass they paid for finishes into nothing")
-
-
-def test_a_dropped_connection_does_not_leave_the_PRODUCT_page_dead():
-    """`act` awaits a POST. A dropped connection rejects it, and without a `finally` the handler
-    threw before restoring `_prod.busy` — every button on the surface then stayed disabled behind
-    a spinner that never stopped, with a reload the client had no reason to try as the only
-    remedy."""
-    html = (ROOT / "beeverforge/api/panel.html").read_text()
-    body = html.split("async function prodLook(")[1].split("\nasync function ")[0]
-    assert "finally{" in body.replace(" ", ""), (
-        "prodLook has no finally — one rejected fetch kills every button on the page")
-    assert "_prod.busy=false" in body.replace(" ", "").replace("_prod.busy = false", "_prod.busy=false")
-
-
 @pytest.mark.asyncio
 async def test_product_status_does_not_hand_the_client_the_TEAMS_diagnosis(monkeypatch):
     """Found by LOOKING at the PO's page, not by reading code — it renders in both themes, at the
@@ -1969,8 +1743,20 @@ def test_the_waiting_sentence_speaks_the_CLIENTS_language_and_no_slugs():
     assert waiting_on_you(count=1, language="fr-FR").strip()
 
 
+#: Rows whose EXPECTED duration outlives an HTTP request, with the measurement beside each. Named
+#: rather than derived, and the first attempt at deriving it is why: "the row dispatches a
+#: workflow" also condemns `product_say`, which answers in under a minute. A
+#: `start_to_close_timeout` is a CEILING, not a duration.
+_TOO_SLOW_FOR_A_BUTTON = {
+    # one `role.ask_json` per parked ticket, up to `limit` (module.py) — minutes, not seconds
+    "product_needs_action",
+    # one whole-repository agent survey, then a pull request (module.py) — tens of minutes
+    "product_baseline",
+}
+
+
 def test_the_slow_passes_have_a_door_even_though_the_panel_has_none():
-    """Taking the two long rows off the panel is only honest if they are reachable somewhere.
+    """Keeping the two long rows off a panel is only honest if they are reachable somewhere.
     Otherwise the fix for "a button that times out" is "a capability nobody can use", which is
     the same defect wearing a tidier face."""
     cli = (ROOT / "beeverforge/cli.py").read_text()

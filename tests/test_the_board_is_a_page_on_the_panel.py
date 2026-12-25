@@ -7,18 +7,12 @@ WHAT IS PROVEN HERE:
     fine and empty — because a surface that collapses them is how the factory once reported
     itself idle with a queue in front of it;
   · **watching is the row's answer, not the panel's guess**: a board that is cheap to re-read
-    says so through `Watchable`, and one that is silent is simply not watched;
-  · the page reaches the board through the action layer and gains no capability of its own.
+    says so through `Watchable`, and one that is silent is simply not watched.
 """
 
 from __future__ import annotations
 
-import pathlib
-
 import pytest
-
-PANEL = (pathlib.Path(__file__).resolve().parent.parent
-         / "beeverforge" / "api" / "panel.html").read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -218,99 +212,6 @@ def test_the_board_is_not_read_for_a_card_nobody_asked_for(deployment, tracker):
 
     tracker.create_ticket(title="one", body="")
     assert board_view("acme")["card"] is None
-
-
-# ── the page ────────────────────────────────────────────────────────────────────────────────────
-
-def test_the_deeper_addresses_are_SERVED(deployment):
-    """A bookmarked board must land on the board, not on the server's own not-found — which is
-    what a single-page app looks like when only its root is declared."""
-    from fastapi.testclient import TestClient
-
-    from beeverforge.api.app import app
-
-    client = TestClient(app)
-    for path in ("/p/acme", "/p/acme/board", "/p/acme/card/7"):
-        got = client.get(path)
-        assert got.status_code == 200, f"{path} is not served: {got.status_code}"
-        assert "<html" in got.text.lower(), f"{path} did not answer with the page"
-
-
-# ── the page's own logic, asserted STRUCTURALLY ─────────────────────────────────────────────────
-#
-# NAMED AS A LIMITATION RATHER THAN LEFT AS ONE. Nothing in this repository executes the panel's
-# JavaScript — there is no node in CI and no JS harness — so every guard over this file, this
-# slice's included, reads it as TEXT. That is strong enough to see a branch deleted or a literal
-# written back, and it is NOT strong enough to see a branch that runs wrongly. Measured: the first
-# run of this slice's mutation plan cut four of these behaviours and every text-scan stayed green
-# until the assertions below were made specific. Executing the page is its own card.
-
-def test_the_page_tells_an_unreadable_board_from_an_empty_one():
-    board = PANEL.split("function paintBoard()")[1].split("function _bcard")[0]
-    assert "d.columns === null" in board and "d.cards === null" in board, (
-        "the page renders a board it could not read the same way as one that is empty — the "
-        "collapse the three answers exist to prevent")
-
-
-def test_the_page_tells_an_unreadable_thread_from_an_empty_one():
-    thread = PANEL.split("function _bthread(c)")[1].split("\n}")[0]
-    assert "c.comments === null" in thread, "an unreadable thread reaches the reader as silence"
-    assert "!c.comments.length" in thread, "and an empty one is not stated as a fact"
-
-
-def test_the_page_polls_at_the_cadence_the_ROW_named():
-    watch = PANEL.split("function _bwatch()")[1].split("\n}")[0]
-    assert "poll_seconds" in watch, "the page invented a cadence instead of reading the row's"
-    assert "if(!every || every <= 0) return;" in watch, (
-        "a row that said nothing must not be polled at all")
-
-
-def test_every_write_on_the_board_is_an_action_row():
-    board = PANEL.split("// ══ THE BOARD")[1].split("function toast(")[0]
-    for row in ("card_move", "card_create", "card_comment", "card_edit", "card_close",
-                "card_reopen"):
-        assert f'act("{row}"' in board, f"the board writes {row} some other way"
-    assert "/api/board/move" not in board, "the page grew a verb of its own (ADR-0039)"
-
-
-def test_the_page_reaches_the_board_through_the_action_layer(deployment):
-    """The panel gains no capability of its own (ADR-0039). Every write on this surface is one of
-    the three rows the catalogue holds."""
-    for row in ("card_create", "card_move", "card_comment", "card_edit", "card_close",
-                "card_reopen"):
-        assert f'"{row}"' in PANEL, f"the Board never reaches {row}"
-    assert '"/api/act/"' in PANEL, "and it reaches them through the generic route"
-
-
-def test_the_page_asks_the_route_rather_than_the_adapters(deployment):
-    assert "/api/board/" in PANEL
-
-
-def test_the_board_pill_is_hidden_on_the_product_surface():
-    """As `#costs` is: a floor button on the product surface is one that can only fail."""
-    boot = PANEL.split("async function bootProduct()")[1].split("\n}")[0]
-    assert "#board" in boot and "display" in boot
-
-
-def test_the_page_watches_only_what_the_row_said_may_be_watched():
-    """The number, never a kind — the panel's standing rule, held over the page as well as the
-    route."""
-    assert "poll_seconds" in PANEL
-    for kind in ('"github"', '"jira"', '"azure_devops"', '"local"'):
-        assert f"pollKind === {kind}" not in PANEL
-
-
-def test_the_how_to_names_the_panels_own_board_first():
-    """FREE FIRST. The paragraph used to teach the three hosted boards and never mention that this
-    deployment can hold one — which is the default now."""
-    how_to = PANEL.split("board &amp; tracker")[1][:900] if "board &amp; tracker" in PANEL else ""
-    assert how_to, "the how-to paragraph is gone — the guard is measuring nothing"
-    # `hostedBoards` is where the hosted ones are said since 2026-09-19: the page joins the names
-    # the server reads off the board rows, and spells none itself.
-    assert how_to.index("this panel") < min(
-        (how_to.index(v) for v in ("GitHub", "Jira", "Azure", "hostedBoards") if v in how_to),
-        default=-1), (
-        "the hosted boards are named before the one that needs no account")
 
 
 # ── correcting a card, and taking it off the board (#150) ───────────────────────────────────────
@@ -593,27 +494,6 @@ def test_a_correction_says_what_pickup_would_make_of_the_corrected_card(deployme
     assert fixed.ok and fixed.data["refusal"] == "", fixed.message
 
 
-def test_the_page_asks_the_row_and_never_judges_a_card_itself():
-    board = PANEL.split("// ══ THE BOARD")[1].split("function toast(")[0]
-
-    # IN THE FUNCTION THAT RUNS WHILE TYPING, not merely somewhere on the page: opening an edit asks
-    # the row too, and a guard satisfied by that call let the live check be cut with nothing red.
-    live = board.split("function _bgate(){")[1].split("\n}\n")[0]
-    assert 'act("card_check", {project:_bd.project, title:f.title, body:_bbody()})' in live, (
-        "the form does not ask the gate about the draft on the screen")
-    assert 'prompt("What is the card called?")' not in board, "new card still asks for a title only"
-    for judged in ("acceptance criteria", "no criteria", "Given"):
-        assert f'.includes("{judged}")' not in board and f"/{judged}/" not in board, (
-            f"the page reads {judged!r} out of a card itself — a second rule")
-
-
-def test_a_repaint_does_not_rebuild_a_card_under_the_person_writing_it():
-    """`paintBoard` replaces the drawer's markup, so a board tick while a card was being corrected
-    rebuilt the form from the card as saved, and what had been typed was gone."""
-    refresh = PANEL.split("async function refreshBoard(){")[1].split("\n}\n")[0]
-
-    assert "_bd.form ||" in refresh, "the board repaints over a card that is being written"
-
 # ── a card the product role opened is the product owner's (#150, decided 2026-09-16) ─────────────
 
 def _opened_by_product(kind: str) -> str:
@@ -716,7 +596,9 @@ def test_a_card_that_could_not_be_READ_is_not_changed_blind(deployment, tracker,
     assert not out.ok and "could not be read" in out.message, out.message
 
 
-def test_the_drawer_offers_no_button_the_row_would_refuse(deployment, tracker):
+def test_the_card_says_who_opened_it_so_no_button_the_row_refuses_is_offered(deployment, tracker):
+    """#150 keeps the edits of a card the product role opened the product owner's: a drawer that
+    was not told who opened it would offer an edit the row refuses."""
     from beeverforge.api.app import _card_detail
 
     theirs = _in_backlog(deployment, tracker, _opened_by_product("request"))
@@ -724,13 +606,6 @@ def test_the_drawer_offers_no_button_the_row_would_refuse(deployment, tracker):
 
     assert _card_detail(tracker, theirs)["opened_by_product"] == "request"
     assert _card_detail(tracker, ours)["opened_by_product"] == ""
-    drawer = PANEL.split("function paintCard(){")[1].split("\nfunction ")[0]
-    assert '_bcontrols(c, "board")' in drawer, "the drawer no longer draws the card's controls"
-    controls = PANEL.split("function _bcontrols(c, where){")[1].split("\nfunction ")[0]
-    edit = controls[:controls.index("boardEditCard()")]
-    assert "!c.opened_by_product" in edit.splitlines()[-1] + edit.splitlines()[-2], (
-        "the drawer offers EDIT before asking who opened the card (#150 keeps edits the product "
-        "owner's)")
 
 
 # ── the note says which part of the card moved (#150: "naming who changed which section") ───────

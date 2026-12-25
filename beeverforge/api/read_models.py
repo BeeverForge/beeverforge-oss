@@ -1,8 +1,8 @@
 """What each read of the front-end API answers, as a model (#678, slice a).
 
 The routes in `app.py` answered `-> dict`, so the description FastAPI serves said "an object" for
-the floor, the board and the inbox alike, and a screen of one's own had to read `panel.html` to
-learn what any of them carries. Each read route now declares one of these as its
+the floor, the board and the inbox alike, and a screen of one's own had to read another screen's
+code to learn what any of them carries. Each read route now declares one of these as its
 `response_model`, and the description names its fields.
 
 THE BODIES DID NOT CHANGE, AND TWO RULES KEEP IT SO:

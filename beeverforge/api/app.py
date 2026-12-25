@@ -1,8 +1,8 @@
-"""The web panel — observability + management over the job journal.
+"""The core's API — observability + management over the job journal.
 
 Not a new system: it reads the registry (projects) and the JobEvent journal (what
-each job is doing, live) and triggers runs into the worker. The self-contained HTML
-panel is served at `/`. Run with `beeverforge serve`.
+each job is doing, live) and triggers runs into the worker. It serves no page: the panel is an
+image of its own in front of it (ADR-0059). Run with `beeverforge serve`.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ from fastapi.responses import (
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.routing import Match, WebSocketRoute, compile_path
 
-from beeverforge import __version__, actions, doors, former_names, frontend
+from beeverforge import __version__, actions, doors, former_names
 from beeverforge.adapters.abilities import FORGE
 from beeverforge.api import event_feed, event_follow, read_models
 from beeverforge.api.events import ENDED
@@ -222,8 +222,8 @@ async def _panel_gate(request: Request, call_next):
 
     The credential may arrive as a Bearer header (fetch), a same-origin cookie, or a
     ?token= query param — the last because EventSource (SSE) cannot set headers. Nothing
-    configured → open (the local-development posture). The HTML shell (/ and /p/*) stays
-    open; it is useless without a credential for the API.
+    configured → open (the local-development posture). A front end's own files stay open; they
+    are useless without a credential for the API.
 
     IT GATES SCOPE TOO, AND HAS TO. `perform` refuses a scoped credential the rows outside its
     area — but that is the WRITE path, and #98's whole point is a business analyst "who has no
@@ -251,7 +251,7 @@ async def _panel_gate(request: Request, call_next):
 # ── A PREVIEW OF THE PRODUCT, ON HOSTS OF ITS OWN (ADR-0050 D7) ─────────────────────────────────
 #
 # Registered AFTER the gate, which makes it the OUTER middleware: a request for any host under the
-# preview domain is answered here and never reaches the gate, the panel's routes or its page — and
+# preview domain is answered here and never reaches the gate or the panel's routes — and
 # a request for the panel never reaches a preview. A preview's door is a key minted by
 # `/api/preview/<project>/<unit>` for somebody the panel already let in, exchanged on the
 # service's host for a cookie that exists only there.
@@ -1116,8 +1116,8 @@ def _why_unavailable(provider) -> str:
 
 
 def _gated(path: str) -> bool:
-    """Whether the gate has anything to say about `path`. The HTML shell (/ and /p/*), the login
-    doors and the health check are open by design: useless, or necessary, without a credential."""
+    """Whether the gate has anything to say about `path`. The login doors and the health checks are
+    open by design: necessary without a credential."""
     return path.startswith("/api/")
 
 
@@ -1160,8 +1160,8 @@ async def _ask_the_gate(path: str, credential: str, query: str = "",
 
     AN UNGATED PATH NEVER TAKES A THREAD. The default executor has `min(32, cpus + 4)` workers,
     shared with the streams' snapshots. When every one is held by an ask that waits, the next
-    ASK queues — behind other asks, never in front of the loop — and the shell, the login page
-    and the health check, which present nothing, must not queue with it."""
+    ASK queues — behind other asks, never in front of the loop — and the login page and the
+    health check, which present nothing, must not queue with it."""
     if not _gated(path):
         return None
     return await asyncio.to_thread(_gate_verdict, path, credential, query, method, facts)
@@ -1507,8 +1507,8 @@ API_V1 = "/api/v1"
 
 def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None = None):
     """Serve a typed read at `/api/v1/…` and at `path`, its unversioned alias, marked deprecated in
-    the API's description. ONE HANDLER, ONE MODEL, both addresses: the default front end calls the
-    alias and is answered the body the versioned read answers. The alias period and what ends it
+    the API's description. ONE HANDLER, ONE MODEL, both addresses: a client still
+    on the alias is answered the body the versioned read answers. The alias period and what ends it
     are in `docs/reference/the-front-end-api.md`.
 
     `refusals` are the statuses the read itself refuses with, each with when — described on both
@@ -5295,7 +5295,7 @@ async def temporal_act(project: str, issue: str, body: ActBody, request: Request
     question.
 
     A MAPPING NOW, not an implementation (C-23). It keeps its URL and its response shape because
-    the default front end and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the
+    front ends and ADR-0010 both name them, and it forwards to the same `resume`/`skip` rows the
     Slack bot and `beeverforge act` reach. That is the whole point: this route and the Slack verb used to
     be two independent pieces of code for one decision, and the panel's `choice` — the key of the
     option the job actually offered — existed on this side only."""
@@ -6207,9 +6207,6 @@ async def _preview_act(name: str, project: str, unit: str, request: Request) -> 
 
 _NO_CACHE = {"Cache-Control": "no-store"}  # nothing answered with this is ever served stale
 
-#: The default front end is a module of its own (#22); the API only installs it.
-frontend.install_pages(app)
-
 
 # ── the login, for a provider that has one (#33) ────────────────────────────────────────────────
 #
@@ -6574,15 +6571,12 @@ def auth_logout(request: Request):
     return response
 
 
-frontend.install_log_and_product_pages(app)
-
-
 # ── what a supervisor asks (#681) ───────────────────────────────────────────────────────────────
 #
 # OUTSIDE `/api/`, so the gate never stands in front of them: a supervisor asks whether the process
 # is alive and whether it can work without a credential, and is told nothing a stranger may not
-# know (`observability/health.py`). NOT PAGES either, so they answer with the default front end
-# off. The version is a fact about the deployment and is asked under `/api/`, like the rest.
+# know (`observability/health.py`). The version is a fact about the deployment and is asked under
+# `/api/`, like the rest.
 
 @app.get(health.LIVE_PATH)
 async def healthz() -> JSONResponse:

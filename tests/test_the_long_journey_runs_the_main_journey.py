@@ -1125,7 +1125,7 @@ def test_the_stack_shares_no_name_port_or_folder_with_an_installation(tmp_path):
     assert worker["BEEVERFORGE_TOOLBOX_VOLUME"] == config["volumes"]["beeverforge_toolbox"]["name"]
     assert worker["BEEVERFORGE_PANEL_CONTAINER"] == f"{made.name}-core"
     ports = [int(p["published"]) for s in services.values() for p in s.get("ports", [])]
-    assert len(ports) == 4 and not set(ports) & {8787, 8786, 8080, 7233}
+    assert len(ports) == 3 and not set(ports) & {8787, 8080, 7233}
     binds = [v["source"] for s in services.values() for v in s.get("volumes", [])
              if v["type"] == "bind" and v["source"] != "/var/run/docker.sock"]
     assert binds and all(b.startswith(str(made.root)) for b in binds), binds

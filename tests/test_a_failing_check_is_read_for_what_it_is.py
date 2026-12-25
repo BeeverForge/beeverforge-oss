@@ -24,9 +24,6 @@ about the code, is there evidence — at every layer that answers one of them:
 from __future__ import annotations
 
 import json
-import re
-import shutil
-import subprocess
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -765,22 +762,3 @@ async def test_the_job_detail_reads_the_rows_the_way_the_watch_does(monkeypatch)
     assert rows == [{"name": "Work item linking", "bucket": "fail", "state": "rejected",
                      "blocking": False, "advisory": True, "kind": "process", "url": "",
                      "remedy": ""}]
-
-
-def test_the_panel_does_not_draw_an_advisory_check_as_a_red_gate():
-    """Executed, not read: the page's own `_ciChips`, fed one advisory and one blocking row."""
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not on PATH")
-    page = (ROOT / "beeverforge/api/panel.html").read_text()
-    consts = re.search(r"const _CIB=[^\n]*\n", page)
-    body = page[page.index("function _ciChips("):page.index("\nfunction _sev(")]
-    rows = [{"name": "Work item linking", "bucket": "fail", "advisory": True, "kind": "process"},
-            {"name": "build", "bucket": "fail", "advisory": False, "kind": "code"}]
-    script = ("const esc=s=>String(s);\n" + consts.group(0) + body
-              + f"\nconsole.log(JSON.stringify(_ciChips({json.dumps(rows)}).split('</span>')));")
-    got = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
-    assert got.returncode == 0, got.stderr[:400]
-    advisory, blocking = json.loads(got.stdout)[:2]
-    assert "b-err" not in advisory and "advisory" in advisory
-    assert "b-err" in blocking and "advisory" not in blocking

@@ -1,10 +1,10 @@
 # The front end's API — what a screen built on BeeverForge may rely on
 
 BeeverForge's core serves an API, and the panel is a **front end** on it: a page that uses this API
-and nothing else (#561). A deployment may turn the panel off (`docs/configuration.md`, "The default
-front end, on or off") and build screens of its own on the same API. This document is that API's
-contract: the credentials, the refusals, every route, and the streams. To build a screen of your
-own, start with [building-a-front-end.md](building-a-front-end.md).
+and nothing else (#561). The core serves no page itself. A deployment may run without the panel and
+build screens of its own on the same API. This document is that API's contract: the credentials,
+the refusals, every route, and the streams. To build a screen of your own, start with
+[building-a-front-end.md](building-a-front-end.md).
 
 The routes a release answers are published with it in
 [integration-contract.json](integration-contract.json), which CI writes again from the code and
@@ -24,9 +24,9 @@ not publish is added here first, for any front end to read (ADR-0059 D5). Its RE
 
 What the routes **answer** is checked by the client contract suite, which ships in the package:
 `beeverforge conformance-client <address>` holds a client's manifest (the routes, fields and event
-kinds it uses) against a running API, and reads the event stream. The core's own tests hold the
-default front end to it. [The client contract suite](the-client-contract-suite.md) is the guide for
-a screen of one's own.
+kinds it uses) against a running API, and reads the event stream. The core's own tests run it over
+the manifest of a whole front end. [The client contract suite](the-client-contract-suite.md) is the
+guide for a screen of one's own.
 
 ## 1. Credentials
 
@@ -340,9 +340,8 @@ the rubric, 0 to 4, `null` when it did not score every one). An attempt that rec
 and the configuration in force now is never shown in its place. `acceptance` is `null`: the result
 per acceptance criterion of the card is on the pull request, not in these records.
 
-**Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), served
-whether or not the default front end is on, and the same description is committed with the code
-as [`openapi.json`](openapi.json), its `info.version` the package's version. Every read under
+**Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), and the same
+description is committed with the code as [`openapi.json`](openapi.json), its `info.version` the package's version. Every read under
 `/api/v1/` declares the model it answers in, so the description names its fields. Every other JSON
 read under `/api/` is one of the deliberately unversioned reads below, which declare no model: the
 description names the route and its parameters and not every field, and a screen of its own should
@@ -524,7 +523,7 @@ model, each for the reason it gives. No test holds this list to the code: a JSON
 ### Versions, and the aliases
 
 **`/api/v1/` is the address a front end of its own builds on.** Each read that declares its model
-is served there, and its unversioned path — the one the default front end calls — answers the same
+is served there, and its unversioned path — the one the core's old page called — answers the same
 body from the same handler: it is an **alias**, marked `deprecated: true` in the description. A
 read added since, like `/api/v1/version`, is born under `/api/v1/` and has no alias. A
 credential reaches a versioned path exactly where it reaches its alias: the area of
@@ -748,8 +747,7 @@ and `data.differs` names the fields that differ.
 
 ### Outside `/api/`: what a supervisor asks
 
-Two routes answer **without a credential**, with the default front end on or off, so a container's
-healthcheck, an orchestrator's probe or a load balancer can ask them. The panel serves both on its
+Two routes answer **without a credential**, so a container's healthcheck, an orchestrator's probe or a load balancer can ask them. The panel serves both on its
 own port; the worker, which serves no other HTTP, answers both on `BEEVERFORGE_HEALTH_PORT` when it
 is set, on `BEEVERFORGE_HEALTH_HOST` (this machine's loopback unless the deployment says otherwise),
 once its boot's own steps are done (the compose file sets the port, and its healthchecks ask both
@@ -796,7 +794,7 @@ while it stays open: a credential that stops opening its path ends the stream.
 | stream | transport | frames | how it ends |
 |---|---|---|---|
 | `/api/stream` | WebSocket; `?project=<name>` to follow one project, or send `{"project": "<name>"}` to follow another without dropping it | JSON with a `kind`: `hello` (the tick, and `confined_to` for a confined caller), `update` (what changed for the project), `refused` (a re-subscription naming a project outside the confinement), `bye` (why it stopped) | closed with 1008 when the credential is refused, 1011 when nobody could be judged |
-| `/api/product/stream` | WebSocket; the default front end opens it on the cookie alone, with no credential in its address | JSON with a `kind`: `hello`, `subscribed`, `history`, `earlier` (the page before the one shown, answering `{"kind": "earlier", "before": <cursor>}`), `said`, `reply`, `reply_partial` (the answer so far, whole, at most every 150 ms), `status` (what the turn is doing), `staged`, `presence`, `ack`, `refused`, `resync`, `bye`; a page may send `{"kind": "stop", "id": <an id of its own>}` to end the answer in progress, and is answered by an `ack` under that `id`: `ok: true` with `state: "stopping"` when the stop was taken, `ok: false` with the reason in `text` when the answer is not this person's to stop, nothing is running, or the conversation could not be asked just then | the same codes |
+| `/api/product/stream` | WebSocket; a browser on the API's own origin opens it on the cookie alone, with no credential in its address | JSON with a `kind`: `hello`, `subscribed`, `history`, `earlier` (the page before the one shown, answering `{"kind": "earlier", "before": <cursor>}`), `said`, `reply`, `reply_partial` (the answer so far, whole, at most every 150 ms), `status` (what the turn is doing), `staged`, `presence`, `ack`, `refused`, `resync`, `bye`; a page may send `{"kind": "stop", "id": <an id of its own>}` to end the answer in progress, and is answered by an `ack` under that `id`: `ok: true` with `state: "stopping"` when the stop was taken, `ok: false` with the reason in `text` when the answer is not this person's to stop, nothing is running, or the conversation could not be asked just then | the same codes |
 | `/api/temporal/stream` | Server-sent events | a JSON frame of the jobs' state — the jobs, whether the poller runs, the build — on connect and whenever it changes; `"jobs": null` when the engine cannot be read | a named event, `ended`, with why: `signed_out`, `not_allowed` or `unavailable` |
 | `/api/jobs/{project}/{issue}/stream` | Server-sent events | the run's log events as they are written; a reconnect resumes from its `Last-Event-ID` (`v2-<n>`) | the same `ended` event |
 | `/api/v1/events` | Server-sent events; `Last-Event-ID` (or `?cursor=<id>`) to resume, `?product=<key>` or `?card=<project>/<ref>` to narrow | one JSON frame of the envelope [`events.schema.json`](events.schema.json) describes, with `id: <n>`; a cursor the kept journal does not cover is a `resync` frame | the same `ended` event |
@@ -870,9 +868,7 @@ alone, and so does what is said in a conversation not every reader of the produc
 
 ## 5. What is not here yet
 
-The page the core used to be opened on is a module of its own, `beeverforge/frontend.py`; it still
-ships with the API, in the same process and image, turned off on the compose stack, and is deleted at
-BeeverForge/beeverforge-panel#21. The guide to a front end of your own, with a minimal example, is
+The guide to a front end of your own, with a minimal example, is
 [building-a-front-end.md](building-a-front-end.md). A whole one is
 [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel) (above): the panel
 built outside this tree on this contract alone, which the compose file runs as the service `panel`.
@@ -880,5 +876,5 @@ Only the reads that declare
 their model are under `/api/v1/` (#678, #940); the actions and the deliberately unversioned reads
 (section 3) are not versioned yet. One stream sends the envelope
 [`events.schema.json`](events.schema.json) describes (section 4): `/api/v1/events`, with an `id` a
-client resumes from after a reconnect. The four streams above stay until the default front end has
+client resumes from after a reconnect. The four streams above stay until the panel has
 moved to it.

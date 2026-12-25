@@ -870,36 +870,6 @@ def test_a_wait_that_began_before_the_days_window_counts_from_the_window(tmp_pat
         (1, 3600, 3600, 100)
 
 
-def test_the_panel_draws_the_measurement_and_no_percentage_when_too_few(monkeypatch, tmp_path):
-    from tests.test_the_history_says_what_more_lanes_would_give import _panel_autonomy
-
-    labels = {k: f"LM-{k}" for k in ("title", "usable", "changed", "idle", "cards")}
-    said = {"labels": labels, "headline": "LM-HEADLINE", "changed": "LM-CHANGED",
-            "idle": "LM-IDLE"}
-    enough = {"enough": True, "cards": 9, "usable_pct": 80, "missed_pct": 33,
-              "idle_pct": 50, "said": said}
-    page = {"readable": True, "said": {"headline": "AUTONOMY", "labels": {}},
-            "lane_measure": enough}
-
-    drawn = _panel_autonomy(page)
-    for text in ("LM-title", "LM-HEADLINE", "LM-CHANGED", "LM-IDLE", ">80%</div>",
-                 ">33%</div>", ">50%</div>"):
-        assert text in drawn, text
-
-    too_few = _panel_autonomy({**page, "lane_measure": {
-        **enough, "enough": False, "usable_pct": None, "missed_pct": None, "idle_pct": None,
-        "said": {**said, "headline": "LM-TOO-FEW", "changed": "", "idle": ""}}})
-    assert "LM-title" in too_few and "LM-TOO-FEW" in too_few
-    for detail in ("LM-CHANGED", "LM-IDLE", "80%", "33%", "50%"):
-        assert detail not in too_few, f"a too-few-cards project drew {detail}"
-
-    no_wait = _panel_autonomy({**page, "lane_measure": {
-        **enough, "idle_pct": None, "idle_seconds": 0, "wait_seconds": 0,
-        "said": {**said, "idle": "No card waited for a lane in the recorded time, so no share "
-                                 "is given."}}})
-    assert "No card waited for a lane" in no_wait and ">—</div>" in no_wait
-
-
 # ── a project's records are forgotten with the project ──────────────────────────────────────────
 
 def test_a_projects_wait_records_are_forgotten_with_it(monkeypatch, tmp_path):

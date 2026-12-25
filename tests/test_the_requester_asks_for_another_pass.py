@@ -56,7 +56,7 @@ from beeverforge.runtime.temporal.io import (
 from tests.the_tree_read_once import parsed
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PANEL = (ROOT / "beeverforge" / "api" / "panel.html").read_text(encoding="utf-8")
+
 
 #: The person who asked for the card, the product admin, and somebody who is neither.
 ASKER, ADMIN, STRANGER = "ana-asked-77", "po-admin-12", "somebody-else-42"
@@ -606,52 +606,6 @@ def test_the_instruction_limit_is_the_one_the_workflow_cuts_at():
     assert INSTRUCTION_LIMIT == workflow._ADJUST_CHARS == catalog._ADJUST_MAX_CHARS
 
 
-def test_the_product_view_is_DRIVEN_open_the_card_send_it_back_see_the_answer_there():
-    """The card's control, executed under node on the page's own functions: offered with the
-    server's words, the person types what is still wrong and edits the bar, the row is
-    `product_adjust` with both, and the answer stays on the card."""
-    from tests.test_a_refusal_is_not_an_answer import run
-
-    words = {"close": "Close card", "remove": "Remove from the board", "confirm": "Confirm",
-             "cancel": "Cancel", "reason": "Why?", "ask_close": "c", "ask_remove": "r",
-             "note": "n"}
-    adjust = {"offered": True, "corrects": True, "left": 2, "passes": 2,
-              "criteria": ["There is a way to export the list"],
-              "words": {"adjust": "Send back for another pass", "send": "Send",
-                        "cancel": "Cancel", "instruction": "What is still wrong?",
-                        "criteria": "What must be true", "ask": "Say what is still wrong.",
-                        "note": "This change is waiting on you."}}
-    card = {"ref": "7", "readable": True, "title": "Export the list", "body": "asked",
-            "state": "open", "column": "In review", "opened_by_product": "request",
-            "started": True, "removes": True, "words": words, "adjust": adjust}
-    stubs = ("let _prod={project:'acme'},_bd={};"
-             "let _pv={board:undefined,boardMsg:'',card:null,ask:null,said:null,adjusting:null};"
-             f"const CARD={json.dumps(card)};const acts=[];"
-             "async function act(name,params){acts.push([name,params]);"
-             "if(name==='product_adjust'){CARD.adjust={offered:false};"
-             "return {ok:true,message:'sent #7 back for pass 1 of 2, to change: the button',"
-             "data:{}}}"
-             "return {ok:true,message:'',data:{cards:[{ref:'7',title:CARD.title,"
-             "column:'In review'}],card:params.card?CARD:null}}}")
-    got = run("nodes['#pvBoard']=node();"
-              "await pvCardOpen('7');const opened=nodes['#pvBoard'].innerHTML;"
-              "pvAdjustAsk();const asking=nodes['#pvBoard'].innerHTML;"
-              "_pv.adjusting.instruction='the button';"
-              "_pv.adjusting.criteria='It sits on the toolbar';await pvAdjustSend();"
-              "return {opened,asking,after:nodes['#pvBoard'].innerHTML,acts}",
-              "pvCardOpen", "pvCardRead", "paintPvBoard", "_bcontrols", "pvAdjustBlock",
-              "pvAdjustAsk", "pvAdjustSend", "pvAcceptBlock", "pvQueueBlock", stubs=stubs)
-
-    assert "Send back for another pass" in got["opened"] and "This change is waiting on you." in (
-        got["opened"]), got["opened"]
-    assert 'id="pv_instruction"' in got["asking"] and 'id="pv_criteria"' in got["asking"]
-    assert "There is a way to export the list" in got["asking"], "the bar is not there to edit"
-    assert ["product_adjust", {"project": "acme", "number": "7", "instruction": "the button",
-                               "criteria": "It sits on the toolbar"}] in got["acts"], got["acts"]
-    assert "sent #7 back for pass 1 of 2" in got["after"], "the answer did not stay on the card"
-    assert "Send back for another pass" not in got["after"], "a spent control is still offered"
-
-
 @pytest.mark.parametrize("left,offered", [(0, ["merge", "discard"]),
                                            (1, ["merge", "adjust", "discard"]),
                                            (None, ["merge", "adjust", "discard"])])
@@ -719,20 +673,6 @@ def test_address_spends_the_same_budget_and_the_inbox_survives_it_spent(tmp_path
     row = next(r for r in TestClient(app).get("/api/inbox").json() if r["kind"] == "merge")
 
     assert [o["key"] for o in row["options"]] == offered
-
-
-def test_the_floors_address_button_reads_the_same_number():
-    gate = PANEL.split('parked.action.kind=="merge_wait"')[1].split("} else if(parked)")[0]
-    assert "(a.can_address&&a.adjusts_left!==0?" in gate, (
-        "the Address button is drawn whatever passes are left")
-
-
-def test_the_floors_own_button_reads_the_same_number():
-    """The panel's floor row, read where it draws the gate's buttons: no pass left, no Adjust."""
-    gate = PANEL.split('parked.action.kind=="merge_wait"')[1].split("} else if(parked)")[0]
-    adjust = gate[gate.index("a.adjusts_left===0"):]
-    assert adjust.index('data-k="adjust"') < adjust.index("`)+"), (
-        "the Adjust button is drawn outside the condition on the passes left")
 
 
 # ── 6. the real job: the budget is read, and a job that predates it replays ────────────────────
