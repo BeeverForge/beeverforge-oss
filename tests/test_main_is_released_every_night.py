@@ -2674,7 +2674,7 @@ def test_a_missed_night_and_a_run_stopped_at_due_are_written_down():
     plan = _workflow()["jobs"]["plan"]
     assert _step(plan, "missed")["if"] == "steps.due.outputs.missed != ''"
     assert re.findall(r"steps\.([a-z-]+)\.outputs\.stopped", plan["outputs"]["stopped"]) == [
-        "kind", "due", "merge", "plan", "ci", "go"]
+        "kind", "due", "merge", "plan", "told", "ci", "go"]
 
 
 def test_the_second_try_runs_only_when_main_moved_and_the_tag_is_pushed_as_the_app():

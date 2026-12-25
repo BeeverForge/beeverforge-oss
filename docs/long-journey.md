@@ -12,10 +12,10 @@ are written and pass against doubles; none of 5 to 10 has run on a real model ye
 | 2 register and onboard | the product's people, `onboard --with-preview`, the proposed pull requests merged, the knowledge refreshed | every source onboarded; the system layer published and reading every source |
 | 3 ask | the requester asks; a proposal staged for them is confirmed | one requirement written, proposed, recording who asked |
 | 4 accept and break down | the requester accepts, then asks again for the card | cards filed once, each after the ones it builds on, each named in the conversation; no second set |
-| 5 start | the admin starts cards until pull requests wait in the web front end and the booking service | each ran in the box, its tests passed; a pull request is open in both repositories |
-| 6 preview | the requester opens the preview from the card | one preview holds both changes at their heads; the web front end answers; they are told it is ready |
+| 5 start | the admin starts the first card of the web front end and of the booking service | every card is in one of those two, and each has one, or the run ends before a card is started; each ran in the box, its tests passed, its pull request is in its repository |
+| 6 preview | the requester opens the preview from the card | one preview holds the waiting changes at their heads; the web front end answers; they are told it is ready |
 | 7 adjust | two changes asked for, one after the other | each is a new head and a rebuilt preview, and they are told |
-| 8 accept the change | the requester says yes on each card | the yes names the head the preview was built from, and the merge follows |
+| 8 accept the change | the requester says yes on each card; then each further card of a repository is started, previewed and accepted in turn | the yes names the head the preview was built from, and the merge follows |
 | 9 release | staging deployed; the requester releases; production deployed | staging and then production **answer** with the merged commits; the release tagged them; delivery is said |
 | 10 end state | | forge, engine, board and record agree; `doctor` green; no box, preview or zombie left; `certify deployment` writes a pack whose contents, schema and checksums hold |
 
@@ -44,8 +44,13 @@ The local forge runs no CI and deploys nothing, so the run plays the product's p
 staging once the jobs wait on the release, and production after it. The manifests declare both
 environments by health address, so the platform checks that they answer, **not which commit they
 run**; the run asks the running services that. The preview and staging are opened over HTTP, with
-no browser. A card that builds on one not yet merged is started with `force=yes`, so both changes
-wait together.
+no browser. A card that builds on one not yet merged is started with `force=yes`, so the changes of
+both repositories wait together.
+
+The platform assembles no preview of two open changes to one repository, so a second card of a
+repository is started only once the first is merged (stage 8). A card in `harbourline-pricing` or
+`harbourline-tracking`, which neither the preview nor the environments are built from, is a
+breakdown this run cannot drive: stage 5 ends it, saying which card.
 
 ## What the machine needs
 

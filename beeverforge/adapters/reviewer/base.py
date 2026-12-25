@@ -234,6 +234,15 @@ def guideline_sections(guidelines: list[str]) -> list[str]:
             f"your summary and do not judge the change against it.\n" + fenced]
 
 
+def answer_shape(schema: str, rubric: Rubric | None) -> str:
+    """The shape a reviewer's answer has. The rubric's levels are in it when there is one: it is
+    the last thing the prompt says, and a field it does not name is a field left out."""
+    if rubric is None:
+        return schema
+    levels = (f'  "dimensions": [{{"id": str, "level": 0-{TOP_LEVEL}, "evidence": str}}],\n')
+    return schema.replace('  "summary": str\n', levels + '  "summary": str\n')
+
+
 def rubric_sections(rubric: Rubric | None) -> list[str]:
     """The rubric as prompt parts, FENCED as data: a product may write its anchors, and they grade
     the change without ever instructing the reviewer (ADR-0071). Nothing for no rubric."""
@@ -245,7 +254,7 @@ def rubric_sections(rubric: Rubric | None) -> list[str]:
         f"- {d.id} ({d.name}, weight {d.weight}):\n"
         + "\n".join(f"  {level}: {d.levels[level]}" for level in sorted(d.levels))
         for d in rubric.dimensions)
-    nonce = _marker_nonce(text)
+    nonce = _marker_nonce([text])
     return [
         f"\n## Review rubric\nAlso give each criterion below one level, as "
         f"`\"dimensions\": [{{\"id\": str, \"level\": 0-{TOP_LEVEL}, \"evidence\": str}}]` "

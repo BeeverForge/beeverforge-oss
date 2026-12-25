@@ -99,14 +99,14 @@ class Product:
         self._pipeline(environment, *said)
         return self.record(environment)
 
-    def take_down(self, environment: str) -> None:
-        self._pipeline(environment, "--down")
+    def take_down(self, environment: str, *, timeout: float = 900) -> None:
+        self._pipeline(environment, "--down", timeout=timeout)
 
-    def _pipeline(self, environment: str, *more: str) -> None:
+    def _pipeline(self, environment: str, *more: str, timeout: float = 900) -> None:
         done = subprocess.run(
             [sys.executable, str(self.context.checkout / "deploy" / "deploy.py"), environment,
              "--repos", str(self.root / "work"), "--state", str(self.root / "environments"), *more],
-            capture_output=True, text=True, timeout=900)
+            capture_output=True, text=True, timeout=timeout)
         if done.returncode:
             raise RuntimeError(f"the deploy to {environment} failed: {done.stderr[-2000:]}")
 
