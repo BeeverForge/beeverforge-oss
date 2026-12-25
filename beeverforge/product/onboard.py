@@ -38,7 +38,7 @@ import yaml
 
 from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.contracts.product import RECORDS_DIR
-from beeverforge.product.config import repo_match
+from beeverforge.product.config import MATCH_EXACT, normalize_repo, repo_match
 from beeverforge.util import utf8, yaml_io
 
 #: What `authoring` writes: `requirements/0007-editar-conciliado.md`. A file that does not match
@@ -109,6 +109,31 @@ def foreign_documents(docs_root: Path, requirements_dir: str) -> list[str]:
     return sorted(p.name for p in folder.glob("*.md") if not _OURS.match(p.name))
 
 
+def _undeclared(declared: Iterable[str], wanted: Iterable[str]) -> list[str]:
+    """Those of `wanted` that no line of `declared` names already, in whatever spelling (#1613):
+    `acme/books-lib` beside a declared `books-lib` was the one repository declared twice, and
+    everything read per line then took it for two.
+
+    `repo_match` is the one reading of that. A declared bare name that two different coordinates
+    match says neither, so it hides none of them: a line too many is seen, a repository left out is
+    not."""
+    lines, wanted = [str(d) for d in declared], [str(w) for w in wanted]
+    qualified = {normalize_repo(r) for r in (*lines, *wanted) if "/" in normalize_repo(r)}
+
+    def names_it(line: str, repo: str) -> bool:
+        how = repo_match(line, repo)
+        if not how or how == MATCH_EXACT or "/" in normalize_repo(line):
+            return bool(how)
+        return sum(bool(repo_match(line, q)) for q in qualified) == 1
+
+    new: list[str] = []
+    # the qualified first: of two spellings nobody declared yet, it is the one that is added
+    for repo in sorted(wanted, key=lambda r: ("/" not in normalize_repo(r), r)):
+        if not any(names_it(line, repo) for line in (*lines, *new)):
+            new.append(repo)
+    return new
+
+
 def plan(project, docs_root: Path, *, sources: list[str] | None = None,
          preview: dict | None = None, names_it: Iterable[str] = (),
          claims: Mapping[str, str | None] | None = None) -> OnboardPlan:
@@ -164,7 +189,8 @@ def plan(project, docs_root: Path, *, sources: list[str] | None = None,
                      f"{PRODUCT_YAML} — the rest of the repository is untouched either way."))
 
     wanted_sources = sorted({s for s in (sources or []) if s})
-    merged_sources = sorted({*(current.get("sources") or []), *wanted_sources})
+    declared_sources = current.get("sources") or []
+    merged_sources = sorted({*declared_sources, *_undeclared(declared_sources, wanted_sources)})
     # EVERYTHING ELSE THE CLIENT HAD SURVIVES. This is their repository; a key we do not
     # recognise is far likelier to be theirs on purpose than a mistake to clean up.
     merged = {**current, "product": project.name, "sources": merged_sources,
