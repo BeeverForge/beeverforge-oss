@@ -27,6 +27,7 @@ from beeverforge.runtime.temporal import (
     ROUNDS_QUEUE,
     TASK_QUEUE,
     max_concurrent_activities,
+    retire,
 )
 from beeverforge.runtime.temporal import worker as worker_module
 from beeverforge.runtime.temporal.queues import KIND_QUEUES, QUEUE_OF, ByKind
@@ -179,7 +180,7 @@ def test_the_worker_serves_every_queue_with_its_own_limit(monkeypatch):
     for one in built:   # all drain alike, and each can run whatever waits on its queue
         assert one["activities"] is worker_module.WORKER_ACTIVITIES
         assert ByKind in [type(i) for i in one["interceptors"]]
-        assert one["graceful_shutdown_timeout"] == timedelta(seconds=worker_module.DRAIN_SECONDS)
+        assert one["graceful_shutdown_timeout"] == timedelta(seconds=retire.seconds())
 
 
 async def test_every_slot_has_a_thread_whatever_the_machine(monkeypatch):

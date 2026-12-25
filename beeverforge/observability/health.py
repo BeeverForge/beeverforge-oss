@@ -344,18 +344,33 @@ async def _verdict(name: str) -> dict:
     return {"ok": False, "detail": said}
 
 
+#: Whether this process is a worker that retires (#1297), set once and never unset.
+_RETIRING = False
+
+
+def retiring() -> None:
+    """This process takes no new work and ends when what it runs does. SAID, AND STILL READY: a
+    supervisor that restarted it for a 503 would cut the work it stayed to finish."""
+    global _RETIRING
+    _RETIRING = True
+
+
 async def ready() -> dict:
-    """`{"ready": …, "checks": {name: verdict}, "failing": [names]}` — every check at once."""
+    """`{"ready": …, "checks": {name: verdict}, "failing": [names]}` — every check at once. A
+    retiring worker's says `"retiring": true` besides."""
     names = list(CHECKS)
     verdicts = await asyncio.gather(*(_verdict(name) for name in names))
     checks = dict(zip(names, verdicts, strict=True))
     failing = [name for name, verdict in checks.items() if not verdict["ok"]]
-    return {"ready": not failing, "checks": checks, "failing": failing}
+    said = {"ready": not failing, "checks": checks, "failing": failing}
+    return {**said, "retiring": True} if _RETIRING else said
 
 
 def forget() -> None:
-    """Drop every check's kept answer and question in flight, and the verdicts the log said. A
-    seam for the suite."""
+    """Drop every check's kept answer and question in flight, the verdicts the log said and that
+    the process retires. A seam for the suite."""
+    global _RETIRING
+    _RETIRING = False
     for slot in _SLOTS.values():
         slot.forget()
     _LAST.clear()
