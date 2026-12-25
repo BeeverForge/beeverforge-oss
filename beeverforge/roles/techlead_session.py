@@ -21,7 +21,7 @@ import logging
 import os
 import threading
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from beeverforge.adapters.agent.base import converses
@@ -170,7 +170,8 @@ def wake(project, stop: Wake, *, before: int = 0, again: bool = False, module=No
                           getattr(agent, "name", type(agent).__name__))
                 return ""
             desk = Desk(project, person="techlead", conversation=conversation(project),
-                        turn=f"{stop.key}#{before}", home=at_home, shelf=places.shelf(project),
+                        turn=_turn_of(at_home, stop, before), home=at_home,
+                        shelf=places.shelf(project),
                         via="techlead")
             sandbox, ground, desk.ground = _the_ground(module, project, at_home)
 
@@ -192,6 +193,21 @@ def wake(project, stop: Wake, *, before: int = 0, again: bool = False, module=No
                  f"{act.act} {act.on}{'' if act.written else ' (not done)'}".strip()
                  for act in acts), " ".join(text.split())[:400])
     return text
+
+
+def _turn_of(at_home: Path, stop: Wake, before: int) -> str:
+    """The name of the turn this telling is: the stop, how often it was answered before, and SINCE
+    WHEN IT IS TOLD (the `first` of its row, which `_begin` lays and which goes when the stop does).
+
+    SEEN IN USE (#1623). A queue stood idle behind the same card twice, hours apart, with a job in
+    between. Both tellings were `idle:5#0`, and what a turn's tools did is kept under its name, for
+    a turn that is cut and run again: the second read the first's card as an earlier try of itself,
+    refused to write another, and counted that card among its own acts. A turn cut and run again,
+    or told again before it was ever answered, is still the same row, so it keeps its name, also
+    when a look between the two found the stop gone (`_cut_and_gone`). The
+    stop is read from what stands before the `#` (`techlead_tools._what_it_was_told_of`)."""
+    since = str(((_read(at_home).get("told") or {}).get(stop.key) or {}).get("first") or "")
+    return f"{stop.key}#{before}" + (f"@{since}" if since else "")
 
 
 def _the_ground(module, project, at_home: Path):
@@ -297,6 +313,7 @@ def next_stop(project, *, now: datetime | None = None, jobs=None, cards=None, st
     unread = tuple(unread)
     told = {key: row for key, row in (kept.get("told") or {}).items()
             if key in live or key.startswith(unread or ("\0",))}
+    cut = _cut_and_gone(kept, told, now)
     if not board:
         seen = {**{k: v for k, v in was_seen.items()
                    if k == "idle" or k.startswith(("nojob:", "merged:"))}, **seen}
@@ -315,9 +332,25 @@ def next_stop(project, *, now: datetime | None = None, jobs=None, cards=None, st
         if not _hand_over(project, at_home, stop, told.get(stop.key) or {}):
             continue
         told[stop.key] = {**(told.get(stop.key) or {}), "given_up": now.isoformat()}
-    _write(at_home, {"seen": seen, "told": told, "first": first})
+    _write(at_home, {"seen": seen, "told": told, "first": first, **({"cut": cut} if cut else {})})
     stop_waiting.clear(at_home)
     return due(found, told, now=now)
+
+
+#: How long the row of a cut turn is kept for its retry, which the engine starts within minutes.
+_CUT_KEPT = timedelta(days=1)
+
+
+def _cut_and_gone(kept: Mapping, told: Mapping, now: datetime) -> dict[str, dict]:
+    """The rows of the turns that were cut and whose stop is gone. A TURN'S OWN ACT OFTEN ENDS ITS
+    STOP (it started the card), and this look can come before the engine runs the cut turn again:
+    with its row gone the retry had another name, and made the same write twice. Kept apart from
+    `told`, so the same stop standing again counts from nothing and is a turn of its own."""
+    rows = {**(kept.get("cut") or {}),
+            **{key: row for key, row in (kept.get("told") or {}).items() if row.get("open")}}
+    since = (now - _CUT_KEPT).isoformat()
+    return {key: row for key, row in rows.items()
+            if key not in told and str(row.get("at") or "") > since}
 
 
 def _the_others_while_busy(project, at_home: Path, found: list[Wake], kept: Mapping,
@@ -588,6 +621,12 @@ def _begin(at_home: Path, stop: Wake, *, again: bool) -> None:
         now = datetime.now(UTC).isoformat()
         return {"first": now, **row, "open": True, "at": now, "until": ""}
 
+    kept = _read(at_home)
+    if stop.key in (cut := dict(kept.get("cut") or {})):
+        row = cut.pop(stop.key)
+        if again:       # it goes on as the turn it was; any other telling is a new one
+            kept["told"] = {stop.key: row, **(kept.get("told") or {})}
+        _write(at_home, {**kept, "cut": cut})
     _row(at_home, stop, change)
 
 
