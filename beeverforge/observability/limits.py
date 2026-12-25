@@ -34,8 +34,8 @@ UNCOUNTED = "BEEVERFORGE_LIMIT_NOT_COUNTED"
 #: only counted: a check that warns every day is one nobody reads. A document shown in part is one
 #: of those, until a criterion needs the rest of it and is held: `review.criterion`.
 PRESSING = frozenset({"board", "review.criterion", "review.time", "card.criteria",
-                      "operators.notices", "product.documents", "rehearsal.time",
-                      "rehearsal.turns", "conversation.turn"})
+                      "operators.notices", "rehearsal.time", "rehearsal.turns",
+                      "conversation.turn"})
 
 #: How many days of counts a project's file keeps: a week is what a person compares a day with.
 DAYS_KEPT = 7

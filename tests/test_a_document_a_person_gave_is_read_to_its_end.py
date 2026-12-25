@@ -1,10 +1,7 @@
-"""A document a person gave is read to its end: by the draft of the requirement, by the breakdown
-that writes its cards, and by the record the product keeps of it (#1270).
+"""A document a person gave is read to its end by the record the product keeps of it (#1270).
 
-THE DEFECT. The breakdown was handed the first 12,000 characters of each document, with no mark of
-the cut, and 24,000 of all of them: the third of three was shown as "(no text could be read)", of a
-text that was. The draft was handed none, and a document's summary and decisions were made from its
-first 60,000 characters and kept to the fiftieth.
+THE DEFECT. A document's summary and decisions were made from its first 60,000 characters and kept
+to the fiftieth.
 """
 
 from __future__ import annotations
@@ -14,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from beeverforge.contracts.document import Decision
-from beeverforge.product import attachments, from_chat
+from beeverforge.product import attachments
 from beeverforge.product.documents import given as reader
 from beeverforge.product.documents import ingest as pass_
 from beeverforge.product.documents.reading import READ_CHARS, ModelReader, Reading
@@ -24,30 +21,9 @@ from tests import documents_bed as bed
 @pytest.fixture(autouse=True)
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.delenv("BEEVERFORGE_PRODUCT_DOCUMENTS_MAX", raising=False)
 
 
-def _text(length: int, fact: str) -> str:
-    """`length` characters of lines, with `fact` as the last one."""
-    line = "Uma linha do documento que não decide nada.\n"
-    return (line * (length // len(line) + 1))[:length - len(fact) - 1] + "\n" + fact
-
-
-FACTS = {"rendas.md": "A renda mínima é de 1.317 por mês.",
-         "prazos.md": "O prazo de resposta é de 11 dias úteis.",
-         "limites.md": "O limite por cliente é de 48.200.",
-         "contrato.md": "A cláusula 92 proíbe a cobrança antecipada."}
-# ── the breakdown and the draft ─────────────────────────────────────────────────────────────────
-
-def test_a_file_filed_at_the_first_yes_is_handed_whole(tmp_path, monkeypatch):
-    long = _text(40_000, FACTS["contrato.md"])
-    found = SimpleNamespace(name="contrato.md", type="markdown", id="x")
-
-    assert from_chat.text_of(None, found, long.encode()) == (long, "")
-    monkeypatch.setattr(attachments, "read", lambda *a: SimpleNamespace(readable=True, text=long))
-    assert from_chat.text_of(None, SimpleNamespace(name="c.pdf", type="pdf", id="x"), b"%") == (
-        long, "")
-
+# ── the parts, and what is kept of a file ───────────────────────────────────────────────────────
 
 def test_no_character_is_lost_between_two_parts():
     text = "um dois três\n\n" * 400 + "x" * 3_000 + " fim"
@@ -57,8 +33,6 @@ def test_no_character_is_lost_between_two_parts():
     assert found[0].endswith("\n\n"), "cut inside a paragraph that fits"
     assert reader.parts("", 10) == [] and reader.parts("abc", 3) == ["abc"]
 
-
-# ── a breakdown asked for later ─────────────────────────────────────────────────────────────────
 
 def test_a_file_longer_than_what_is_kept_of_one_says_by_how_much(tmp_path, monkeypatch):
     monkeypatch.setattr(attachments, "_root", lambda key: tmp_path / "sent")

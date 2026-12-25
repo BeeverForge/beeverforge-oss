@@ -96,9 +96,10 @@ def test_when_nothing_says_it_the_projects_is_spoken_and_no_reply_is_held(sessio
     assert "Answer in the language their message is written in." in harness.heard[0]
 
 
-def test_a_classic_projects_turn_is_read_as_it_was(session):
+def test_a_project_that_never_named_the_setting_is_read_as_one_that_did(session):
+    """`product.conversation` is ignored (ADR-0061): the language of a reply is not read from it."""
     _speaks(session, "en")
-    assert language.of_the_turn(session.project, _message(ASKS["pt"])) == "en"
+    assert language.of_the_turn(session.project, _message(ASKS["pt"])).startswith("pt")
     assert language.of_the_turn(on_a_session(session), _message(ASKS["pt"])).startswith("pt")
 
 

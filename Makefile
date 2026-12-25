@@ -107,6 +107,12 @@ JOURNEY_RUNS ?= $(or $(RUNNER_TEMP),$(TMPDIR),/tmp)/beeverforge-journey
 journey: ## the fixed journey: the check a release relies on (LEGS="road red": those alone)
 	JOURNEY_RUNS="$(JOURNEY_RUNS)" python -m tests.journey.run $(LEGS)
 
+# The long journey's synthetic product (#21): four repositories and a context repository, fresh, in
+# a scratch forge under DIR. Git only; deploying it to its staging or production needs Docker.
+.PHONY: journey-product
+journey-product: ## generate the long journey's synthetic product into DIR=<an empty folder>
+	python -m tests.journey.product "$(DIR)"
+
 # ── shellcheck, and why it is not a CI-only step ─────────────────────────────
 # `install.sh` is the first thing a stranger runs and the one artefact in this repository that no
 # Python test can execute. It belongs in `make lint` rather than in a job of its own, because
