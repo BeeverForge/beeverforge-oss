@@ -277,11 +277,13 @@ def next_stop(project, *, now: datetime | None = None, jobs=None, cards=None, st
             cards, stages = [], None
     kept = _read(at_home)
     was_seen = kept.get("seen") or {}
+    waits = _what_waits_for_a_card(project)
     found, seen = stops(jobs, cards, now=now, seen=was_seen, stages=stages,
                         room=room, board=board, merged=lambda ref: _merged_since(project, ref),
                         asked=lambda ref: _a_person_was_asked(project, ref),
                         shared=bool(getattr(project, "shared_board", False)),
-                        waits=_what_waits_for_a_card(project), pickup=lambda: _pickup_held(project))
+                        waits=waits,
+                        pickup=lambda: _pickup_held(project, cards, stages, waits))
     more, unread = _beside_the_floor(project, jobs, cards, board=board)
     found += more
     live = {stop.key for stop in found}
@@ -385,12 +387,17 @@ def _beside_the_floor(project, jobs, cards, *, board: bool) -> tuple[list[Wake],
     return [*(deploys or ()), *box, *(mains or ()), *setup, *awaited, *(notices or ())], unread
 
 
-def _pickup_held(project):
-    """What holds the project's pickup, read only when cards wait and nothing runs (the idle stop
-    is the one place that says it)."""
+def _pickup_held(project, cards, stages, waits):
+    """What holds pickup for the cards of the queue, read only when cards wait and nothing runs (the
+    idle stop is the one place that says it). A card that waits for another is not asked of: what
+    holds the one it waits for holds it."""
     from beeverforge.roles import pickup_held
+    from beeverforge.roles.wakes import _key
 
-    return pickup_held.of(project)
+    queued = [str(c.number) for c in cards or ()
+              if str(getattr(c, "state", "") or "") != "closed" and _key(c, stages) == "todo"]
+    return pickup_held.of_the_cards(
+        project, [c for c in queued if c.lstrip("#") not in waits] or queued)
 
 
 def _what_waits_for_a_card(project) -> set[str]:

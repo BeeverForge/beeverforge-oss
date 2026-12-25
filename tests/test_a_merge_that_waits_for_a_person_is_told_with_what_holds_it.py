@@ -96,7 +96,7 @@ def test_the_hold_reaches_the_session_through_the_real_wake(monkeypatch, tmp_pat
     monkeypatch.setattr(session, "_a_person_was_asked", lambda *a: False)
     monkeypatch.setattr(session, "_merged_since", lambda *a: False)
     monkeypatch.setattr(session, "_what_waits_for_a_card", lambda p: set())
-    monkeypatch.setattr(session, "_pickup_held", lambda p: None)
+    monkeypatch.setattr(session, "_pickup_held", lambda *a: None)
     job = {"issue": "7", "title": "card 7", "status": "running", "state": "awaiting_your_merge",
            "attention": True, "action": {"kind": "merge_wait", "pr_url": "u", "auto": False},
            "verdict": {"decision": "approved", "held_by": {"kind": "not-proven", "what": ["2"],
