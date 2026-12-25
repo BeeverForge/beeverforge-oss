@@ -50,6 +50,7 @@ from beeverforge.runtime.temporal import conversation as conversation_mod
 from beeverforge.runtime.temporal.activities import conversation_report
 from beeverforge.runtime.temporal.conversation import ConversationWorkflow
 from beeverforge.runtime.temporal.io import OverheardInput, TurnInput
+from tests.what_the_engine_holds import opened, said_back
 
 #: THIS FILE STARTS ITS OWN ENGINE, like `test_temporal_workflow`. `WorkflowEnvironment` boots an
 #: ephemeral Temporal on a port it picked and owns its whole life. Everything else in the suite is
@@ -131,6 +132,7 @@ class _Worker:
 
         @activity.defn(name="conversation_turn")
         async def turn(inp: TurnInput) -> dict:
+            inp = opened(inp)
             row = {"conversation": inp.conversation, "speaker": inp.speaker, "text": inp.text,
                    "project": inp.project, "ids": list(inp.ids), "attempt":
                    activity.info().attempt, "start": time.monotonic(), "end": None}
@@ -148,12 +150,14 @@ class _Worker:
 
         @activity.defn(name="conversation_fast")
         async def fast(inp: TurnInput) -> dict:
+            inp = opened(inp)
             me.fast.append({"text": inp.text, "speaker": inp.speaker, "at": time.monotonic()})
             return {"replies": [_said("status: tudo em dia", inp)]}
 
         @activity.defn(name="conversation_overheard")
         async def overheard(inp: OverheardInput) -> dict:
             # what a room said to somebody else, KEPT (#266 slice 6) — recorded here, never a turn
+            inp = opened(inp)
             me.kept.append({"text": inp.text, "speaker": inp.speaker, "id": inp.id,
                             "conversation": inp.conversation})
             return {"kept": True}
@@ -542,7 +546,8 @@ async def test_a_turn_past_its_BOUND_is_handed_off_and_its_answer_comes_back_thr
                 break
             await asyncio.sleep(0.05)
     assert stands["state"] == door.ANSWERED, stands
-    assert [r["text"] for r in stands["replies"]] == ["resposta a: devagar, um levantamento"]
+    assert said_back(long.product, long.conversation, stands["replies"]) == [
+        "resposta a: devagar, um levantamento"]
     assert [e.in_reply_to for e in events] == [long.id], "the late answer did not use the door"
 
 

@@ -643,8 +643,9 @@ ask for a variable that is already set.
 What a person writes to the product role, and what it answers, is sealed where it rests
 ([ADR-0070](../adr/0070-what-a-person-says-rests-sealed.md)). Sealed today: each line of the record
 of a conversation (with the names of the files, documents and acts a line carries), its running
-summary, and the files people send with their names. Who said a line, when and in which conversation
-stay readable. The engine is not sealed yet.
+summary, the files people send with their names, and what the durable engine keeps; a role's session
+rests packed and sealed between two messages. Who said a line, when and in which conversation stay
+readable.
 
 **The words are kept in no other file of the search.** The lines of a conversation are not items of
 the product's search index and have no vectors; `searches.jsonl` keeps what a search found, not
@@ -654,6 +655,16 @@ words. **What this gives up:** a line is no longer found by its meaning, only by
 (distillates and what the role remembers are still found by meaning); and the search record no
 longer says what was searched for. Each look reads the whole record, so it takes longer as the record
 grows. Files an earlier version wrote are cleaned at their next use.
+
+**In the engine**, what a person says and what the role answers are sealed with their conversation's
+key before they enter, and every other payload (inputs, results, signals, memo values, failures) is
+sealed with a key derived from the installation's. Ids, type names, task queues, memo keys and the
+reason a run was terminated stay readable. What was in the engine before stays readable until the
+engine's retention ends it. The engine's web page and the `temporal` command line show sealed
+payloads, while the factory's own reads (the panel, `beeverforge` commands) still show what they
+showed. **Every process that talks to the engine** (the worker, the panel, a `beeverforge` command,
+a chat add-on) therefore needs the same installation key and keys folder. A worker that cannot have
+the key does not start: it says why and exits, and the work waits for it in the engine.
 
 Each conversation has a key of its own, kept wrapped by the installation's key in the keys folder.
 **Deleting a conversation deletes its key**, so no copy of what it sealed opens again.
@@ -717,6 +728,39 @@ value of the secret, or naming another vault or secret with a different value, s
 reading until the old value is back. The one change that moves by itself is from the factory's own
 file to a vault or a secret you name: name it for **both** the worker and the panel, and at their
 next start the conversation keys are wrapped again and `installation.key` is removed.
+
+**What was written before is sealed by one command.** An upgrade seals what is written from then on;
+what was already there stays readable until this is run:
+
+```sh
+beeverforge backup          # first: the run removes readable copies
+beeverforge seal            # counts, changes nothing
+beeverforge seal --apply    # seals, removes the readable copies, counts before and after
+```
+
+`beeverforge seal <project>` looks at that project's product alone; with no name, at every
+registered project. Stop the worker and the panel for the run, and give the command the same key and
+keys folder they have. For each product it says, place by place, how many things rest **readable**
+and how many **sealed**: lines of the record, running summaries, proposals waiting for a yes, drafts
+the role keeps for a yes, the terms of proposals, questions a card was held on by an earlier
+version, files sent (one for each conversation that was sent a file), session homes, copies of sent
+files an earlier version left beside a session, conversation lines in the search index, searches
+recorded with their words, `recall-index.json` files and intake cases. The last three of search only
+remove: nothing is sealed there, except in the cases.
+
+A thing is removed only after its sealed copy was read back. What cannot be sealed stays as it is, is
+named, and the command exits 1; run it again once the cause is gone. A file or a session whose
+conversation the installation no longer knows cannot be sealed, because there is no key to seal it
+with: it stays readable until you delete it. With `BEEVERFORGE_SEAL=off`, or with the key not
+available, `--apply` refuses and changes nothing.
+
+**What the run cannot scrub.** The metrics database is rewritten without its free pages, unless
+something else is reading it (the command says so; run it again). Removed and replaced files are not
+overwritten on the disk. Backups and disk snapshots taken before, the `backups/` a
+`project forget` left, exports, and what the engine already held keep the words until they are
+deleted or their time ends. Rows of a project that is no longer registered are not looked at, and a
+metrics store other than the built-in one is not scrubbed. Delete the backup taken above once the
+run is confirmed.
 
 **What is not protected:**
 

@@ -219,6 +219,23 @@ def test_a_case_rests_sealed_and_is_shown_as_it_was(books, tmp_path):  # noqa: F
     assert f"- {PHRASE}" in shown and f"- is it {PHRASE}?" in shown and "'said'" in shown
 
 
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_words_that_look_sealed_are_shown_as_they_were_written(books, monkeypatch,  # noqa: F811
+                                                               switch):
+    """A person may paste what a sealed value looks like. It is their words and no value of this
+    installation: it is kept and shown as written, whichever way the switch is."""
+    looks = sealed.seal(product_key(books), "person:somebody-else", "not this one's", place="x")
+    assert sealed.is_sealed(looks)
+    monkeypatch.setenv(sealed.SWITCH_ENV, switch)
+    case._reset_for_tests()
+    case.note_turn(books, ANA, "ana", looks, SimpleNamespace(text=f"is it {looks}?"))
+
+    for _ in ("the process that wrote it", "another one"):
+        shown = _listed(books)
+        assert f"- {looks}" in shown and f"- is it {looks}?" in shown
+        case._reset_for_tests()
+
+
 def test_a_case_of_a_deleted_conversation_stays_without_its_words(books):  # noqa: F811
     _intake(books)
     case.note_turn(books, "person:bruno", "bruno", "the other one", SimpleNamespace(text=""))

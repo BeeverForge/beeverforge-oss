@@ -117,7 +117,7 @@ def _do_the_proposal(project, entry, *, module, user, lang) -> tuple[str, list[d
     from beeverforge.roles import places
     from beeverforge.roles.desk import Shelf
 
-    shelf, number = Shelf(places.shelf(project)), int(entry["proposal"])
+    shelf, number = Shelf(places.shelf(project), project), int(entry["proposal"])
     kept = shelf.proposals().get(number) or {}
     title, rows = str(entry["title"]), []
     written = int(kept.get("requirement") or 0)

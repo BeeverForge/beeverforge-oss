@@ -666,7 +666,6 @@ async def run_lanes(*, cards: list[tuple[str, str]], lane: int = 2) -> LanesRun:
     only tell somebody, which are left out: a job goes on without them."""
     import os
 
-    from temporalio.contrib.pydantic import pydantic_data_converter
     from temporalio.testing import WorkflowEnvironment
     from temporalio.worker import Worker
 
@@ -680,6 +679,7 @@ async def run_lanes(*, cards: list[tuple[str, str]], lane: int = 2) -> LanesRun:
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.runtime.temporal.io import ScanInput, StartJobsInput
     from beeverforge.runtime.temporal.merge_turn import MERGE_TURN_ACTIVITIES, MergeTurnWorkflow
+    from beeverforge.runtime.temporal.sealing import data_converter
     from beeverforge.runtime.temporal.workflow import JobWorkflow, KnowledgeRefreshWorkflow
 
     run, tracker = LanesRun(), InMemoryTracker()
@@ -706,8 +706,7 @@ async def run_lanes(*, cards: list[tuple[str, str]], lane: int = 2) -> LanesRun:
                              manifest=load_manifest(project, repo_root=repo),
                              events=NullEventSink(), project=project)
 
-        env = await WorkflowEnvironment.start_time_skipping(
-            data_converter=pydantic_data_converter)
+        env = await WorkflowEnvironment.start_time_skipping(data_converter=data_converter())
         engine = _ListsItsJobs(env.client)
 
         async def tick() -> list[str]:

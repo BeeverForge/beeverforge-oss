@@ -17,6 +17,7 @@ told with their next message (`untold`).
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -164,6 +165,28 @@ def keep_untold(project, conversation: str, event_id: str, fact: str) -> None:
 
 #: What happened here and the role could not be asked to tell, in the conversation's home.
 UNTOLD = "untold.jsonl"
+
+
+def bare_untold(home) -> list[dict]:
+    """The rows of what was not told whose fact rests readable."""
+    return [r for r in _rows(home / UNTOLD)
+            if r.get("fact") and not sealed.is_sealed(r["fact"])]
+
+
+def seal_untold(project, conversation: str, home) -> None:
+    """What was kept untold with its fact readable, sealed. Only under the home's turn lock."""
+    from beeverforge.util.filelock import replace_atomically
+
+    opener = sealed.Opener(project, conversation)
+    rows = _rows(home / UNTOLD)
+    for row in rows:
+        if row.get("fact") and not sealed.is_sealed(row["fact"]):
+            plain = row["fact"].removeprefix(sealed.ESCAPE)
+            row["fact"] = sealed.seal(project, conversation, plain, place="untold")
+            if opener.text(row["fact"], place="untold") != plain:
+                raise sealed.SealError("a sealed fact did not read back")
+    replace_atomically(home / UNTOLD, "".join(
+        json.dumps(row, ensure_ascii=False, default=str) + "\n" for row in rows))
 
 
 def untold(project, conversation: str) -> str:

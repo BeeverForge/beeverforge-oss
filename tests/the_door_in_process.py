@@ -36,6 +36,8 @@ class DoorInProcess:
 
     async def start_workflow(self, workflow, arg, *, id, task_queue, start_signal=None,
                              start_signal_args=(), **_kw):
+        from beeverforge.memory import sealed
+        from beeverforge.product import engine_words
         from beeverforge.runtime.temporal.activities import _conversation_turn
         from beeverforge.runtime.temporal.io import TurnInput
 
@@ -45,9 +47,11 @@ class DoorInProcess:
         if arrival.replies:
             self._replies[arrival.in_reply_to or arrival.id] = list(arrival.replies)
             return None
+        opener = sealed.Opener(arg.product, arg.conversation)
+        text = engine_words.open_text(opener, arrival.text)
         work = TurnInput(product=arg.product, project=arrival.project,
                          conversation=arg.conversation, room=arrival.room,
-                         speaker=arrival.speaker, text=arrival.text, id=arrival.id,
+                         speaker=arrival.speaker, text=text, id=arrival.id,
                          ids=[arrival.id], in_reply_to=arrival.in_reply_to,
                          source=arrival.source, fingerprint=arrival.fingerprint,
                          via=arrival.via, language=arrival.language)
