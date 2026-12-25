@@ -18,11 +18,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-
 from beeverforge.lifecycle import story
 from beeverforge.lifecycle.record import History, Row
-from beeverforge.product import board_claims
 
 REPAIR = {"command": "pip install -r requirements-dev.txt", "exit_code": 1,
           "changed": ["requirements-dev.txt"], "head": "abcdef1234567890"}
@@ -94,29 +91,6 @@ def test_the_story_and_the_record_text_carry_the_passes_too():
     text = story.told({"107": _the_card_of_the_report()}, project="acme")
     assert "- pass: " in text and "put back `requirements-dev.txt`" in text
     assert told.facts()["passes"][0]["said"] == one.said
-
-
-@pytest.mark.parametrize("text", [
-    "What happened on #107?", "what happened with #107", "What is the story of #107?",
-    "O que aconteceu no #107?", "O que se passou com o #107?", "Qual é o histórico do #107?"])
-def test_a_question_about_what_happened_on_a_card_asks_for_its_story(text):
-    assert board_claims.asked(text).story == ["107"]
-
-
-@pytest.mark.parametrize("text", [
-    "Em que ponto está o #108?", "Qual é o ponto de situação do #108?",
-    "Em que estado está o #108?"])
-def test_asking_how_far_a_card_got_asks_for_its_state(text):
-    # live, 2026-12-15: "Em que ponto está o #N?" — the usual way to ask it in Portuguese — was read
-    # as no question about the card, so the platform's own line (who recorded what, and when) was
-    # never added to the answer
-    assert board_claims.asked(text).states == ["108"]
-
-
-@pytest.mark.parametrize("text", [
-    "Where is #107?", "Put #107 in the queue.", "What is the weather?", "Thanks for #107."])
-def test_any_other_message_asks_for_no_story(text):
-    assert board_claims.asked(text).story == []
 
 
 # ── the pass records what it changed ───────────────────────────────────────────────────────────

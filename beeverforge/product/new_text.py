@@ -202,20 +202,6 @@ def what_a_yes_does(module, draft, *, asked_by: str) -> Does:
                 asked_by=asked_by, keeps=keeps, who_may=who_may)
 
 
-def said(does: Does, *, language: str | None) -> str:
-    """What the question says of it, in a person's words: "" for a requirement that touches none."""
-    from beeverforge.product import voice
-
-    if does.revises is not None:
-        return "\n\n".join(x for x in (
-            voice.a_revision("ask", number=does.number, language=language),
-            said_of_its_cards(does.cards, language=language)) if x)
-    return "\n\n".join(
-        voice.it_stays_in_force(number=one.number, title=one.title or one.slug,
-                                who=list(does.who_may), language=language) if one in does.keeps
-        else said_of_one(does, one, language=language) for one in does.replaces)
-
-
 def said_of_one(does: Does, one, *, language: str | None) -> str:
     """What the question says of requirement `one`, which the draft takes the place of: whose
     request it was, when it was somebody else's, and whether it was agreed to."""
