@@ -11,6 +11,9 @@ now take Done from `done_of`: the same cards, the same `days` and `at_most`, the
 from __future__ import annotations
 
 import logging
+from concurrent.futures import Future
+
+from beeverforge.util.beside import beside
 
 log = logging.getLogger("beeverforge.floor.delivered")
 
@@ -33,9 +36,24 @@ CLOSED_READ_AT_MOST = 2000
 
 
 
+def _wanted(everything: bool, offset: int) -> int:
+    """How many delivered cards one page needs, and so how many closed cards are listed first."""
+    return max(0, offset) + DELIVERED_SHOWN_AT_MOST + 1 if everything else DELIVERED_SHOWN_AT_MOST
+
+
+def closed_beside(tracker, *, everything: bool, offset: int) -> Future | None:
+    """The closed cards `delivered_cards` lists first, asked now while the caller lists the open
+    ones (#948): neither list depends on the other. None where a whole read is cheap."""
+    from beeverforge.adapters.tracker.base import whole_read_is_cheap
+
+    if whole_read_is_cheap(tracker):
+        return None
+    return beside(lambda: tracker.list_tickets(state="closed", limit=_wanted(everything, offset)))
+
+
 def delivered_cards(project, board, tracker, *, placed: dict, names: list[str] | None,
-                    shown: set[str], everything: bool = False,
-                    offset: int = 0) -> list[dict] | None:
+                    shown: set[str], everything: bool = False, offset: int = 0,
+                    asked: Future | None = None) -> list[dict] | None:
     """The board's recent cards CLOSED AS DELIVERED, for its Done column (#500, #195).
 
     DELIVERED IS `triage.Ticket.delivered`, ASKED, NOT RESTATED: closed, and not as `not_planned`.
@@ -55,18 +73,19 @@ def delivered_cards(project, board, tracker, *, placed: dict, names: list[str] |
     promise not to raise — is logged by name and answered with None, and the page still shows
     every open card where it is, and says no Done window: a count of nothing read is not zero.
 
+    `asked` is the first of these lists, already on its way (`closed_beside`).
+
     `everything` READS PAST THE WINDOW (T5): every delivered card, newest first, `offset` of them
     skipped and `DELIVERED_SHOWN_AT_MOST` shown — the board's "show all", one page at a time."""
     from datetime import UTC, datetime, timedelta
 
     name = getattr(project, "name", "") or ""
-    wanted = ((max(0, offset) + DELIVERED_SHOWN_AT_MOST + 1) if everything
-              else DELIVERED_SHOWN_AT_MOST)
-    limit = wanted
+    limit = wanted = _wanted(everything, offset)
     since = datetime.now(UTC) - timedelta(days=DELIVERED_SHOWN_DAYS)
     while True:
         try:
-            closed = tracker.list_tickets(state="closed", limit=limit)
+            closed = (tracker.list_tickets(state="closed", limit=limit) if asked is None
+                      else asked.result())
         except Exception:  # noqa: BLE001 — the port promises not to raise; the open cards stand
             log.warning("the tracker of %s raised listing its closed cards", name, exc_info=True)
             closed = None
@@ -84,7 +103,7 @@ def delivered_cards(project, board, tracker, *, placed: dict, names: list[str] |
         if (not everything or len(found) >= wanted or len(closed) < limit
                 or limit >= CLOSED_READ_AT_MOST):
             break
-        limit = min(limit * 2, CLOSED_READ_AT_MOST)
+        limit, asked = min(limit * 2, CLOSED_READ_AT_MOST), None
     if everything and len(found) < wanted and len(closed) >= limit:
         log.warning("BEEVERFORGE_BOARD_DELIVERED_CUT project=%s — %d closed cards were read and "
                     "the page is still short of delivered ones; the rest are not reachable here",
@@ -192,13 +211,14 @@ def updated_before(stamp: str, since) -> bool:
 
 
 def done_of(project, board, tracker, *, placed: dict, names: list[str] | None, shown: set[str],
-            everything: bool = False, offset: int = 0) -> tuple[list[dict], dict | None]:
+            everything: bool = False, offset: int = 0,
+            asked: Future | None = None) -> tuple[list[dict], dict | None]:
     """`(the delivered cards Done shows, its window)` — THE ONE ANSWER both boards draw Done from
     (see the module). The cards are `delivered_cards`' page, at most `DELIVERED_SHOWN_AT_MOST`;
     the window is `done_window` over them with the record's total. `([], None)` when the closed
     cards could not be read: the page says no window for Done rather than a zero."""
     delivered = delivered_cards(project, board, tracker, placed=placed, names=names, shown=shown,
-                                everything=everything, offset=offset)
+                                everything=everything, offset=offset, asked=asked)
     if delivered is None:
         return [], None
     more = everything and len(delivered) > DELIVERED_SHOWN_AT_MOST

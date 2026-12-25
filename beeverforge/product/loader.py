@@ -26,6 +26,7 @@ from beeverforge.product.corpus import Corpus, load_corpus
 from beeverforge.product.domain import Domain, load_domain
 from beeverforge.product.key import product_key
 from beeverforge.util import utf8, yaml_io
+from beeverforge.util.beside import beside
 
 log = logging.getLogger("beeverforge.product")
 
@@ -273,8 +274,13 @@ def load_product_context(
     # no manifest anywhere, and asking for one would clone nothing to learn nothing
     from beeverforge.contracts.project import before_its_code
 
-    claim = (source_claim if source_claim is not None
-             else None if before_its_code(project) else _source_claim(project))
+    # ASKED BESIDE THE CHECKOUT BELOW (#948): each asks the forge for its own repository's last
+    # commit
+    claiming = (beside(lambda: _source_claim(project))
+                if source_claim is None and not before_its_code(project) else None)
+
+    def claim() -> str | None:
+        return source_claim if claiming is None else claiming.result()
 
     try:
         # THROUGH THE FORGE REGISTRY, NOT `entrypoint.clone_url`. That helper spells `github.com`
@@ -296,16 +302,16 @@ def load_product_context(
                           cfg.declared_docs_branch)
     except Exception as exc:  # noqa: BLE001 — a checkout problem turns the module off, never up
         return ProductContext(link=resolve_product_link(
-            project=project, manifest_docs_repo=claim, docs=None,
+            project=project, manifest_docs_repo=claim(), docs=None,
             docs_error=f"the documentation repo could not be checked out ({str(exc)[:160]})"))
 
     if path is None:
         return ProductContext(link=resolve_product_link(
-            project=project, manifest_docs_repo=claim, docs=None,
+            project=project, manifest_docs_repo=claim(), docs=None,
             docs_error=f"could not check out {cfg.docs_repo} (branch {cfg.docs_branch!r})"))
 
     docs, error = _read_docs_manifest(path)
-    link = resolve_product_link(project=project, manifest_docs_repo=claim,
+    link = resolve_product_link(project=project, manifest_docs_repo=claim(),
                                 docs=docs, docs_error=error)
     if not link.active or docs is None:
         return ProductContext(link=link, docs_path=str(path), docs_commit=_head(path))

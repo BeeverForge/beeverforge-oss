@@ -32,6 +32,7 @@ from beeverforge.contracts.in_part import (
     why_in_part,
 )
 from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.tracker.github_project")
 
@@ -195,7 +196,7 @@ class _MetaCache:
 
 #: How long one board read made only to SHOW the board serves this process's other such readers
 #: (#1472), in seconds. A read that decides a write never takes it: `columns()` and
-#: `items_in_status` always ask GitHub.
+#: `items_in_status` always ask GitHub, `columns()` whether the board changed (`_KeptBoards`).
 BOARD_SHARED_FOR_S = 30.0
 
 #: How long this process keeps what GraphQL said is left of its own budget (#1472), in seconds:
@@ -245,6 +246,77 @@ _SHARED_BOARD = _Shared(BOARD_SHARED_FOR_S)
 _SHARED_RATE = _Shared(RATE_SHARED_FOR_S)
 
 
+#: A whole board kept is not taken again after this long, in seconds, whatever its date says: a
+#: repository renamed moves no card, and its cards carry its name.
+BOARD_KEPT_FOR_S = 600.0
+
+#: A board that changed this recently, in seconds, is not kept. Its date is written to the second,
+#: by GitHub's clock: a card moved in the second of the read would carry the date already seen.
+BOARD_SETTLED_S = 60.0
+
+
+class _KeptBoards:
+    """The last whole read of each board, and what the board said of itself when it was read
+    (`_BOARD_SAYS`): the date of its last change, how many cards it holds, its columns.
+
+    NEVER AN ANSWER BY ITSELF. A reader asks the board what it says now, and takes the kept cards
+    only when that is word for word what it said then (#948): five pages on a board of four hundred
+    cards, one after another, became one question. A write of this process drops them all."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic,
+                 now: Callable[[], float] = time.time) -> None:
+        self._clock, self._now = clock, now
+        self._kept: BoundedDict = BoundedDict(64)
+        self._generation = 0
+        self._lock = threading.Lock()
+
+    def begun(self) -> int:
+        """Hold this from before a read to `keep`: a write in between makes the read an old one."""
+        with self._lock:
+            return self._generation
+
+    def of(self, key) -> tuple[str, dict, list[dict]] | None:
+        """`(root, what it said, its cards)`, or None when there is none to ask about."""
+        with self._lock:
+            kept = self._kept.get(key)
+            if kept is None or self._clock() - kept[0] >= BOARD_KEPT_FOR_S:
+                return None
+            return kept[1]
+
+    def keep(self, key, begun: int, root: str, said: dict, cards: list[dict]) -> None:
+        try:
+            changed = datetime.fromisoformat(str(said.get("updatedAt") or "")).timestamp()
+        except ValueError:
+            return      # a board that does not say when it changed cannot be asked whether it did
+        if self._now() - changed < BOARD_SETTLED_S:
+            return
+        with self._lock:
+            if begun == self._generation:
+                self._kept[key] = (self._clock(), (root, said, cards))
+
+    def drop(self) -> None:
+        with self._lock:
+            self._generation += 1
+            self._kept.clear()
+
+
+_KEPT_BOARDS = _KeptBoards()
+
+#: What a board says of itself, asked with its cards and by itself: its id, when anything on it last
+#: changed (a card added, moved or given a value), and its columns.
+_BOARD_SAYS = """id updatedAt
+            field(name:"Status") {
+              ... on ProjectV2SingleSelectField { id options { id name } }
+            }"""
+
+
+def _said_by(project: dict) -> dict:
+    """What a board said of itself in an answer, how many cards it holds included: one taken off it
+    leaves no date anywhere."""
+    return {**{name: project.get(name) for name in ("id", "updatedAt", "field")},
+            "totalCount": (project.get("items") or {}).get("totalCount")}
+
+
 def _writes(args: list[str]) -> bool:
     """Can this `gh` call change what a board read answers? Unsure counts as a write: that costs
     one more read, the other mistake shows a card where it no longer is."""
@@ -264,6 +336,7 @@ def drop_shared_board_after(args: list[str]) -> None:
     answered well, drops the shared board reads."""
     if _writes(args):
         _SHARED_BOARD.drop()
+        _KEPT_BOARDS.drop()
 
 
 def _is_graphql(args: list[str]) -> bool:
@@ -753,11 +826,9 @@ class GitHubProjectBoard:
         query = f"""
         query($owner:String!, $number:Int!, $cursor:String) {{
           {root}(login:$owner) {{ projectV2(number:$number) {{
-            id
-            field(name:"Status") {{
-              ... on ProjectV2SingleSelectField {{ id options {{ id name }} }}
-            }}
+            {_BOARD_SAYS}
             items(first:100, after:$cursor) {{
+              totalCount
               pageInfo {{ hasNextPage endCursor }}
               nodes {{
                 id
@@ -772,6 +843,7 @@ class GitHubProjectBoard:
         }}"""
         out: list[dict] = []
         cursor: str | None = None
+        begun, said = _KEPT_BOARDS.begun(), []
         while len(out) < WHOLE_BOARD_MAX:
             # `-f` (raw string) for owner and cursor, `-F` (typed) ONLY for number: `-F` infers
             # types, and a purely numeric org login — legal on GitHub — would be coerced to Int
@@ -805,13 +877,8 @@ class GitHubProjectBoard:
             # THE COLUMNS THAT EXIST TRAVEL WITH THE CARDS THEY HOLD. The same document that places
             # the cards names the Status options, so a view that wants both (`board_view`) pays
             # for the pages once and `_ensure_meta` has nothing left to fetch.
-            status = project.get("field") or {}
-            if project.get("id") and not self._project_id:
-                fields = ([{"name": "Status", "id": status["id"],
-                            "options": status.get("options") or []}] if status.get("id") else [])
-                self._learn_meta(project["id"], fields)
-                # a read that carried the columns is fresher than whatever the cache holds
-                _META_CACHE.put(self._meta_key(), (project["id"], fields))
+            self._learn_from(project)
+            said.append(_said_by(project))
             items = project.get("items") or {}
             for node in items.get("nodes") or []:
                 content = node.get("content") or {}
@@ -824,6 +891,11 @@ class GitHubProjectBoard:
                                        if n and n.get("name")]})
             page = items.get("pageInfo") or {}
             if not page.get("hasNextPage"):
+                # KEPT WHEN EVERY PAGE WAS OF ONE BOARD: it changed between two pages otherwise.
+                # Never with the labels: one put on an issue changes nothing on its board
+                if not labels and all(s == said[0] for s in said):
+                    if key := self._kept_key():
+                        _KEPT_BOARDS.keep(key, begun, root, said[0], out)
                 return out
             if not page.get("endCursor") or page["endCursor"] == cursor:
                 break              # more, and no way to ask for it: a part, said below
@@ -831,6 +903,50 @@ class GitHubProjectBoard:
         log.warning("board %s/%s has more than %d cards — this read stopped there, so the "
                     "queue may be missing items", self.owner, self.number, len(out))
         return ListInPart(out, why=stopped_at(len(out)))
+
+    def _learn_from(self, project: dict) -> None:
+        """The columns an answer about the board carried, remembered as `_ensure_meta` would."""
+        status = project.get("field") or {}
+        if project.get("id") and not self._project_id:
+            fields = ([{"name": "Status", "id": status["id"],
+                        "options": status.get("options") or []}] if status.get("id") else [])
+            self._learn_meta(project["id"], fields)
+            # a read that carried the columns is fresher than whatever the cache holds
+            _META_CACHE.put(self._meta_key(), (project["id"], fields))
+
+    def _kept_key(self) -> tuple | None:
+        """Whose reads of this board may be kept for whom: one credential's, or nobody's."""
+        try:
+            return credential_key(self.token), *self._meta_key()
+        except LoginRefused:
+            return None
+
+    def _the_cards_kept(self) -> list[dict] | None:
+        """The cards of the last whole read, once the board says that nothing on it changed since
+        (`_KeptBoards`): one question of one point. None sends the reader to read it whole, which
+        also says in its own words why a board does not answer."""
+        key = self._kept_key()
+        kept = _KEPT_BOARDS.of(key) if key else None
+        if kept is None:
+            return None
+        root, said, cards = kept
+        query = (f"query($owner:String!, $number:Int!) {{ {root}(login:$owner) {{ "
+                 f"projectV2(number:$number) {{ {_BOARD_SAYS} items(first:1) {{ totalCount }} "
+                 f"}} }} }}")
+        try:
+            data = _gh_json(["api", "graphql", "-f", f"query={query}", "-f", f"owner={self.owner}",
+                             "-F", f"number={self.number}"], self.token)
+        except RateLimited:
+            raise
+        except RuntimeError as exc:
+            log.info("board %s/%s did not say whether it changed (%s) - it is read whole",
+                     self.owner, self.number, str(exc)[-160:])
+            return None
+        project = ((data.get("data") or {}).get(root) or {}).get("projectV2") or {}
+        if _said_by(project) != said:
+            return None
+        self._learn_from(project)
+        return cards
 
     def _board_items_via_cli(self) -> list[dict]:
         """The old path, kept only for boards the GraphQL query cannot address (a user-owned
@@ -892,9 +1008,13 @@ class GitHubProjectBoard:
 
         QUALIFIED AT THIS EDGE TOO (C-18): a card whose repo is not the default leaves as
         `owner/name#n`, so two same-numbered issues from different repos never collapse into one
-        key — a board that thinks two tickets are one moves the wrong card, silently."""
+        key — a board that thinks two tickets are one moves the wrong card, silently.
+
+        READ WHOLE ONLY WHEN SOMETHING ON IT CHANGED (`_KeptBoards`): the board is always asked."""
         try:
-            found = self._board_items()
+            found = self._the_cards_kept()
+            if found is None:
+                found = self._board_items()
             return map_of({qualify_ref(it.get("repo") or "", it["number"], self._default_repo):
                            (it.get("status") or "") for it in found if it.get("number")},
                           why_in_part(found))

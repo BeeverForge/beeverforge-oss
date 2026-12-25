@@ -157,7 +157,8 @@ def test_the_board_read_asks_the_tracker_nothing_per_card(deployment):
     answered = _board()
 
     assert all(set(RELATIONS) <= set(c) for c in answered["cards"])
-    assert tracker.calls == ["list_tickets:open", "list_tickets:closed"]
+    # asked side by side (#948), so in either order
+    assert sorted(tracker.calls) == ["list_tickets:closed", "list_tickets:open"]
 
 
 def test_the_local_board_returns_the_links_and_the_dependency_it_stores(tmp_path, monkeypatch):

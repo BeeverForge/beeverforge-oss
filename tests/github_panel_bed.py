@@ -34,6 +34,8 @@ class Hub:
         self.backlog = CANONICAL_COLUMNS["backlog"]
         self.issues: dict[int, dict] = {}
         self._clock = datetime(2026, 1, 1, tzinfo=UTC)
+        #: when anything on the board last changed, as the board says it
+        self.changed = self._stamp()
         for _ in range(cards):
             self.file(f"card {len(self.issues) + 1}")
 
@@ -49,11 +51,22 @@ class Hub:
             "state": "OPEN", "stateReason": "", "labels": [], "assignees": [],
             "author": {"login": "someone"}, "updatedAt": self._stamp(), "comments": [],
             "status": self.backlog}
+        self.changed = self._stamp()
         return number
 
     def drag(self, number: int, column: str) -> None:
-        """Moved on the board alone: the issue says nothing changed."""
+        """Moved on the board alone: the issue says nothing changed, the board says when."""
         self.issues[number]["status"] = column
+        self.changed = self._stamp()
+
+    def take_off(self, number: int) -> None:
+        """Taken off the board and deleted: nothing left there carries the date of it."""
+        del self.issues[number]
+
+    def rename(self, column: str, to: str) -> None:
+        self.columns[self.columns.index(column)] = to
+        for issue in self.issues.values():
+            issue["status"] = to if issue["status"] == column else issue["status"]
 
     def comment(self, number: int, body: str) -> None:
         self.issues[number]["comments"].append(
@@ -117,14 +130,17 @@ class Hub:
             return "graphql rateLimit", json.dumps({"data": {"rateLimit": rate}})
         if "organization(login" not in query:
             return "graphql board", None
-        project = {"id": "P", "field": {"id": "F", "options": [
-            {"id": f"o{n}", "name": name} for n, name in enumerate(self.columns)]}}
-        if "items(first" in query:
-            project["items"] = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
+        project = {"id": "P", "updatedAt": self.changed, "field": {"id": "F", "options": [
+            {"id": f"o{n}", "name": name} for n, name in enumerate(self.columns)]},
+            "items": {"totalCount": len(self.issues)}}
+        whole = "items(first:100" in query
+        if whole:
+            project["items"] |= {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
                 {"id": f"item{n}", "content": {"number": n, "repository": {"nameWithOwner": REPO},
                                                "labels": {"nodes": []}},
                  "fieldValueByName": {"name": i["status"]}} for n, i in self.issues.items()]}
-        return ("graphql cards" if "items(first" in query else "graphql columns",
+        return ("graphql cards" if whole else
+                "graphql changed" if "items(first:1)" in query else "graphql columns",
                 json.dumps({"data": {"rateLimit": rate, "organization": {"projectV2": project}}}))
 
 
@@ -138,6 +154,7 @@ def forget_everything() -> None:
 
     forget_board()
     github_project._SHARED_BOARD.drop()
+    github_project._KEPT_BOARDS.drop()
     github_project._SHARED_RATE.drop()
     github_project._META_CACHE.clear()
     github_project._HOLD.clear()
@@ -146,6 +163,7 @@ def forget_everything() -> None:
     reading.forget_budget()
     view.forget_jobs()
     app._box_memo.clear()
+    app._SHOWN.clear()
 
 
 class GitHubBed(Bed):

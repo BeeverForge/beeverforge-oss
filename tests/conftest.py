@@ -359,6 +359,7 @@ def _the_boards_process_state_starts_empty() -> None:
     github_project._META_CACHE.clear()
     github_project._HOLD.clear()
     github_project._SHARED_BOARD.drop()
+    github_project._KEPT_BOARDS.drop()
     github_project._SHARED_RATE.drop()
     github_project.github_spend.SPEND.clear()
 
@@ -626,6 +627,7 @@ def _the_streams_box_memo_starts_empty() -> None:
     app = sys.modules.get("beeverforge.api.app")
     if app is not None:
         app._box_memo.clear()
+        app._SHOWN.clear()
     yield
     # A CARD ACTION'S BOARD PUBLICATION (#640) imports `beeverforge.api.app` on its own worker
     # thread (`board_publication.publish_project`). This teardown runs before the one that drains
@@ -638,6 +640,7 @@ def _the_streams_box_memo_starts_empty() -> None:
     app = sys.modules.get("beeverforge.api.app")
     if app is not None:
         app._box_memo.clear()
+        app._SHOWN.clear()
 
 
 @pytest.fixture(autouse=True)
