@@ -5527,7 +5527,7 @@ class ProductModule:
             return (f"`repository` ({named}) names more than one of this product's repositories: "
                     f"give one of {', '.join(declared)}")
         return (f"`repository` ({named}) is not one of this product's repositories: give one of "
-                f"{', '.join(declared)}, or leave it out for the default one")
+                f"{', '.join(declared)} (the first is the project's own, the default)")
 
     def _home_of(self, draft) -> str:
         """`_source_named`, as a card may carry it: a source pasted as an address is reduced to the

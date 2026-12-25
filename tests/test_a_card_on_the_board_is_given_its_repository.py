@@ -24,7 +24,7 @@ from beeverforge.roles.tools import PARTS
 from beeverforge.runtime import card_state, job_branch
 from beeverforge.runtime.card_repo import _ref_repo
 from tests.a_product_session import Session, a_requirement_agreed
-from tests.several_repositories import API, CONTEXT, LIB, OWN, commit
+from tests.several_repositories import API, CONTEXT, LIB, OWN, commit, git
 from tests.several_repositories import shelf as _shelf
 from tests.the_git_bed import git_bed  # noqa: F401 — the fixture, by name
 
@@ -237,6 +237,40 @@ def test_a_card_is_not_moved_from_under_its_change(shelf, roles, monkeypatch, wh
             "job": "job", "board": "keeps no repository"}[case]
     assert said in text, text
     _untouched(shelf, ref, before)
+
+
+def test_an_open_pull_request_of_the_card_is_found_on_the_forge(shelf, roles, monkeypatch):
+    """The forge itself is asked, in the repository the card has: nothing of the reading is
+    stood in for."""
+    from beeverforge import namespace
+    from beeverforge.adapters.forge.local import LocalForge
+    from beeverforge.runtime import card_repo
+
+    ref = roles.a_card(repository=API)
+    branch = namespace.job_branch(card_repo.branch_id(shelf.project, ref))
+    git(shelf.paths[API], "checkout", "-q", "-b", branch)
+    commit(shelf.paths[API], {"filter.py": "KEPT = True\n"}, "the filter is kept")
+    git(shelf.paths[API], "checkout", "-q", "main")
+    forge = job_branch._forge_of(shelf.project)
+    where = card_repo.asked_of_its_repository(shelf.project, ref)
+    url = forge.open_pr(head=branch, base="main", title="The filter", body="", **where)
+    before = shelf.tracker().get_ticket(ref)
+
+    text, refused = roles.correct(ref, LIB)
+
+    assert refused and f"open pull request ({url})" in text, text
+    _untouched(shelf, ref, before)
+
+    with monkeypatch.context() as down:
+        down.setattr(LocalForge, "pr_status", lambda self, **_: 1 / 0)
+        text, refused = roles.correct(ref, LIB)
+    assert refused and "could not be read" in text, text
+    _untouched(shelf, ref, before)
+
+    forge.close_pr(pr=url)
+    text, refused = roles.correct(ref, LIB)
+    assert not refused, text
+    _says_it_is_of(shelf, ref, LIB)
 
 
 @pytest.mark.parametrize("who", ["lead", "owner"])
