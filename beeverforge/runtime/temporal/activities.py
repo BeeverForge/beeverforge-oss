@@ -2989,6 +2989,8 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                             "missing": verdict.missing if verdict.planned else None},
                            project=project.name)
     checked = rehearsal.verify(plan, ticket, reach)
+    checked = replace(checked, missing=rehearsal.in_another_repository(
+        checked.missing, here=repo, declares=lambda other: _is_the_products(project, other)))
     if would_hold or not checked.ok:
         # ROUTED BY WHAT THE CARD NEEDS, when it needs anything; else by the rehearsal's own
         # failures, which are the factory's and never the product owner's (`Verified.routed`).
@@ -3018,6 +3020,14 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     # the run is the run it would have been
     return verdict.model_copy(update={"plan": ready.handed(project, rendered),
                                       "kind": ready.REHEARSED})
+
+
+def _is_the_products(project, repo: str) -> bool:
+    """Whether `repo` is one a card of this product may be given: the project's own, or one it
+    declares, as it is written."""
+    from beeverforge.runtime import card_repo
+
+    return card_repo._is_default_repo(project, repo) or card_repo.declares(project, repo)
 
 
 def _a_wait_it_was_held_for_is_delivered(had, reach) -> bool:

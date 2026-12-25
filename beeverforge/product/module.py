@@ -106,6 +106,8 @@ from typing import NamedTuple
 from beeverforge import namespace
 from beeverforge.adapters.abilities import BOARD, TRACKER
 from beeverforge.adapters.board.base import stage_column
+from beeverforge.adapters.tracker.base import CardInWork
+from beeverforge.adapters.tracker.parse import repository_named
 from beeverforge.contracts.document import INTERNAL
 from beeverforge.contracts.refs import (
     REF_AS_WRITTEN,
@@ -120,7 +122,7 @@ from beeverforge.ops.impediment import PRODUCT_CANNOT_WRITE as _IMP_WRITE
 from beeverforge.ops.impediment import PRODUCT_CORPUS_UNREADABLE as _IMP_CORPUS
 from beeverforge.ops.impediment import PRODUCT_MOUNT_EMPTY as _IMP_MOUNT_EMPTY
 from beeverforge.ops.impediment import PRODUCT_NO_CODE as _IMP_NO_CODE
-from beeverforge.product import card_text, known
+from beeverforge.product import card_home, card_text, known
 from beeverforge.product.authoring import (
     ALREADY_CLOSED,
     ALREADY_THERE,
@@ -5495,6 +5497,15 @@ class ProductModule:
             return []
         return list(dict.fromkeys(coordinate(s) for s in (default, *self._sources()) if s))
 
+    def _not_declared_said(self, target: str) -> str:
+        """Why a card may not name `target`, with the names it may; `""` when it may."""
+        from beeverforge.runtime.card_repo import coordinate
+
+        declared = self._not_declared(target)
+        return (f"`repository` ({coordinate(target)}) is not one of this product's repositories: "
+                f"give one of {', '.join(declared)}, or leave it out for the default one"
+                if declared else "")
+
     def _home_of(self, draft) -> str:
         """`_source_named`, as a card may carry it: a source pasted as an address is reduced to the
         repository it names, and a credential in it never reaches a card
@@ -6849,7 +6860,7 @@ class ProductModule:
     def correct_card(self, number: str, *, actor: str, text: str = "",
                      title: str = "", criteria: list[str] | tuple[str, ...] = (),
                      gate=None, vouched: bool = False,
-                     parts: dict | None = None) -> WriteResult:
+                     parts: dict | None = None, repository: str = "") -> WriteResult:
         """Correct what a card this role opened from a request or a defect says (#156).
 
         THE ONE WAY SUCH A CARD CHANGES. #150 decided that a card this role opened is the product
@@ -6893,6 +6904,10 @@ class ProductModule:
         that part is the section that holds what was asked. With `parts` None every
         line of this method does what it did.
 
+        ITS REPOSITORY (#1609): `repository` is one of the product's, the project's own to take the
+        record away (`card_home`). It changes no word of what was asked, so it is taken alone for
+        the card of a requirement too.
+
         TWO WRITES, TWO OUTCOMES (`close_card`): the correction, then the note. A note that failed
         is reported on a SUCCESS, never as a failure of the correction that landed.
         """
@@ -6908,8 +6923,12 @@ class ProductModule:
         )
 
         number = canonical_ref(number)
+        repository = str(repository or "").strip()
+        if repository and (no := self._not_declared_said(repository)):
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID, detail=no)
         # the role's words, with its paths as the card's repository reads them (journey 0, #640)
-        home = self._repository_of_card(number)
+        home = ((card_home.home_of(self, number, repository) or self._source_repo())
+                if repository else self._repository_of_card(number))
         text, title = _in_repository_terms(self, [(text or "").strip(), (title or "").strip()],
                                                 home)
         bar = list(dict.fromkeys(" ".join(str(c).split())
@@ -6952,7 +6971,7 @@ class ProductModule:
         outside = self._outside_the_slice(number, act=f"correct #{number}", language=lang)
         if outside is not None:
             return outside
-        if blocked == "requirement" and parts:
+        if blocked == "requirement" and (parts or repository and not (text or title or bar)):
             blocked = ""
         if blocked:
             return WriteResult(ok=False, ref=f"#{number}", detail=correction_refused(
@@ -7013,6 +7032,11 @@ class ProductModule:
                                   act=f"correct #{number}", cause=exc, ref=f"#{number}")
             parts_were.update({"proofs": ""} if proven != after else {})
             after = proven
+        if repository:
+            given = card_home.given(self, number, after, repository)
+            if given != after:
+                parts_were["repository"] = repository_named(before)
+                after = given
         # …and the same words given to a card of an earlier text say that they hold for this one too
         bar_changed = bool(bar) and (new_text.is_held(before) or (
             [_as_said(c) for c in old_bar] != [_as_said(c) for c in bar]))
@@ -7039,7 +7063,12 @@ class ProductModule:
             the bar this writes."""
             if text_changed or bar_changed or parts_were:
                 try:
+                    if "repository" in parts_were:
+                        card_home.take(tracker, f"#{number}", repository_named(after))
                     card_text.write(tracker, f"#{number}", before, after)
+                except CardInWork as exc:    # its job cloned the repository it has
+                    return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
+                                       detail=str(exc))
                 except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
                     return _could_not(failed, act=f"correct #{number}", cause=exc,
                                       ref=f"#{number}")
@@ -8705,11 +8734,14 @@ def parts_read(body: str, title: str = "") -> dict[str, str]:
     said, exists = _what_exists(part(body, "Objective"))
     bar = parse_ticket_body(id="", title="", body=body, repo="").acceptance_criteria
     return {"the objective": said, "the criteria": "\n".join(c.text for c in bar),
+            REPOSITORY: repository_named(body),
             HOW_PROVEN: "\n".join(str(p) for p in front_matter_of(body).get("proves_with") or ()),
             "what is out of scope": part(body, "Out of scope"),
             "what the builder is told exists today, and where (`context`)": exists}
 
 
+#: Where the card's change is made, when that is not the project's own repository.
+REPOSITORY = "the repository it belongs to"
 #: The one part of a card that is the platform's own bookkeeping, and nobody's words.
 HOW_PROVEN = "how each criterion is proven"
 

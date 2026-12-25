@@ -1359,7 +1359,7 @@ def _file_plain(module, tracker, draft, base: tuple, violates: int, fault: bool,
 def change_card(desk: Desk, number: str, title: str = "", objective: str = "",
                 criteria: list | None = None, out_of_scope: list | None = None,
                 waits_for: list | None = None, why: str = "", requirement: int = 0,
-                their_words: str = "", context: str = "") -> Done:
+                their_words: str = "", context: str = "", repository: str = "") -> Done:
     """A card corrected in place, through the one writer of a card's text (`correct_card`), the one
     of what it waits for (`correct_split`), and the one that writes it again from the requirement
     it should follow (`align_card`). What was asked of each is refused before ANY is written, and
@@ -1385,18 +1385,21 @@ def change_card(desk: Desk, number: str, title: str = "", objective: str = "",
     if waits_for is not None and waits_for != [] and not [
             w for w in waits_for if str(w or "").strip().lstrip("#")]:
         waits_for = None
+    repository = str(repository or "").strip()
+    if repository and (no := module._not_declared_said(repository)):
+        raise Refused(f"{no}. Nothing was changed.")
     asks = []
     if waits_for is not None:
         asks.append(_its_waits(desk, module, card, waits_for, why))
     text = _its_text(desk, module, card, _keeps_its_split(card.title or "", title), objective,
-                     context, criteria, out_of_scope)
+                     context, criteria, out_of_scope, repository)
     asks += [text] if text else []
     if requirement:
         asks.append(_its_requirement(desk, module, card, int(requirement)))
     if not asks:
         raise Refused("Say what changes on the card: its title, objective, criteria, what is out "
-                      "of scope, what it waits for, or the requirement it follows. Nothing was "
-                      "changed.")
+                      "of scope, its repository, what it waits for, or the requirement it follows. "
+                      "Nothing was changed.")
     return _each(desk, asks)
 
 
@@ -1446,12 +1449,14 @@ def _where_it_stands(desk: Desk, ref: str, before: str) -> str:
 
 
 def _its_text(desk: Desk, module, card, title: str, objective: str, context: str,
-              criteria: list | None, out_of_scope: list | None) -> dict | None:
+              criteria: list | None, out_of_scope: list | None,
+              repository: str = "") -> dict | None:
     """A card's text, as the door is asked for it; None when none of it changes. A CARD IS THE
     ROLE'S DOCUMENT: a title they gave, word for word, is done on their order, and any other part
     of the text they read first."""
     ref = str(card.number)
-    if not (title or objective or context or criteria is not None or out_of_scope is not None):
+    if not (title or objective or context or criteria is not None or out_of_scope is not None
+            or repository):
         return None
     _each_with_its_proof(criteria)
     # A FIELD IS TEXT UNDER ITS OWN HEADING, never a heading of its own: one that carried a
@@ -1479,7 +1484,10 @@ def _its_text(desk: Desk, module, card, title: str, objective: str, context: str
     entry = {"kind": "correct", "number": ref, "text": "", "new_title": str(title).strip(),
              "parts": parts}
     # WHAT TELLS ONE CORRECTION FROM ANOTHER ON A BUTTON (`staging._proposal_summary`)
-    entry["body"] = json.dumps([entry["new_title"], parts], ensure_ascii=False)
+    if repository:
+        entry["repository"] = repository
+    entry["body"] = json.dumps([entry["new_title"], parts, *([repository] if repository else [])],
+                               ensure_ascii=False)
     return {"entry": entry, "on": _ref(ref)}
 
 
@@ -1960,7 +1968,9 @@ def for_the_tech_lead(tools: tuple[Tool, ...]) -> tuple[Tool, ...]:
                 props.pop(gone, None)
             out.append(replace(
                 tool, does=("Change what a person decides about a card: what it waits for "
-                            "(`waits_for`), or the requirement it follows (`requirement`). Never "
+                            "(`waits_for`), or the requirement it follows (`requirement`). "
+                            "`repository` is which of the product's repositories its change is "
+                            "made in. Never "
                             "its text: what it says is the Tech Lead's, and is handed over with "
                             "`hand_over` `do: hand`. Not for a card already taken up by the "
                             "factory. `look` says what each wait is, as the factory reads "

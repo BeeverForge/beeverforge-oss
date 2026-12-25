@@ -1,0 +1,143 @@
+"""A card held before its start because what it needs is in another repository THE PRODUCT DECLARES
+is not a capability the deployment lacks (#1609): the card does not say where it belongs. Who writes
+the cards is told, with the repository to give; once given, the card is rehearsed there.
+
+The start check on real parts, over a product of three repositories on the platform's board and
+real git, with the model faked at the harness."""
+# ruff: noqa: F811 — `git_bed` is the fixture `shelf` needs, imported by name
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from beeverforge.contracts import refinement
+from beeverforge.product import contract
+from beeverforge.runtime import endings, ready, rehearsal
+from tests.several_repositories import API, LIB, OWN
+from tests.several_repositories import shelf as _shelf
+from tests.the_git_bed import git_bed  # noqa: F401 — the fixture, by name
+
+OUT = {"criterion": 1, "needed": "the list is drawn by code this checkout does not have",
+       "looked": ["the whole checkout"], "who": "operators", "kind": "capability"}
+
+
+def _parsed(**more) -> tuple:
+    return rehearsal.parse({"plan": [], "missing": [{**OUT, **more}]}).missing
+
+
+def _judged(missing: tuple, *, here: str = OWN) -> tuple:
+    return rehearsal.in_another_repository(missing, here=here,
+                                           declares=lambda name: name in (OWN, API, LIB))
+
+
+def test_what_is_in_another_declared_repository_is_the_cards_content():
+    [item] = _judged(_parsed(repository=API))
+
+    assert (item.cause, item.who, item.kind) == (
+        refinement.CARD_CONTENT, contract.TECH_LEAD, contract.NEED_IN_ANOTHER_REPOSITORY)
+    assert API in contract.sentence([item], "en") and "give the card" in item.needed
+    assert API in contract.sentence([item], "pt-BR")
+    assert API in contract.proposed_wording([item], None, "pt-BR")
+    assert contract.Missing.from_dict(item.as_dict()) == item
+
+
+@pytest.mark.parametrize("named", [{}, {"repository": "acme/elsewhere"}, {"repository": OWN}],
+                         ids=["none", "not-the-products", "the-one-rehearsed"])
+def test_anything_else_stays_the_operators(named):
+    [before] = _parsed(**named)
+
+    assert _judged((before,)) == (before,)
+    assert (before.cause, before.who) == (refinement.PLATFORM_CAPABILITY, contract.OPERATORS)
+
+
+def test_an_answer_without_the_field_reads_as_it_did():
+    [item] = _parsed()
+
+    assert "repository" not in item.as_dict()
+
+
+class _Model:
+    def __init__(self):
+        self.repository = API
+
+    def ask(self, *, sandbox, workspace, prompt, phase="ask"):
+        from beeverforge.contracts import AgentRunResult
+
+        here = (workspace.path / "README.md").read_text()
+        missing = [{**OUT, "repository": self.repository}] if here == f"the code of {OWN}\n" else []
+        plan = [] if missing else [{"criterion": 1, "reads": ["code:README.md"],
+                                    "changes": ["README.md"], "creates": [],
+                                    "check": "read: README.md"}]
+        said = {"verdict": "fit", "reasons": "one outcome", "plan": plan, "missing": missing}
+        return AgentRunResult(ok=True, summary=f"```json\n{json.dumps(said)}\n```")
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch, git_bed):
+    from types import SimpleNamespace
+
+    from beeverforge.adapters.agent import registry as harnesses
+    from beeverforge.ops import notice
+
+    for name in ("STATE", "LOG"):
+        monkeypatch.setenv(f"BEEVERFORGE_{name}_DIR", str(tmp_path / name.lower()))
+    shelf = _shelf(tmp_path, monkeypatch, git_bed)
+    model = _Model()
+    monkeypatch.setitem(harnesses.HARNESSES, "claude_code", lambda **kw: model)
+    monkeypatch.setattr(ready, "mode_of", lambda project: ready.GATE)
+    monkeypatch.setattr(notice, "a_session_looks", lambda project: True)
+    operators: list[str] = []
+    asked: list[str] = []
+    monkeypatch.setattr(ready, "tell_the_operators",
+                        lambda project, card, sentence: operators.append(sentence) or True)
+    monkeypatch.setattr(endings, "ask_the_product_owner",
+                        lambda *a, **kw: asked.append("asked") or "asked")
+    return SimpleNamespace(shelf=shelf, model=model, operators=operators, asked=asked)
+
+
+def _checked(ref: str):
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import PreflightInput
+
+    return acts._do_preflight(PreflightInput(project=OWN, issue=ref))
+
+
+def test_the_tech_lead_is_told_and_the_card_it_corrects_is_rehearsed_there(world):
+    from beeverforge.ops import notice
+    from beeverforge.product import card_home
+    from beeverforge.product.module import ProductModule
+
+    shelf = world.shelf
+    ref = shelf.card("List the books", column="todo")
+
+    held = _checked(ref)
+
+    assert held.verdict == "not_ready" and held.cause == refinement.CARD_CONTENT, held
+    assert shelf.board().columns()[ref] == "Backlog"
+    [told] = notice.for_the_tech_lead(shelf.project)
+    assert API in told["seen"] and "give the card that repository" in told["seen"], told
+    assert world.operators == [] and world.asked == []
+    assert not [c for c in shelf.tracker().comments(ref) if "cannot do this" in c.body]
+
+    module = ProductModule(shelf.project, via="api")
+    card = shelf.tracker().get_ticket(ref)
+    shelf.tracker().update_body(ref, card_home.given(module, ref, card.raw, API))
+
+    after = _checked(ref)
+
+    assert after.verdict == "fit", after
+    assert shelf.tracker().repository_of(ref) == API
+    assert ready.latest(shelf.project, ref).ready
+
+
+def test_what_the_product_does_not_declare_is_told_to_the_operators(world):
+    world.model.repository = "acme/elsewhere"
+    ref = world.shelf.card("List the books", column="todo")
+
+    held = _checked(ref)
+
+    assert held.cause == refinement.PLATFORM_CAPABILITY, held
+    assert len(world.operators) == 1
+    assert [c for c in world.shelf.tracker().comments(ref) if "cannot do this" in c.body]

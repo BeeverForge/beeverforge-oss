@@ -141,7 +141,9 @@ a step.
 `needed` (exactly what is needed, and why the builder could only invent it), `looked` (every place
 you looked), `who` can supply it (`requirement-author`, `requester`, `product-owner`, `tech-lead`,
 or `operators` when the factory itself lacks a tool, a repository or an environment), `kind`, and
-`proposed`: a corrected wording of the criterion, when you can draft one. `kind` is exactly one of:
+`proposed`: a corrected wording of the criterion, when you can draft one. When what is needed is in
+another repository than this checkout, name that repository in `repository`, as `owner/name`. `kind`
+is exactly one of:
 
 - `material` — input a person must supply (the card's requester, the requirement's author);
 - `dependency` — another card must be delivered first, named in `card`;
@@ -197,6 +199,7 @@ path outside the repository — each stops the card. Never write a step you coul
      "who": "requirement-author" | "requester" | "product-owner" | "tech-lead" | "operators",
      "kind": "material" | "dependency" | "unprovable" | "capability" | "decision",
      "card": "<#N, for a dependency>",
+     "repository": "<owner/name, when what is needed is in another repository than this checkout>",
      "proposed": "<a corrected wording of the criterion, when you can draft one>"}
   ]
 }

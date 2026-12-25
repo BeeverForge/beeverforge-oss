@@ -2244,9 +2244,30 @@ def _whose_change(belongs_to: str, runs_there: bool) -> list[str]:
     belongs_to = (belongs_to or "").strip()
     if not belongs_to:
         return []
-    return [f"Its change belongs to `{belongs_to}`."
-            + ("" if runs_there else " This board keeps every card in one place, and a card of "
-                                     "another repository is not run in this project's."), ""]
+    return [_BELONGS.format(belongs_to) + ("" if runs_there else _NOT_RUN), ""]
+
+
+#: The two halves of that sentence, and how it is found again on a card (`_whose_change_on`).
+_BELONGS = "Its change belongs to `{}`."
+_NOT_RUN = (" This board keeps every card in one place, and a card of another repository is not "
+            "run in this project's.")
+_WHOSE_LINE = re.compile(r"^" + re.escape(_BELONGS).replace(re.escape("{}"), "[^`\n]*")
+                         + r"(?:" + re.escape(_NOT_RUN) + r")?[ \t]*\r?$\n?(?:[ \t]*\r?\n)?", re.M)
+
+
+def _whose_change_on(body: str, belongs_to: str, runs_there: bool) -> str:
+    """`body`, the sentence about whose change it is saying `belongs_to`: rewritten where it stands,
+    else before the first section; taken off for `""`. Only what comes before the sections is
+    looked at, where this module writes it."""
+    head, mark, rest = body.partition("\n## ")
+    said = "".join(f"{line}\n" for line in _whose_change(belongs_to, runs_there))
+    if _WHOSE_LINE.search(head):
+        head = _WHOSE_LINE.sub(lambda _: said, head, count=1)
+    elif said and body.startswith("## "):
+        return said + body
+    elif said:
+        head = head.rstrip("\n") + "\n\n" + said
+    return head.rstrip("\n") + "\n" + mark + rest if mark else head
 
 
 def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,

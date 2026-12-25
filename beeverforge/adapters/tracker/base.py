@@ -911,6 +911,12 @@ class HoldsTheRepository(Protocol):
         """`{ref: repository}` for every card that names one, in one read. RAISES as above."""
         ...
 
+    def take_repository(self, ref: str) -> None:
+        """Nothing is kept for card `ref` any more: it is the project's own. A repository is given
+        by the card's text (`belongs_to`), which says nothing when it is taken away. RAISES
+        `CardInWork` while a job has the card."""
+        ...
+
 
 def files_elsewhere(tracker) -> bool:
     """Whether this row's `create_ticket` declares `repo` — by name, or through `**kwargs` — so a

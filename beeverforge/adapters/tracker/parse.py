@@ -265,6 +265,24 @@ def with_repository(body: str, repo: str) -> str:
     return f"---{nl}{line}{nl}---" + (body if body.startswith(("\n", "\r\n")) else nl + body)
 
 
+def without_repository(body: str) -> str:
+    """`body` with no repository named in its front matter, every other byte as it was; a front
+    matter that held nothing else goes with it."""
+    parts = body.split("---", 2) if body.startswith("---") else []
+    had = _keys_of(parts[1])[0] if len(parts) == 3 else None
+    if not had or _HOME_KEY not in had:
+        return body
+    kept = {key: value for key, value in had.items() if key != _HOME_KEY}
+    if not kept:
+        return parts[2].lstrip("\r\n")
+    fence = "".join(line for line in parts[1].splitlines(keepends=True)
+                    if not line.startswith(f"{_HOME_KEY}:"))
+    if _keys_of(fence)[0] != kept:
+        fence = "\n" + yaml_io.dump(kept, default_flow_style=False, sort_keys=False,
+                                    allow_unicode=True)
+    return f"---{fence}---{parts[2]}"
+
+
 def section_names(body: str) -> list[str]:
     """The headings a ticket actually carries, AS WRITTEN, in order.
 

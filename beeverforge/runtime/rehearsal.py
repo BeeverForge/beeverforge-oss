@@ -59,7 +59,7 @@ run changed (`ready.compared`), and the builder never sees it.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -68,6 +68,7 @@ from beeverforge.adapters.sandbox.timeouts import timed_out
 from beeverforge.contracts import criteria, refinement
 from beeverforge.observability import limits
 from beeverforge.product import contract
+from beeverforge.product.config import repo_match
 from beeverforge.product.contract import Missing, Reach
 
 log = logging.getLogger("beeverforge.rehearsal")
@@ -268,7 +269,30 @@ def _missing_said(raw: dict) -> Missing | Note | None:
         kind = contract.NEED_UNPROVABLE
     return Missing(needed=needed, looked=_items(raw.get("looked"))[:8], who=who, cause=cause,
                    kind=kind, criterion=criterion, proposed=_text(raw.get("proposed")),
-                   card=card if cause == refinement.WAIT else "")
+                   card=card if cause == refinement.WAIT else "",
+                   repository=(_text(raw.get("repository"), 200) if category == CAPABILITY
+                               else ""))
+
+
+def in_another_repository(missing: Iterable[Missing], *, here: str,
+                          declares: Callable[[str], bool]) -> tuple[Missing, ...]:
+    """WHAT IS IN ANOTHER REPOSITORY OF THE PRODUCT IS NOT OUT OF THE FACTORY'S REACH (#1609): the
+    card does not say where it belongs, so it is the card's content, its writer's, with the
+    repository to give it. `here` is the repository the card was rehearsed in; `declares` says
+    whether a name is one of the product's. Read from the `repository` the answer gave, never from
+    its sentences: an entry with none, or with one the product does not declare, is as it was."""
+    out = []
+    for item in missing:
+        there = item.repository
+        if (item.kind == contract.NEED_OUT_OF_REACH and there
+                and not repo_match(there, here) and declares(there)):
+            found = replace(item, cause=refinement.CARD_CONTENT, who=contract.TECH_LEAD,
+                            kind=contract.NEED_IN_ANOTHER_REPOSITORY,
+                            what=(("repository", there), ("found", item.needed)),
+                            proposed=f"Give the card the repository `{there}`.")
+            item = replace(found, needed=contract.in_words(found))
+        out.append(item)
+    return tuple(out)
 
 
 def _within(entries: list, most: int, limit: str, project: str, what: str) -> tuple[tuple, str]:

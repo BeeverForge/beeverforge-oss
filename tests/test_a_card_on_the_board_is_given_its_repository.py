@@ -1,0 +1,156 @@
+"""A card that is on the board already is given its repository (#1609): written with none, or with
+another, it was held at every start and no tool could put it right.
+
+Through the two tools that correct a card, over a product of three repositories on the platform's
+board and real git."""
+# ruff: noqa: F811 — `git_bed` is the fixture `shelf` needs, imported by name
+
+from __future__ import annotations
+
+import pytest
+
+from beeverforge.adapters.tracker.parse import front_matter_of
+from beeverforge.memory import transcript
+from beeverforge.product import card_changes
+from beeverforge.roles.hands import Hands
+from beeverforge.roles.product_tools import for_the_tech_lead
+from beeverforge.roles.techlead_tools import TOOLS
+from beeverforge.roles.tools import PARTS
+from beeverforge.runtime.card_repo import _ref_repo
+from tests.a_product_session import Session, a_requirement_agreed
+from tests.several_repositories import API, CONTEXT, LIB, OWN, commit
+from tests.several_repositories import shelf as _shelf
+from tests.the_git_bed import git_bed  # noqa: F401 — the fixture, by name
+
+ADMIN = "techlead"
+CARD = {"title": "The list loses the chosen filter",
+        "objective": "A person who filtered the list finds it filtered when they come back.",
+        "criteria": [{"must": "a list filtered by author stays filtered after a reload",
+                      "proof": "test"}]}
+
+
+@pytest.fixture
+def shelf(tmp_path, monkeypatch, git_bed):
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setattr("beeverforge.product.parked._jobs", lambda: [])
+    monkeypatch.setattr("beeverforge.actions.catalog._LiveWorld.verdict", lambda self, card: None)
+    monkeypatch.setattr(transcript, "rows_of", lambda project, thread: [])
+    monkeypatch.setattr("beeverforge.product.confirm._may_say_yes", lambda *a, **kw: "")
+    monkeypatch.setattr("beeverforge.product.module.may_act", lambda *a, **kw: True)
+    made = _shelf(tmp_path, monkeypatch, git_bed)
+    commit(made.paths[CONTEXT], {"requirements/0001-seed.md": a_requirement_agreed()}, "agreed")
+    return made
+
+
+class Roles:
+    """The Tech Lead and the product role, each calling its tools on one board."""
+
+    def __init__(self, shelf):
+        self.shelf, self.turn = shelf, 0
+
+    def _call(self, tools, name: str, **given) -> tuple[str, bool]:
+        self.turn += 1
+        desk = Session(project=self.shelf.project, root=self.shelf.root / "session").desk(
+            person=ADMIN, conversation=ADMIN, turn=f"m{self.turn}")
+        return Hands(tools, desk).call(next(t for t in tools if t.name == name), given)
+
+    def lead(self, name: str, **given) -> tuple[str, bool]:
+        return self._call(TOOLS, name, **given)
+
+    def owner(self, name: str, *, lead_writes: bool = False, **given) -> tuple[str, bool]:
+        return self._call(for_the_tech_lead(PARTS) if lead_writes else PARTS, name, **given)
+
+    def a_card(self, **given) -> str:
+        text, refused = self.lead("write_cards", cards=[{**CARD, **given}])
+        assert not refused, text
+        return max((r.ref for r in self.shelf.tracker().list_tickets()), key=int)
+
+    def correct(self, ref: str, repository: str) -> tuple[str, bool]:
+        """As the Tech Lead: it reads the card as it is, then corrects it."""
+        self.lead("look", what="card", card=ref)
+        said = self.lead("correct_card", number=ref, why="It belongs there.",
+                         repository=repository)
+        if said[1] and "had not read" in said[0]:
+            said = self.lead("correct_card", number=ref, why="It belongs there.",
+                             repository=repository)
+        return said
+
+
+@pytest.fixture
+def roles(shelf):
+    return Roles(shelf)
+
+
+def _says_it_is_of(shelf, ref: str, repository: str) -> None:
+    card = shelf.tracker().get_ticket(ref)
+    assert shelf.tracker().repository_of(ref) == repository
+    assert front_matter_of(card.raw).get("belongs_to", "") == repository
+    lines = [line for line in card.raw.splitlines() if line.startswith("Its change belongs to")]
+    assert lines == ([f"Its change belongs to `{repository}`."] if repository else [])
+    assert _ref_repo(shelf.project, f"#{ref}") == (repository or OWN, ref)
+
+
+def test_the_tech_lead_gives_a_card_its_repository_and_takes_it_away(shelf, roles):
+    ref = roles.a_card()
+
+    for repository, recorded in ((API, API), (LIB, LIB), (OWN, "")):
+        text, refused = roles.correct(ref, repository)
+
+        assert not refused, text
+        _says_it_is_of(shelf, ref, recorded)
+
+
+@pytest.mark.parametrize("lead_writes", [False, True], ids=["role-writes", "lead-writes"])
+def test_the_product_role_gives_a_card_its_repository_and_takes_it_away(shelf, roles,
+                                                                        lead_writes):
+    ref = roles.a_card()
+
+    for repository, recorded in ((API, API), (OWN, "")):
+        text, refused = roles.owner("change_card", lead_writes=lead_writes, number=ref,
+                                    repository=repository)
+
+        assert not refused, text
+        _says_it_is_of(shelf, ref, recorded)
+    said = "\n".join(c.body for c in shelf.tracker().comments(ref))
+    assert API in said and "repository" in said, said
+
+
+@pytest.mark.parametrize("who", ["lead", "owner"])
+def test_a_repository_the_product_does_not_declare_changes_nothing(shelf, roles, who):
+    ref = roles.a_card(repository=API)
+    before = shelf.tracker().get_ticket(ref).raw
+
+    text, refused = (roles.correct(ref, "acme/elsewhere") if who == "lead" else
+                     roles.owner("change_card", number=ref, title="Another",
+                                 repository="acme/elsewhere"))
+
+    assert refused, text
+    assert all(name in text for name in ("acme/elsewhere", OWN, API, LIB)), text
+    assert shelf.tracker().get_ticket(ref).raw == before
+    assert shelf.tracker().get_ticket(ref).title == CARD["title"]
+
+
+@pytest.mark.parametrize("repository", [LIB, OWN])
+def test_a_card_a_job_has_stays_where_the_job_cloned_it(shelf, roles, repository):
+    ref = roles.a_card(repository=API)
+    shelf.board().set_column(issue=f"#{ref}", issue_url="", name="In Progress")
+    before = shelf.tracker().get_ticket(ref).raw
+
+    text, refused = roles.correct(ref, repository)
+
+    assert refused, text
+    assert shelf.tracker().repository_of(ref) == API
+    assert shelf.tracker().get_ticket(ref).raw == before
+
+
+def test_the_record_of_the_cards_changes_says_the_repository_changed(shelf, roles):
+    ref = roles.a_card()
+
+    text, refused = roles.correct(ref, API)
+
+    assert not refused and "the repository it belongs to" in text, text
+    said = "\n".join(c.body for c in shelf.tracker().comments(ref))
+    assert f"Repository: {API}" in said, said
+    [row] = card_changes._rows(shelf.project, ref)
+    assert row["new"] == {"the repository it belongs to": [API]} and row["gone"] == {}

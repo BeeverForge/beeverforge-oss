@@ -102,6 +102,8 @@ WHO = (REQUIREMENT_AUTHOR, REQUESTER, PRODUCT_OWNER, TECH_LEAD, OPERATORS)
 NEED_UNRESOLVED = "need_unresolved"
 NEED_IN_A_COMMENT = "need_in_a_comment"
 NEED_OUT_OF_REACH = "need_out_of_reach"
+#: What the card needs is in another repository the product declares: the card's to say (#1609).
+NEED_IN_ANOTHER_REPOSITORY = "need_in_another_repository"
 CHECK_NOT_EXECUTABLE = "check_not_executable"
 DELIVERABLE_NO_PLACE = "deliverable_no_place"
 WAIT_UNDECIDED = "wait_undecided"
@@ -157,12 +159,16 @@ class Missing:
     #: what the platform's own sentence for `kind` (`_NEEDS`) is filled with, `(name, value)` — so
     #: it is said again in the language of whoever reads it
     what: tuple[tuple[str, str], ...] = ()
+    #: the repository that holds what is needed, when the rehearsal named another than the one
+    #: it read; `""` otherwise
+    repository: str = ""
 
     def as_dict(self) -> dict:
         return {"needed": self.needed, "looked": list(self.looked), "who": self.who,
                 "cause": self.cause, "kind": self.kind, "criterion": self.criterion,
                 "proposed": self.proposed, "card": self.card, "causes": list(self.causes),
-                **({"what": dict(self.what)} if self.what else {})}
+                **({"what": dict(self.what)} if self.what else {}),
+                **({"repository": self.repository} if self.repository else {})}
 
     @classmethod
     def from_dict(cls, raw: object) -> Missing | None:
@@ -183,6 +189,7 @@ class Missing:
                    cause=cause if cause in refinement.CAUSES else refinement.CARD_CONTENT,
                    kind=_one_line(raw.get("kind"), 40) or NEED_UNRESOLVED, criterion=criterion,
                    proposed=_one_line(raw.get("proposed"), 600),
+                   repository=_one_line(raw.get("repository"), 200),
                    card=_one_line(raw.get("card"), 40),
                    causes=tuple(str(c) for c in (raw.get("causes") or [])
                                 if str(c) in readiness.GAP_CAUSES),
@@ -1214,11 +1221,15 @@ _NEEDS = {
     "en": {
         NEED_NOT_SUPPLIED: "“{phrase}”, the input it works from, which nobody supplied: no file "
                            "the builder will have carries “{identifier}” in its name{types}",
+        NEED_IN_ANOTHER_REPOSITORY: "what is in `{repository}`, another of the product's "
+                                    "repositories: give the card that repository ({found})",
         UNCLEAR: "an answer to: {question}",
         TOO_LARGE: "to be split by hand into smaller cards ({titles}): it is too large for one "
                    "run, and the factory could not split it itself ({why})",
     },
     "pt-BR": {
+        NEED_IN_ANOTHER_REPOSITORY: "do que está em `{repository}`, outro repositório do produto: "
+                                    "indique esse repositório no cartão ({found})",
         NEED_NOT_SUPPLIED: "“{phrase}”, o insumo com que trabalha, que ninguém forneceu: nenhum "
                            "arquivo que o construtor terá traz “{identifier}” no nome{types}",
         UNCLEAR: "uma resposta a: {question}",
@@ -1233,10 +1244,12 @@ _NEEDS = {
 _PROPOSES = {
     "en": {NEED_NOT_SUPPLIED: "Attach the {identifier} material to the requirement in the "
                               "product's documents (or commit it under the repository's test "
-                              "data), and cite it on the card as `context:<path>`."},
+                              "data), and cite it on the card as `context:<path>`.",
+           NEED_IN_ANOTHER_REPOSITORY: "Give the card the repository `{repository}`."},
     "pt-BR": {NEED_NOT_SUPPLIED: "Anexe o material {identifier} ao requisito nos documentos do "
                                  "produto (ou faça commit dele nos dados de teste do repositório) "
-                                 "e cite-o no cartão como `context:<caminho>`."},
+                                 "e cite-o no cartão como `context:<caminho>`.",
+              NEED_IN_ANOTHER_REPOSITORY: "Indique no cartão o repositório `{repository}`."},
 }
 
 
@@ -1269,6 +1282,11 @@ def _needed(item: Missing, language=None) -> str:
         return template.format(**dict(item.what)) if template else item.needed
     except (KeyError, IndexError):
         return item.needed      # a record of another version, filled with other names
+
+
+def in_words(item: Missing, language=None) -> str:
+    """`item.needed` as the platform words its kind, for whoever makes such an item elsewhere."""
+    return _needed(item, language)
 
 
 def in_any_language(item: Missing) -> bool:
