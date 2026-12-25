@@ -185,6 +185,7 @@ def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str 
     from beeverforge.product.module import ProductModule
 
     name = getattr(project, "name", "?")
+    desk = None
     try:
         module = ProductModule(project)
         if not module.context().available:
@@ -231,6 +232,8 @@ def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str 
                 return said
 
             text = ask_once()
+        if desk.deleted():
+            return ""
         return None if not getattr(watched.ran, "ok", False) else "" if silent else text.strip()
     except TimeoutError:
         log.warning("BEEVERFORGE_NEWS_SESSION_BUSY project=%s conversation=%s: a turn held the "
@@ -241,7 +244,8 @@ def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str 
     except Exception as exc:  # noqa: BLE001 — the delivery stands; only its wording falls back
         log.warning("BEEVERFORGE_NEWS_NOT_BY_THE_SESSION project=%s conversation=%s: %s", name,
                     conversation, str(exc)[:300])
-    return None
+    # nothing to keep for later of a conversation deleted while it was told
+    return "" if desk is not None and desk.deleted() else None
 
 
 @contextlib.contextmanager

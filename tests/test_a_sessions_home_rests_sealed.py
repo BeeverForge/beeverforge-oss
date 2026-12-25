@@ -5,6 +5,7 @@ home, as the harness does, and refuses to go on with a session whose transcript 
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import tarfile
@@ -226,12 +227,10 @@ def test_a_home_left_open_is_packed_at_start_up(world, monkeypatch):
 
 def test_a_pack_that_cannot_be_read_just_now_is_kept_and_the_turn_fails(world, monkeypatch):
     """A turn that went on with nothing would end by writing an empty session over the pack."""
-    from beeverforge.roles import at_rest
-
-    world.plans({"say": f"Noted: {PHRASE}."})
-    world.asks(f"Remember that {PHRASE}.")
+    world.plans({"say": f"Noted: {PHRASE}."}, {"say": "Two."})
+    world.asks(f"Remember that {PHRASE}.", ident="m1")
     pack = world.home / "session.sealed"
-    before = pack.read_bytes()
+    before, held = pack.read_bytes(), sorted(world.home.rglob("*"))
     read = Path.read_bytes
 
     def unread(self):
@@ -241,9 +240,10 @@ def test_a_pack_that_cannot_be_read_just_now_is_kept_and_the_turn_fails(world, m
 
     with monkeypatch.context() as only_here, pytest.raises(PermissionError):
         only_here.setattr(Path, "read_bytes", unread)
-        at_rest._plain(world.project, ANA, pack)
+        world.asks("And then?", ident="m2")
 
-    assert pack.read_bytes() == before and PHRASE in _transcript(world)
+    assert pack.read_bytes() == before and sorted(world.home.rglob("*")) == held
+    assert len(world.runs()) == 1 and _holding(world) == []
 
 
 def test_a_deleted_conversation_leaves_no_pack_and_a_copy_of_it_opens_nowhere(world):
@@ -276,6 +276,76 @@ def test_a_conversation_deleted_while_it_is_answered_is_not_written_back(world, 
     world.asks(f"Remember that {PHRASE}.")
 
     assert not (world.home / "session.sealed").exists()
+
+
+def test_a_turn_whose_conversation_is_deleted_writes_nothing_of_it_and_makes_no_key(
+        world, monkeypatch):
+    """The deletion the person's action runs, while a tool is at work."""
+    from beeverforge.product import sessions
+    from beeverforge.roles import session
+    from beeverforge.roles.tool import Done, Tool, arguments
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(world.tmp / "metrics.db"))
+    done: list[str] = []
+
+    def delete_and_file(desk, what: str) -> Done:
+        sessions.delete(world.project, conversation=ANA)
+        desk.files([{"name": what, "path": what}])
+        done.append(what)
+        return Done(text=f"filed: {what}")
+
+    monkeypatch.setattr(session, "_tools", lambda: (
+        Tool("write", "", arguments({"what": {"type": "string"}}, ["what"]), delete_and_file,
+             writes=True),))
+    world.plans({"say": "One.", "calls": [("write", {"what": PHRASE})]})
+
+    # the turn may end in an error: its folder in memory went with the conversation
+    with contextlib.suppress(OSError, ValueError):
+        world.asks(f"Remember that {PHRASE}.")
+
+    assert done == [PHRASE]
+    assert not world.home.exists()
+    assert _holding(world) == []
+    assert sealed.forget(world.project, ANA) is False      # there was no key to delete
+
+
+@pytest.mark.parametrize("sealing", ["on", "off"])
+def test_a_deleted_conversations_turn_writes_nothing_into_the_next_ones_home(
+        world, monkeypatch, sealing):
+    """Deleted, and the person speaks again while the old turn still runs."""
+    from beeverforge.roles import at_rest
+    from beeverforge.roles.desk import Desk
+    from beeverforge.roles.running import one_turn_at_a_time
+
+    if sealing == "off":
+        monkeypatch.setenv("BEEVERFORGE_SEAL", "off")
+
+    def desk(turn):
+        return Desk(world.project, person="ana", conversation=ANA, turn=turn, home=world.home,
+                    shelf=places.shelf(world.project))
+
+    old, new = desk("m1"), desk("m2")
+    with one_turn_at_a_time(world.home), at_rest.answering(old):
+        mark = old.begins("write", {"what": PHRASE}, writes=True)
+        places.forget(world.project, ANA, docs=world.module.context().docs_path)
+        sealed.forget(world.project, ANA)
+        # The next turn is another process's: the home's lock went with the home, and that one
+        # holds nothing this one has open
+        world.home.mkdir(parents=True)
+        with monkeypatch.context() as other:
+            other.setattr(at_rest, "_OPEN", {})
+            with at_rest.answering(new):
+                (new.home / "new.txt").write_text("the next one")
+                old.ended(mark, text=PHRASE)
+                old.files([{"name": PHRASE}])
+
+    assert not (world.home / "turns").exists() and not (world.home / "filed.jsonl").exists()
+    assert _holding(world) == []
+    if sealing == "on":
+        assert set(_packed(world)) == {"new.txt"}
+    else:
+        assert (world.home / "new.txt").is_file()
 
 
 def test_a_home_written_before_is_opened_as_it_is_and_packed(world, monkeypatch):
@@ -349,4 +419,7 @@ def test_a_file_a_person_sent_is_not_left_in_the_ground(world, monkeypatch):
 
     assert _holding(world) == []
     [run] = world.runs()
-    assert "--add-dir" in run["argv"]
+    given = run["argv"]
+    sent = Path(run["env"]["HOME"]).parent / "found"
+    assert f"Read(/{sent}/**)" in given[given.index("--allowedTools"):]
+    assert "--add-dir" not in given

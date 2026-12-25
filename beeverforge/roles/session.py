@@ -149,7 +149,7 @@ def _answered(ex, desk: Desk, agent, *, arrival_ts: str, again: bool):
     # but the receipt of what was done. What the role put in front of them is staged ONCE as the
     # reply goes out (`door.stage`), for `confirm` to perform. A TURN WHOSE WORDS DID NOT REACH THEM
     # (the usage limit, an error, a stop) SHOWS NOTHING: nothing waits for a yes
-    if spoke:
+    if spoke and not desk.deleted():
         waiting.mark_shown(ex.project, desk.turn)
         # THE ROLE HEARD WHAT ITS MESSAGE GAVE IT; what was kept while it worked waits for the next
         told = desk.beside / "untold.jsonl"
