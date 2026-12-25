@@ -507,11 +507,14 @@ def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
         assert any(re.fullmatch(route, path.split("?")[0]) for route in routes), path
 
 
-def test_the_init_answers_the_installer_is_handed_are_ones_init_takes(tmp_path):
+@pytest.mark.parametrize("handed", sorted(install.CREDENTIALS))
+def test_the_init_answers_the_installer_is_handed_are_ones_init_takes(tmp_path, handed):
     world = FakeWorld()
-    _play(tmp_path, world)
+    _play(tmp_path, world, **({"JOURNEY_CLAUDE_CODE_OAUTH_TOKEN": ""} | {handed: CREDENTIAL}))
     [installer] = [c for c in world.calls if c[0] == "sh"]
-    _parses(["init", "--out", "x", "--runtime", "compose", *installer[installer.index("--") + 1:]])
+    answers = installer[installer.index("--") + 1:]
+    assert answers[answers.index("--claude-auth") + 1] == install.CREDENTIALS[handed][1]
+    _parses(["init", "--out", "x", "--runtime", "compose", *answers])
 
 
 def test_the_scripts_the_worker_runs_call_what_the_package_has(monkeypatch, capsys):
