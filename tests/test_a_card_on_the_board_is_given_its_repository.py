@@ -15,6 +15,7 @@ from beeverforge.product import card_changes
 from beeverforge.roles.hands import Hands
 from beeverforge.roles.product_tools import for_the_tech_lead
 from beeverforge.roles.techlead_tools import TOOLS
+from beeverforge.roles.tool import fit
 from beeverforge.roles.tools import PARTS
 from beeverforge.runtime.card_repo import _ref_repo
 from tests.a_product_session import Session, a_requirement_agreed
@@ -127,14 +128,13 @@ def test_the_product_role_that_writes_its_cards_gives_one_its_repository(shelf, 
     assert API in said and "repository" in said, said
 
 
-def test_where_the_tech_lead_writes_the_cards_the_repository_is_not_the_roles_to_give(shelf,
-                                                                                      roles):
-    ref = roles.a_card()
+def test_where_the_tech_lead_writes_the_cards_the_repository_is_not_the_roles_to_give():
+    asked = {"number": "1", "repository": API}
+    its_own, the_leads = (next(t for t in tools if t.name == "change_card")
+                          for tools in (PARTS, for_the_tech_lead(PARTS)))
 
-    text, refused = roles.owner("change_card", lead_writes=True, number=ref, repository=API)
-
-    assert refused, text
-    _says_it_is_of(shelf, ref, "")
+    assert not fit(its_own, asked).problems
+    assert fit(the_leads, asked).problems, "the call is turned away before the tool runs"
 
 
 @pytest.mark.parametrize("who", ["lead", "owner"])
