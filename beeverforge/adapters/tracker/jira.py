@@ -59,6 +59,7 @@ pair (`_not_one_account`); the cost is one request per 404 and none on any other
 from __future__ import annotations
 
 import base64
+import functools
 import http.client
 import json
 import logging
@@ -72,6 +73,7 @@ from beeverforge.adapters.credential.registry import SHIPPED_ENV
 from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
 from beeverforge.contracts import JobState, Ticket
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
+from beeverforge.contracts.refs import split_repo_ref
 
 log = logging.getLogger("beeverforge.tracker.jira")
 
@@ -91,6 +93,42 @@ class JiraRefused(RuntimeError):
     def __init__(self, message: str, *, code: int) -> None:
         super().__init__(message)
         self.code = code
+
+
+#: An issue key as Jira writes one: `PROJ-31`. None of its characters means anything in a URL or in
+#: a JQL string, so a reference that is a key needs no quoting in either.
+_AN_ISSUE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*-[0-9]+")
+
+
+class NotAnIssueKey(RuntimeError, LookupError):
+    """A reference that is not an issue key, so it names no card of any Jira project.
+
+    ALSO A `LookupError`: whoever asks whether a read failed because there is no such card is told
+    yes, as when Jira itself was asked for `#12` and answered 404. A `RuntimeError` alone reads as
+    "could not be asked just now", which a caller tries again or puts to a role."""
+
+
+def issue_key(ref: object) -> str:
+    """The issue key a reference names: `PROJ-31`, `#PROJ-31` and `owner/name#PROJ-31` are
+    `PROJ-31`. THE ONE PLACE this row, and the board beside it, read a reference they are handed.
+
+    The platform writes a card's reference with GitHub's `#`, and in a URL `#` starts the fragment,
+    which is never sent: `issue/#PROJ-31/comment` was asked as `issue/`, and Jira answered 404 or
+    405 about no card at all. What is not a key is refused here, by name, before anything is
+    sent. A key is not rewritten: Jira reads one in any case."""
+    _repo, key = split_repo_ref(ref, "")
+    if not _AN_ISSUE_KEY.fullmatch(key):
+        raise NotAnIssueKey(f"{ref!r} is not a Jira issue key, which is a project's key, a dash "
+                            f"and a number (`PROJ-31`), so nothing was asked of Jira")
+    return key
+
+
+def _by_key(method):
+    """`method`, handed the issue key its first argument names (`issue_key`), or not called."""
+    @functools.wraps(method)
+    def with_the_key(self, ref, *args, **kwargs):
+        return method(self, issue_key(ref), *args, **kwargs)
+    return with_the_key
 
 
 #: How many issues one `search/jql` page asks for. Jira's own ceiling for this endpoint is 100.
@@ -792,6 +830,7 @@ class JiraTracker:
 
     # ---- the contract ---------------------------------------------------------------------
 
+    @_by_key
     def get_ticket(self, ref: str) -> Ticket:
         """Through `parse_ticket_body`, exactly like GitHub — because `Ticket` is not
         `{id,title,body}`: it is the parsed contract (objective, acceptance criteria, budget…)
@@ -831,6 +870,7 @@ class JiraTracker:
                          or None)
         return ticket
 
+    @_by_key
     def set_state(self, ref: str, state: JobState, reason: str | None = None, *,
                   needs_person: bool | None = None) -> bool | None:
         """Transition the issue, if this deployment mapped the state.
@@ -901,6 +941,7 @@ class JiraTracker:
     #: (`techlead/comments.person_of`).
     signs_with_a_display_name = True
 
+    @_by_key
     def comment(self, ref: str, body: str) -> None:
         self._call("POST", f"issue/{ref}/comment", {"body": self._adf(body)})
 
@@ -914,6 +955,7 @@ class JiraTracker:
         per comment for nothing.
         """
         try:
+            ref = issue_key(ref)
             if limit > 0:
                 page = self._call(
                     "GET", f"issue/{ref}/comment?maxResults={int(limit)}&orderBy=-created")
@@ -957,8 +999,11 @@ class JiraTracker:
     def ticket_url(self, ref: str) -> str:
         """`<site>/browse/<KEY>` — Jira's own shape. The park alert used to hand a Jira operator
         a github.com link to an issue that never existed there."""
-        key = (ref or "").strip().lstrip("#")
-        return f"{self.site}/browse/{key}" if key else ""
+        try:
+            return f"{self.site}/browse/{issue_key(ref)}"
+        except RuntimeError as exc:  # the port's word for "cannot say", never a broken link
+            log.warning("no address for a card: %s", exc)
+            return ""
 
     def budget(self) -> BudgetAnswer:
         """Jira Cloud publishes no per-credential quota a probe could read (its throttling is
@@ -990,6 +1035,7 @@ class JiraTracker:
         return {"id": account, "name": data.get("displayName") or "",
                 "email": (data.get("emailAddress") or "").lower()}
 
+    @_by_key
     def assignees(self, ref: str) -> list[str]:
         """Jira has ONE assignee, the protocol speaks in lists — so this is a list of at most one.
         Callers already treat the first entry as the owner, so the semantics survive."""
@@ -998,6 +1044,7 @@ class JiraTracker:
         account = assignee.get("accountId")
         return [account] if account else []
 
+    @_by_key
     def set_assignees(self, ref: str, logins: list[str]) -> None:
         account = logins[0] if logins else None
         self._call("PUT", f"issue/{ref}",
@@ -1019,10 +1066,12 @@ class JiraTracker:
         closed up."""
         return "-".join((label or "").split()) or "beeverforge"
 
+    @_by_key
     def add_label(self, ref: str, label: str) -> None:
         self._call("PUT", f"issue/{ref}",
                    {"update": {"labels": [{"add": self.jira_label(label)}]}})
 
+    @_by_key
     def remove_label(self, ref: str, label: str) -> None:
         self._call("PUT", f"issue/{ref}",
                    {"update": {"labels": [{"remove": self.jira_label(label)}]}})
@@ -1344,9 +1393,11 @@ class JiraTracker:
         said = (got and got in wanted) or (sits_in and sits_in in withdrawn)
         return "not_planned" if said else ""
 
+    @_by_key
     def update_body(self, ref: str, body: str) -> None:
         self._call("PUT", f"issue/{ref}", {"fields": {"description": self._adf(body)}})
 
+    @_by_key
     def close_ticket(self, ref: str, reason: str, *, delivered: bool = True) -> None:
         """Close the issue with a final comment: the transition into whatever this deployment
         mapped to `done`.
@@ -1460,6 +1511,7 @@ class JiraTracker:
         self.comment(ref, closed_not_delivered_note(status=landed, language=self.language))
         self._call("POST", f"issue/{ref}/transitions", move)
 
+    @_by_key
     def update_title(self, ref: str, title: str) -> None:
         """Jira calls it `summary`, and that is the whole of the difference."""
         self._call("PUT", f"issue/{ref}", {"fields": {"summary": (title or "").strip()}})
@@ -1477,7 +1529,8 @@ class JiraTracker:
         """Jira's native parent link. Best-effort by contract: a project whose issue types forbid
         the link still splits correctly through the deterministic titles."""
         try:
-            self._call("PUT", f"issue/{child_ref}", {"fields": {"parent": {"key": parent_ref}}})
+            self._call("PUT", f"issue/{issue_key(child_ref)}",
+                       {"fields": {"parent": {"key": issue_key(parent_ref)}}})
         except Exception as exc:  # noqa: BLE001 — the split works without native linkage
             log.info("could not link %s under %s (%s) — the split still holds through titles",
                      child_ref, parent_ref, exc)
@@ -1490,7 +1543,7 @@ class JiraTracker:
         to matching by title (#752)."""
         try:
             found = self._call("POST", "search/jql",
-                               {"jql": f'parent = "{parent_ref}"', "maxResults": 50,
+                               {"jql": f'parent = "{issue_key(parent_ref)}"', "maxResults": 50,
                                 "fields": ["summary"]})
             return [str(i.get("key")) for i in (found.get("issues") or []) if i.get("key")]
         except Exception as exc:  # noqa: BLE001 — "unknown" must never read as "no children"

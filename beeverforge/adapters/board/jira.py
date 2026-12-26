@@ -214,20 +214,23 @@ class JiraProjectBoard:
         Unscoped, every card of the Jira project is this project's: `True`, with no request, so a
         project that declares no scope pays nothing (lesson 10). Scoped, ONE search,
         `project = "<KEY>" AND (<scope>) AND key = "<ref>"`. A search that could not be made is
-        `None`, never `False`: "could not see" and "it is not ours" are different refusals.
+        `None`, never `False`: "could not see" and "it is not ours" are different refusals. A
+        reference that is no issue key is no card, so it is not ours, and nothing is asked.
 
         AN EMPTY ANSWER IS ASKED WHOSE IT IS (#109): Jira answers a search made with an email and a
         token of different accounts as nobody's, 200 with nothing, and that read as "not in the
         slice". `myself` says so (401), and the answer is then `None`, with `wrong_pair` naming
         the pair's email."""
-        from beeverforge.contracts.refs import canonical_ref
+        from beeverforge.adapters.tracker.jira import NotAnIssueKey, issue_key
 
         if not self._scope():
             return True
         self.wrong_pair = None
-        key = canonical_ref(ref)
-        safe = key.replace("\\", "\\\\").replace('"', '\\"')
-        issues = self._search(f'{self._issues_where()} AND key = "{safe}"')
+        try:
+            key = issue_key(ref)
+        except NotAnIssueKey:
+            return False
+        issues = self._search(f'{self._issues_where()} AND key = "{key}"')
         if issues is None:
             return None
         asking = getattr(self._tracker, "_who_is_asking", None)
@@ -401,6 +404,13 @@ class JiraProjectBoard:
 
         The column's first card is read through `items_in_status`, so within the scope; the rank
         itself is written by key (#752)."""
+        from beeverforge.adapters.tracker.jira import issue_key
+
+        try:
+            issue, after = issue_key(issue), issue_key(after) if after else None
+        except RuntimeError as exc:
+            log.error("BEEVERFORGE_BOARD_RANK_FAILED %s: %s", self.project_key, exc)
+            return False
         payload: dict = {"issues": [issue]}
         if after:
             payload["rankAfterIssue"] = after
@@ -426,8 +436,15 @@ class JiraProjectBoard:
 
         By key, so unscoped by `scope_jql`: the caller already holds an issue of this project, and
         the scope narrows which issues are found, not which can be moved (#752)."""
+        from beeverforge.adapters.tracker.jira import issue_key
+
         target = str(name or "")
         if not target:
+            return False
+        try:
+            issue = issue_key(issue)
+        except RuntimeError as exc:
+            log.error("BEEVERFORGE_BOARD_MOVE_FAILED %s -> %r: %s", self.project_key, target, exc)
             return False
         transitions = self._transitions(issue)
         if transitions is None:
