@@ -784,7 +784,10 @@ def _adjusted(world):
 
 
 def test_each_adjustment_is_asked_on_the_card_whose_repository_can_make_it(tmp_path):
-    asked = requester.SCENARIOS["en"].adjustments
+    scenario = requester.SCENARIOS["en"]
+    # each says that it is decided: what was agreed is silent about it, and a builder may ask first
+    asked = {repo: [f"{words} {scenario.decided}" for words in two]
+             for repo, two in scenario.adjustments.items()}
     together = FakeWorld()
     assert _play(tmp_path / "a", together)[0] == 0
     assert _adjusted(together) == [("1", asked["harbourline"][0]),
@@ -795,10 +798,27 @@ def test_each_adjustment_is_asked_on_the_card_whose_repository_can_make_it(tmp_p
     assert _adjusted(alone) == [("1", asked["harbourline"][0]), ("1", asked["harbourline"][1])]
 
 
+@pytest.mark.parametrize("view, leaks", [
+    ({"body": "KeyError/ValueError become 400.",
+      "adjust": {"offered": True, "criteria": ["a ValueError answers 400"]}}, False),
+    ({"body": "The work.", "adjust": {"offered": False, "note": "ValueError: no such card"}}, True),
+])
+def test_an_exception_of_the_projects_own_code_in_a_cards_brief_is_no_failure_shown(view, leaks):
+    class Door:
+        turns = room = staticmethod(lambda: [])
+        act = staticmethod(lambda action, **params: ("", {"card": view}))
+
+    run = core.Run(FakeWorld(), "c" * 40)
+    run.state.update(door=Door(), installed=True)
+    assert delivery.card_view(run, "1") == view      # the stages read the whole of it
+    assert bool(invariants.no_machinery_in_what_a_person_reads(run)) is leaks
+
+
 def test_every_language_has_two_adjustments_for_each_repository_of_the_preview():
     for scenario in requester.SCENARIOS.values():
         assert set(scenario.adjustments) == set(synthetic.BUILT)
         assert all(len(set(two)) == 2 for two in scenario.adjustments.values())
+    assert len({scenario.decided for scenario in requester.SCENARIOS.values()}) == 2
 
 
 def test_the_goal_is_one_the_page_cannot_reach_alone(tmp_path):

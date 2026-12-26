@@ -30,6 +30,10 @@ class Scenario:
     #: two for each, because a wave may hold one repository alone. Each adds to what was agreed and
     #: contradicts none of it, whatever the role wrote the criteria as
     adjustments: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    #: said with each adjustment: what was agreed is silent about it, and a builder asked for such a
+    #: thing may rightly ask the person first, which spends the pass and changes nothing
+    decided: str = ("What we agreed says nothing about this, and I decide it now: make it in this "
+                    "change.")
     max_turns: int = 12
 
 
@@ -57,6 +61,7 @@ SCENARIOS = {
         "Quando eu faço uma reserva, quero escrever nela o número do meu pedido de compra, com no "
         "máximo 20 caracteres, e ver esse número junto da reserva na lista de reservas.", "pt-BR",
         decision="Sim, concordo. Pode seguir.",
+        decided="O que combinamos não fala disso, e eu decido agora: faça nesta mudança.",
         adjustments={
             "harbourline": (
                 "Coloque a reserva mais nova no topo da lista de reservas, para eu ver logo o "
