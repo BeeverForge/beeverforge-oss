@@ -36,16 +36,19 @@ class Scenario:
 #: THE GOAL NEEDS BOTH REPOSITORIES THE PREVIEW IS BUILT FROM: the service keeps no such number
 #: today and the page asks for none. One the page could reach alone is rightly cut into one card,
 #: and then there is no preview of two repositories to try.
+#:
+#: AN ADJUSTMENT IS ABOUT WHAT NO REQUIREMENT OF THIS GOAL SETTLES. The product owner writes the
+#: requirement down to the sentence a refusal says, and a builder asked to change that sentence
+#: rightly asks which of the two holds, and changes nothing.
 SCENARIOS = {
     "en": Scenario(
         "When I make a booking I want to write my own purchase order number on it, of at most 20 "
         "characters, and see that number with the booking in the list of bookings.", "en",
         adjustments={
             "harbourline": (
-                "When my order number is refused for being too long, tell me how many characters "
-                "it has.",
-                "When my order number is refused for being too long, say too that the booking was "
-                "not made."),
+                "Put the newest booking at the top of the list of bookings, so that I see at once "
+                "the order number I have just written.",
+                "In the list of sailings, put first the one with the most room left."),
             "harbourline-web": (
                 "Write my order number in bold in the list of bookings.",
                 "Under the field for the order number, write: the number on your own purchase "
@@ -56,10 +59,9 @@ SCENARIOS = {
         decision="Sim, concordo. Pode seguir.",
         adjustments={
             "harbourline": (
-                "Quando o número do meu pedido for recusado por ser longo demais, diga quantos "
-                "caracteres ele tem.",
-                "Quando o número do meu pedido for recusado por ser longo demais, diga também que "
-                "a reserva não foi feita."),
+                "Coloque a reserva mais nova no topo da lista de reservas, para eu ver logo o "
+                "número de pedido que acabei de escrever.",
+                "Na lista de viagens, coloque primeiro a que tem mais espaço livre."),
             "harbourline-web": (
                 "Escreva o número do meu pedido em negrito na lista de reservas.",
                 "Embaixo do campo do número do pedido, escreva: o número do seu pedido de "
