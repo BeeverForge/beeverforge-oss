@@ -966,6 +966,26 @@ def test_a_pass_that_changed_nothing_is_told_with_the_builders_answer_and_rebuil
                                         link="https://x/12", language=language)
 
 
+def test_a_pass_that_is_ready_is_told_with_what_was_asked_and_that_the_version_is_new():
+    """The preview keeps its address from one version to the next: told the address alone, the role
+    took a change that had just been made for one its requester already had, and said nothing."""
+    from beeverforge.lifecycle.table import PASS_READY
+    from beeverforge.product import voice
+
+    ports = _Ports(State.WAITING_ON_A_PERSON)
+    _through(CardEvent.ADJUSTED, ports, pass_number=1, pr_url=PR9,
+             instruction="the newest booking first")
+    [(_, notice, said)] = [c for c in ports.calls if c[0] == "tell"]
+    assert (notice, said["instruction"]) == (PASS_READY, "the newest booking first")
+
+    for language, new in (("en", "new version"), ("pt-BR", "versão nova")):
+        told = voice.card_moved(PASS_READY, ref="#12", pass_number=1, link="https://x/12",
+                                instruction="the newest booking first", language=language)
+        assert "the newest booking first" in told and new in told and "https://x/12" in told
+        bare = voice.card_moved(PASS_READY, ref="#12", link="https://x/12", language=language)
+        assert "“" not in bare and new in bare
+
+
 def test_the_requesters_reading_is_read_from_the_record_alone():
     """Seven steps, and a card that left the loop is at none of them (ADR-0055 D12)."""
     from beeverforge.lifecycle.record import History, Row

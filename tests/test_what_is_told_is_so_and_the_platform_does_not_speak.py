@@ -101,7 +101,16 @@ def test_a_card_that_left_the_list_is_a_fact_the_role_tells(world, told, monkeyp
     handed = _the_role_says(monkeypatch, "O 117 já não vai ser feito.")
     events.card_moved(world.project, card="117", notice="will_not_be_built", event_id="e1")
     assert told == ["O 117 já não vai ser feito."]
-    assert "117" in handed[0].asked
+    assert "117" in handed[0].asked and not handed[0].owed
+
+
+@pytest.mark.parametrize("notice", ["pass_ready", "pass_unchanged"])
+def test_the_end_of_a_pass_somebody_asked_for_is_owed_to_them(world, told, monkeypatch, notice):
+    handed = _the_role_says(monkeypatch, "Feito: a mais nova vem primeiro.")
+    assert events.card_moved(world.project, card="117", notice=notice, event_id="p1",
+                             pass_number=1, instruction="a mais nova primeiro",
+                             answer="Qual das duas?") == "told"
+    assert told == ["Feito: a mais nova vem primeiro."] and handed[0].owed
 
 
 def test_whoever_reads_the_queue_reads_what_holds_it_and_only_when_it_was_read(world, monkeypatch):

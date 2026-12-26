@@ -32,6 +32,7 @@ from beeverforge.adapters.reviewer.base import (
     ReviewerAdapter,
     ReviewInput,
     answer_shape,
+    asked_sections,
     card_sections,
     constraint_sections,
     criteria_for_the_reviewer,
@@ -94,6 +95,7 @@ def build_review_prompt(ri: ReviewInput) -> str:
     # same lines are in `ClaudeCodeReviewer._prompt`, for the reason the comment above gives.
     if t.from_parent:
         parts.append(f"\n## From the parent card\n{t.from_parent}")
+    parts.extend(asked_sections(ri.asked))
     parts.append(f"\n## Platform validation results\n{vals}")
     parts.extend(constraint_sections(ri.constraints))
     parts.extend(document_sections(ri.documents, ri.documents_at))

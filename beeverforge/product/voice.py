@@ -6242,9 +6242,9 @@ _CARD_MOVED = {
         "job_ended": ("{sig}O trabalho no cartão {ref}{title} terminou porque ninguém respondeu ao "
                       "que o parou. Nada se perdeu: o que foi feito está guardado, o cartão "
                       "continua à espera da resposta, e o trabalho segue quando ela vier."),
-        "pass_ready": ("{sig}A passagem {pass_number} do {ref}{title} está pronta para você "
-                       "experimentar: {link}\n\nMe diga se agora é o que você pediu, ou o que "
-                       "ainda falta."),
+        "pass_ready": ("{sig}O ajuste pedido no {ref}{title} foi feito{asked}. Há uma versão "
+                       "nova para você experimentar, no mesmo endereço da anterior: {link}\n\n"
+                       "Me diga se agora é o que você pediu, ou o que ainda falta."),
         "pass_unchanged": ("{sig}A passagem {pass_number} do {ref}{title} não mudou nada: a "
                            "mudança está como estava antes dela ({link}). O que quem constrói "
                            "respondeu: {answer}\n\nMe diga como você quer seguir."),
@@ -6261,8 +6261,9 @@ _CARD_MOVED = {
         "job_ended": ("{sig}The work on {ref}{title} ended because nobody answered what it stopped "
                       "on. Nothing was lost: what was done is kept, the card still waits for the "
                       "answer, and the work goes on when it comes."),
-        "pass_ready": ("{sig}Pass {pass_number} of {ref}{title} is ready for you to try: {link}"
-                       "\n\nTell me whether it is what you asked for now, or what is still "
+        "pass_ready": ("{sig}The adjustment asked for on {ref}{title} was made{asked}. There is "
+                       "a new version for you to try, at the same address as the one before: "
+                       "{link}\n\nTell me whether it is what you asked for now, or what is still "
                        "missing."),
         "pass_unchanged": ("{sig}Pass {pass_number} of {ref}{title} changed nothing: the change is "
                            "as it was before it ({link}). What the builder answered: {answer}"
@@ -6286,7 +6287,7 @@ _WHEN = {"pt-BR": "%d/%m/%Y às %H:%M UTC", "en": "%d %B %Y at %H:%M UTC"}
 
 def card_moved(notice: str, *, ref: str, title: str = "", removed: bool = False,
                language: str | None = None, agent_name: str = "", pass_number: int = 0,
-               link: str = "", until: str = "", answer: str = "") -> str:
+               link: str = "", until: str = "", answer: str = "", instruction: str = "") -> str:
     """What the requester is told, once, when the door moved their card (ADR-0055 D10)."""
     if notice == "will_not_be_built":
         return card_withdrawn(ref=ref, title=title, removed=removed, language=language,
@@ -6295,7 +6296,8 @@ def card_moved(notice: str, *, ref: str, title: str = "", removed: bool = False,
     return _pick(_CARD_MOVED, language)[notice].format(
         sig=_sig(agent_name), ref=ref_label(ref), title=f" ({title})" if title else "",
         pass_number=pass_number, link=link, until=when_said(until, language),
-        answer=(answer or "").strip() or "—")
+        answer=(answer or "").strip() or "—",
+        asked=f" (“{instruction.strip()}”)" if (instruction or "").strip() else "")
 
 
 #: Why the door refused: where the card is, and what cannot happen to it from there (D2).

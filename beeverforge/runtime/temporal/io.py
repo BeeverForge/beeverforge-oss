@@ -729,6 +729,9 @@ class ReviewPassInput(BaseModel):
     #: THE COMMIT THE CHANGE WAS FIRST READ AT, when the factory corrected it since and this reading
     #: decides its merge (`orchestrator/read_again.py`). "" on every other reading.
     first: str = ""
+    #: WHAT PEOPLE ASKED FOR ON THE PULL REQUEST, in their words, by the passes that made it: the
+    #: reviewer is told, so it does not find unasked what a person asked for
+    asked: list[str] = Field(default_factory=list)
 
 
 class ReReviewSaidInput(BaseModel):

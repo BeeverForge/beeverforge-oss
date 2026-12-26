@@ -155,8 +155,10 @@ class Model:
         self.origin, self.tmp, self.moves_base, self.calls = origin, tmp, moves_base, []
 
     def _log(self, what, *brief) -> None:
-        said = _scrubbed("\n".join(b.model_dump_json() if hasattr(b, "model_dump_json") else repr(b)
-                                   for b in brief), self.tmp)
+        # …less `asked`, a field added since, while it holds nothing (the module's rule)
+        said = _scrubbed("\n".join(
+            b.model_dump_json(exclude=None if getattr(b, "asked", None) else {"asked"})
+            if hasattr(b, "model_dump_json") else repr(b) for b in brief), self.tmp)
         self.calls.append([what, _digest(said)])
 
     def execute(self, *, sandbox, workspace, context):

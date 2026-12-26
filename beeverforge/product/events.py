@@ -349,16 +349,17 @@ def _keep(project, *, id: str, conversation: str, text: str, asks: str = "") -> 
 
 
 def _once(project, event_id: str, compose, *, asks: str = "", step: bool = False,
-          fact: bool = False) -> bool:
+          fact: bool = False, owed: bool = False) -> bool:
     """Tell what `compose()` says — `(conversation, text)` — unless `event_id` was told already.
     Composed only when it will be told, so a producer that fires on every round costs a read.
     Returns whether it was told now. `asks` is what the line asks (`product/last_asked.py`).
 
     `fact`: `text` is what happened and is HANDED TO THE ROLE as a
     fact, and it tells it in its own words or says nothing (ADR-0068): the platform's own sentence
-    is never what the person reads. It is kept as told either way, so it is not handed twice."""
+    is never what the person reads. It is kept as told either way, so it is not handed twice.
+    `owed`: somebody asked for it and waits, so saying nothing is not the role's to choose."""
     if fact:
-        return _told_by_the_role(project, event_id, compose, asks=asks)
+        return _told_by_the_role(project, event_id, compose, asks=asks, owed=owed)
     try:
         with _held(project, required=True) as path:
             data = _read(path)
@@ -380,7 +381,8 @@ def _once(project, event_id: str, compose, *, asks: str = "", step: bool = False
         return False
 
 
-def _told_by_the_role(project, event_id: str, compose, *, asks: str = "") -> bool:
+def _told_by_the_role(project, event_id: str, compose, *, asks: str = "",
+                      owed: bool = False) -> bool:
     """A FACT HANDED TO THE ROLE, outside the telling lock (a turn takes minutes): what it writes is
     told, and when it writes nothing, nothing is. Either way the happening is kept as told."""
     from beeverforge.roles import news
@@ -393,7 +395,7 @@ def _told_by_the_role(project, event_id: str, compose, *, asks: str = "") -> boo
         if not text:
             return False
         said = news.write(project, conversation=conversation, event_id=event_id,
-                          facts=news.Facts(asked=text, kind="event",
+                          facts=news.Facts(asked=text, kind="event", owed=owed,
                                            language=str(language_of(project, conversation) or "")))
         with _held(project, required=True) as path:
             data = _read(path)
@@ -694,7 +696,7 @@ def imported(project, *, ident: str, origin: str, counts: dict) -> bool:
 
 def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "",
                removed: bool = False, conversation: str = "", pass_number: int = 0,
-               until: str = "", answer: str = "") -> str:
+               until: str = "", answer: str = "", instruction: str = "") -> str:
     """THE CARD'S DOOR MOVED IT (ADR-0055 D10) — said to the conversation its requester asked in,
     else the room, once per transition: `event_id` is the transition's own, so the door applying
     its effects again (a retry, the sweep) never says it twice.
@@ -706,6 +708,10 @@ def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "
 
     `conversation` is where the requester asked, as the door read it BEFORE the transition's
     effects ran — a cancellation closes the delivery loop that records it.
+
+    THE END OF A PASS A PERSON ASKED FOR IS OWED: the role words it and may not leave it unsaid. In
+    a run on a real model the change was made and nobody heard of it: the new version is at the
+    address of the one before, and the role took it for the same news.
 
     RETURNS THE DOOR'S OUTCOME, AND RAISES WHEN NOTHING WAS SAID: the card's record keeps what each
     effect came to, and a telling the conversation did not take is applied again by the sweep —
@@ -719,9 +725,9 @@ def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "
             lambda language: voice.card_moved(
                 notice, ref=card, title=title, removed=removed, language=language,
                 agent_name=_agent(project), pass_number=pass_number, until=until, answer=answer,
-                link=_where_to_try(project, card) if pass_number else "")
+                instruction=instruction, link=_where_to_try(project, card) if pass_number else "")
             + (_and_its_requirement(project, card) if notice == "will_not_be_built" else "")),
-            fact=True):
+            fact=True, owed=notice in ("pass_ready", "pass_unchanged")):
         return "told"
     if said in _read(_store_path(project))["told"]:
         return "told already"

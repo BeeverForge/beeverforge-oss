@@ -16,7 +16,7 @@ import re
 import shlex
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -3219,6 +3219,7 @@ class JobRunner:
         pinned = getattr(self, "_rubric_pinned", None)
         bare = ReviewInput(ticket=ticket, diff=diff, validations=list(validations),
                            rubric=pinned.rubric if pinned else None,
+                           asked=getattr(self, "_asked_since", None) or [],
                            **self._documents_for_review())
         project = str(getattr(self.project, "name", "") or "")
         with base_rules.as_the_base_has_them(
@@ -3271,7 +3272,8 @@ class JobRunner:
                   or self._pin_the_rubric(review_input.ticket, continues=False))
         if pinned.refused:
             return _review_withheld(rubric.refused_review(pinned))
-        review_input = review_input.model_copy(update={"rubric": pinned.rubric})
+        review_input = review_input.model_copy(update={
+            "rubric": pinned.rubric, "asked": getattr(self, "_asked_since", None) or []})
         # THE PRODUCT DOCUMENTS THE CARD CITES, ON EVERY REVIEW (2026-12-13): the run's, a
         # repair's, one read again and one of documents alone all come through here
         if not review_input.documents:
@@ -6177,7 +6179,7 @@ class JobRunner:
             stop=self._stop_of_the_correction(validations, attempts, spent)), fixes, ()
 
     def review_pr(self, ticket_ref: str, pr_url: str = "", decided_from: dict | None = None,
-                  first: str = "") -> RunResult:
+                  first: str = "", asked: Sequence[str] = ()) -> RunResult:
         """Read the open pull request again, as it stands now, and publish a fresh verdict (#181).
 
         THE CLOSING HALF OF THE ADJUST LOOP. `review rejects → adjust fixes it → ??? → merge`: the
@@ -6210,8 +6212,12 @@ class JobRunner:
         (`orchestrator/read_again.py`). The project is set up and its gates run here, its tests are
         counted, and what the corrections took from them is read; what is left to a person comes
         back by name (`RunResult.left_to_a_person`).
+
+        `asked` IS WHAT PEOPLE ASKED FOR ON THIS PULL REQUEST since the card was written: the
+        reviewer reads it as part of what the change is for (`reviewer.base.asked_sections`).
         """
         self._around_it_is_a_job = True         # so is a reading again
+        self._asked_since = [one for one in asked if one.strip()]
         self._agent_runs = []  # this reading's spend and nothing else (#310), as `repair_ci`
         self._spent_before = None
         self._cost_on_the_pr = 0.0

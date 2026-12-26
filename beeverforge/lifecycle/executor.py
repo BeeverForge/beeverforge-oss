@@ -27,6 +27,7 @@ from beeverforge.lifecycle.table import (
     ANSWER_BY,
     JOB_ENDED,
     MERGED_FOR_YOU,
+    PASS_READY,
     PASS_UNCHANGED,
     RELEASE_ASKS,
     RELEASE_CLOSES,
@@ -145,6 +146,8 @@ def _loop_facts(notice: str, facts) -> dict[str, object]:
         return {"until": str(facts.get("until") or "")}
     if notice == PASS_UNCHANGED:
         return {"answer": str(facts.get("answer") or "")}
+    if notice == PASS_READY:
+        return {"instruction": str(facts.get("instruction") or "")}
     return {}
 
 
