@@ -421,12 +421,36 @@ def _facts_of(project, loop, *, title: str, language) -> object:
             where.append(link)
     documents = followup.documents_line(loop, language=None).strip()
     return news.Facts(
+        reached=_how_far_they_got(project, refs),
         asked=asked, cards=[f"{ref} {events._title_of(project, ref)}".strip() for ref in refs],
         where="; ".join(where) + (f" {documents}" if documents else ""),
         since=f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC, every card of it is done",
         needs=("they are to say whether it works, when they have tried it. Ask them that, last, "
                "and ask nothing else: a bare yes to your message closes this delivery."),
         language=str(language or ""))
+
+
+#: What the role is told of how far a delivery got, when its cards passed stages after the merge.
+#: IT UNDOES WHAT THE MERGE SAID (#21): the conversation was told then that the change still had
+#: stages to pass, and with nothing newer the role said so again of a change already released.
+_NOTHING_LEFT = ("nothing is left for it to pass, whatever was said here before about stages or a "
+                 "release still to come")
+_RELEASED = ("it was released and is live: the people who use the product have it now, and "
+             f"{_NOTHING_LEFT}")
+_THROUGH_ITS_STAGES = ("it passed every stage this project declares after a change goes in: "
+                       f"{_NOTHING_LEFT}")
+
+
+def _how_far_they_got(project, refs) -> str:
+    """How far the change of a delivery's cards went, as their records say it (`reading`), or ""
+    when nothing was declared after the merge or a card's record does not say. Never raises."""
+    from beeverforge.lifecycle import reading
+    from beeverforge.runtime import endings
+
+    got = {reading.how_far_it_got(endings.history_of(project, ref)) for ref in refs}
+    if not got or "" in got or got == {reading.MERGED}:
+        return ""
+    return _RELEASED if got == {reading.RELEASED} else _THROUGH_ITS_STAGES
 
 
 def with_its_documents(project, loop):

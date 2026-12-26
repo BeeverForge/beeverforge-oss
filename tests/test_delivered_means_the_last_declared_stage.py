@@ -140,6 +140,17 @@ def door(monkeypatch):
 
 
 @pytest.fixture
+def handed(monkeypatch) -> list:
+    """What the role was handed to tell (`news.Facts`); it writes nothing, so the platform's own
+    sentence is told, as when it cannot be asked."""
+    from beeverforge.roles import news
+
+    facts: list = []
+    monkeypatch.setattr(news, "write", lambda _project, **kw: facts.append(kw["facts"]) or "")
+    return facts
+
+
+@pytest.fixture
 def done_reads_delivered(board):
     """NOTHING IS STOOD IN ANY MORE. This slice once read the local board's Done column as
     delivered, because that row kept a Done card open and no delivery was ever announced on it
@@ -425,7 +436,8 @@ def _journalled() -> list[str]:
 
 @pytest.mark.owns_its_engine
 async def test_a_deploy_green_at_the_watchs_first_look_leaves_the_card_done(
-        env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
+        env, deployment, tracker, board, door, handed, done_reads_delivered, tmp_path,
+        monkeypatch):
     """THE CARD IS SETTLED IN REVIEW BEFORE ITS WATCH STARTS (#448 slice 5, the review of #503).
     Two awaits in one workflow happen in the order they are written, and here the order is the
     claim: a deploy already green at the watch's first look settles the card Done, and a settle In
@@ -445,6 +457,9 @@ async def test_a_deploy_green_at_the_watchs_first_look_leaves_the_card_done(
     assert _column(board, ref) == "Done", (
         "the card went back to In review after its deploy was green — settled after its watch")
     assert _told().count((KEY, _announced(deployment, ref))) == 1, _told()
+    # the role is told nothing is left to pass: the merge had said a stage followed (#21)
+    assert [f.reached.split(":")[0] for f in handed if f.kind == "delivered"] == [
+        "it passed every stage this project declares after a change goes in"], handed
     # …AND THE MERGE'S WORD REACHED THE CARD FIRST. Through the card's door a settle In review after
     # the watch's Done no longer moves the card back — a delivered card is not `merged` again
     # (#414) — so what a wrong order costs now is the card's own account of why it waited: the
@@ -530,7 +545,8 @@ async def test_a_watch_that_could_not_start_leaves_the_card_settled_where_it_alw
 
 @pytest.mark.owns_its_engine
 async def test_a_project_with_no_stage_is_delivered_at_the_merge_as_before(
-        env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
+        env, deployment, tracker, board, door, handed, done_reads_delivered, tmp_path,
+        monkeypatch):
     ref = _asked_for(deployment, tracker, board, tmp_path, monkeypatch)
 
     result, watched, _, _ = await _job(env, ref)
@@ -541,6 +557,7 @@ async def test_a_project_with_no_stage_is_delivered_at_the_merge_as_before(
     # the delivery says it, and the merge telling says nothing beside it (#448 slice 3)
     assert _told() == [(KEY, _announced(deployment, ref))], _told()
     assert _column(board, ref) == "Done"
+    assert [f.reached for f in handed if f.kind == "delivered"] == [""], "no stage was passed"
 
 
 @pytest.mark.owns_its_engine
