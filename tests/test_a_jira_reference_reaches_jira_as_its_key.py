@@ -389,3 +389,23 @@ def test_what_is_not_a_key_is_read_as_no_such_card(site, tracker, ref):
     with pytest.raises(RuntimeError) as refused:
         tracker.get_ticket(ref)
     assert acts._not_found(refused.value)
+
+
+@pytest.mark.parametrize("written", ["DAR-1", "#DAR-1", "acme/api#DAR-1"])
+def test_whether_the_slice_holds_a_card_is_asked_by_its_key(site, tracker, monkeypatch, written):
+    asked: list[str] = []
+    real = site._search
+    monkeypatch.setattr(site, "_search", lambda jql: asked.append(jql) or real(jql))
+    site.seed(summary="a")
+
+    assert JiraProjectBoard(tracker).holds(written) is True
+
+    assert [jql.rpartition(" AND ")[2] for jql in asked] == ['key = "DAR-1"']
+
+
+@pytest.mark.parametrize("ref", NOT_KEYS)
+def test_the_slice_holds_nothing_that_is_not_a_key_and_jira_is_not_asked(site, tracker, ref):
+    site.seed(summary="a")
+
+    assert JiraProjectBoard(tracker).holds(ref) is False
+    assert site.asked == []
