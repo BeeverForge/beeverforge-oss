@@ -146,6 +146,10 @@ def deployment(tmp_path, monkeypatch):
     forget_board()
 
 
+#: What the role was handed to tell, in order (`news.Facts`).
+_HANDED: list = []
+
+
 @pytest.fixture
 def told(monkeypatch) -> list[dict]:
     """Every telling the conversation's door took — `{"id", "conversation", "text"}`, in order."""
@@ -159,10 +163,15 @@ def told(monkeypatch) -> list[dict]:
         return True
 
     monkeypatch.setattr(events, "_tell", _tell)
-    # the role tells each fact as it was handed; a pass's own notice it lets be
-    monkeypatch.setattr(news, "write", lambda project, *, event_id, facts, **_kw: (
-        "" if facts.kind != "event" or event_id.startswith(f"{events.CARD_MOVED}-")
-        else facts.asked))
+    _HANDED.clear()
+
+    def write(project, *, event_id, facts, **_kw) -> str:
+        """The role tells each fact as it was handed; a pass's own notice it lets be."""
+        _HANDED.append(facts)
+        return ("" if facts.kind != "event" or event_id.startswith(f"{events.CARD_MOVED}-")
+                else facts.asked)
+
+    monkeypatch.setattr(news, "write", write)
     return said
 
 
@@ -507,6 +516,7 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
 
     from beeverforge.lifecycle import converge, transition
     from beeverforge.product import events, followup, voice
+    from beeverforge.roles import news
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.runtime.temporal.workflow import JobWorkflow
 
@@ -703,6 +713,11 @@ async def test_a_card_walks_the_requesters_whole_loop_through_its_door(
                  + followup.acceptance_question(loop, agent_name=AGENT, language=LANG))
     assert _new(told, said) == [(THEIRS, announced)]
     assert sum(1 for t in told if t["text"] == announced) == 1
+    # …AND THE ROLE IS TOLD IT WAS RELEASED (#21): the merge had told that conversation the change
+    # still had stages to pass, and nothing newer said they were behind it
+    [delivery] = [f for f in _HANDED if f.kind == "delivered"]
+    assert delivery.reached.startswith("it was released and is live"), delivery.reached
+    assert "- How far it got: it was released and is live" in news.said_to_it(delivery, now="now")
 
     # ── the reading, the record, the converge ──
     history = _history(project, ref)
@@ -981,6 +996,35 @@ def test_the_requesters_reading_is_read_from_the_record_alone():
     assert reading.step(history(("closed", {"delivered": True}))).now == reading.DELIVERED
     assert reading.STEPS == ("preview ready", "adjusting", "accepted", "merged", "in staging",
                              "released", "delivered")
+
+
+def test_how_far_a_delivered_change_got_is_read_from_the_record_alone():
+    """Released, through the stages it declares, or in at the merge — and nothing is said of a card
+    that is not delivered, was started again, or has no record (#21)."""
+    from beeverforge.lifecycle.record import History, Row
+
+    def got(*events: tuple[str, dict]) -> str:
+        return reading.how_far_it_got(History(rows=tuple(
+            Row(card="12", seq=n, event_id=f"e{n}", event=e, by="the workflow", facts=f)
+            for n, (e, f) in enumerate(events, 1))))
+
+    opened, delivered = ("pr_opened", {}), ("delivered", {})
+    follows, last = ("merged", {"stages_follow": True}), ("merged", {"stages_follow": False})
+    settled = ("merged", {"job_state": "merged"})
+    assert got(opened, follows, ("staged", {}), ("released", {}), delivered) == reading.RELEASED
+    assert got(opened, follows, delivered, ("edited", {})) == reading.DELIVERED
+    # the deploy watch may deliver it before the job's own telling of the merge is recorded
+    assert got(opened, settled, delivered, follows) == reading.DELIVERED
+    # held by its deploy, and delivered by a later one
+    assert got(opened, settled, ("parked", {}), delivered) == reading.DELIVERED
+    assert got(opened, last, delivered) == reading.MERGED
+    # a release of an earlier change says nothing of the one delivered now
+    assert got(opened, follows, ("staged", {}), ("released", {}), delivered, ("reopened", {}),
+               opened, last, delivered) == reading.MERGED
+    for says_nothing in ((), (opened, follows), (opened, follows, ("staged", {}), ("released", {})),
+                         (delivered,), (opened, delivered),
+                         (opened, last, delivered, ("reopened", {}))):
+        assert got(*says_nothing) == "", says_nothing
 
 
 # ── the release question through the card's door, on the real ledger (#448 slices 4 and 6) ─────

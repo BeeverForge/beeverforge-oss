@@ -140,6 +140,17 @@ def door(monkeypatch):
 
 
 @pytest.fixture
+def handed(monkeypatch) -> list:
+    """What the role was handed to tell (`news.Facts`); it writes nothing, so the platform's own
+    sentence is told, as when it cannot be asked."""
+    from beeverforge.roles import news
+
+    facts: list = []
+    monkeypatch.setattr(news, "write", lambda _project, **kw: facts.append(kw["facts"]) or "")
+    return facts
+
+
+@pytest.fixture
 def done_reads_delivered(board):
     """NOTHING IS STOOD IN ANY MORE. This slice once read the local board's Done column as
     delivered, because that row kept a Done card open and no delivery was ever announced on it
@@ -425,7 +436,8 @@ def _journalled() -> list[str]:
 
 @pytest.mark.owns_its_engine
 async def test_a_deploy_green_at_the_watchs_first_look_leaves_the_card_done(
-        env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
+        env, deployment, tracker, board, door, handed, done_reads_delivered, tmp_path,
+        monkeypatch):
     """THE CARD IS SETTLED IN REVIEW BEFORE ITS WATCH STARTS (#448 slice 5, the review of #503).
     Two awaits in one workflow happen in the order they are written, and here the order is the
     claim: a deploy already green at the watch's first look settles the card Done, and a settle In
@@ -445,6 +457,9 @@ async def test_a_deploy_green_at_the_watchs_first_look_leaves_the_card_done(
     assert _column(board, ref) == "Done", (
         "the card went back to In review after its deploy was green — settled after its watch")
     assert _told().count((KEY, _announced(deployment, ref))) == 1, _told()
+    # the role is told nothing is left to pass: the merge had said a stage followed (#21)
+    assert [f.reached.split(":")[0] for f in handed if f.kind == "delivered"] == [
+        "it passed every stage this project declares after a change goes in"], handed
     # …AND THE MERGE'S WORD REACHED THE CARD FIRST. Through the card's door a settle In review after
     # the watch's Done no longer moves the card back — a delivered card is not `merged` again
     # (#414) — so what a wrong order costs now is the card's own account of why it waited: the
@@ -530,7 +545,8 @@ async def test_a_watch_that_could_not_start_leaves_the_card_settled_where_it_alw
 
 @pytest.mark.owns_its_engine
 async def test_a_project_with_no_stage_is_delivered_at_the_merge_as_before(
-        env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):
+        env, deployment, tracker, board, door, handed, done_reads_delivered, tmp_path,
+        monkeypatch):
     ref = _asked_for(deployment, tracker, board, tmp_path, monkeypatch)
 
     result, watched, _, _ = await _job(env, ref)
@@ -541,6 +557,7 @@ async def test_a_project_with_no_stage_is_delivered_at_the_merge_as_before(
     # the delivery says it, and the merge telling says nothing beside it (#448 slice 3)
     assert _told() == [(KEY, _announced(deployment, ref))], _told()
     assert _column(board, ref) == "Done"
+    assert [f.reached for f in handed if f.kind == "delivered"] == [""], "no stage was passed"
 
 
 @pytest.mark.owns_its_engine
@@ -734,6 +751,44 @@ def test_the_acceptance_names_the_cards_delivered_never_one_cancelled_out_of_it(
     assert asked.context["issues"] == "500,502"
     assert "issues" not in followup.acceptance_of(
         open_loop(DELIVERY, "8", owner="product", ts="t", context={}), ts="t").context
+
+
+def test_how_far_a_delivery_got_is_asked_of_the_cards_that_built_it(monkeypatch):
+    """One cancelled out of it and one that was split say nothing of a release: the others do, and
+    the parts it was split into (#21)."""
+    from beeverforge.contracts.refs import SPLIT_CHILD_MARK
+    from beeverforge.lifecycle import loops
+    from beeverforge.lifecycle.record import History, Row
+    from beeverforge.memory.ledger import CANCELLED_CARDS
+    from beeverforge.product import board as product_board
+    from beeverforge.product.triage import Ticket
+    from beeverforge.runtime import endings
+
+    def history(*events: str) -> History:
+        return History(rows=tuple(Row(card="x", seq=n, event_id=f"e{n}", event=e, by="the job",
+                                      facts={"stages_follow": True} if e == "merged" else {})
+                                  for n, e in enumerate(events, 1)))
+
+    live = history("pr_opened", "merged", "staged", "released", "delivered")
+    records = {"500": live, "501": history("withdrawn"), "502": history("closed"), "503": live,
+               "504": live}
+    board = [Ticket(number=n, title=t) for n, t in (
+        ("500", "one"), ("501", "cancelled"), ("502", "split"),
+        ("503", f"a {SPLIT_CHILD_MARK}502]"), ("504", f"b {SPLIT_CHILD_MARK}502]"))]
+    monkeypatch.setattr(endings, "history_of", lambda _project, ref: records[ref])
+    monkeypatch.setattr(product_board, "read_board", lambda _project, limit=0: (board, ""))
+    loop = open_loop(DELIVERY, "7", owner="product", ts="t",
+                     context={"issues": "500,501,502", CANCELLED_CARDS: "501"})
+    project = SimpleNamespace(name=ROOM)
+
+    assert loops._how_far_it_got(project, loop).startswith("it was released and is live")
+
+    # one part through its stages with no release: what is said is true of both
+    records["504"] = history("pr_opened", "merged", "delivered")
+    assert loops._how_far_it_got(project, loop).startswith("it passed every stage")
+    # one whose record does not say: nothing is said
+    records["504"] = history("closed")
+    assert loops._how_far_it_got(project, loop) == ""
 
 
 def test_two_cards_reports_in_the_same_words_are_two_proposals():

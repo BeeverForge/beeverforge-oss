@@ -72,6 +72,8 @@ class Facts:
     where: str = ""
     #: when it was delivered
     since: str = ""
+    #: how far the change got after it went in ("" when nothing follows, or nobody recorded it)
+    reached: str = ""
     #: what the delivery needs from them
     needs: str = ""
     language: str = ""
@@ -136,6 +138,8 @@ def said_to_it(facts: Facts, *, now: str) -> str:
     lines.append(f"- Where it can be tried or read: {where}")
     if facts.since:
         lines.append(f"- Delivered: {facts.since}")
+    if facts.reached:
+        lines.append(f"- How far it got: {facts.reached}")
     lines.append(f"- What the delivery needs from them: {facts.needs}")
     if facts.language:
         lines.append(f"- Write in: {facts.language}")

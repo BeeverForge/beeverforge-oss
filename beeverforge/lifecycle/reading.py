@@ -214,6 +214,33 @@ def a_stage_is_still_to_come(history) -> bool:
     return False
 
 
+def how_far_it_got(history) -> str:
+    """How far a DELIVERED card's change went, read from its record alone: `RELEASED` when a
+    person's release put it in front of everyone and the card was delivered after it, `DELIVERED`
+    when every stage its project declares after the merge was passed with no release among them,
+    `MERGED` when nothing was declared after the merge. "" for a card whose latest word is not a
+    delivery, and for a record that does not say its change merged."""
+    delivered, released = False, False
+    for row in reversed(getattr(history, "rows", ()) or ()):
+        event = str(getattr(row, "event", "") or "")
+        facts = dict(getattr(row, "facts", {}) or {})
+        if event == "delivered":
+            delivered = True
+        elif not delivered:
+            if event in _ENDS_THE_WAIT:
+                return ""
+        elif event == "released":
+            released = True
+        elif event == "staged" or (event == "merged" and (
+                facts.get("stages_follow") or _settled(row, "merged", "merged"))):
+            return RELEASED if released else DELIVERED
+        elif event == "merged" and "stages_follow" in facts:
+            return MERGED
+        elif event in _ENDS_THE_WAIT:
+            return ""
+    return ""
+
+
 def _a_telling(row) -> bool:
     """The job's telling that its pull request merged (`tell_the_requester_it_merged`): a `merged`
     that writes no column (`table.consequences`), and may be recorded before or after the deploy
