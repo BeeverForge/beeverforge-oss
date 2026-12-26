@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 
+from beeverforge.techlead.voice import NARRATION
 from tests.journey import product as synthetic
 from tests.journey.long import pipeline, stages
 from tests.journey.long.core import Run, StageFailed
@@ -252,6 +253,26 @@ class Adjust:
             owe(run, f"that adjustment {nth + 1} is ready to try", links(run))
 
 
+#: THE ONE HOLD A YES DOES NOT LIFT THAT THIS JOURNEY ANSWERS: the change loosens the project's own
+#: checks (`policy/loosened.py`), a test of its own that is skipped where a tool is missing being
+#: one. The model decides how it writes its tests, so some runs meet it and some do not.
+THE_TEAMS = tuple(said.split("{")[0] for said in NARRATION["merge.held.loosened"].values())
+
+
+def merged_by_the_team(run: Run, issue: str, head: str) -> None:
+    """The admin's merge, of the head the requester said yes to, where the platform keeps the merge
+    for the team and says why. Any other reason for a yes that does not merge fails the stage."""
+    note = str((jobs(run).get(issue, {}).get("action") or {}).get("note") or "")
+    # what holds it is the first thing said after what the job waits for: named after another
+    # reason, it is not what holds the merge
+    held = note.partition(" — ")[2]
+    run.require(f"card {issue}'s yes merges, or the team is told why the merge is theirs",
+                held.startswith(THE_TEAMS), note or "nothing says why it does not merge")
+    admin = PanelDoor(run, run.state["installation"], PROJECT, who=ADMIN)
+    run.said("operator", f"merge card {issue}")
+    run.said("platform", admin.act("merge", issue=issue, head=head)[0])
+
+
 def accept(run: Run) -> None:
     """The requester's yes on each card of the wave, and the merges that follow."""
     door: Door = run.state["door"]
@@ -267,8 +288,10 @@ def accept(run: Run) -> None:
                   f"{offered.get('head')} offered, {tried[change['repo']]} previewed")
         said, data = door.act("product_accept_change", number=issue, head=offered["head"])
         run.said("product owner", said)
-        run.require(f"card {issue}'s yes is recorded and merges",
-                    data.get("head") == tried[change["repo"]] and data.get("merging"), data)
+        run.require(f"card {issue}'s yes is recorded",
+                    data.get("head") == tried[change["repo"]], data)
+        if not data.get("merging"):
+            merged_by_the_team(run, issue, data["head"])
     run.wait_for("the pull requests merged",
                  lambda: all(forge(run)[c["pr"]]["status"] == "merged" for c in run.state["wave"]),
                  within=SOON, every=30)

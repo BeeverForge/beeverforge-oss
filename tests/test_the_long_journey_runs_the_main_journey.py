@@ -335,6 +335,10 @@ class FakeWorld(World):
         if not self.previews and len(self.jobs) == len({r for _, _, r in self.cards}):
             self.build()
 
+    def merge(self, issue):
+        self.jobs[issue].update(status="merged", state="awaiting_prod_approval")
+        _moves(self.checkout(issue), "merge")
+
     def named(self, issues):
         return " and ".join(f"#{i}" for i in sorted(issues))
 
@@ -358,7 +362,8 @@ class FakeWorld(World):
         if path == "/api/temporal/jobs":
             return 200, {"connected": True, "jobs": [
                 {"project": "harbourline", "issue": i, "state": j["state"],
-                 "action": {"pr_url": self.pr(i)}} for i, j in self.jobs.items()]}
+                 "action": {"pr_url": self.pr(i), "note": j.get("note", "")}}
+                for i, j in self.jobs.items()]}
         if path.endswith("/events"):
             return 200, [{"kind": "note", "message": "box image: `box`"},
                          {"kind": "validation", "message": self.wrong.get("tests", "test: PASS")},
@@ -431,14 +436,19 @@ class FakeWorld(World):
                     (job["head"] + params["instruction"]).encode()).hexdigest()
             message = "On it."
         elif action == "product_accept_change":
-            job = self.jobs[params["number"]]
-            job["status"], job["state"] = "merged", "awaiting_prod_approval"
-            _moves(self.checkout(params["number"]), "merge")
-            data = {"head": params["head"], "merging": True}
+            held = self.wrong.get("held_for_the_team", {}).get(params["number"])
+            data = {"head": params["head"], "merging": held is None}
+            if held is None:
+                self.merge(params["number"])
+            else:
+                self.jobs[params["number"]]["note"] = held
             if all(j["status"] == "merged" for j in self.jobs.values()):
                 # names the cards before they are delivered, so it is not the news of the delivery
                 self.agent(f"{self.named(self.jobs)} were accepted and are on their way to "
                            f"staging.")
+        elif action == "merge":
+            assert params["head"] == self.jobs[params["issue"]]["head"]
+            self.merge(params["issue"])
         elif action == "product_release":
             issue = params["issue"]
             self.jobs[issue]["state"] = "done"
@@ -904,7 +914,7 @@ def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
     from beeverforge.actions import CATALOG
     from beeverforge.api.app import app as panel
 
-    world = FakeWorld()
+    world = FakeWorld(held_for_the_team={"2": LOOSENS})     # the operator's merge is asked too
     code, _, _ = _play(tmp_path, world)
     assert code == 0
 
@@ -919,6 +929,7 @@ def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
     called = [(a[1], [p.split("=", 1)[0] for p in a[4::2]]) for a in ran if a[0] == "act"]
     called += [(path.rsplit("/", 1)[1], list(body["params"]))
                for _, path, _, body in world.requests if path.startswith("/api/act/")]
+    assert "merge" in [name for name, _ in called]
     for name, params in called:
         spec = CATALOG[name]
         assert set(spec.required) <= set(params), f"{name} lacks {set(spec.required) - set(params)}"
@@ -1116,6 +1127,37 @@ def test_each_stage_fails_for_its_own_reason(tmp_path, stage, wrong, said):
     assert _verdicts(result)[:stage] == ["passed"] * (stage - 1) + ["failed"]
     assert said in result["stages"][stage - 1]["why"], result["stages"][stage - 1]["why"]
     assert not (folder / "install" / ".env.compose").exists()
+
+
+LOOSENS = ("waiting for your review and merge — it loosens the project's own checks "
+           "(`tests/test_server.py`: 2 test(s) told not to run); to release it: the change gives "
+           "that back, or a person merges it")
+
+
+def test_a_change_that_loosens_the_checks_is_merged_by_the_team_after_the_yes(tmp_path):
+    """Seen on a live run (2026-12-26): the builder's new tests are skipped where a tool is
+    missing, and the platform keeps that merge for a person of the team, whoever said yes."""
+    world = FakeWorld(held_for_the_team={"2": LOOSENS})
+    code, _, result = _play(tmp_path, world)
+
+    assert code == 0, result
+    asked = [(path.rsplit("/", 1)[1], token) for _, path, token, _ in world.requests
+             if path.endswith(("/product_accept_change", "/merge"))]
+    assert [a for a, _ in asked] == ["product_accept_change", "product_accept_change", "merge"]
+    assert asked[2][1] != asked[1][1], "the merge is the operator's, not the requester's"
+
+
+@pytest.mark.parametrize("note", [
+    "", "waiting for your review and merge — the review asks for changes",
+    LOOSENS.replace(" — ", " — the review asks for changes; and ")])
+def test_a_yes_that_does_not_merge_for_any_other_reason_fails_the_stage(tmp_path, note):
+    world = FakeWorld(held_for_the_team={"2": note})
+    code, _, result = _play(tmp_path, world)
+
+    assert code == 1
+    assert _verdicts(result)[:8] == ["passed"] * 7 + ["failed"]
+    assert (note or "nothing says why") in result["stages"][7]["why"]
+    assert not any(path.endswith("/merge") for _, path, _, _ in world.requests)
 
 
 def _started(world):
