@@ -263,8 +263,11 @@ def merged_by_the_team(run: Run, issue: str, head: str) -> None:
     """The admin's merge, of the head the requester said yes to, where the platform keeps the merge
     for the team and says why. Any other reason for a yes that does not merge fails the stage."""
     note = str((jobs(run).get(issue, {}).get("action") or {}).get("note") or "")
+    # what holds it is the first thing said after what the job waits for: named after another
+    # reason, it is not what holds the merge
+    held = note.partition(" — ")[2]
     run.require(f"card {issue}'s yes merges, or the team is told why the merge is theirs",
-                any(said in note for said in THE_TEAMS), note or "nothing says why it does not merge")
+                held.startswith(THE_TEAMS), note or "nothing says why it does not merge")
     admin = PanelDoor(run, run.state["installation"], PROJECT, who=ADMIN)
     run.said("operator", f"merge card {issue}")
     run.said("platform", admin.act("merge", issue=issue, head=head)[0])

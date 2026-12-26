@@ -15,7 +15,7 @@ are written and pass against doubles; none of 5 to 10 has run on a real model ye
 | 5 start | the admin starts the first card of the web front end and of the booking service; where that card builds on a later card of the other repository it waits for it, so one repository may start alone | every card is in one of those two, and each has one, or the run ends before a card is started; each ran in the box, its tests passed, its pull request is in its repository |
 | 6 preview | the requester opens the preview from the card | one preview holds the waiting changes at their heads; the web front end answers; they are told it is ready |
 | 7 adjust | two changes asked for, one after the other | each is a new head and a rebuilt preview, and they are told |
-| 8 accept the change | the requester says yes on each card; then each further card of a repository is started, previewed and accepted in turn | the yes names the head the preview was built from, and the merge follows |
+| 8 accept the change | the requester says yes on each card; then each further card of a repository is started, previewed and accepted in turn | the yes names the head the preview was built from, and the merge follows; where the platform keeps the merge for the team because the change loosens the project's own checks, the operator merges that head |
 | 9 release | staging deployed; the requester releases; production deployed | staging and then production **answer** with the merged commits; the release tagged them; delivery is said |
 | 10 end state | | forge, engine, board and record agree; `doctor` green; no box, preview or zombie left; `certify deployment` writes a pack whose contents, schema and checksums hold |
 

@@ -914,7 +914,7 @@ def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
     from beeverforge.actions import CATALOG
     from beeverforge.api.app import app as panel
 
-    world = FakeWorld()
+    world = FakeWorld(held_for_the_team={"2": LOOSENS})     # the operator's merge is asked too
     code, _, _ = _play(tmp_path, world)
     assert code == 0
 
@@ -929,6 +929,7 @@ def test_every_command_action_and_route_the_run_uses_exists(tmp_path):
     called = [(a[1], [p.split("=", 1)[0] for p in a[4::2]]) for a in ran if a[0] == "act"]
     called += [(path.rsplit("/", 1)[1], list(body["params"]))
                for _, path, _, body in world.requests if path.startswith("/api/act/")]
+    assert "merge" in [name for name, _ in called]
     for name, params in called:
         spec = CATALOG[name]
         assert set(spec.required) <= set(params), f"{name} lacks {set(spec.required) - set(params)}"
@@ -1146,8 +1147,9 @@ def test_a_change_that_loosens_the_checks_is_merged_by_the_team_after_the_yes(tm
     assert asked[2][1] != asked[1][1], "the merge is the operator's, not the requester's"
 
 
-@pytest.mark.parametrize("note", ["", "waiting for your review and merge — the review asks for "
-                                      "changes"])
+@pytest.mark.parametrize("note", [
+    "", "waiting for your review and merge — the review asks for changes",
+    LOOSENS.replace(" — ", " — the review asks for changes; and ")])
 def test_a_yes_that_does_not_merge_for_any_other_reason_fails_the_stage(tmp_path, note):
     world = FakeWorld(held_for_the_team={"2": note})
     code, _, result = _play(tmp_path, world)
