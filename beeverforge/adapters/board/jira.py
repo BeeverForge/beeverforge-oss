@@ -401,6 +401,13 @@ class JiraProjectBoard:
 
         The column's first card is read through `items_in_status`, so within the scope; the rank
         itself is written by key (#752)."""
+        from beeverforge.adapters.tracker.jira import issue_key
+
+        try:
+            issue, after = issue_key(issue), issue_key(after) if after else None
+        except RuntimeError as exc:
+            log.error("BEEVERFORGE_BOARD_RANK_FAILED %s: %s", self.project_key, exc)
+            return False
         payload: dict = {"issues": [issue]}
         if after:
             payload["rankAfterIssue"] = after
@@ -426,8 +433,15 @@ class JiraProjectBoard:
 
         By key, so unscoped by `scope_jql`: the caller already holds an issue of this project, and
         the scope narrows which issues are found, not which can be moved (#752)."""
+        from beeverforge.adapters.tracker.jira import issue_key
+
         target = str(name or "")
         if not target:
+            return False
+        try:
+            issue = issue_key(issue)
+        except RuntimeError as exc:
+            log.error("BEEVERFORGE_BOARD_MOVE_FAILED %s -> %r: %s", self.project_key, target, exc)
             return False
         transitions = self._transitions(issue)
         if transitions is None:
