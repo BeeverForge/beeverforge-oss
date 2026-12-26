@@ -112,3 +112,19 @@ def test_a_comment_in_the_front_matter_is_not_a_heading():
     body = "---\n# the branch to start from\nbase_branch: main\n---\n# One\n"
 
     assert headings_at_another_level(body) == ["# One"]
+
+
+@pytest.mark.parametrize("attrs", ["2", [2]])
+def test_a_jira_heading_without_usable_attributes_keeps_its_text_and_the_next_section(attrs):
+    from tests.test_a_jira_description_keeps_its_headings_and_bullets import _doc, _h, _ul
+
+    description = _doc(
+        _h(None, "Notes") | {"attrs": attrs},
+        _h(2, "Acceptance criteria"),
+        _ul("the file is created"),
+    )
+    issue = {"key": "DAR-7", "fields": {"summary": "Export", "description": description}}
+    ticket = _Jira({("GET", "issue/DAR-7"): issue}).get_ticket("DAR-7")
+
+    assert ticket.raw.splitlines() == ["Notes", "## Acceptance criteria", "- the file is created"]
+    assert len(ticket.acceptance_criteria) == 1
