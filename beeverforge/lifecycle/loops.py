@@ -421,7 +421,7 @@ def _facts_of(project, loop, *, title: str, language) -> object:
             where.append(link)
     documents = followup.documents_line(loop, language=None).strip()
     return news.Facts(
-        reached=_how_far_they_got(project, refs),
+        reached=_how_far_it_got(project, loop),
         asked=asked, cards=[f"{ref} {events._title_of(project, ref)}".strip() for ref in refs],
         where="; ".join(where) + (f" {documents}" if documents else ""),
         since=f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC, every card of it is done",
@@ -441,13 +441,25 @@ _THROUGH_ITS_STAGES = ("it passed every stage this project declares after a chan
                        f"{_NOTHING_LEFT}")
 
 
-def _how_far_they_got(project, refs) -> str:
-    """How far the change of a delivery's cards went, as their records say it (`reading`), or ""
-    when nothing was declared after the merge or a card's record does not say. Never raises."""
+def _how_far_it_got(project, loop) -> str:
+    """How far the changes of a delivery went, as the records of the cards that built it say
+    (`reading`): none cancelled out of it, and the parts of one that was split. "" when nothing was
+    declared after the merge, or a card's record does not say. Never raises."""
     from beeverforge.lifecycle import reading
+    from beeverforge.product import events, followup
+    from beeverforge.product.board import read_board
+    from beeverforge.product.triage import cards_that_built
     from beeverforge.runtime import endings
 
-    got = {reading.how_far_it_got(endings.history_of(project, ref)) for ref in refs}
+    try:
+        tickets, _ = read_board(project, limit=0)
+    except Exception as exc:  # noqa: BLE001 — unread, the cards are those the delivery names
+        log.info("BEEVERFORGE_DELIVERY_BOARD_UNREAD [%s] the board could not be read for the parts "
+                 "of a delivery's cards (%s)", getattr(project, "name", "?"), str(exc)[:160])
+        tickets = []
+    built = cards_that_built(events.issues_of(loop) - followup.cancelled_cards(loop),
+                             list(tickets or []))
+    got = {reading.how_far_it_got(endings.history_of(project, ref)) for ref in built}
     if not got or "" in got or got == {reading.MERGED}:
         return ""
     return _RELEASED if got == {reading.RELEASED} else _THROUGH_ITS_STAGES

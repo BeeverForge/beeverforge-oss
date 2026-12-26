@@ -185,6 +185,28 @@ def delivered_numbers(tickets: list[Ticket]) -> set[str]:
     return got
 
 
+def cards_that_built(cards: set[str], tickets: list[Ticket]) -> set[str]:
+    """`cards`, each one that was split replaced by the cards split from it: the ones whose own
+    changes went in. A card that was split ships nothing itself (`delivered_numbers`)."""
+    from beeverforge.contracts.refs import canonical_ref, split_parent_of
+
+    split: dict[str, set[str]] = {}
+    for t in tickets:
+        if parent := split_parent_of(t.title):
+            split.setdefault(parent, set()).add(canonical_ref(t.number))
+    built, seen, left = set(), set(), set(cards)
+    while left:
+        card = left.pop()
+        if card in seen:
+            continue
+        seen.add(card)
+        if card in split:
+            left |= split[card]
+        else:
+            built.add(card)
+    return built
+
+
 class Observation(BaseModel):
     """One thing worth a human's attention, and what triage suggests — never what it did."""
 

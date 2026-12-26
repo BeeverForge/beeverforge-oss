@@ -753,6 +753,44 @@ def test_the_acceptance_names_the_cards_delivered_never_one_cancelled_out_of_it(
         open_loop(DELIVERY, "8", owner="product", ts="t", context={}), ts="t").context
 
 
+def test_how_far_a_delivery_got_is_asked_of_the_cards_that_built_it(monkeypatch):
+    """One cancelled out of it and one that was split say nothing of a release: the others do, and
+    the parts it was split into (#21)."""
+    from beeverforge.contracts.refs import SPLIT_CHILD_MARK
+    from beeverforge.lifecycle import loops
+    from beeverforge.lifecycle.record import History, Row
+    from beeverforge.memory.ledger import CANCELLED_CARDS
+    from beeverforge.product import board as product_board
+    from beeverforge.product.triage import Ticket
+    from beeverforge.runtime import endings
+
+    def history(*events: str) -> History:
+        return History(rows=tuple(Row(card="x", seq=n, event_id=f"e{n}", event=e, by="the job",
+                                      facts={"stages_follow": True} if e == "merged" else {})
+                                  for n, e in enumerate(events, 1)))
+
+    live = history("pr_opened", "merged", "staged", "released", "delivered")
+    records = {"500": live, "501": history("withdrawn"), "502": history("closed"), "503": live,
+               "504": live}
+    board = [Ticket(number=n, title=t) for n, t in (
+        ("500", "one"), ("501", "cancelled"), ("502", "split"),
+        ("503", f"a {SPLIT_CHILD_MARK}502]"), ("504", f"b {SPLIT_CHILD_MARK}502]"))]
+    monkeypatch.setattr(endings, "history_of", lambda _project, ref: records[ref])
+    monkeypatch.setattr(product_board, "read_board", lambda _project, limit=0: (board, ""))
+    loop = open_loop(DELIVERY, "7", owner="product", ts="t",
+                     context={"issues": "500,501,502", CANCELLED_CARDS: "501"})
+    project = SimpleNamespace(name=ROOM)
+
+    assert loops._how_far_it_got(project, loop).startswith("it was released and is live")
+
+    # one part through its stages with no release: what is said is true of both
+    records["504"] = history("pr_opened", "merged", "delivered")
+    assert loops._how_far_it_got(project, loop).startswith("it passed every stage")
+    # one whose record does not say: nothing is said
+    records["504"] = history("closed")
+    assert loops._how_far_it_got(project, loop) == ""
+
+
 def test_two_cards_reports_in_the_same_words_are_two_proposals():
     """The button posted for one card's defect must not file the other's."""
     from beeverforge.product.staging import proposal_token
