@@ -455,9 +455,11 @@ or finds none of that name, the release stops and says so: neither is read as "n
 - the images built from `main` on each merge, which are not releases;
 - an admin who disables it. It stops a release made by mistake, or without knowing.
 
-Enabled between the merge of a version pull request and its tag, it leaves `main` declaring a final
-version that has no tag. Once it is lifted, finish that release by hand from
-[step 3](#3-verifying-the-commit-to-be-tagged), or revert the version pull request.
+**Enabled between the merge of a version pull request and its tag**, it leaves `main` declaring a
+final version that has no tag. Every night then fails on that version, frozen or not, and says so in
+the issue `The nightly release did not start` without naming the freeze. Lift it, then finish that
+release by hand from [step 3](#3-verifying-the-commit-to-be-tagged): until it is lifted the tag is
+refused. Or revert the version pull request, and the nights end green again.
 
 ## Making a release
 
