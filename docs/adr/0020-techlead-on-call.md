@@ -189,6 +189,23 @@ hourly watch that answers runs, whether or not its pickup is (amended 2026-12-13
 otherwise, so a page promises "the Tech Lead will answer here" only where a reply will come, and
 never against an older core, which serves no such field.
 
+## Amended 2026-12-26 — a closed card gets no answer, and a first look answers nothing old (#1682)
+
+A deployment moved from a release that answered no comment to one that does. Its first look read
+seven days of comments and wrote 157 of its own on 63 closed cards in twelve minutes, and turning
+the project's rounds off did not stop the answers already waiting.
+
+- **A comment on a closed card is passed over.** It gets no note, no answer and no act, and the
+  ledger keeps it as `closed`. The card is read when the comment is found, before the answer is
+  worked out, and again just before anything is posted.
+- **The first look a deployment takes at a project starts at that moment**, kept in the project's
+  journal directory (`comments-from`). Nothing written before it is answered, after a restart either.
+  A deployment whose ledger already holds answered comments has looked before, and still finds what
+  came while its worker was stopped.
+- **Turning a project's rounds off ends its answers that wait for their turn**, with nothing posted.
+  An answer already worked out is still posted, because what it says was done.
+- The card read says `comments_answered: false` for a closed card.
+
 ## Amended 2026-12-12 — the reply on a card held at a gate says what holds it and who releases it
 
 "A comment on a card whose job waits on a person stays that park's answer" was one fixed sentence:

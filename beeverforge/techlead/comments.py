@@ -53,6 +53,10 @@ last looked, and each comment is one piece of work of its own
 
 AT MOST ONE MODEL CALL FOR AN ANSWER, and none for saying that the comment was read.
 
+NOTHING ON A CARD THAT IS CLOSED (#1682): no note, no answer and no act (`is_closed`). It is read
+before the answer is worked out and again just before anything is posted, so a card closed while its
+comment waited for its turn gets nothing.
+
 NEVER A REPLY TO THE PLATFORM'S OWN COMMENTS (`board.by_the_platform`). ONE REPLY PER COMMENT, by
 the comment's id — its author, its time and its words — known from two places, either of which is
 enough: the ledger (`TL_COMMENT`), and the mark the reply carries on the card itself
@@ -120,6 +124,8 @@ _MARKED = re.compile(
     r"<!-- beeverforge:(comment-read|comment-answered|comment-delayed) ([0-9a-f]{16}) -->")
 #: What one try of an answer came to.
 DONE, AGAIN, BUSY, NOTHING = "done", "again", "busy", "nothing"
+#: How the ledger says a comment was passed over because its card is closed.
+CLOSED = "closed"
 #: The act a comment may order on a card nobody started, as the Tech Lead's answer tags it.
 _START = "product_ask_queue"
 #: THE ACTS A COMMENT CAN CAUSE, by the names the one rule is asked them by (`World.may`): queue
@@ -267,6 +273,12 @@ def people_said(card: str, thread, *, answered: set[str], since: datetime) -> li
         out.append(Pending(card=str(card), id=ident, author=author, body=body, at=at,
                            operator=operator))
     return out
+
+
+def is_closed(tracker, card: str) -> bool:
+    """Whether the tracker has `card` closed. RAISES when the card could not be read: that is not
+    "open", and the comment is tried again."""
+    return str(getattr(tracker.get_ticket(card), "state", "") or "").lower() == "closed"
 
 
 # ── the ledger: one reply per comment ──────────────────────────────────────────────────────────
@@ -1538,6 +1550,17 @@ def _queue_name(project) -> str:
     return stage_column(ProductModule(project, via="card")._board(), ProductModule.QUEUE_KEY)
 
 
+def pass_over(project, closed: list[Pending] | tuple[Pending, ...]) -> None:
+    """The comments on closed cards: recorded as passed over, so that no later look reads them as
+    waiting, and out of the line, so that nobody is told they are ahead. Nothing is said on the
+    card."""
+    name = str(getattr(project, "name", "") or "")
+    for one in closed:
+        log.info("[%s] a comment on #%s is not answered: the card is closed", name, one.card)
+        _ROOM.leave_the_line(name, one.id)
+        _remember(name, one, CLOSED)
+
+
 def _find(tracker, card: str, ident: str) -> tuple[Pending | None, list]:
     """The comment `ident` of a card and its thread, read from the card: None when it is no longer
     there. RAISES when the thread could not be read: never "it is gone"."""
@@ -1666,6 +1689,8 @@ def _acknowledge_claimed(project, tracker, card: str, ident: str, name: str) -> 
     pending, thread = _find(tracker, card, ident)
     if pending is None or ident in _marked(thread, _READ) | _marked(thread, _ANSWERED):
         return False
+    if not answered_here(project) or is_closed(tracker, card):
+        return False
     language = _language(project, pending.body)
     ahead, seconds = _ROOM.place(name, ident)
     minutes = max(1, math.ceil(seconds / 60))
@@ -1692,9 +1717,17 @@ def not_its_turn(project_name: str, ident: str) -> dict | None:
     """`BUSY`, as `answer` says it, while it is not this comment's turn in the line — None when
     it is, and then `answer` takes it. Asked first by the worker's step, with the project's name
     alone: a comment waiting behind forty others asks every few seconds, and each ask reads the
-    line and nothing else — no registry, no tracker, no thread."""
+    line — no tracker, no thread."""
     ahead = _ROOM.waits(project_name, ident)
     return None if ahead is None else _busy(ahead)
+
+
+def not_answered_here(project_name: str, ident: str) -> dict:
+    """The end of a comment whose project's rounds were turned off while it waited
+    (`answered_here`): it leaves the line, and nothing is posted. It is NOT recorded as answered:
+    the deployment that runs the project's rounds has its own ledger."""
+    _ROOM.leave_the_line(project_name, ident)
+    return {"state": NOTHING}
 
 
 def answer(project, tracker, card: str, ident: str, *,
@@ -1703,10 +1736,13 @@ def answer(project, tracker, card: str, ident: str, *,
     (`Reply`) composed and NOT posted (`post_reply`), `BUSY` when it is not this comment's turn
     yet — this worker answers `AT_ONCE` already, the minute's turns are taken, or another
     project's comment is before it (`comment_room`) — `AGAIN` when it could not be worked out
-    now, `NOTHING` for a comment already answered or no longer on the card."""
+    now, `NOTHING` for a comment already answered or no longer on the card, on a card that is
+    closed, or of a project whose rounds are off here."""
     from beeverforge.memory import store as loop_store
 
     name = str(getattr(project, "name", "") or "")
+    if not answered_here(project):
+        return not_answered_here(name, ident)
     ahead = _ROOM.enter(name, ident)
     if ahead is not None:
         return _busy(ahead)
@@ -1718,6 +1754,9 @@ def answer(project, tracker, card: str, ident: str, *,
         # STRICT: an unreadable ledger is not an empty one — it would answer every comment again,
         # and lift every hold again
         if ident in answered_ids(loop_store.read(name, strict=True)):
+            return {"state": NOTHING}
+        if is_closed(tracker, card):
+            pass_over(project, [pending])
             return {"state": NOTHING}
         said = reply_to(project, world or live_world(
             project, tracker, language=_language(project, pending.body)), pending)
@@ -1741,6 +1780,8 @@ def say_it_is_delayed(project, tracker, card: str, ident: str, ahead: int) -> bo
     pending, thread = _find(tracker, card, ident)
     if pending is None or ident in _marked(thread, _ANSWERED) | _marked(thread, _DELAYED):
         return False
+    if not answered_here(project) or is_closed(tracker, card):
+        return False
     _post(project, tracker, card, "\n".join((
         _say("delayed", _language(project, pending.body), ahead=ahead), "", MARK,
         delayed_mark(ident))))
@@ -1749,13 +1790,19 @@ def say_it_is_delayed(project, tracker, card: str, ident: str, ahead: int) -> bo
 
 def post_reply(project, tracker, card: str, ident: str, text: str, outcome: str) -> bool:
     """The reply on the card, once: one already there (a retry after the post landed) is recorded
-    and not posted again. Whether this call posted it. RAISES when it could not be posted."""
+    and not posted again. Whether this call posted it. RAISES when it could not be posted.
+
+    A CARD CLOSED SINCE THE ANSWER WAS WORKED OUT GETS NONE, and the comment is recorded as passed
+    over."""
     pending, thread = _find(tracker, card, ident)
+    one = pending or Pending(card=str(card), id=ident, author="", body="", at="")
     there = ident in _marked(thread, _ANSWERED)
+    if not there and is_closed(tracker, card):
+        pass_over(project, [one])
+        return False
     if not there:
         _post(project, tracker, card, "\n".join((text, "", MARK, answer_mark(ident))))
-    _remember(str(getattr(project, "name", "") or ""),
-              pending or Pending(card=str(card), id=ident, author="", body="", at=""), outcome)
+    _remember(str(getattr(project, "name", "") or ""), one, outcome)
     return not there
 
 
@@ -1763,9 +1810,10 @@ def look_at_the_merge(project, tracker, card: str, ident: str, left: int, *, las
                       world: World | None = None) -> str:
     """One look at the merge a comment authorised (`the_authorised_merge`), what it came to said on
     the card: `WAITS` or `OVER`. `last`: it is not looked at again, and the card says that the pass
-    was not seen to end. A comment taken back since authorises nothing."""
+    was not seen to end. A comment taken back since authorises nothing, and a card closed since has
+    nothing left to merge: nothing is asked and nothing is said there."""
     pending, _thread = _find(tracker, card, ident)
-    if pending is None:
+    if pending is None or is_closed(tracker, card):
         return OVER
     came, said = the_authorised_merge(project, world or live_world(
         project, tracker, language=_language(project, pending.body)), pending, left)
@@ -1778,7 +1826,7 @@ def look_at_the_merge(project, tracker, card: str, ident: str, left: int, *, las
 
 def give_up(project, tracker, card: str, ident: str) -> None:
     """A comment nobody could answer in `MAX_ATTEMPTS` tries: said to the operators and, with what
-    became of that, on the card — never left in silence."""
+    became of that, on the card — never left in silence, unless the card was closed meanwhile."""
     from beeverforge.ops import notice
 
     name = str(getattr(project, "name", "") or "")
@@ -1786,6 +1834,9 @@ def give_up(project, tracker, card: str, ident: str) -> None:
                 GAVE_UP, name, card, MAX_ATTEMPTS)
     pending, _thread = _find(tracker, card, ident)
     if pending is None:
+        return
+    if is_closed(tracker, card):
+        pass_over(project, [pending])
         return
     theirs = str(getattr(project, "language", "") or "en")
     # NO CARD ON THE NOTICE: it would write a comment of its own there, beside the one below

@@ -266,6 +266,14 @@ def deployment(tmp_path, monkeypatch):
     project = registry.get("acme")
     LocalBoardSetup().create(project=project, owner="", title="acme", token=None)
     forget_board()
+    # IT HAS LOOKED AT ITS COMMENTS BEFORE: a deployment's first look answers nothing already written
+    # (`test_a_closed_card_gets_no_answer.py`)
+    from beeverforge.paths import project_log_dir
+    from beeverforge.techlead import comment_watch
+
+    began = project_log_dir(project) / comment_watch.FROM_FILE
+    began.parent.mkdir(parents=True, exist_ok=True)
+    began.write_text("2026-01-01T00:00:00+00:00", encoding="utf-8")
     yield project
     forget_board()
 
