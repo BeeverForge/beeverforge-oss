@@ -17,6 +17,8 @@ inputs, and runs `scripts/rehearse-upgrade.sh` against a `docker` and a `curl` t
   the plan       the next patch when `changes/` holds a fragment or anything merged, nothing when
                  it holds neither; a hotfix, the same patch, only when `main` carries nothing but
                  fixes; never over a release left half made
+  the freeze     nothing is released, merged or tagged while the ruleset `release freeze` is on, at
+                 the plan, at the go or before the merge; what cannot be read is not "off" (#1676)
   the checks     a release's pull request merges on every check of its head, not on the review
                  alone; the note check that ran before the label is not read
   the pull       opened as the App, labelled, waited for, one rerun of a failed check, never
@@ -732,6 +734,25 @@ exit 64
 """
 
 
+def _rulesets(enforcement: str | None = "disabled", name: str = "release freeze") -> str:
+    """The tag rulesets of the repository, as GitHub lists them. `None`: `release freeze` is not
+    among them."""
+    listed = [{"name": "release tag creation", "target": "tag", "enforcement": "active"},
+              {"name": "release tags are frozen", "target": "tag", "enforcement": "active"}]
+    if enforcement is not None:
+        listed.insert(0, {"name": name, "target": "tag", "enforcement": enforcement})
+    return json.dumps(listed)
+
+
+FAKE_GH = """#!/bin/sh
+# gh, as far as `plan` asks it: the repository's tag rulesets.
+if [ "$1 $2" = "api repos/acme/forge/rulesets?targets=tag&per_page=100" ]; then
+  printf '%s' "$FAKE_RULESETS"; exit 0
+fi
+exit 64
+"""
+
+
 def _a_checkout(root: Path, fragments: list[str]) -> Path:
     """A checkout as the two commands read it: the package's version, and `changes/`."""
     _a_package(root)
@@ -743,13 +764,16 @@ def _a_checkout(root: Path, fragments: list[str]) -> Path:
 
 
 def _script(root: Path, *arguments: str, outputs: Path | None = None,
-            tags: str = "v0.1.0 v0.2.0-rc.3 v0.2.0", log: str = ""):
+            tags: str = "v0.1.0 v0.2.0-rc.3 v0.2.0", log: str = "",
+            rulesets: str = _rulesets()):
     fakes = root / ".fakes"
     fakes.mkdir(exist_ok=True)
-    (fakes / "git").write_text(FAKE_GIT)
-    (fakes / "git").chmod(0o755)
+    for tool, fake in (("git", FAKE_GIT), ("gh", FAKE_GH)):
+        (fakes / tool).write_text(fake)
+        (fakes / tool).chmod(0o755)
     env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
-    env.update(PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}", FAKE_TAGS=tags, FAKE_LOG=log)
+    env.update(PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}", FAKE_TAGS=tags, FAKE_LOG=log,
+               FAKE_RULESETS=rulesets, GITHUB_REPOSITORY="acme/forge")
     if outputs is not None:
         env["GITHUB_OUTPUT"] = str(outputs)
     return subprocess.run([sys.executable, str(SCRIPT), *arguments], cwd=root, env=env,
@@ -798,6 +822,90 @@ def test_a_command_that_stops_says_why_in_the_log_and_in_the_step_s_output(tmp_p
     written = outputs.read_text().splitlines()
     assert len(written) == 1 and written[0].startswith("stopped=")
     assert "70845.behaviour.md" in written[0] and "release branch" in written[0]
+
+
+# ── the freeze (#1676) ───────────────────────────────────────────────────────────────────────
+
+def _frozen(listed: str) -> str:
+    asked = []
+
+    def run(command: list[str]) -> str:
+        asked.append(command)
+        return listed
+    said = NIGHT.frozen(repo="acme/forge", run=run)
+    assert asked == [["gh", "api", "repos/acme/forge/rulesets?targets=tag&per_page=100"]]
+    return said
+
+
+def test_releases_are_frozen_while_the_ruleset_is_enabled_and_only_then():
+    assert "`release freeze` is enabled" in _frozen(_rulesets("active"))
+    # `release tag creation` and `release tags are frozen` are always enabled, and freeze nothing
+    assert _frozen(_rulesets("disabled")) == ""
+    assert _frozen(_rulesets("evaluate")) == ""         # reports, and refuses no tag
+
+
+@pytest.mark.parametrize("listed, said", [
+    (_rulesets(None), "no tag ruleset `release freeze`"),
+    (_rulesets("active", name="Release freeze (old)"), "no tag ruleset `release freeze`"),
+    (_rulesets("paused"), "`paused`"),
+    ('[{"name": "release freeze", "target": "tag"}]', "`None`"),
+    ("not json", "could not be read"),
+    ('{"message": "Not Found"}', "could not be read"),
+    ("null", "could not be read"),
+])
+def test_what_is_not_known_of_the_freeze_stops_the_release(listed, said):
+    with pytest.raises(NIGHT.Stop, match=re.escape(said)):
+        _frozen(listed)
+
+
+def test_rulesets_the_network_drops_stop_the_release():
+    def run(command: list[str]) -> str:
+        raise NIGHT.Stop("`gh api` failed in 4 tries: unexpected EOF")
+    with pytest.raises(NIGHT.Stop, match="could not be read .*unexpected EOF"):
+        NIGHT.frozen(repo="acme/forge", run=run)
+
+
+def test_a_frozen_night_ends_green_and_releases_nothing(tmp_path):
+    """Green, because somebody decided it, and at its plan step, which is what takes a night
+    (`_took_the_night`): no later run of that night releases, and the next one names none missed."""
+    outputs = tmp_path / "outputs"
+    done = _script(_a_checkout(tmp_path / "night", ["70845.behaviour.md"]), "plan", "--kind",
+                   "nightly", rulesets=_rulesets("active"), outputs=outputs)
+    assert done.returncode == 0, done.stderr
+    printed = dict(line.split("=", 1) for line in done.stdout.splitlines())
+    assert (printed["release"], printed["version"], printed["tag"]) == ("false", "", "")
+    assert "releases are frozen" in printed["reason"]
+    assert not outputs.exists()                          # no `stopped`: nothing went wrong
+
+
+@pytest.mark.parametrize("arguments", [
+    ("--kind", "patch"),
+    ("--kind", "patch", "--merge", "7"),
+    ("--kind", "patch", "--still", "0.2.1"),
+    ("--kind", "nightly", "--still", "0.2.1"),
+])
+def test_a_frozen_hotfix_and_a_release_frozen_at_its_go_stop_and_say_why(tmp_path, arguments):
+    outputs = tmp_path / "outputs"
+    done = _script(_a_checkout(tmp_path / "checkout", ["70876.fix.md"]), "plan", *arguments,
+                   rulesets=_rulesets("active"), outputs=outputs)
+    assert done.returncode == 1 and "release=" not in done.stdout
+    said, = outputs.read_text().splitlines()
+    assert said.startswith("stopped=releases are frozen") and "start the release again" in said
+
+
+def test_a_plan_that_cannot_read_the_freeze_releases_nothing(tmp_path):
+    outputs = tmp_path / "outputs"
+    done = _script(_a_checkout(tmp_path / "checkout", ["70876.fix.md"]), "plan", "--kind",
+                   "nightly", rulesets=_rulesets(None), outputs=outputs)
+    assert done.returncode == 1 and "release=true" not in done.stdout
+    assert "no tag ruleset `release freeze`" in outputs.read_text()
+
+
+def test_a_night_with_nothing_to_release_says_that_and_not_the_freeze(tmp_path):
+    done = _script(_a_checkout(tmp_path / "quiet", []), "plan", "--kind", "nightly",
+                   log=_log(OWN), rulesets=_rulesets("active"))
+    assert done.returncode == 0, done.stderr
+    assert "holds no fragment" in done.stdout and "frozen" not in done.stdout
 
 
 # ── what the network drops is tried again (#894) ─────────────────────────────────────────────
@@ -1219,6 +1327,7 @@ class Forge:
     belongs: dict | None = None           # the pull requests GitHub links a commit to, by sha
     unreadable = False                    # a commit's pull requests the network drops every try
     handed = None
+    rulesets = _rulesets()
 
     def __call__(self, command: list[str]) -> str:
         self.calls.append(command)
@@ -1283,6 +1392,8 @@ class Forge:
             return json.dumps(self.statuses)
         if path == f"{repo}/git/ref/heads/main":
             return json.dumps({"object": {"sha": self.main}})
+        if path == f"{repo}/rulesets?targets=tag&per_page=100":
+            return self.rulesets
         if path == f"{repo}/pulls/900/merge":
             self.merged = _fields(arguments)
             return json.dumps({"sha": "merged222", "merged": True})
@@ -1460,6 +1571,30 @@ def test_it_is_not_merged_when_main_moved_under_its_notes(forge):
     with pytest.raises(NIGHT.Moved, match="moved999"):
         forge.open()
     assert forge.merged is None
+
+
+@pytest.mark.parametrize("rulesets, said", [
+    (_rulesets("active"), "#900 is not merged"),
+    (_rulesets(None), "no tag ruleset"),
+])
+def test_it_is_not_merged_when_releases_were_frozen_while_it_was_checked(forge, rulesets, said):
+    """#1676: the tag would be refused after the merge, and `main` left on a final with no tag."""
+    def frozen_meanwhile(f: Forge) -> None:
+        _everything_passes(f)
+        f.rulesets = rulesets
+    forge.on_label = frozen_meanwhile
+    with pytest.raises(NIGHT.Stop, match=said):
+        forge.open()
+    assert forge.merged is None
+
+
+def test_a_development_version_merges_while_releases_are_frozen(tmp_path):
+    """Its release is out already: held back, `main` would go on saying it is that release."""
+    forge = Forge(_a_package(tmp_path, "0.3.0"))
+    forge.add(_check("release-note", "failure", run=556))
+    forge.on_label = _everything_passes
+    forge.rulesets = _rulesets("active")
+    assert forge.open("0.4.0.dev0") == "merged222"
 
 
 def test_a_development_version_assembles_nothing_and_merges_whatever_main_does(tmp_path):
@@ -2587,6 +2722,15 @@ def test_every_step_that_asks_about_the_night_s_trigger_is_given_the_variable():
         assert (f'nightly_release.py {name} --event "$GITHUB_EVENT_NAME" --attempt '
                 f'"$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR"') in run, name
         assert f'--trigger "${NIGHT.TRIGGER}"' in run, name
+
+
+def test_every_step_that_plans_can_ask_github_whether_releases_are_frozen():
+    """#1676: `gh` answers nothing without a token, and a plan that cannot ask stops the night."""
+    planning = [(job, step) for job in _workflow()["jobs"].values() for step in job["steps"]
+                if "nightly_release.py plan " in step.get("run", "")]
+    assert len(planning) == 2                            # the plan, and again at the go
+    for job, step in planning:
+        assert "GH_TOKEN" in {**job.get("env", {}), **step.get("env", {})}, step["name"]
 
 
 def test_what_a_run_releases_is_read_from_the_step_kind_never_from_the_inputs():

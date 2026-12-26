@@ -336,7 +336,8 @@ What a run does, each step being the one [Making a release](#making-a-release) d
 
 1. **It plans.**
    - No fragment in `changes/`: the run ends green and says so. A candidate being tried: it waits
-     for the final.
+     for the final. [Releases frozen](#freezing-releases): a night ends green and says so, and a
+     hotfix stops.
    - Otherwise the version is the next patch of the last final tag, for `nightly` and for `patch`.
    - `main`'s CI has to be green on the commit the release starts from. It runs the whole suite on
      each Python the classifiers of `pyproject.toml` list. For a nightly, the plan job uses
@@ -416,6 +417,49 @@ says why, as below.
 A release that stopped after its version pull request merged leaves `main` declaring a final
 version that has no tag. The next night does not release over it: finish that release by hand from
 [step 3](#3-verifying-the-commit-to-be-tagged), or revert the version pull request.
+
+## Freezing releases
+
+**One switch stops every release, whoever starts it** (#1676): the tag ruleset `release freeze`,
+which forbids creating a `v*` tag and which nobody bypasses, admins included. It is kept disabled,
+and then it changes nothing. Switching off the workflow `nightly release` is not a freeze: it stops
+the night alone, and a release manager who does not know still tags by hand.
+
+**To freeze, or to lift it**, an admin changes the ruleset in Settings → Rules → Rulesets, or with
+`active` to freeze and `disabled` to lift:
+
+```bash
+id=$(gh api "repos/BeeverForge/beeverforge-oss/rulesets?targets=tag" \
+  --jq '.[] | select(.name == "release freeze") | .id')
+gh api -X PUT "repos/BeeverForge/beeverforge-oss/rulesets/$id" -f enforcement=active
+```
+
+Tell the release managers when you do: by hand, all they would see is GitHub refusing the tag. The
+panel has a ruleset of the same name, and each repository is frozen on its own.
+
+**While releases are frozen:**
+- **A night ends green and releases nothing**, and its run says why. It has taken its night: a
+  freeze lifted in the morning releases nothing by itself that day, and the next night releases
+  what `main` carries then. To release before it, start the workflow by hand.
+- **A hotfix stops**, started by hand or by a merge, and says why in the issue `The nightly release
+  did not start`. Nothing starts it again: once the freeze is lifted, start it by hand.
+- **A release already on its way stops** at its go, or just before its version pull request merges.
+  That pull request stays open, and the next run takes it up again.
+- **A tag pushed by hand is refused**, a candidate's and a release branch's too.
+
+`scripts/nightly_release.py` reads the ruleset before it writes anything. When it cannot read it,
+or finds none of that name, the release stops and says so: neither is read as "not frozen".
+
+**What a freeze does not stop:**
+- a tag that was pushed before it: `release.yml` goes on, and publishes it;
+- the images built from `main` on each merge, which are not releases;
+- an admin who disables it. It stops a release made by mistake, or without knowing.
+
+**Enabled between the merge of a version pull request and its tag**, it leaves `main` declaring a
+final version that has no tag. Every night then fails on that version, frozen or not, and says so in
+the issue `The nightly release did not start` without naming the freeze. Lift it, then finish that
+release by hand from [step 3](#3-verifying-the-commit-to-be-tagged): until it is lifted the tag is
+refused. Or revert the version pull request, and the nights end green again.
 
 ## Making a release
 
@@ -889,11 +933,14 @@ release manager decides so.
 - **Creating a `release/*` branch** (`release branch creation`) is restricted, not forbidden, or a
   release branch could never be cut. The ruleset forbids creation, and lets exactly two actors
   through: the `release-managers` team and the repository admin role.
-- **Two tag rulesets on `v*`:**
+- **Three tag rulesets on `v*`:**
   - `release tag creation` forbids creating a tag, and lets three actors through: the
     `release-managers` team, the admin role, and the release App.
   - `release tags are frozen` forbids updating and deleting one, with no bypass at all, so a
     published release is frozen for admins too.
+  - `release freeze` forbids creating one, with no bypass at all, and is kept **disabled**: enabled,
+    it stops every release ([Freezing releases](#freezing-releases)). Keep its name: the nightly
+    release finds it by name, and stops when there is none.
 
   Those bypass lists are the whole of who may tag or cut a release branch. They change only by a
   maintainer's decision recorded in an issue, as the release App's is (#879).

@@ -18,6 +18,12 @@
 # and no other job starts. A night that merged anything releases it, fragment or not (#909), and
 # its notes end with every pull request merged since the release before.
 #
+# A FROZEN NIGHT IS A GREEN RUN THAT SAYS SO TOO (#1676). While an admin has the tag ruleset
+# `release freeze` enabled, no `v*` tag can be created by anybody, so `plan` ends there with nothing
+# written, and a hotfix stops. It is asked again at the go, and just before the version pull request
+# merges. Only a freeze put on between that merge and the tag is met at the tag, with that pull
+# request on `main` already (docs/RELEASING.md, "Freezing releases").
+#
 # THE NIGHT IS NUMBERED AS THE NEXT PATCH of the last final tag, whatever `main` carries (#917):
 # `0.3.0`, then `0.3.1`. A minor is a release made by hand, which RELEASING.md describes.
 #
@@ -426,6 +432,7 @@ jobs:
       - id: still
         name: main still releases what the plan said
         env:
+          GH_TOKEN: ${{ github.token }}
           MERGE: ${{ needs.plan.outputs.merge }}
         run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"
 
