@@ -8979,8 +8979,10 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                           "comments": _people_comments(tracker, wanted, thread=(
                               kept.setdefault("thread", _the_thread(tracker, wanted)))),
                           # WHETHER THE TECH LEAD ANSWERS THEM (T2): the page says "the Tech Lead
-                          # will answer here" only where its round runs
-                          "comments_answered": answered_here(proj),
+                          # will answer here" only where its round runs, and never on a closed
+                          # card, whose comments are passed over (#1682)
+                          "comments_answered": (answered_here(proj)
+                                                and str(state).lower() != "closed"),
                           **card_view(proj, tracker, board, wanted, opened_by=opened,
                                       column=column, state=state)}
         return {"cards": cards, "card": detail}

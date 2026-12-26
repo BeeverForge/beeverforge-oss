@@ -18,6 +18,13 @@ WHERE IT GOT TO IS KEPT IN THE PROCESS, AND ONLY MOVES WHEN THE CALLER SAYS THE 
 (`taken`): a worker that restarts looks again from `comments.LOOKBACK`, and the ledger, the marks on
 the cards and the engine's one-workflow-per-comment keep that from answering anything twice. A card
 whose thread could not be read is owed, and read again at the next look: it is never "nobody wrote".
+
+THE FIRST LOOK A DEPLOYMENT EVER TAKES AT A PROJECT STARTS AT ITS OWN MOMENT (`_answered_from`), and
+that moment is kept on disk. SEEN ON A DEPLOYMENT (#1682): upgraded from a release that answered no
+comment, it read seven days of old ones on its first look and wrote 157 comments on 63 closed cards
+in twelve minutes. Nothing written before that moment is ever answered, after a restart either.
+
+A COMMENT ON A CLOSED CARD IS PASSED OVER (`Look.closed`): nobody waits for an answer there.
 """
 
 from __future__ import annotations
@@ -38,6 +45,9 @@ UNREAD = "BEEVERFORGE_TL_COMMENTS_UNREAD"
 OVERLAP = timedelta(minutes=3)
 #: The most cards the first look at a hosted board asks for before it asks for all of them.
 FIRST_LOOK = 200
+#: The file that keeps the moment a project's comments are answered from, in its journal directory
+#: (`paths.project_log_dir`), which outlives the worker.
+FROM_FILE = "comments-from"
 
 
 @dataclass(frozen=True)
@@ -63,10 +73,48 @@ class Look:
     then: Place = field(default_factory=Place)
     #: …and the ones already too old to be answered when they were first seen
     late: tuple[comments.Pending, ...] = ()
+    #: the ones on a card that is closed: not answered, and recorded so (`comments.pass_over`)
+    closed: tuple[comments.Pending, ...] = ()
 
 
 #: Where each project's look got to, in this process.
 _PLACES: BoundedDict[str, Place] = BoundedDict(512)
+#: The moment each project's comments are answered from, as this process read or wrote it.
+_FROM: BoundedDict[str, datetime] = BoundedDict(512)
+
+
+def _answered_from(project, name: str, *, now: datetime) -> datetime:
+    """The moment from which this deployment answers what people write on a project's cards: `now`
+    at the first look it ever takes, and the same one at every look after it, whatever restarts.
+
+    A DEPLOYMENT THAT ANSWERED COMMENTS BEFORE THE MOMENT WAS KEPT has them in its ledger: it has
+    looked before, and goes on answering what came while its worker was stopped. RAISES when the
+    file is there and cannot be read, or the ledger cannot be: neither is "never looked"."""
+    from beeverforge.memory import store as loop_store
+    from beeverforge.paths import project_log_dir
+    from beeverforge.util.filelock import replace_atomically
+
+    begins = _FROM.get(name)
+    if begins is not None:
+        return begins
+    path = project_log_dir(project) / FROM_FILE
+    try:
+        begins = comments._when(path.read_text(encoding="utf-8").strip())
+    except FileNotFoundError:
+        begins = None
+    if begins is None:
+        looked = comments.answered_ids(loop_store.read(name, strict=True))
+        # to the second, as a tracker stamps a comment: one written in this very second counts
+        begins = now - comments.LATE if looked else now.replace(microsecond=0)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            replace_atomically(path, begins.isoformat())
+        except OSError as exc:
+            log.warning("BEEVERFORGE_TL_COMMENTS_FROM_NOT_KEPT project=%s (%s) — comments are "
+                        "answered from %s until this worker restarts, and from the restart after",
+                        name, str(exc)[:160], begins.isoformat())
+    _FROM[name] = begins
+    return begins
 
 
 def _since_its_stamp(tracker, place: Place, *, now: datetime) -> tuple[list[str], Place]:
@@ -90,12 +138,12 @@ def _since_its_stamp(tracker, place: Place, *, now: datetime) -> tuple[list[str]
             Place(stamp=newest, opened={r.ref: r.updated_at for r in rows if recent(r)}))
 
 
-def _named(tracker, place: Place, *, now: datetime) -> tuple[list[str], Place]:
+def _named(tracker, place: Place, *, now: datetime, since: datetime) -> tuple[list[str], Place]:
     ask = TRACKER.ask(tracker, "commented_since")
     if not callable(ask):
         return _since_its_stamp(tracker, place, now=now)
     # THE FIRST LOOK ASKS FURTHER BACK, for what came while nobody looked (`Look.late`)
-    refs = ask((place.since or now - comments.LATE).isoformat())
+    refs = ask((place.since or since).isoformat())
     if refs is None:
         raise comments.CouldNotTell("the tracker did not say which cards were commented on")
     return [str(r) for r in refs], Place(since=now - OVERLAP)
@@ -114,7 +162,8 @@ def new(project, tracker, *, now: datetime | None = None) -> Look:
     now = now or datetime.now(UTC)
     name = str(getattr(project, "name", "") or "")
     place = _PLACES.get(name) or Place()
-    refs, then = _named(tracker, place, now=now)
+    since = max(now - comments.LATE, _answered_from(project, name, now=now))
+    refs, then = _named(tracker, place, now=now, since=since)
     said: list[comments.Pending] = []
     unread: list[str] = []
     for card in dict.fromkeys([*sorted(place.owed), *refs]):
@@ -126,17 +175,27 @@ def new(project, tracker, *, now: datetime | None = None) -> Look:
         if thread is None:
             unread.append(card)
             continue
-        said += comments.people_said(card, thread, answered=set(), since=now - comments.LATE)
+        said += comments.people_said(card, thread, answered=set(), since=since)
     if said:
         answered = comments.answered_ids(loop_store.read(name, strict=True))
         said = [p for p in said if p.id not in answered]
+    # ONE READ MORE PER CARD SOMEBODY WAITS ON, and none for the others: is it still open
+    shut: dict[str, bool] = {}
+    for card in dict.fromkeys(p.card for p in said):
+        try:
+            shut[card] = comments.is_closed(tracker, card)
+        except Exception as exc:  # noqa: BLE001 — not known to be open: that card is owed, and said
+            log.info("whether %s#%s is closed could not be read (%s)", name, card, str(exc)[:120])
+            unread.append(card)
+    closed = tuple(p for p in said if shut.get(p.card) is True)
+    said = [p for p in said if shut.get(p.card) is False]
     if unread:
         log.warning("%s project=%s — the threads of %s could not be read; they are read again at "
                     "the next look", UNREAD, name, ", ".join(f"#{c}" for c in unread[:10]))
     said.sort(key=lambda p: p.at)
     old = [p for p in said if (at := comments._when(p.at)) and at < now - comments.LOOKBACK]
     return Look(comments=tuple(p for p in said if p not in old), unread=tuple(unread),
-                late=tuple(old),
+                late=tuple(old), closed=closed,
                 then=replace(then, owed=frozenset(unread)))
 
 
@@ -152,6 +211,7 @@ def taken(project, look: Look, *, left: tuple[str, ...] | list[str] = ()) -> Non
 def forget() -> None:
     """Start from `comments.LOOKBACK` again, as a worker that has just started does (a test)."""
     _PLACES.clear()
+    _FROM.clear()
 
 
 __all__ = ["Look", "Place", "forget", "new", "taken"]

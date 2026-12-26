@@ -241,6 +241,7 @@ async def _answers_of(client, project) -> str:
                 waits.append((one.card, max(1, math.ceil(seconds / 60))))
         started[f"{name}/{one.id}"] = True
     comment_watch.taken(project, look, left=left)
+    await asyncio.to_thread(comments.pass_over, project, look.closed)
     await asyncio.to_thread(comments.tell_of_the_late, project, look.late)
     if held:
         cap = int(project.comments_waiting_cap)
@@ -292,14 +293,31 @@ async def acknowledge_card_comment(inp: CardComment) -> bool:
         lambda: comments.acknowledge(*_of(inp), inp.card, inp.comment))
 
 
+def _still_answered_here(name: str) -> bool:
+    """Whether this deployment answers the project's comments now (`comments.answered_here`), from
+    the registry's file. One that could not be read changes nothing: the comment waits on."""
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        return comments.answered_here(ProjectRegistry().get(name))
+    except Exception as exc:  # noqa: BLE001 — not known to be off; its turn reads it again
+        activity.logger.info("whether %s's comments are answered here could not be read (%s)", name,
+                             str(exc)[:160])
+        return True
+
+
 @activity.defn
 async def work_out_card_comment(inp: CardComment) -> dict:
     """One try at the answer (`comments.answer`): what it says, and nothing posted. A comment whose
-    turn has not come is told so from the line alone (`comments.not_its_turn`)."""
+    turn has not come is told so from the line (`comments.not_its_turn`), and one whose project's
+    rounds were turned off while it waited ends there: `project_set_rounds off` stopped the looks,
+    and every answer already waiting was still posted (#1682)."""
     from beeverforge.runtime.temporal.activities import _turning
 
     waiting = comments.not_its_turn(inp.project, inp.comment)
     if waiting is not None:
+        if not await asyncio.to_thread(_still_answered_here, inp.project):
+            return comments.not_answered_here(inp.project, inp.comment)
         return waiting
     return await _turning(
         lambda _abandoned: comments.answer(*_of(inp), inp.card, inp.comment),
