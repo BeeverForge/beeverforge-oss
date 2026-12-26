@@ -326,6 +326,23 @@ def test_what_comes_back_out_is_the_bare_key(site, tracker):
 
 # ── the board beside it ─────────────────────────────────────────────────────────────────────────
 
+def test_the_relations_of_cards_are_asked_by_key_alone(site, tracker, monkeypatch):
+    """The references go inside a query here, where a quote would end the string it stands in. What
+    is not a key is left out of the answer, which is what a card whose relations are unknown is."""
+    asked: list[str] = []
+    real = site._search
+    monkeypatch.setattr(site, "_search", lambda jql: asked.append(jql) or real(jql))
+    first = site.seed(summary="a")
+    second = site.seed(summary="b", parent={"key": first})
+
+    found = tracker.relations_of([f"#{first}", second, "#12", 'DAR-1") OR (key != "'])
+
+    assert list(found) == [f"#{first}", second], "keyed by the reference as it was given"
+    assert found[f"#{first}"].children == [second]
+    assert asked == [f'parent in ("{first}", "{second}") OR key in ("{first}", "{second}") '
+                     f"ORDER BY key"]
+
+
 def test_the_board_moves_and_ranks_the_card_the_reference_names(site, tracker):
     for _ in range(2):
         site.seed(summary="t")
@@ -345,3 +362,30 @@ def test_the_board_refuses_what_is_not_a_key_and_says_why(site, tracker, caplog)
     assert board.place_after(issue="#", issue_url="", after="DAR-2", column="To Do") is False
 
     assert site.asked == [] and caplog.text.count("'#' is not a Jira issue key") == 2
+
+
+# ── a number in a card's text ───────────────────────────────────────────────────────────────────
+
+def test_a_number_that_names_no_jira_card_needs_no_decision(site, project, tracker):
+    """`#12` in a card's text reads as a card, and on Jira it can be none: no card is what it was
+    while Jira was asked for it, and "could not be read just now" would put it to the Tech Lead."""
+    from beeverforge.runtime.temporal import activities as acts
+
+    other = site.seed(summary="the other card", description=None)
+    ref = tracker.create_ticket(title="export", body=BODY.replace(
+        "Export the report.", f"Export the report. It follows #12 and {other}."))
+    site.asked.clear()
+
+    asked = [named for named, _said in acts._waits_to_judge(project, tracker,
+                                                            tracker.get_ticket(ref))]
+
+    assert asked == [other]
+
+
+@pytest.mark.parametrize("ref", NOT_KEYS)
+def test_what_is_not_a_key_is_read_as_no_such_card(site, tracker, ref):
+    from beeverforge.runtime.temporal import activities as acts
+
+    with pytest.raises(RuntimeError) as refused:
+        tracker.get_ticket(ref)
+    assert acts._not_found(refused.value)
