@@ -54,7 +54,7 @@ _CHANGED = [True]
 async def mock_adjust(inp: AdjustInput) -> RunResult:
     _PASSES.append(inp)
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
-                     code_changed=_CHANGED[0], repair_answer=ANSWER)
+                     code_changed=_CHANGED[0], asked_answer=ANSWER)
 
 
 @activity.defn(name="card_adjusted")

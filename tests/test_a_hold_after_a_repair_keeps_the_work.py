@@ -296,7 +296,7 @@ def test_a_persons_pass_that_changes_nothing_brings_back_what_the_builder_answer
     result = runner.repair_ci("#9", "say how many characters it has", pr_url=PR, human=True)
 
     assert result.state is JobState.PR_OPEN and result.code_changed is False
-    assert result.repair_answer == answered
+    assert result.asked_answer == answered
 
 
 class _ItsBaseMoves(spine.FakeForge):

@@ -5894,7 +5894,8 @@ class JobRunner:
                 named_tests=[NamedTest(criterion=n, test=t) for n, names in self._handed.items()
                              for t in names] or None,
                 agent_passes=list(passes) if pushed else [],
-                repair_answer=_what_it_answered(rep) if human else _pass_words(rep),
+                repair_answer="" if human else _pass_words(rep),
+                asked_answer=_what_it_answered(rep) if human else "",
                 threads=thread_answers(
                     given, (final_text(rep), rep.summary or ""), commit=self._head(ws) or "",
                     switch=self.manifest.resolve_review_threads,

@@ -7528,7 +7528,7 @@ class JobWorkflow:
                               changed=list(passed.pass_changed) if said else [],
                               restored=list(passed.pass_restored) if said else [],
                               measured=said or unchanged, unchanged=unchanged,
-                              answer=passed.repair_answer if unchanged and passed else ""),
+                              answer=passed.asked_answer if unchanged and passed else ""),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=AGAIN,
             )
