@@ -59,6 +59,7 @@ pair (`_not_one_account`); the cost is one request per 404 and none on any other
 from __future__ import annotations
 
 import base64
+import contextlib
 import functools
 import http.client
 import json
@@ -100,6 +101,14 @@ class JiraRefused(RuntimeError):
 _AN_ISSUE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*-[0-9]+")
 
 
+class NotAnIssueKey(RuntimeError, LookupError):
+    """A reference that is not an issue key, so it names no card of any Jira project.
+
+    ALSO A `LookupError`: whoever asks whether a read failed because there is no such card is told
+    yes, as when Jira itself was asked for `#12` and answered 404. A `RuntimeError` alone reads as
+    "could not be asked just now", which a caller tries again or puts to a role."""
+
+
 def issue_key(ref: object) -> str:
     """The issue key a reference names: `PROJ-31`, `#PROJ-31` and `owner/name#PROJ-31` are
     `PROJ-31`. THE ONE PLACE this row, and the board beside it, read a reference they are handed.
@@ -110,8 +119,8 @@ def issue_key(ref: object) -> str:
     sent. A key is not rewritten: Jira reads one in any case."""
     _repo, key = split_repo_ref(ref, "")
     if not _AN_ISSUE_KEY.fullmatch(key):
-        raise RuntimeError(f"{ref!r} is not a Jira issue key, which is a project's key, a dash and "
-                           f"a number (`PROJ-31`), so nothing was asked of Jira")
+        raise NotAnIssueKey(f"{ref!r} is not a Jira issue key, which is a project's key, a dash "
+                            f"and a number (`PROJ-31`), so nothing was asked of Jira")
     return key
 
 
@@ -1386,8 +1395,15 @@ class JiraTracker:
         NOT ON THE LIST (`_summary`): what waits there orders the product role's queue, which has
         to be the pickup's own order, and the pickup reads the waits a card's text holds.
 
-        Unscoped by `scope_jql`, as `children_of` is: a child outside the slice is still one."""
-        keys = list(dict.fromkeys(str(r) for r in refs))
+        Unscoped by `scope_jql`, as `children_of` is: a child outside the slice is still one.
+
+        A reference that is not a key is left out of the answer, as a card that did not come is:
+        its relations are unknown."""
+        named_by: dict[str, str] = {}  # each reference as given, and the key it names
+        for ref in refs:
+            with contextlib.suppress(NotAnIssueKey):
+                named_by[ref] = issue_key(ref)
+        keys = list(dict.fromkeys(named_by.values()))
         out: dict[str, CardRelations] = {}
         for start in range(0, len(keys), _PAGE):
             chunk = keys[start:start + _PAGE]
@@ -1417,7 +1433,7 @@ class JiraTracker:
                 parent = str((((row.get("fields") or {}).get("parent")) or {}).get("key") or "")
                 if parent in out and row.get("key"):
                     out[parent].children.append(str(row["key"]))
-        return out
+        return {ref: out[key] for ref, key in named_by.items() if key in out}
 
     def _closed_reason(self, fields: dict) -> str:
         """`"not_planned"` when the card carries the resolution, or sits in the status, THIS
