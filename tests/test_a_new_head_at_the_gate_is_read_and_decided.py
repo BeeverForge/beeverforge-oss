@@ -193,6 +193,8 @@ async def test_a_pass_that_pushed_at_the_gate_is_read_and_the_verdict_is_said(en
         await _at_the_gate(h, after=1, of=_READS)
 
         [read] = _READS
+        assert read.asked == ["add the two other documents and their tests"], (
+            "the reader is not told what the person asked for, and finds it unasked")
         assert read.decided_from is not None
         assert [g["name"] for g in read.decided_from["validations"]] == ["test", "docs"], (
             "the new head was decided on the old head's gates")
@@ -249,6 +251,7 @@ async def test_a_repair_that_pushed_on_a_persons_pull_request_is_read(env):
             await env.sleep(timedelta(seconds=30))
 
         assert len(_REPAIRS) == 1 and len(_READS) == 1, (len(_REPAIRS), len(_READS))
+        assert _READS[0].asked == [], "nobody asked for anything"
         assert [s.merges for s in _SAID] == [False]
         for _ in range(200):  # the watch rests after a repair: let the engine's clock run
             g = await h.query(JobWorkflow.awaiting_merge)

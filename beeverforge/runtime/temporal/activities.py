@@ -6479,7 +6479,8 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
             branch_prefix=inp.branch_prefix,
             **_its_branch(project, inp.issue),
         )).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from,
-                    **({"first": inp.first} if inp.first else {}))
+                    **({"first": inp.first} if inp.first else {}),
+                    **({"asked": inp.asked} if inp.asked else {}))
 
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
@@ -6505,7 +6506,8 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **_the_prefix_env(inp.branch_prefix),
                    **_the_session_env(project),
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from),
-                   **({"BEEVERFORGE_FIRST_READ": inp.first} if inp.first else {})},
+                   **({"BEEVERFORGE_FIRST_READ": inp.first} if inp.first else {}),
+                   **({"BEEVERFORGE_ASKED_SINCE": json.dumps(inp.asked)} if inp.asked else {})},
         # a reading that decides a corrected change runs the project's setup and gates too
         journal=journal, timeout=LAUNCHER_TIMEOUT if inp.first else 1800, run_id=run_id,
     )

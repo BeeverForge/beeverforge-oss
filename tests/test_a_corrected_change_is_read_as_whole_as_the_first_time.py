@@ -686,14 +686,16 @@ def test_the_commit_first_read_reaches_a_local_box_and_a_remote_one(monkeypatch)
                             lambda kind, remote=remote: SimpleNamespace(remote=remote))
         monkeypatch.setattr(acts, "_remote_launch", lambda p, s, b, **kw: launched.update(kw))
         acts._run_review_pass(ReviewPassInput(project="p", issue="9", pr_url=PR, sandbox="x",
-                                              first="a" * 40))
-    assert asked["first"] == "a" * 40
+                                              first="a" * 40, asked=["é mais nova primeiro"]))
+    assert asked["first"] == "a" * 40 and asked["asked"] == ["é mais nova primeiro"]
     assert launched["extra_env"]["BEEVERFORGE_FIRST_READ"] == "a" * 40
+    since = launched["extra_env"]["BEEVERFORGE_ASKED_SINCE"]
     assert launched["timeout"] > 1800, "the project's gates do not fit in a diff's half hour"
 
     launched.clear()
     acts._run_review_pass(ReviewPassInput(project="p", issue="9", pr_url=PR, sandbox="x"))
     assert "BEEVERFORGE_FIRST_READ" not in launched["extra_env"] and launched["timeout"] == 1800
+    assert "BEEVERFORGE_ASKED_SINCE" not in launched["extra_env"]
 
     seen = {}
     monkeypatch.setattr(boxed_job, "_register", lambda *a: project)
@@ -702,9 +704,10 @@ def test_the_commit_first_read_reaches_a_local_box_and_a_remote_one(monkeypatch)
     monkeypatch.setattr("beeverforge.observability.registry.journal_for", lambda *a, **k: None)
     monkeypatch.setattr("beeverforge.paths.events_file", lambda *a: None)
     monkeypatch.setenv("BEEVERFORGE_FIRST_READ", "b" * 40)
+    monkeypatch.setenv("BEEVERFORGE_ASKED_SINCE", since)
     boxed_job.run_review_pass(SimpleNamespace(issue="9", change=0, another_pass=""),
                               workdir=Path("/nowhere"), token=None)
-    assert seen["first"] == "b" * 40
+    assert seen["first"] == "b" * 40 and seen["asked"] == ["é mais nova primeiro"]
 
 
 LANGUAGES = pytest.mark.parametrize("language", ["en", "pt-BR"])

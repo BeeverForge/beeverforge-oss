@@ -2573,6 +2573,9 @@ class JobWorkflow:
         #: who asked and what it changed or put back: the description lists them beside the
         #: machine's own (`result.agent_passes`), which never held them
         self._asked_passes: list[PassAccount] = []
+        #: what people asked for, in their words, by the passes that changed the pull request: every
+        #: reading after them is told (`ReviewPassInput.asked`). Not the Tech Lead's own passes
+        self._people_asked: list[str] = []
         # How many times a person has asked for the pull request to be READ again (#181). Bounded
         # for the same reason and not the same one: a re-review writes nothing, so it cannot loop
         # the work — but it is a paid model pass holding the single-slot floor, and a button that
@@ -6828,7 +6831,8 @@ class JobWorkflow:
                                 correlation_id=params.correlation_id,
                                 # what the first decision read, so the merge is asked again (K8)
                                 decided_from=self._what_a_reading_decides_from(result)
-                                if decides else None),
+                                if decides else None,
+                                asked=list(self._people_asked)),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
@@ -6905,6 +6909,10 @@ class JobWorkflow:
         # the pass's own, when the pass had one to give.
         self._reviewed_again(passed)
         self._an_asked_pass_is_listed(passed, who, asked)
+        wanted = str(gate.get("said") or gate.get("instruction") or "")[:_ADJUST_CHARS]
+        if (passed.code_changed is True and not passed.not_pushed and wanted.strip() and not threads
+                and who != THE_TECH_LEAD and (held or {}).get("factory") is not True):
+            self._people_asked.append(wanted)
         # …AND IF IT PUSHED NOTHING, THE MARKER COMES BACK DOWN (#179). An adjust that could not
         # act on the instruction (#178) is the commonest way to get here having changed nothing,
         # and it must not cost the person the verdict they came to the gate to read.
@@ -7417,7 +7425,7 @@ class JobWorkflow:
                                 change=params.change, branch_prefix=params.branch_prefix,
                                 correlation_id=params.correlation_id,
                                 decided_from=self._what_a_reading_decides_from(result),
-                                first=first),
+                                first=first, asked=list(self._people_asked)),
                 start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
                 heartbeat_timeout=timedelta(seconds=120),
                 retry_policy=(_RETRY_REATTACHING if params.traits().idempotent

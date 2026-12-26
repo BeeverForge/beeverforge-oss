@@ -129,6 +129,7 @@ async def adjusts(inp: AdjustInput) -> RunResult:
 
 @activity.defn(name="review_pr")
 async def reads(inp: ReviewPassInput) -> RunResult:
+    assert inp.asked == [], "the Tech Lead's own pass was told as what a person asked for"
     return RunResult(**{
         "ticket_id": "10", "state": JobState.PR_OPEN, "pr_url": PR, "code_changed": False,
         "review": G.then.pop(0) if G.then else G.after, "auto_merge": G.policy_merges,
