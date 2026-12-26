@@ -6146,6 +6146,7 @@ _CARD_NOTE = {
         "parked": "_Parado à espera de uma pessoa._{why}",
         "delivered": "_Entregue._{why}",
         "adjusted": "_Mais uma passagem, pedida {by_who}._{why}",
+        "adjusted_unchanged": "_A passagem pedida {by_who} não mudou nada._{why}",
         "filed": "_Registrado {by_who}._{why}",
         "promoted": "_Colocado na fila {by_who}._{why}",
         "reordered": "_Tirado da fila {by_who}: voltou para o backlog._{why}",
@@ -6184,6 +6185,7 @@ _CARD_NOTE = {
         "parked": "_Parked, waiting on a person._{why}",
         "delivered": "_Delivered._{why}",
         "adjusted": "_One more pass, asked for {by_who}._{why}",
+        "adjusted_unchanged": "_The pass asked for {by_who} changed nothing._{why}",
         "filed": "_Filed {by_who}._{why}",
         "promoted": "_Queued {by_who}._{why}",
         "reordered": "_Taken out of the queue {by_who}: back in the backlog._{why}",
@@ -6243,6 +6245,9 @@ _CARD_MOVED = {
         "pass_ready": ("{sig}A passagem {pass_number} do {ref}{title} está pronta para você "
                        "experimentar: {link}\n\nMe diga se agora é o que você pediu, ou o que "
                        "ainda falta."),
+        "pass_unchanged": ("{sig}A passagem {pass_number} do {ref}{title} não mudou nada: a "
+                           "mudança está como estava antes dela ({link}). O que quem constrói "
+                           "respondeu: {answer}\n\nMe diga como você quer seguir."),
     },
     "en": {
         "stopped_work": ("{sig}The work on {ref}{title} stopped, and nothing of it was delivered: "
@@ -6259,6 +6264,9 @@ _CARD_MOVED = {
         "pass_ready": ("{sig}Pass {pass_number} of {ref}{title} is ready for you to try: {link}"
                        "\n\nTell me whether it is what you asked for now, or what is still "
                        "missing."),
+        "pass_unchanged": ("{sig}Pass {pass_number} of {ref}{title} changed nothing: the change is "
+                           "as it was before it ({link}). What the builder answered: {answer}"
+                           "\n\nTell me how you want to go on."),
     },
 }
 
@@ -6278,7 +6286,7 @@ _WHEN = {"pt-BR": "%d/%m/%Y às %H:%M UTC", "en": "%d %B %Y at %H:%M UTC"}
 
 def card_moved(notice: str, *, ref: str, title: str = "", removed: bool = False,
                language: str | None = None, agent_name: str = "", pass_number: int = 0,
-               link: str = "", until: str = "") -> str:
+               link: str = "", until: str = "", answer: str = "") -> str:
     """What the requester is told, once, when the door moved their card (ADR-0055 D10)."""
     if notice == "will_not_be_built":
         return card_withdrawn(ref=ref, title=title, removed=removed, language=language,
@@ -6286,7 +6294,8 @@ def card_moved(notice: str, *, ref: str, title: str = "", removed: bool = False,
     title = (title or "").strip()
     return _pick(_CARD_MOVED, language)[notice].format(
         sig=_sig(agent_name), ref=ref_label(ref), title=f" ({title})" if title else "",
-        pass_number=pass_number, link=link, until=when_said(until, language))
+        pass_number=pass_number, link=link, until=when_said(until, language),
+        answer=(answer or "").strip() or "—")
 
 
 #: Why the door refused: where the card is, and what cannot happen to it from there (D2).

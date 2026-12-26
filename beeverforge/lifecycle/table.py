@@ -468,6 +468,8 @@ STOPPED_WORK, WILL_NOT_BE_BUILT, BACK_ON_THE_BOARD = "stopped_work", "will_not_b
 #: …and that the work stopped with its pull request left open for a person (#938).
 STOPPED_PR_OPEN = "stopped_pr_open"
 PASS_READY = "pass_ready"
+#: …or that it changed nothing, with what the builder answered.
+PASS_UNCHANGED = "pass_unchanged"
 READY_FOR_YOU = "ready_for_you"
 #: The requester's loop past the pull request (#448 slice 6): the change went in (`merged`), it is
 #: theirs to try at a stage (`staged`), and — to the ROOM — they tried it and say it is right
@@ -560,6 +562,10 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
         # NOBODY'S TO TRY YET: an automatic review reads it, and the gate tells the person when the
         # change becomes theirs (seen in rehearsal: "ready for you to try" on a correction a review
         # was still reading)
+        if facts.get("unchanged"):
+            # NOTHING NEW TO TRY: the preview shows the change as it is, and the person who asked
+            # hears what the builder answered them
+            return (Comment(), Tell(PASS_UNCHANGED), Forget())
         theirs = () if facts.get("by_the_factory") else (Tell(PASS_READY),)
         return (Comment(), Preview("rebuild"), *theirs, Forget())
     if event is CardEvent.DELIVERED:

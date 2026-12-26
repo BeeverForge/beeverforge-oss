@@ -634,6 +634,10 @@ class AdjustedInput(BaseModel):
     restored: list[str] = Field(default_factory=list)
     #: whether the pass's changes were measured at all: an empty `changed` is then "changed no file"
     measured: bool = False
+    #: THE PASS CHANGED NOTHING, and what the builder answered instead (`RunResult.repair_answer`):
+    #: there is no new head to try, so the person is told that and not that a pass is ready
+    unchanged: bool = False
+    answer: str = ""
 
 
 class AdjustInput(BaseModel):

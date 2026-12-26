@@ -7834,6 +7834,9 @@ async def card_adjusted(inp: AdjustedInput) -> str:
     ended, and nothing rebuilt the preview or told the requester — `ready_for_you` is keyed on the
     card and the pull request, which a second pass does not change, so it was deduplicated away.
 
+    A PASS THAT CHANGED NOTHING (`unchanged`) is told as that, with what the builder answered: the
+    preview stands, and nothing is said to be ready.
+
     NEVER RAISES: the pass is pushed and the gate re-opens whatever this manages to say; what
     failed is the door's record, and the hourly round applies it again."""
     def _apply() -> str:
@@ -7841,13 +7844,17 @@ async def card_adjusted(inp: AdjustedInput) -> str:
         from beeverforge.product.voice import card_note
 
         project = ProjectRegistry().get(inp.project)
-        said = card_note("adjusted", who=inp.by or "a person", why=inp.instruction[:280],
+        said = card_note("adjusted_unchanged" if inp.unchanged else "adjusted",
+                         who=inp.by or "a person",
+                         why=inp.answer if inp.unchanged else inp.instruction[:280],
                          language=getattr(project, "language", None))
         moved = transition(project, inp.issue, CardEvent.ADJUSTED, by=inp.by or "a person",
                            why=inp.instruction[:280],
                            facts={"pass_number": inp.pass_number, "pr_url": inp.pr_url,
                                   "note": said,
                                   "by_the_factory": inp.by == THE_TECH_LEAD,
+                                  **({"unchanged": True, "answer": inp.answer}
+                                     if inp.unchanged else {}),
                                   # WHAT THE PASS CHANGED AND PUT BACK, for the card's story
                                   **({"changed": list(inp.changed),
                                       "restored": list(inp.restored)} if inp.measured else {})},

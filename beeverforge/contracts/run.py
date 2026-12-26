@@ -816,7 +816,8 @@ class RunResult(BaseModel):
     #: WHAT A REPAIR OF A RED CHECK ANSWERED, on one line with credentials withheld: the merge watch
     #: hands it to the person when the check comes back red as it was (`ci_park.same_failure`). ""
     #: when no agent ran (the jobs were only run again), and on a result from before the field:
-    #: then nothing was answered, and the next attempt is paid for as it was.
+    #: then nothing was answered, and the next attempt is paid for as it was. OF A PASS A PERSON
+    #: ASKED FOR it is what the builder answers them: said to them when the pass changed nothing.
     repair_answer: str = ""
     #: THE FILES THIS PASS CHANGED, and the ones among them it put back as the base has them (a
     #: file an earlier commit of the pull request had changed — a workspace repair's — and this

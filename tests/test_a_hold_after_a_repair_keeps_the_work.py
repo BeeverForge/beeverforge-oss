@@ -273,6 +273,32 @@ def test_a_limit_pause_in_an_adjusts_gate_repair_says_the_same(repo, tmp_path):
         tracker.comments)
 
 
+ASKED = """I haven't changed anything on this pass.
+
+```json
+{"question": "Should the refusal say how many characters were typed?", "context": "It is fixed.",
+ "options": [{"key": "a", "label": "Add the count"},
+ {"key": "b", "label": "Keep the sentence"}]}
+```"""
+
+
+@pytest.mark.parametrize("said, answered", [
+    (ASKED, "Should the refusal say how many characters were typed? (a) Add the count; "
+            "(b) Keep the sentence"),
+    ("It is already so.", "It is already so.")], ids=["it asked", "it said"])
+def test_a_persons_pass_that_changes_nothing_brings_back_what_the_builder_answered(
+        repo, tmp_path, said, answered):
+    """The question it asked, as a person reads it, or its last words: they are what the person who
+    asked for the pass is told in place of a new head to try."""
+    runner, *_ = _an_open_pull_request(
+        repo, tmp_path, lambda p: AgentRunResult(ok=True, summary=said, cost_usd=0.02))
+
+    result = runner.repair_ci("#9", "say how many characters it has", pr_url=PR, human=True)
+
+    assert result.state is JobState.PR_OPEN and result.code_changed is False
+    assert result.repair_answer == answered
+
+
 class _ItsBaseMoves(spine.FakeForge):
     """Somebody merges into the base while the job opens its pull request."""
 

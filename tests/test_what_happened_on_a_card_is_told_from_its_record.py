@@ -169,3 +169,8 @@ def test_the_adjusted_row_carries_what_the_pass_changed_when_it_was_measured(mon
     assert seen[0]["changed"] == ["requirements-dev.txt"]
     assert seen[0]["restored"] == ["requirements-dev.txt"]
     assert "changed" not in seen[1], "a pass nobody measured says nothing it does not know"
+    assert not any("unchanged" in facts for facts in seen)
+
+    run(unchanged=True, measured=True, answer="Which of the two holds?")
+    assert (seen[2]["unchanged"], seen[2]["changed"]) == (True, [])
+    assert "changed nothing" in seen[2]["note"] and "Which of the two holds?" in seen[2]["note"]

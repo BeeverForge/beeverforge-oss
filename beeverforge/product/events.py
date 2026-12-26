@@ -694,7 +694,7 @@ def imported(project, *, ident: str, origin: str, counts: dict) -> bool:
 
 def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "",
                removed: bool = False, conversation: str = "", pass_number: int = 0,
-               until: str = "") -> str:
+               until: str = "", answer: str = "") -> str:
     """THE CARD'S DOOR MOVED IT (ADR-0055 D10) — said to the conversation its requester asked in,
     else the room, once per transition: `event_id` is the transition's own, so the door applying
     its effects again (a retry, the sweep) never says it twice.
@@ -718,7 +718,7 @@ def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "
             project, conversation or conversation_for(project, card),
             lambda language: voice.card_moved(
                 notice, ref=card, title=title, removed=removed, language=language,
-                agent_name=_agent(project), pass_number=pass_number, until=until,
+                agent_name=_agent(project), pass_number=pass_number, until=until, answer=answer,
                 link=_where_to_try(project, card) if pass_number else "")
             + (_and_its_requirement(project, card) if notice == "will_not_be_built" else "")),
             fact=True):

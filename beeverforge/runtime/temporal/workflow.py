@@ -6928,6 +6928,16 @@ class JobWorkflow:
         if passed.code_changed is True and workflow.patched("an-adjust-pass-ends-like-the-first"):
             await self._the_pass_is_ready(params, pr_url, who, str(
                 gate.get("said") or gate.get("instruction") or ""), passed)
+        # …AND ONE THAT CHANGED NOTHING SAYS SO, WITH WHAT THE BUILDER ANSWERED. It ended in
+        # silence: a builder that asked which of two things holds was heard by nobody, and the
+        # card went on saying that it was being adjusted. Not a pass of the factory's own, whose
+        # ending the Tech Lead says; nor one that held, whose hold is on the card. PATCHED, as
+        # above.
+        elif (passed.code_changed is False and passed.state == JobState.PR_OPEN
+              and (held or {}).get("factory") is not True and who != THE_TECH_LEAD
+              and workflow.patched("a-pass-that-changed-nothing-is-said")):
+            await self._the_pass_is_ready(params, pr_url, who, str(
+                gate.get("said") or gate.get("instruction") or ""), passed, unchanged=True)
         # …AND THE NEW HEAD IS READ AND DECIDED ON (the stop of 2026-12-12)
         if passed.code_changed is True:
             pushed = _the_head_a_pass_pushed(passed)
@@ -7499,9 +7509,11 @@ class JobWorkflow:
                 kind=p.kind, head=p.head, words=f"{'; '.join(said)} — {p.words}"))
 
     async def _the_pass_is_ready(self, params: JobParams, pr_url: str, who: str,
-                                 instruction: str, passed: RunResult | None = None) -> None:
+                                 instruction: str, passed: RunResult | None = None, *,
+                                 unchanged: bool = False) -> None:
         """`card_adjusted`, best-effort: the pass is pushed and the gate re-opens whatever is said;
         a telling that failed is the door's record, which the hourly round applies again.
+        `unchanged`: the pass pushed nothing, and what is told is what the builder answered.
 
         THE RECORD SAYS WHAT THE PASS CHANGED, and what it put back (`RunResult.pass_changed`,
         `pass_restored`) — PATCHED: a job whose history predates it records the pass as it did."""
@@ -7515,7 +7527,8 @@ class JobWorkflow:
                               instruction=instruction[:_ADJUST_CHARS],
                               changed=list(passed.pass_changed) if said else [],
                               restored=list(passed.pass_restored) if said else [],
-                              measured=said),
+                              measured=said or unchanged, unchanged=unchanged,
+                              answer=passed.repair_answer if unchanged and passed else ""),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=AGAIN,
             )

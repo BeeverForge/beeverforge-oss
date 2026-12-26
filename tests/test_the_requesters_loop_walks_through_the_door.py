@@ -928,6 +928,29 @@ def test_the_tellings_and_the_question_carry_what_the_round_and_the_job_know():
     assert (notice, said["who"], said["run"]) == (TRIED, "Ana", "run-1")
 
 
+def test_a_pass_that_changed_nothing_is_told_with_the_builders_answer_and_rebuilds_nothing():
+    """The card leaves *adjusting*, the preview that is up is the change as it is, and the person
+    who asked hears what the builder answered — not that a pass is ready."""
+    from beeverforge.lifecycle.table import PASS_READY, PASS_UNCHANGED
+    from beeverforge.product import voice
+
+    ports = _Ports(State.WAITING_ON_A_PERSON)
+    _through(CardEvent.ADJUSTED, ports, pass_number=1, pr_url=PR9, unchanged=True,
+             answer="Which of the two holds?")
+    [(_, notice, said)] = [c for c in ports.calls if c[0] == "tell"]
+    assert (notice, said["answer"], said["pass_number"]) == (
+        PASS_UNCHANGED, "Which of the two holds?", 1)
+    assert not [c for c in ports.calls if c[0] == "preview"], ports.calls
+    assert reading.step_of("adjusted", {"unchanged": True}) == reading.PREVIEW_READY
+
+    for language in ("en", "pt-BR"):
+        told = voice.card_moved(PASS_UNCHANGED, ref="#12", pass_number=1, link="https://x/12",
+                                answer="Which of the two holds?", language=language)
+        assert "Which of the two holds?" in told and "https://x/12" in told
+        assert told != voice.card_moved(PASS_READY, ref="#12", pass_number=1,
+                                        link="https://x/12", language=language)
+
+
 def test_the_requesters_reading_is_read_from_the_record_alone():
     """Seven steps, and a card that left the loop is at none of them (ADR-0055 D12)."""
     from beeverforge.lifecycle.record import History, Row
