@@ -761,6 +761,7 @@ def test_how_far_a_delivery_got_is_asked_of_the_cards_that_built_it(monkeypatch)
     from beeverforge.lifecycle.record import History, Row
     from beeverforge.memory.ledger import CANCELLED_CARDS
     from beeverforge.product import board as product_board
+    from beeverforge.product import events
     from beeverforge.product.triage import Ticket
     from beeverforge.runtime import endings
 
@@ -780,15 +781,19 @@ def test_how_far_a_delivery_got_is_asked_of_the_cards_that_built_it(monkeypatch)
     loop = open_loop(DELIVERY, "7", owner="product", ts="t",
                      context={"issues": "500,501,502", CANCELLED_CARDS: "501"})
     project = SimpleNamespace(name=ROOM)
+    monkeypatch.setattr(events, "_where_to_try", lambda project, ref: "")
 
-    assert loops._how_far_it_got(project, loop).startswith("it was released and is live")
+    def reached():
+        return loops._facts_of(project, loop, title="", language="en").reached
+
+    assert reached().startswith("it was released and is live")
 
     # one part through its stages with no release: what is said is true of both
     records["504"] = history("pr_opened", "merged", "delivered")
-    assert loops._how_far_it_got(project, loop).startswith("it passed every stage")
+    assert reached().startswith("it passed every stage")
     # one whose record does not say: nothing is said
     records["504"] = history("closed")
-    assert loops._how_far_it_got(project, loop) == ""
+    assert reached() == ""
 
 
 def test_two_cards_reports_in_the_same_words_are_two_proposals():
@@ -799,3 +804,26 @@ def test_two_cards_reports_in_the_same_words_are_two_proposals():
     other = {**one, "linked": "501"}
 
     assert proposal_token(KEY, one) != proposal_token(KEY, other)
+
+
+@pytest.mark.parametrize("error", ["", "partial board"])
+def test_delivery_news_reads_one_board_for_titles_and_split_cards(monkeypatch, error):
+    from beeverforge.lifecycle import loops
+    from beeverforge.product import board, events
+    from beeverforge.product.triage import Ticket
+    from beeverforge.runtime import endings
+
+    reads = []
+
+    def read(project, *, limit):
+        reads.append(limit)
+        return [Ticket(number="#7", title="Export"), Ticket(number="7", title="Later")], error
+
+    monkeypatch.setattr(board, "read_board", read)
+    monkeypatch.setattr(events, "_where_to_try", lambda project, ref: "")
+    monkeypatch.setattr(endings, "history_of", lambda project, ref: None)
+    loop = open_loop(DELIVERY, "1", owner="product", ts="t", context={"issues": "8,7"})
+    facts = loops._facts_of(SimpleNamespace(name=ROOM), loop, title="", language="en")
+
+    assert facts.cards == (["7", "8"] if error else ["7 Export", "8"])
+    assert reads == [0]

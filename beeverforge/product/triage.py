@@ -185,16 +185,20 @@ def delivered_numbers(tickets: list[Ticket]) -> set[str]:
     return got
 
 
-def cards_that_built(cards: set[str], tickets: list[Ticket]) -> set[str]:
-    """`cards`, each one that was split replaced by the cards split from it: the ones whose own
-    changes went in. A card that was split ships nothing itself (`delivered_numbers`)."""
-    from beeverforge.contracts.refs import canonical_ref, split_parent_of
+def delivery_cards(cards: set[str], cancelled: set[str],
+                   tickets: list[Ticket]) -> tuple[dict[str, str], set[str]]:
+    """Title the original cards, but follow splits only for those still in the delivery."""
+    from beeverforge.contracts.refs import SPLIT_CHILD_MARK, split_parent_of
 
+    titles: dict[str, str] = {}
     split: dict[str, set[str]] = {}
     for t in tickets:
-        if parent := split_parent_of(t.title):
-            split.setdefault(parent, set()).add(canonical_ref(t.number))
-    built, seen, left = set(), set(), set(cards)
+        ref = t.number  # Ticket already canonicalises the ref on input.
+        if ref in cards:
+            titles.setdefault(ref, t.title)
+        if SPLIT_CHILD_MARK in t.title and (parent := split_parent_of(t.title)):
+            split.setdefault(parent, set()).add(ref)
+    built, seen, left = set(), set(), cards - cancelled
     while left:
         card = left.pop()
         if card in seen:
@@ -204,7 +208,7 @@ def cards_that_built(cards: set[str], tickets: list[Ticket]) -> set[str]:
             left |= split[card]
         else:
             built.add(card)
-    return built
+    return titles, built
 
 
 class Observation(BaseModel):

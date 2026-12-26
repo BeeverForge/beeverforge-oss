@@ -406,7 +406,7 @@ def _facts_of(project, loop, *, title: str, language) -> object:
     from beeverforge.roles import news
 
     marks = loop.context or {}
-    refs = sorted(events.issues_of(loop))
+    refs = events.issues_of(loop)
     if marks.get("defect"):
         asked = ("a fault they reported" + (f": “{marks['title']}”" if marks.get("title") else ""))
     elif marks.get("ticket"):
@@ -414,15 +414,17 @@ def _facts_of(project, loop, *, title: str, language) -> object:
                  + (f": “{marks['title']}”" if marks.get("title") else ""))
     else:
         asked = f"requirement {loop.subject}" + (f", “{title}”" if title else "")
+    ordered = sorted(refs)
     where = []
-    for ref in refs:
+    for ref in ordered:
         link = events._where_to_try(project, ref)
         if link and link not in where:
             where.append(link)
     documents = followup.documents_line(loop, language=None).strip()
+    titles, built = _delivery_cards(project, refs, followup.cancelled_cards(loop))
     return news.Facts(
-        reached=_how_far_it_got(project, loop),
-        asked=asked, cards=[f"{ref} {events._title_of(project, ref)}".strip() for ref in refs],
+        reached=_how_far_it_got(project, built),
+        asked=asked, cards=[f"{ref} {titles.get(ref, '')}".strip() for ref in ordered],
         where="; ".join(where) + (f" {documents}" if documents else ""),
         since=f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC, every card of it is done",
         needs=("they are to say whether it works, when they have tried it. Ask them that, last, "
@@ -441,24 +443,28 @@ _THROUGH_ITS_STAGES = ("it passed every stage this project declares after a chan
                        f"{_NOTHING_LEFT}")
 
 
-def _how_far_it_got(project, loop) -> str:
-    """How far the changes of a delivery went, as the records of the cards that built it say
-    (`reading`): none cancelled out of it, and the parts of one that was split. "" when nothing was
-    declared after the merge, or a card's record does not say. Never raises."""
-    from beeverforge.lifecycle import reading
-    from beeverforge.product import events, followup
+def _delivery_cards(project, refs: set[str],
+                    cancelled: set[str]) -> tuple[dict[str, str], set[str]]:
+    """Read one board for both the titles and the parts of split cards, once per delivery."""
     from beeverforge.product.board import read_board
-    from beeverforge.product.triage import cards_that_built
-    from beeverforge.runtime import endings
+    from beeverforge.product.triage import delivery_cards
 
     try:
-        tickets, _ = read_board(project, limit=0)
+        tickets, error = read_board(project, limit=0)
     except Exception as exc:  # noqa: BLE001 — unread, the cards are those the delivery names
         log.info("BEEVERFORGE_DELIVERY_BOARD_UNREAD [%s] the board could not be read for the parts "
                  "of a delivery's cards (%s)", getattr(project, "name", "?"), str(exc)[:160])
-        tickets = []
-    built = cards_that_built(events.issues_of(loop) - followup.cancelled_cards(loop),
-                             list(tickets or []))
+        return {}, refs - cancelled
+    titles, built = delivery_cards(refs, cancelled, tickets or [])
+    # A partial board still identifies known splits, but the title lookup withholds its titles.
+    return ({} if error else titles), built
+
+
+def _how_far_it_got(project, built: set[str]) -> str:
+    """Report only the stages the records of all cards that built the delivery confirm."""
+    from beeverforge.lifecycle import reading
+    from beeverforge.runtime import endings
+
     got = {reading.how_far_it_got(endings.history_of(project, ref)) for ref in built}
     if not got or "" in got or got == {reading.MERGED}:
         return ""
