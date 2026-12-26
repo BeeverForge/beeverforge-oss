@@ -367,7 +367,7 @@ class Ports:
              opened_by: str, conversation: str, pass_number: int = 0, pr_url: str = "",
              review: str = "", preview_url: str = "", stages_follow: bool = False,
              where: str = "", run: str = "", who: str = "", until: str = "",
-             answer: str = "") -> str:
+             answer: str = "", instruction: str = "") -> str:
         """Tell the conversation the card was asked in. A card nobody asked for in a conversation —
         written on the board, with no delivery recording where — has no requester to tell, and the
         product's room is not told what an operator did on the board; one the product role opened
@@ -407,7 +407,8 @@ class Ports:
             return "nobody to tell: nobody asked for it in a conversation"
         return events.card_moved(self.project, card=card, notice=notice, event_id=event_id,
                                  title=title, removed=removed, conversation=conversation,
-                                 pass_number=pass_number, until=until, answer=answer)
+                                 pass_number=pass_number, until=until, answer=answer,
+                                 instruction=instruction)
 
     def preview(self, card: str, *, action: str, by: str) -> str:
         """Take down the preview of `card`'s unit — unless the unit also shows another card that is

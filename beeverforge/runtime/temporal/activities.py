@@ -7853,6 +7853,7 @@ async def card_adjusted(inp: AdjustedInput) -> str:
                            facts={"pass_number": inp.pass_number, "pr_url": inp.pr_url,
                                   "note": said,
                                   "by_the_factory": inp.by == THE_TECH_LEAD,
+                                  "instruction": inp.instruction,
                                   **({"unchanged": True, "answer": inp.answer}
                                      if inp.unchanged else {}),
                                   # WHAT THE PASS CHANGED AND PUT BACK, for the card's story

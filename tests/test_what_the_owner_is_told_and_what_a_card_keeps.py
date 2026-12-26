@@ -38,6 +38,19 @@ def test_a_turn_that_ends_with_nothing_to_tell_sends_no_message(world, monkeypat
     assert _tells(world, monkeypatch, Scripted("It is ready."), "ev-2") == "It is ready."
 
 
+def test_what_somebody_asked_for_and_waits_for_is_not_the_roles_to_leave_unsaid(
+        world, monkeypatch):
+    free, owed = Scripted("It is ready."), Scripted("It is ready.")
+    _tells(world, monkeypatch, free)
+    assert "tell_nothing" in free.runs[0].tools and "tell_nothing" in free.runs[0].message
+    monkeypatch.setattr(role_session, "_agent_of", lambda _module: owed)
+    assert news.write(world.project, conversation=ROOM, event_id="ev-2", facts=news.Facts(
+        asked="The adjustment was made", kind="event", owed=True)) == "It is ready."
+    assert "tell_nothing" not in owed.runs[0].tools
+    assert "tell_nothing" not in owed.runs[0].message
+    assert "The adjustment was made" in owed.runs[0].message
+
+
 def test_a_message_asked_for_again_after_a_restart_is_asked_for_whole(world, monkeypatch):
     first, again = Scripted("It is ready."), Scripted("It is ready.")
     _tells(world, monkeypatch, first)

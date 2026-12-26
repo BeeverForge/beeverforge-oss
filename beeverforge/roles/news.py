@@ -81,6 +81,8 @@ class Facts:
     #: agreed to (`prepared.py`), with the questions only they can decide
     kind: str = "delivered"
     questions: list[str] = field(default_factory=list)
+    #: an `event` that somebody asked for and waits to hear of: the role may not leave it unsaid
+    owed: bool = False
 
 
 def _prepared_to_it(facts: Facts, *, now: str) -> str:
@@ -114,6 +116,10 @@ def _event_to_it(facts: Facts, *, now: str) -> str:
         "reading tools.] This happened, and the platform recorded it. It is a fact for you, not a "
         f"message to copy:\n- {facts.asked}"
         + (f"\n- Write in: {facts.language}" if facts.language else ""),
+        "Somebody asked for this and waits to hear of it, and nobody told them yet. Tell it in "
+        "your own words, saying no more than the fact says. Your reply is sent to them as you "
+        "write it."
+        if facts.owed else
         "Tell it in your own words if it changes something for this person, saying no more than "
         "the fact says. If it does not, or they know it already, call `tell_nothing`: then no "
         "message is sent."])
@@ -249,7 +255,7 @@ def _written(project, *, conversation: str, event_id: str, facts: Facts) -> str 
 
             role = Role(phase=PHASE, instructions=session.page_of(project), seconds=SECONDS,
                         tools=(*reading_tools(), *([silence(silent)] * (
-                            facts.kind == "event"))))
+                            facts.kind == "event" and not facts.owed))))
             watched = session._Watched(agent, desk)
 
             def ask_once() -> str:
