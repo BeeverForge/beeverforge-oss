@@ -8,7 +8,7 @@ WHAT IS PROVEN HERE, on the real `JobWorkflow` in a time-skipping engine with th
 harness (`test_the_merge_gate_is_heard_on_every_path`):
 
   · a pass that rewrote the pull request calls `card_adjusted`, numbered — and one that changed
-    nothing calls nothing;
+    nothing is told as that, with what the builder answered, never as one that is ready;
   · the new command is behind `workflow.patched`: a history recorded without it replays on this code,
     and the same history replayed WITH it diverges, so the replay proves something.
 """
@@ -30,6 +30,8 @@ from beeverforge.runtime.temporal.workflow import JobWorkflow
 pytestmark = pytest.mark.owns_its_engine
 
 MARKER = "an-adjust-pass-ends-like-the-first"
+UNCHANGED = "a-pass-that-changed-nothing-is-said"
+ANSWER = "Which of the two holds? (a) the sentence; (b) the count"
 
 
 @pytest.fixture
@@ -52,7 +54,7 @@ _CHANGED = [True]
 async def mock_adjust(inp: AdjustInput) -> RunResult:
     _PASSES.append(inp)
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
-                     code_changed=_CHANGED[0])
+                     code_changed=_CHANGED[0], asked_answer=ANSWER)
 
 
 @activity.defn(name="card_adjusted")
@@ -103,26 +105,32 @@ async def test_a_pass_that_rewrote_the_pull_request_is_told_numbered(env):
     assert "the button on the right" in told.instruction
 
 
-async def test_a_pass_that_changed_nothing_says_nothing(env):
-    """#179: an adjust that could not act on the instruction pushes nothing — there is no new
-    head to try, and telling the requester "pass 1 is ready" would be a lie."""
+async def test_a_pass_that_changed_nothing_says_what_the_builder_answered(env):
+    """An adjust that could not act on the instruction pushes nothing (#179): there is no new head
+    to try, and telling the requester "pass 1 is ready" would be a lie. So was saying nothing: a
+    builder that asked which of two sentences holds was heard by nobody, in a run on a real model
+    (#21), and the card went on saying that it was being adjusted."""
     _CHANGED[0] = False
     async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
         await _adjust_then_discard(env.client)
 
-    assert _ADJUSTED == []
+    [told] = _ADJUSTED
+    assert (told.unchanged, told.answer, told.pass_number, told.by) == (True, ANSWER, 1, "ana")
+    assert told.measured and told.changed == [], "its record says that it changed no file"
 
 
+@pytest.mark.parametrize("marker, changed", [(MARKER, True), (UNCHANGED, False)])
 async def test_a_job_recorded_before_the_marker_replays_and_the_replay_proves_something(
-        env, monkeypatch):
+        env, monkeypatch, marker, changed):
     """The history is recorded with `patched` answering False for this marker — the arm a job in
     flight before this change selects — and replayed through the real `patched()`. Then the same
     history through the marker's arm must DIVERGE, or the green replay verified nothing."""
     from temporalio import workflow as tw
 
+    _CHANGED[0] = changed
     real = tw.patched
     with monkeypatch.context() as m:
-        m.setattr(tw, "patched", lambda name: False if name == MARKER else real(name))
+        m.setattr(tw, "patched", lambda name: False if name == marker else real(name))
         async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow],
                           activities=MOCKS):
             h = await _adjust_then_discard(env.client)
@@ -132,7 +140,7 @@ async def test_a_job_recorded_before_the_marker_replays_and_the_replay_proves_so
     await Replayer(workflows=[JobWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(history)
 
-    monkeypatch.setattr(tw, "patched", lambda name: True if name == MARKER else real(name))
+    monkeypatch.setattr(tw, "patched", lambda name: True if name == marker else real(name))
     with pytest.raises(Exception) as caught:
         await Replayer(workflows=[JobWorkflow],
                        data_converter=pydantic_data_converter).replay_workflow(history)

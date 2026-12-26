@@ -93,7 +93,7 @@ nobody can write. Amended 2026-09-30.
 
 | event | who emits it | facts |
 |---|---|---|
-| `adjusted` | the pass that ran the person's words against the same pull request, **after** the project's gates and the review ran on the new head | the pass number; the head it produced; the source of the instruction (`requester`, `operator`, `review_thread`, #330); the verdict |
+| `adjusted` | the pass that ran the person's words against the same pull request, **after** the project's gates and the review ran on the new head | the pass number; the head it produced; the source of the instruction (`requester`, `operator`, `review_thread`, #330); the verdict. A person's pass that changed nothing is recorded too (`unchanged`), with what the builder answered: the preview is not rebuilt, and the person is told that answer |
 | `accepted` | the requester saying, in their conversation or on the card, that what they tried is what they asked for | who; **the head they tried** (the preview's), so an acceptance never stands for a later push; where they said it |
 | `staged` / `stage_rejected` | the promotion to a declared stage, and the requester's "not yet" there | the stage's name and address; the version; for a rejection, the words, which re-enter the loop as an adjustment |
 | `released` | the promotion to the last declared stage | the stage, the version. `delivered` follows it, never the merge, when a project declares stages |

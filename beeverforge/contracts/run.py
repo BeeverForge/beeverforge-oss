@@ -818,6 +818,9 @@ class RunResult(BaseModel):
     #: when no agent ran (the jobs were only run again), and on a result from before the field:
     #: then nothing was answered, and the next attempt is paid for as it was.
     repair_answer: str = ""
+    #: WHAT THE BUILDER ANSWERS A PERSON WHO ASKED FOR A PASS, on one line with credentials
+    #: withheld: said to them when the pass changed nothing. "" for every other pass.
+    asked_answer: str = ""
     #: THE FILES THIS PASS CHANGED, and the ones among them it put back as the base has them (a
     #: file an earlier commit of the pull request had changed — a workspace repair's — and this
     #: pass undid): measured on the pass's own checkout, at most `SETUP_REPAIR_FILES` each, and

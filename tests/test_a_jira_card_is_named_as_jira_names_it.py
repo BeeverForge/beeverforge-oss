@@ -142,7 +142,8 @@ COMPOSERS = {
         voice.ready_for_you(ref=a, title="T", language=lang)],
     "card_moved": lambda a, b, lang: [voice.card_moved(notice, ref=a, title="T", language=lang,
                                                        pass_number=2, link="https://books.example/")
-                                      for notice in ("stopped_work", "back", "pass_ready")],
+                                      for notice in ("stopped_work", "back", "pass_ready",
+                                                     "pass_unchanged")],
     "card_refused": lambda a, b, lang: [
         voice.card_refused("closed", state="running", ref=a, language=lang),
         voice.card_raced(ref=a, language=lang)],

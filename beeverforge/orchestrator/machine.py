@@ -1845,6 +1845,18 @@ def _pass_words(res: AgentRunResult) -> str:
     return _neutralised(cut) + ("…" if len(words) > AGENT_PASS_WORDS_MAX else "")
 
 
+def _what_it_answered(res: AgentRunResult) -> str:
+    """What a pass a PERSON asked for answers them when it changed nothing: the question it asked,
+    with the options it gave, or its last words. The block a question travels in is for a machine
+    to read, so the person gets what it says."""
+    asked = _decision_of(res)
+    if asked is None:
+        return _pass_words(res)
+    asked = _decision_withheld(asked)
+    options = "; ".join(f"({o.key}) {o.label}" for o in asked.options)
+    return _neutralised(" ".join(f"{asked.question} {options}".split()))
+
+
 def _pass_row(p: PassAccount) -> str:
     commit = f" · `{p.head[:12]}`" if p.head else ""
     return f"> - {p.kind}{commit} — {p.words}"
@@ -5883,6 +5895,7 @@ class JobRunner:
                              for t in names] or None,
                 agent_passes=list(passes) if pushed else [],
                 repair_answer="" if human else _pass_words(rep),
+                asked_answer=_what_it_answered(rep) if human else "",
                 threads=thread_answers(
                     given, (final_text(rep), rep.summary or ""), commit=self._head(ws) or "",
                     switch=self.manifest.resolve_review_threads,
