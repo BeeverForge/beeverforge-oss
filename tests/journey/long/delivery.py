@@ -89,7 +89,11 @@ def waves(cards: list[str], repositories: dict[str, str],
 def card_view(run: Run, issue: str) -> dict:
     door: Door = run.state["door"]
     view = door.act("product_board", card=issue)[1].get("card") or {}
-    run.state.setdefault("shown", []).append((f"card {issue}", json.dumps(view, ensure_ascii=False)))
+    # NOT THE BRIEF THE BUILDER WORKS FROM: the body and the criteria name the project's own code,
+    # its exceptions too, and that is no failure of the platform's shown to a person
+    said = {key: {k: v for k, v in part.items() if k != "criteria"} if isinstance(part, dict) else part
+            for key, part in view.items() if key != "body"}
+    run.state.setdefault("shown", []).append((f"card {issue}", json.dumps(said, ensure_ascii=False)))
     if note := (view.get("accept") or {}).get("note") or (view.get("adjust") or {}).get("note"):
         run.refused(f"card {issue}", note)
     return view

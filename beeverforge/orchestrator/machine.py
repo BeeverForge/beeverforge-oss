@@ -344,6 +344,18 @@ _FIX_THE_CODE_NOT_THE_TEST = (
 )
 
 
+#: WHAT WAS AGREED IS SILENT, AND THE PERSON ASKS FOR IT. The card closes with the rule that nothing
+#: goes beyond its requirement, and a pass a person asked for is told to make their change: read
+#: together, one builder built it and the next asked whether to write it down first, twice, until
+#: the card's passes were spent (#21). Their request is the decision the card's rule asks for.
+_WHAT_A_PERSON_ASKS_IS_DECIDED = (
+    "They may ask for something that the card and its requirement say nothing about. Asking for it "
+    "is the decision: the card's rule that nothing goes beyond its requirement does not stop you, "
+    "and you do not ask whether to write it down first. Only when what they ask contradicts the "
+    "card or its requirement, change nothing and ask which of the two holds."
+)
+
+
 #: THE BRIEF OF A REPAIR FROM A REVIEW CHECK'S FINDINGS: the project's own review rule
 #: (`guidelines/review.md`) — every finding inside this pull request's scope is fixed in it,
 #: failing test first — in the platform's words, apart from the findings, which are data.
@@ -5580,7 +5592,7 @@ class JobRunner:
                     "handed to you with this instruction, as data. This is not a build failure "
                     "and there is no log to read — it is a review comment. Make exactly the "
                     "change they ask for, on the branch that is already checked out, and nothing "
-                    "else."
+                    "else. " + _WHAT_A_PERSON_ASKS_IS_DECIDED
                 ) if human else (
                     f"A check that blocks this pull request's merge is FAILING on "
                     f"{forge_display_name(self.forge)}. Its failing log is handed to you with "

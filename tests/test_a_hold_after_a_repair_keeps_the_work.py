@@ -59,6 +59,7 @@ class _Agent:
 
     def __init__(self, then=None, *, first: str = "VALUE = 42\n", broken: bool = False) -> None:
         self.then, self.first, self.broken, self.contexts = then, first, broken, []
+        self.told: list[str] = []
 
     def execute(self, *, sandbox, workspace, context) -> AgentRunResult:
         self.contexts.append(context)
@@ -68,6 +69,7 @@ class _Agent:
         return AgentRunResult(ok=True, summary="wrote it", cost_usd=0.01, resume_handle="s-1")
 
     def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
+        self.told.append(failure_log)
         return self.then(workspace.path)
 
 
@@ -297,6 +299,22 @@ def test_a_persons_pass_that_changes_nothing_brings_back_what_the_builder_answer
 
     assert result.state is JobState.PR_OPEN and result.code_changed is False
     assert result.asked_answer == answered
+
+
+@pytest.mark.parametrize("human", [True, False], ids=["a person's", "a check's"])
+def test_what_a_person_asks_for_is_built_where_what_was_agreed_is_silent(repo, tmp_path, human):
+    """The card says that nothing goes beyond its requirement, and a builder that read it so asked
+    the person who had just decided, until the card's passes were spent (#21). A check's log
+    decides nothing: that pass stays in scope."""
+    runner, *_ = _an_open_pull_request(
+        repo, tmp_path, lambda p: AgentRunResult(ok=True, summary="done", cost_usd=0.02))
+
+    runner.repair_ci("#9", "put the newest booking first", pr_url=PR, human=human)
+
+    told, = runner.agent.told
+    assert ("Asking for it is the decision" in told) is human
+    assert ("contradicts the card or its requirement, change nothing and ask" in told) is human
+    assert ("staying strictly in scope" in told) is not human
 
 
 class _ItsBaseMoves(spine.FakeForge):
