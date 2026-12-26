@@ -7,6 +7,354 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.4.0 (2026-12-26)
+
+### Highlights
+
+- What a person writes to the product role, and what it answers, now rests sealed under a key of its own conversation: the record, the running summary and the files people send, with their names. Deleting a conversation deletes its key, so no copy of it opens again; one deleted while the role is answering it gets no answer, and nothing of that answer is kept. The installation's key can be an Azure Key Vault secret (`BEEVERFORGE_SEAL_VAULT_URL`) or a secret of the credential store (`BEEVERFORGE_SEAL_KEY`); with neither, the factory makes one and `beeverforge doctor` says it rests on the same disk. The durable engine holds nothing readable either: what was said enters it sealed with its conversation's key, and every other payload is sealed with a key derived from the installation's (#16).
+
+  What was said is no longer copied into the search: the lines of a conversation are not in the search index, the record of searches keeps what was found and not the words searched for, and looking for something said opens the conversation and searches it then, by words and no longer by meaning.
+
+  Between two messages the files of a role's session, the harness's transcript among them, rest packed and sealed with the conversation's key; while the role answers they are open in memory (`/dev/shm`), with what people sent and the other files of the turn. The start-up log says whether they are in memory or, where there is none to be had, on the disk until the turn ends.
+
+  Deleting or sharing a private conversation also takes the summary made of it out of the product's context repository, at the factory's next round, which asks again until it is done. The person is told so, and that the history of that repository still holds it, with the names withheld.
+- **The panel you open is the new one.** The compose stack starts the panel rebuilt in React, [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel) v0.1.8, on the address you already use, in front of the core. It shows every production line on one screen, live, and answers a waiting card where you see it. Links and bookmarks to a card, a pull request, a preview, a log or a product open on it. `beeverforge up` and `beeverforge serve`, with no compose file, still serve the core's own page (#1500).
+
+### New behaviour
+
+- The product role's evaluation now ships a suite of ten cases on one example product, with the expected outcome and its evidence listed for review. `make eval-product` runs it; it asks a live model (#17).
+
+  Each record says what the role was instructed with, what the run cost where the harness reports it, and which questions got no answer. A question the role could not answer is undecided, not wrong.
+
+  `make eval-compare A=a.json B=b.json` compares two records case by case without calling a model, and says when the two cannot be compared.
+- **Every delivery review is read against a rubric, and says which one.** The reviewer gives a level of 0 to 4 to each of four criteria (requirement fulfilment, supporting evidence, scope adherence, security) and the platform computes the 0–100 score from them, so scores given before this version are not comparable with scores given after it. What decides the verdict is unchanged: unmet criteria, in-scope high or critical findings, the gates and the evidence rules. A product may replace the rubric with `review/rubric.yaml` in its context repository; a file that cannot be used holds the card for a person instead of being reviewed with the default. When the context repository cannot be read, the default is used and the review says so. The id, version, hash, source and commit of the rubric are recorded on each review and shown with the verdict. Each criterion's level and the reviewer's own number are on the journal's `review` line too (#18).
+- The API lists a project's tasks that went badly (`GET /api/v1/tasks/{project}`): those with a repair pass, a park, resumption or adjustment, a review that did not complete, or a cost at or above one you name, each with why. `GET /api/v1/tasks/{project}/{ref}` shows one task's attempts, parks, reviews, gate results and pull request. It reads the records already kept; what nothing recorded is `null`, not zero. Each review says which rubric it was made against, when it recorded one. The panel does not show this list yet (#19).
+- When a change you asked for on an open pull request ends without changing anything, the card and the conversation you asked in now say so, with what the builder answered: often a question about which of two things you want. The pass ended in silence, and the card went on saying that it was being adjusted (#21).
+- `make journey-product DIR=<an empty folder>` generates the synthetic product the long release journey will drive: four repositories and a context repository in a scratch forge of local git, each with its own tests, and a staging and a production on Docker Compose that record the commit each runs. It is for whoever works on the platform; a deployment does not change (#29).
+- `make e2e-journey CANDIDATE=<tag or commit>` drives a whole release journey with a real model: it installs the candidate for itself, asks for a feature as a synthetic person would, starts the cards, opens the preview of the change, asks for two adjustments, accepts it, releases it to staging and production, checks the end state and writes a report. It fails when what a person was shown, or what the logs hold, breaks one of its standing rules. It is for whoever releases the platform, costs model spend and hours, and changes nothing for a deployment (#30).
+- The long journey can now run by itself on a runner of the project's own, on the commit about to be released, and a release can be held until it is green; both are off until a maintainer turns them on (`LONG_JOURNEY_RUNNER`, `LONG_JOURNEY_GATE`), and nothing changes for a deployment (#35).
+- **A front end checks itself against a release.** `beeverforge conformance-client <address>` checks a front end against a running API: the routes, fields and event kinds its manifest names, what each typed read answers, and the typed event stream (envelope, ordering, resume). Without `--manifest` it checks the default front end. It only reads. Exit 0 conformant, 1 with findings, 2 for a manifest, option or credential it cannot use (#37).
+
+  The API description now names the 404 that the board, a product's attachments and a product's documents already answered for an unknown project.
+- **A correction of a concept marks only the text it is about**, never another one about the same module, nor a text about another module written later in the same file. A corrected text that was replaced before any pass was told is still owed its correction. A concept of another repository cannot be confirmed, and the command says so (#214).
+- **The Pending agenda shows the answer a handoff already carried beside its open question.** The question stays until a person confirms: an answer never closes it (#262).
+- **A product admin who operates their own product does it from the conversation too.** Where the project sets `product_admins_operate`, they can choose for a stopped card, or end its work, by telling the product role (the tool `card`, `do: choose` and `do: set_aside`); before, only on the board. With the setting off, which is the default, nothing changes (#489).
+- Job and card-record telemetry can now be sent to your own collector. It is off until you set `BEEVERFORGE_FORWARD_ENDPOINT` (https, or http to loopback) and `BEEVERFORGE_FORWARD_TOKEN`, on the worker and the panel. Rows are posted as JSON batches with a bearer credential and a stable `id`, without titles or free text. While the collector is down they wait in a small file beside the metrics store (`BEEVERFORGE_FORWARD_MAX_ROWS`, 10,000; past it the oldest are dropped and counted), and `beeverforge doctor` says whether it answers and how many wait or were lost. The `otel` metrics sink no longer sends a job's title, nor a card record's reason, author and facts (#507).
+- **The board read names epics and dependencies on GitHub, Jira and Azure DevOps.** A card's `parent`, `children` and `depends_on` (sub-issues and blocking issues; sub-tasks, child issues and `Blocks` links; parent, child and predecessor links) are read for the whole board in bulk: one more GraphQL query (2 points) per 100 cards on GitHub, one more search per 100 cards on Jira, one more batch read per 200 cards on Azure DevOps. When the tracker or its token cannot answer, the card says `relations_read: false` and what is unknown is `null`, not empty. `children_more: true` says a card has more children than the 100 listed (#510).
+- On a project whose board is on GitHub, the board page, the product status and the list of requirements answer in about a second where they took two to six: the whole board is read again only when GitHub says that something on it changed, and questions that do not depend on each other are asked at the same time (#948).
+- **In a project that merges by itself, a criterion that only another open card's work can meet no longer holds the merge.** When the review names that card, the criterion is written into its acceptance criteria and recorded on this card as deferred, and the merge goes by itself if nothing else holds it. If the card named is this one, is closed, has already started or cannot be read, or the writing fails, a person merges and is told why; a criterion that could have been executed here and was not holds the merge as before (#965).
+
+  **A card no longer waits for ever on a start check that cannot run.** Where the check before a start holds cards, one that cannot run (the model is down, the code cannot be fetched) is tried three times in a row and then the card starts without it, with one note on the card saying so and why, and the operators told once; a card whose proof plan cannot be written, or that waits for another card that cannot be read, still does not start.
+- **Nobody approves a production release while the list of approvers cannot be read.** When the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE`) is there and is corrupt or cannot be opened, `approve_prod` and `promote` are refused as unavailable, with the reason, for everybody. Before, somebody who held `approver` by another way (the registry's `roles:`, `BEEVERFORGE_PROD_APPROVERS` or a group of the identity provider) could still approve. To approve again, repair the store, or remove it if it is no longer used: a deployment with no store is not affected (#1232).
+- **A project whose checks outgrew their time is told so after one repair, and not after hours.** A gate stopped at its time names no failure, and it was still sent back to the builder up to five times, each round costing the gate's whole time again. It now gets one repair pass; stopped again, the card says how long the gate had and which setting gives it more (`timeouts.gate_minutes`, or the gate's own `timeout_minutes`), with the new stop `gate-out-of-time` (#1270).
+- The product role no longer sends anything to the people who run the factory. Its tool for that is gone: it answers with what its tools give it, hands a fault to the tech lead, or says it could not find out, so nobody waits for an answer that no one owes. Work the tech lead could not finish is told to the tech lead's session and to the person who asked, with the word that starts it again; before, a second failed start was told to the operators alone. What the tech lead's session then leaves unsettled is told to the person who asked, and stays in the log: it reaches no operator's inbox (#1275).
+
+  Where the tech lead writes the cards and its session looks at the project, a card that cannot be built as it is written (refused by the check before the lane, or stopped by the builder for what the card lacks) is told to the tech lead first, which corrects it and queues it again. A person is asked when the tech lead leaves it, or when the same card comes back twice; before, the person who asked for it was asked at once.
+
+  Whoever writes the cards is now told where each repository keeps its declared guidelines and decision records, and reads the ones a card touches.
+- A delivery is told sooner: the watch of a deploy looks at it every 20 seconds, where it looked once a minute, so the person who asked hears within seconds of the deploy's end and no longer up to a minute after it. Each deploy being watched now costs three reads a minute of its pipeline, with the credential the project's jobs share (#1292).
+- **Code of the removed conversation that nothing reached is deleted.** One thing a person reads changes: a project that never named `product.conversation` is now answered in the language a long message is written in, as a project that named `session` already was. `BEEVERFORGE_PRODUCT_DOCUMENTS_MAX`, which no running code read any more, is gone from the references, with the `product.documents` limit nothing counted, and can be removed from a deployment that sets it; `product.conversation` is still accepted and ignored (#1295).
+- **A worker can be retired instead of stopped.** Sent SIGUSR1, it takes no new work, lets what it runs finish and then exits 0, while a worker started beside it takes what is new. It waits at most `BEEVERFORGE_RETIRE_SECONDS`, by default the longest the engine waits for a build (37 hours at the default agent limit). SIGTERM still waits 60 seconds, a retiring worker included, and `/readyz` says `"retiring": true` without failing. On a compose installation the upgrade sends it (below) (#1297).
+
+  **The restart report says which work a restart would repeat.** `beeverforge poller status` and the pause count in `in flight:` what a restart would end or could do twice, a workflow that ended while the list was read no longer makes the whole list unknown, and the pre-flight's three tries hold a job no longer than its one try did.
+
+  **An upgrade no longer cuts the work that is running.** `install.sh --force` starts the new worker beside the running one, which takes no new work, stops listening to chat where its channel can (`stop_listeners`, optional), finishes what it holds and exits; the installer does not wait for it. Until it has ended, do not run `docker compose up -d` yourself: it stops that worker. The first upgrade from an earlier release, and any step that fails, restarts the worker as before and says so.
+
+  **Conversations, builds and rounds no longer wait behind one another.** The worker takes long activities from three more task queues, `beeverforge-builds`, `beeverforge-conversations` and `beeverforge-rounds`, each with its own limit (`BEEVERFORGE_MAX_CONCURRENT_BUILDS`, default 8; `…_CONVERSATIONS`, 8; `…_ROUNDS`, 4), so one process may now run more at once than the eight it did. `factory.worker` warns when nothing takes from one of them. Going back to an earlier release leaves what already waits on those three queues unserved: let it finish first.
+
+  **A second worker process waits for a card's box instead of removing it.** The workers that share the state volume now take one lock per card, so a new attempt in another process waits, as one in the same process does, and is then refused with the reason. Remote boxes are as before. A worker's boot also no longer removes a toolbox copy that another running worker is still writing.
+- The product's search is now measured. A set of 28 questions about a made-up product ships with the platform, each with the file that answers it, and `beeverforge doctor <project>` says for how many of them search finds that file among its first 3 and first 8 results, and for how many it also opens at the right section, each against a floor (#1302).
+
+  The doctor fails when the counts drop under the floor, or when search was meant to run by meaning and ran by exact words only. It takes a few seconds longer for a project with a product role, and needs about 1.5 GB of memory while it loads the multilingual model. A deployment with no model, or with search by meaning turned off, is not judged.
+
+  For a project with a context repository, the builder, the planner and the reviewer are now told which of the product's documents a search matches with the card: up to five of the files the job was already lent, never a card or a conversation. It is not a search tool they can call. A job on a machine that holds no index of the product, a remote box included, is told nothing.
+- **A GitHub GraphQL budget that falls fast is said in the log.** When two reads of the budget show it falling faster than 1,500 points an hour, `BEEVERFORGE_GITHUB_BUDGET_FALLING` names the `gh` calls that process made in between, by kind, and how many of the fallen points they do not account for. No call to GitHub is added, and `docs/operations.md` says what to look at next (#1472).
+
+### Fixes
+
+- The page of a task that went badly shows the level its review gave each criterion. The API's answer for one task left out the levels the review had recorded, and said that they were not in the records. They are now in each review's `criteria.levels`, and in the sentence the page shows beside the rubric (#19).
+- `beeverforge preview prove` brings up the whole product when its context repository declares the preview. It read the project's own repository alone, and said that the product declared no preview (#21).
+
+  The message that tells you a change you asked for is delivered no longer says that it still has the project's release steps to pass when it was already released. The product role was not told how far the change got, and it repeated what was true when the change went in.
+
+  A change you ask for on an open pull request is now built when the agreed requirement says nothing about it. The builder was told both to make your change and to add nothing beyond the requirement, so it sometimes built it and sometimes asked you whether to write it down first, even after you had decided. It still asks when what you want contradicts what was agreed.
+
+  When a change you asked for on an open pull request is made, you are told that there is a new version to try, and what was changed at your request. The product role was given only the preview's address, which stays the same from one version to the next, so it could take the news for one you already had and say nothing.
+
+  The review that reads a pull request again is told what people asked for on it after the card was written. It rejected a change for "something nobody asked for" when the person who tries it had asked for it, and then their approval could not merge it.
+- **A question written over several lines in an imported requirement shows the requester's answer.** Under "Open questions" only the first line of each question was read, so the Pending tab listed it cut and without the answer the handoff had already given (#262).
+- **A refused model call names its refusal in the log.** When the harness was refused for its credential or its usage limit and left no words, `BEEVERFORGE_MODEL_CALL_FAILED` said `no cause declared`; it now says `auth` or `rate_limit` (#462).
+- In a project that merges by itself, a new review of a change no longer adds a criterion to another card while something else still leaves the merge to a person: a rejected review, or a pass that wrote to a change that waited for the main line (#965).
+
+  When a criterion could not be deferred to the card that builds what it needs, the new review of a corrected change now says why, on the card and at the merge.
+
+  A criterion the requirement promises, written on the wrong card, can now be moved: the Tech Lead writes it on the card that builds it, then takes it from the first one.
+
+  A new review of a change defers a criterion to another card only at the commit the job would merge.
+
+  The floor says which queued card waits for a card it depends on, in one sentence, and the projects page shows it. The detail of a card shows its pull request.
+
+  The Tech Lead's page now says which card each criterion goes on: the one that builds what it checks, or the last of them when several do. What another card builds is waited for, never written as a criterion.
+- A person confined to some projects no longer loses their own jobs from the engine's lists, the floor and the live stream when other projects have newer ones: the list is cut to their projects before its limit is counted (#1176).
+- The page that the product role's background readings start from no longer points at a file that nothing writes, and no longer says that the product role writes a card a person asks for: the Tech Lead writes every card. What it said of requirements that arrive from somewhere else is now on the page a conversation with the product role reads: an import is a review to hold with the person who asked, never a backlog to execute (#1275).
+
+  **A card titled with its requirement and then the design record is delivered to the documents.** A breakdown titles its cards with the requirement's number ("REQ-0025: ADR for …"), and such a card was built as code, so its record landed in the code repository. The title is now read after that number.
+
+  A person who asks the product role what is kept about them is shown all of it. The newest forty entries were listed, and nothing said that there were more.
+
+  A declared guideline that cannot be resolved, such as a link to itself, no longer hides the other written rules of its repository from whoever writes the cards.
+- **Words given at a stop are checked when they are given.** The panel's seal on an instruction is good for ten minutes, and it was checked by the merge watch, after a place in the lane and, at a stop of the run itself, after a whole run: an instruction whose run took longer was refused as expired and no builder read it. It is checked at the stop now, as a merge over red gates already is. An answer that does not carry the seal leaves the job at its stop, where it used to take the job out of it. A job already past its stop goes on as it was (#1279).
+- Onboarding a repository no longer proposes a command cut out of its script: where the lines above it set a variable it reads (a test filter, say), the value is written into the command when those lines say it in plain words, and otherwise the field is a question that names the file and the line (#1289).
+
+  The literal values of the step's `env:` are now written before the proposed command, and the note on the field names the ones that were left out (values filled in at run time, and secrets).
+
+  A repository whose own manifest declares no test validation is no longer told it declares everything: the onboarding says what the manifest lacks and that you declare it, or remove the file and onboard again. The manifest is not rewritten.
+
+  Onboarding no longer asks you to add a `docs_repo:` line to a repository whose manifest already carries it.
+
+  The note on a command that was written whole names the file and the line of each variable that went into it. When the installation could not read its own default gates, the onboarding says the manifest could not be checked, not that it declares everything.
+- **The proof of a box says what a private package feed inside a project needs.** A feed that lives in an Azure DevOps project answers "not found" to an identity that is a Reader of the feed but cannot see the project, and the proof's advice named only the feed's own permissions. It now says that the identity must also see the project, and the Azure DevOps set-up page says which single right gives that (#1290).
+- **What a fixed limit leaves out is said, outside the product role.** A decision put to a person, a diagnosis, a gate's output, a notice, a reason a card ended, a deploy's excerpt, a review's findings on a CI park, the files a repair or a rehearsal step names and the evidence of a card's tests now say where they were cut or counted short. A long log line keeps both its ends, and two criteria that begin alike are no longer answered by one another's check. Where nothing is acted on, the log says which limit was reached. No limit changed; `docs/reference/limits.md` says for each who is told, and marks as `harmless` the ones that lose nothing anybody takes for whole (#1298).
+- `beeverforge certify` no longer refuses its own pack when one of the checksums it writes happens to hold the characters of a short credential, such as a GitHub App id (#1336).
+
+  A question put to the product role while its documentation was being refreshed no longer finds an empty folder, and no longer files impediment cards about a product with nothing wrong.
+
+  A pass whose product search names no file is told which folder to look in, and a machine too busy to start the search no longer stops the pass.
+
+  Words given at a stop while it is still the Tech Lead's session's are now checked when they are given, as words given to a person's stop are. A wait for a place in the lane, or a run in between, no longer lets their seal expire so that they have to be given again.
+
+  A card set aside at `no-log-to-act-on` (a repair was asked for and no failing log was found) starts again once its pull request is open, conflicts with nothing and its checks are not failing or running. It no longer needs `force`.
+
+  When a project's own admins or `roles:` cannot be read, the panel's 503 says that the grant source could not be read, not the registry. An act refused because the registry cannot be read says that nothing was done.
+
+  The fault filed when a person says no to a delivery now goes to the repository of the delivered card, when that card is in another repository of the product.
+
+  A card written for another repository of the product is checked against that repository's files and checks, not the project's own.
+
+  A card reopened after its pull request merged shows that pull request as merged.
+
+  An agent's question whose options are not a list is read as no question, and no longer stops the flow with an error.
+
+  A forwarded-telemetry row that cannot be decoded no longer holds back the rows behind it: it stays in the outbox, unsent, and the log says `BEEVERFORGE_FORWARD_ROW_SET_ASIDE`.
+
+  An upgrade by the installer now also names `BEEVERFORGE_RETIRE_CUT`, the line the retiring worker logs when something it held was cut, and a registry that still says `cards: {author: product}` is warned about once per process, not at every read.
+
+  The Tech Lead and the product role read the code as it is now also after a piece of news was told. The turn that tells it held the sources it had read, so for up to half an hour the next turns read a source at the commit it had before.
+- A job started by the panel's "Pick up the next card now", by a start by name or by the starter now works on a box an add-on supplies: every door records the box's traits and the project's language on the job, where only the poll did, so the job no longer stops with `unknown box`. The starter's `--sandbox` also accepts an installed add-on's box. A job already failing this way has to be terminated and started again (#1435).
+- **A job is no longer called stuck for the time it spent waiting.** A release waiting at the production gate, an approved release while it ran and a job answered after a long stop were marked Stuck and offered Stop, which ended the release or the run. The stuck hours now count from when the job last went back to work, a job at the production gate is never stuck, and `stop` refuses an approved release until it has run longer than those hours (#1437).
+- A worker whose only credential is `BEEVERFORGE_BOT_TOKEN` starts queued cards again: the queue is read before a card starts with the credential the pickup uses, and so are the board's column names and where a card sits. No `gh auth login` inside the container is needed. A read that fails now says its cause in the log (#1466).
+- A card started from the panel or the command line now runs in the same box image as one started by the poll. The job no longer carries the image of the process that started it: unless the project declares `box.image`, the worker chooses it, from its own `BEEVERFORGE_SANDBOX_IMAGE`. Nothing needs to be set on the panel; update the worker together with it (#1467).
+- **A card a person merged reaches Done on its board.** The pull request's closing word closes the issue at the merge, and the job's settle then read a card already closed as finished, answered `already-settled` and left it in Needs Review. Such a card is moved and its delivery announced. A move that is refused now says why on the card's record (`move_refused`), and `already-settled` means the card was settled. Cards already left behind are not moved (#1468).
+- **A person's comment on a card is acknowledged once.** Two processes that saw the same comment in the same second, or a second look while the forge's rate limit kept the first reply queued, each wrote "I read your comment", with different promises. Now the second finds that the first was written or is queued (#1469).
+- **A comment on a card is not given up for the time the worker was stopped.** The six hours a comment may wait for room were read off the engine's clock, which runs while no worker does: after a long stop, the first busy answer gave the comment up, never worked out. Only waiting that a worker served counts now. A comment already in flight when this is installed keeps the old count (#1470).
+- **With a person's own token as the bot credential, their comments are read as theirs.** The platform now signs every comment and review it writes on a hosted tracker or forge with a hidden mark (`<!-- beeverforge:platform -->`; Jira and Azure Boards show it as a line of text), and takes a text for its own only when its login, or the credential itself, wrote it and it carries the mark. "Address comments" reads the person's review comments, and the Tech Lead no longer answers itself. `beeverforge doctor` says when the forge credential is a user account and what that costs. What was posted before carries no mark: dated before 2026-12-25, the login named in `BEEVERFORGE_BOT_LOGIN` (and, on a pull request, the credential) is still enough; posted unsigned after that date by an older release under a user account, it can be read once as that person's. An app's account is unaffected. On Jira and Azure Boards, set `BEEVERFORGE_BOT_LOGIN`, which is how their credential is recognised (#1471).
+- **A GitHub board spends less of the hourly GraphQL budget.** Moving a card no longer reads the whole board to find it: the call that puts the card on the board already answers which card it is. The question "how much of the budget is left" is asked once in five minutes by each process while there is plenty left, not every time, so the number the panel shows can be up to five minutes old; near the limit it is asked every time. The panel's board page and the health read share one board read for 30 seconds, so a card moved on GitHub can take that long to show there; a write by the same process drops the copy, and pickups, moves and merges always read GitHub. What still spends the budget is listed in `docs/operations.md`, with figures computed rather than measured (#1472).
+- **A card closed while it was being checked is not started.** The factory now reads the card again after its check, at the job's first step and after the gather: a closed card is not built, even on a board that leaves it in the queue's column. A start by name, `beeverforge run`, `beeverforge poll` and the command-line starter refuse a closed card too, with or without `--force`; reopen it to start it. A card that cannot be read at that moment is not started and is tried again (#1574).
+- The comment a card gets when a stop has passed by itself says what had stopped it in plain words. It quoted the name of an internal error; that name is now in the worker's log only (#1575).
+- A test suite that ran and failed is no longer said to be a tool missing from the box. The box proof read the words "not found" anywhere in what a failed command printed, so a test runner that prints them of its own (the .NET runner does, on every run with an older test SDK) was reported as `could not run: dotnet is not in the box`, the proof failed, and the tests that were red were not kept by name. Only the shell's own sentence about a command (`sh: 1: ruff: not found`, `make: uv: No such file or directory`), exit code 127, or the Windows sentence now mean that a command could not run (#1581).
+- On a product with several repositories, a fault or a small change can now be written for a repository other than the default one: the card belongs to it and its job runs there (#1604).
+
+  A card of any kind that names a repository the product does not declare is now refused, and the refusal lists the declared ones. Before, a requirement's card was filed in the default repository without saying so.
+- On a product of several repositories, a card already on the board can now be given its repository: the card corrections take `repository` (#1609).
+
+  A card held because what it needs is in another of the product's repositories is told to who writes the cards, not reported as something the factory cannot do.
+
+  The change is refused, with nothing written, while the card has an open pull request or a job holds it, and on a board that keeps no repository of a card. A repository name that two of the product's repositories share is refused with both to choose from.
+- **Onboarding does not declare a repository twice.** A product that listed a repository by its name alone (`books-lib`), onboarded with the whole coordinate (`acme/books-lib`), ended with both lines in `.beeverforge/product.yaml`, and its agents took them for two repositories. The line the product wrote now stays, alone. A `product.yaml` that already holds both lines is not changed: remove one of them by hand (#1613).
+- **BeeverForge commands start again with Typer 0.27.3.** Affected installations could fail before showing even the help page (#1619).
+
+  **The oldest Typer this installs with is 0.15.4.** The declared minimum was 0.12, and a Typer up to 0.15.3 beside Click 8.2 or later starts no `beeverforge` command, not even `--help`. An environment with an older Typer gets a newer one when BeeverForge is upgraded.
+- The tech lead is told when a queued card's own repository, another of the product's, is held by its box proof: the idle stop, `look` and `start` name the card, the repository and the gate's own reason. Before, that reason was only in the log, and the tech lead was told that nothing was being built. While another card of the queue is not held, the stop stays the tech lead's; when every card is, the people who can end the hold are told (#1620).
+- A stop that ended and stands again is told to the tech lead's session in a turn of its own. Before, the second telling had the name of the first, read what that one had written as an earlier try of itself, and refused to write a new card. A turn cut and run again keeps its name, so what it already did is still known, also when its own act ended the stop. Only a turn cut by the upgrade itself has a new name when it is run again, and may repeat what it wrote (#1623).
+- `beeverforge poller status` says that a restart is safe for a card that waits for a red main line: nothing of it runs until that line moves. Before, it was said to be a running build, and an install that waits for the lane to empty waited for as long as the line was red (#1627).
+- Where the tech lead is a session and told the operators what stops a card, whoever asked for the card is not asked about it too. When the operators answer, the session is told, once, and goes on with the card; before, their answer was a line in the project's channel and the card stood still (#1632).
+
+### Security
+
+- **The `ingest` extra installs pypdf 7.2.0**, which fixes CVE-2026-150312. An installation that reads PDF documents gets it when its packages are installed again; the published images carry it (#1476).
+
+### Upgrade notes
+
+- Sealing is on by default. After an installation has written sealed text it cannot go back to an older version: an older one cannot read a sealed line or file. To keep a way back for the first days, set `BEEVERFORGE_SEAL=off` for the worker and the panel before the upgrade, and switch it on when you are sure. Back up the keys folder (`keys/` beside the registry) apart from the rest and keep a copy of the installation's key: `beeverforge backup` does not include them, and without them a restored conversation does not open. The worker and the panel must mount the same keys folder at the same path: after the upgrade, check that the `BEEVERFORGE_SEALING` line of each shows the same key id and keys folder id. A vault secret or `BEEVERFORGE_SEAL_KEY` you name for it must be random (`openssl rand -hex 32`) and cannot be changed for another once text is sealed. The engine's web page and the `temporal` command line now show sealed payloads, while the factory's own reads (the panel, `beeverforge` commands) still show what they showed. Upgrade the worker and the panel together, and give every process that talks to the engine the same key and keys folder: a worker without the key does not start. Runs already in the engine go on, and what they held stays readable there until the engine's retention ends it (#16).
+
+  Search no longer keeps what was said: after the upgrade the next sync removes the conversation lines and their vectors from each product index, the next search rewrites `searches.jsonl` without the words searched for, `recall-index.json` is removed and what was said in the intake cases is sealed with its conversation's key. A line of a conversation is then found only by words it holds, never by its meaning (distillates and what the role remembers are still found by meaning), and each look reads the record, so it takes longer on a long one. With `BEEVERFORGE_SEAL=off` all of this stays as before.
+
+  The compose file now gives the worker 512 MB of shared memory (`BEEVERFORGE_SHM_SIZE`), where a session's files are open while a role answers: a deployment with its own compose file sets `shm_size` on the worker, or a long conversation is opened on the disk for the length of its turn. A session home written before is opened as it is and packed at the end of its next turn; an older version does not read a packed one and starts that session over from the record.
+
+  What was written before the upgrade stays readable until you run `beeverforge seal --apply` (without `--apply` it only counts): take `beeverforge backup` first, let the upgraded worker start once, stop the worker and the panel for the run, and delete that backup once it is confirmed, because it holds the readable text. A line of a proposal that a crash cut in half, which nothing reads, is deleted and not sealed. The first line of the run shows the key id and the keys folder id: they must be those of the worker's `BEEVERFORGE_SEALING` line.
+- **The approver store is read until BeeverForge 1.1.** If production is approved by people listed with `beeverforge approver`, in `~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS` or `BEEVERFORGE_APPROVERS_FILE`, grant them `approver` in the registry's `roles:` or through the identity provider's group map before you upgrade to 1.1. Nothing changes before that release (#1232).
+- **The compose stack needs one more free port, 8786.** The panel takes `PANEL_PORT`, and the core behind it answers on `BEEVERFORGE_CORE_PORT`, 8786 unless you write another. `beeverforge preflight` checks that it is free. If you had moved the panel itself to 8786, the installer gives the core 8785 and says so. If you update without it, with `docker compose up` alone, write a free port in `BEEVERFORGE_CORE_PORT` first: the core does not start on the panel's own port. If `PANEL_BIND` serves other machines, close the core's port to them in front of this machine, because Docker's rules come before those of a host firewall such as ufw. A deployment that had already turned the new panel on with three rows of `.env.compose` changes nothing (#1500).
+
+  **For this release you can go back to the old page.** Write four rows in `.env.compose`, together, then run `docker compose --env-file .env.compose up -d`: `BEEVERFORGE_PANEL_REPLICAS=0`, `BEEVERFORGE_PANEL_PULL=never`, `BEEVERFORGE_CORE_PAGE=on`, and `BEEVERFORGE_CORE_PORT` with the value of your `PANEL_PORT` (8787 unless you moved it). No image of the panel is started or downloaded. Delete the four rows and run it again to return. A file with only part of them is refused, naming the row that is missing. The next release removes the old page and these rows.
+
+  **If you had turned the page off** with `BEEVERFORGE_DEFAULT_FRONT_END=off`, because your deployment has screens of its own, that row no longer decides it on the compose stack: write the same four rows with `BEEVERFORGE_CORE_PAGE=off`, or the panel is started. The installer and `beeverforge preflight` say so when they read such a file.
+- The Tech Lead writes every card, on every project. `cards: {author: product}` in a project's registry entry, which had the product role write them, is ignored from this version on: the entry still loads, a line in the log names it, and the product role proposes requirements without cards like everywhere else. Remove the line when you see the warning. A project that depended on it has no setting to go back to: the way back is the version before (#1636).
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.3.17
+
+- #1279 A change can be given back to the builder only at the merge gate: from any other stop, resume repeats the step that failed (pull request #1539)
+- #489 A product admin cannot operate their own product's factory: product owner and operator are fully separate (pull request #1542)
+- #1476 The ingest extra pins pypdf 7.2.0, so an install no longer carries CVE-2026-150312 (pull request #1547)
+- #1437 A job waiting at the production approval gate is called stuck after the stuck hours (pull request #1545)
+- #1469 A person's comment on a card is acknowledged twice, by two messages with different promises (pull request #1473)
+- #1435 A job started by `scan`, `start` or `beeverforge start` on a box an add-on supplies fails in the workflow (pull request #1549)
+- #1466 A worker with only BEEVERFORGE_BOT_TOKEN refuses every pickup: the queue is read again with no token before a card starts (pull request #1549)
+- #1467 "Pick up the next card now" starts the job in `beeverforge-python`, not in the sandbox image the deployment names (pull request #1549)
+- #1500 The compose stack opens the new panel by default, and four rows of .env.compose go back for one release (pull request #1504)
+- #510 Epics, dependencies and pauses are readable: board read relations and card-record events (pull request #1551)
+- #1468 A card merged by a person through the panel stays in "Needs Review" on the board; `settle_ticket` answers "already-settled" (pull request #1554)
+- #1470 A comment waits out `ROOM_LIMIT` while the worker is stopped, and is given up at the first busy answer once the worker is back (pull request #1554)
+- #1471 With a person's own token as the bot credential, "Address comments" and the tech lead read the person's comments as the platform's own (pull request #1554)
+- #1172 A front end cannot ask what its caller may do: it has to copy the policy or try the action (pull request #1557)
+- #1176 A person confined to some projects is refused every list: the lists should answer their projects only (pull request #1557)
+- #1177 A person confined to some projects is refused the floor, the budget, the costs and the live streams: they should answer their projects only (pull request #1557)
+- #507 Forward job and card-record telemetry without titles or free text, and put a job's numbers on its row (pull request #1553)
+- #262 The import reads a handoff's manifest and keeps the requester's answers (pull request #1563)
+- #272 An ADR amends ADR-0038 D1: the reference surface is the action catalogue and the typed read models, and the default image still ships a UI (pull request #1562)
+- #1472 The GitHub GraphQL budget fell from 4618 to 709 of 5000 in about 50 minutes with one operator and one running card (pull request #1567)
+- #74 Product sources: the turn's view and the module-map check still cost O(N × files) on every turn (pull request #1568)
+- #1581 A red test whose output holds the words "not found" is said as a tool missing from the box (pull request #1583)
+- #1574 A card closed while the pickup checks it is still started, built and merged (pull request #1580)
+- #1575 A card comment about a stop that passed quotes the engine's exception name (pull request #1582)
+- #29 The journey's synthetic product: four repositories and a context, generated into a scratch forge (pull request #1594)
+- #1295 The code that imitates a conversation is deleted (pull request #1596)
+- #1604 A fault or a small change for another repository of the product is filed in the default one and cannot be built (pull request #1607)
+- #1613 Onboarding writes a repository the product already declares a second time, in another spelling (pull request #1614)
+- #1609 A card on the board without its repository cannot be given it, and its stop goes to the people who run the installation (pull request #1612)
+- #1627 A card that waits for a red main line is said to be a running build, so an install waits for it (pull request #1629)
+- #1620 The tech lead is not told that a queued card's own repository is held by its box proof (pull request #1622)
+- #1632 A technical stop the tech lead put to the operators is also put to whoever asked, and the operators' answer never reaches the tech lead (pull request #1633)
+- #1623 A stop that stands again is told to the tech lead in a turn of the first time's name, and its writes are refused as already done (pull request #1625)
+- #1636 One writer of cards: the way back that lets the product role write them is removed (pull request #1637)
+- #1666 A card on a Jira tracker is never split, and the platform's comments do not reach it (pull request #1663)
+- #1669 Release 0.3.17 (pull request #1671)
+- #1676 The nightly release does not know when releases are frozen (pull request #1677)
+
+### Merged since v0.3.17
+
+- #1541 A test of the import no longer stops the clock of the tests that run after it
+- #1539 Words given at a stop are checked when they are given, not after the run that follows, issue #1279
+- #1536 fix(knowledge): a correction marks the text it is about, and a confirmation nothing would apply is refused
+- #1546 Nobody approves a production release while the list of approvers cannot be read
+- #1542 A product admin who operates chooses for a stopped card, or ends its work, in the conversation, issue #489
+- #1547 #1476: The ingest extra pins pypdf 7.2.0, issue #1476
+- #1540 The pre-flight's tries hold a job no longer than its one try did, and the restart report says what runs again
+- #1548 A refused model call names its refusal, and four sentences say what the code does now
+- #1545 #1437: A job that waited for a person is not called stuck, issue #1437
+- #1473 Acknowledge a comment once even when its acknowledgement is queued, issue #1469
+- #1550 A card move and the budget probe spend less of the GitHub GraphQL budget
+- #1549 Every start of a job writes the same thing on it, and the queue is read with the pickup's credential, issues #1435, #1466, #1467
+- #1504 The compose stack opens the new panel, and four rows of .env.compose go back for one release, issue #1500
+- #1543 Recover an unmerged nightly once and alert Nightly Releases on Teams
+- #1551 The board read names epics and dependencies on GitHub, Jira and Azure DevOps, issue #510
+- #1552 A front end checks itself against a running API with one command
+- #1556 A gate stopped at its time gets one repair, and the stop names what gives it more
+- #1555 A connect that hangs in the closing case says what it waits on
+- #1554 A person's comment counts as theirs, waits its turn, and their merge lands the card in Done, issues #1468, #1470, #1471
+- #1557 A confined person's lists keep their own jobs, and their tests read through a contract-tested engine double, issues #1172, #1176, #1177
+- #1553 Job and card-record rows can be sent to a collector, without titles or free text, issue #507
+- #1559 #1275: A card titled with its requirement and then the design record goes to the documents
+- #1558 Outside the product role, what a fixed limit leaves out is said
+- #1560 #965: A criterion another open card builds is deferred to it, and no longer holds an auto merge
+- #1561 The test of refused connects allows a collection that another thread was running
+- #1563 #262: The agenda shows the requester's answer beside its question, issue #262
+- #1562 ADR-0069, and ADR-0057's audit rule and producer role, are accepted (#272, #203, #263), issue #272
+- #1566 #1232: The approver store's end is registered, for BeeverForge 1.1
+- #1567 #1472: A budget that falls fast says how much of it the factory spent, issue #1472
+- #1569 #1290: The proof of a box says what a private feed inside a project needs
+- #1564 #770: A fixed release of a pinned tool opens its own issue
+- #1571 #262: A question written over several lines meets its answer, and the day's small leftovers
+- #1568 #74: ADR-0052 keeps the deferral at 200 sources, with the measured wait, issue #74
+- #1570 #965: A check that cannot run holds a card for three doors, then the card starts
+- #1576 #35: The fixed journey runs on every pull request and on main, before any release
+- #1577 #1289: A command cut out of its script is not proposed, and a manifest's gaps are said
+- #1583 #1581: A red test that prints the words "not found" is not a tool missing from the box, issue #1581
+- #1573 #1302: The product's search is measured, by source and at the place, against a floor
+- #1580 #1574: A card closed while it was being checked is not started, issue #1574
+- #1584 #1336: A checksum the certification pack made is not taken for a credential
+- #1579 #16: What a person says rests sealed under a key of its conversation (ADR-0070, first delivery)
+- #1586 #1302: A test says that a model with no floor is counted and not judged
+- #1572 #17: The product role's evaluation ships a suite, records what answered, and compares two runs
+- #1582 #1575: A stop that passed is said on the card in plain words, issue #1575
+- #1585 #1289: The note names the lines it followed, and a manifest that could not be checked is not called complete
+- #1565 #1275: What a role cannot answer goes to who can answer it, never to the people who run the factory
+- #1588 #16: Search keeps none of what was said (ADR-0070, third delivery)
+- #1587 #16: What was sealed here says so, and a summary whose key cannot be had is an error
+- #1589 #1336: The documentation is copied again when it was swapped, and no turn waits for a fetch
+- #1594 #29: One command generates the long journey's synthetic product into a scratch forge, issue #29
+- #1597 #1336: The late write of a kimi planner waits for its turn, not for a clock
+- #1596 #1295: Code of the removed conversation that nothing reaches is deleted, issue #1295
+- #1600 #1292: A deploy that ended is seen within twenty seconds, where it could be a minute
+- #1602 #948: What the panel's reads ask of GitHub a second time is held by a test
+- #1607 #1604: A fault or a small change belongs to the repository it names, issue #1604
+- #1592 #19: The API lists the tasks that went badly, each with why, and shows one task's records
+- #1593 #1297: Conversations, builds and rounds each wait on a queue of their own
+- #1598 #965: A new review writes nothing on another card while the merge is held, and says why it could not defer
+- #1595 #1302: A job is told which of the product's documents a search matches with its card
+- #1599 #30: make e2e-journey installs a candidate and drives stages 1 to 4 of the long journey
+- #1608 #1336: A test that waits for ever is named and ends its step, and small points of the search
+- #1601 #18: A delivery is reviewed against a versioned rubric, and each review records which
+- #1605 #31 #35: The long journey goes on to production, and has its workflow and a release gate that is off
+- #1590 #16: Between two messages a role's session rests packed and sealed (ADR-0070, fourth delivery)
+- #1610 #18: The reviewer's answer shape names the rubric's levels, and a calibration nobody answered is not a success
+- #1611 #31 #35: The long journey drives a second card of a repository, and knows the platform's news of a delivery
+- #1614 #1613: Onboarding does not declare a repository a second time in another spelling, issue #1613
+- #1616 #16: One command seals what was written before, and what waits for a yes rests sealed (ADR-0070, fifth delivery)
+- #1591 #16: The engine holds nothing readable (ADR-0070, second delivery)
+- #1612 #1609: A card on the board is given its repository, and a need in another declared repository goes to who writes the cards, issue #1609
+- #1617 #16: The command that seals says with which key, and drops the proposal lines a crash cut
+- #1618 #16: Only a start of the worker makes its keys folder ready for the command that seals
+- #1619 Restore CLI startup with Typer 0.27.3
+- #1621 #17: The evaluation's product is read by every tool of the role, and never from the operator's folder
+- #1626 #17: A run in which the platform could not read the product says it is no measure
+- #1629 #1627: A card that waits for the main line is said to survive a restart, issue #1627
+- #1622 #1620: The tech lead is told when a queued card's own repository is held by its box proof, issue #1620
+- #1624 The oldest Typer the package installs with is one that starts the command
+- #1630 #1297: A worker sent SIGUSR1 retires: it finishes what it holds and takes nothing new
+- #1633 #1632: What the operators have is asked of nobody else, and their answer reaches the tech lead, issue #1632
+- #1628 #1297: A card's box is held by one worker process at a time
+- #1631 #16: A private conversation's summary leaves the context repository with it
+- #1634 #1297: An upgrade starts the new worker beside the running one, which finishes what it holds
+- #1625 #1623: A stop that stands again is told to the tech lead in a turn of its own, issue #1623
+- #1635 Two tests that failed by the clock: one ask of the merge line at a time, and an engine that could not listen is started again
+- #1637 #1636: One writer of cards, the way back that had the product role write them is removed, issue #1636
+- #1638 #17: The first baseline of the product role, one candidate and their comparison
+- #1639 #18: make eval-review asks its reviewer, and an example nobody judged is not as expected
+- #1640 #18: The first live calibration of the delivery reviewer, and what it does not show
+- #1642 #948: A board on GitHub is read whole only when it says it changed, and questions that do not depend on each other are asked at once
+- #1643 #965: A promised criterion can move to the card that builds it, and what waits, what holds and what changed is said where a person looks
+- #1644 Tests that wait hours of the engine's clock ask for five minutes at a time
+- #1645 #19: A task's page says the level its review gave each criterion
+- #1646 #1336: Words given at the Tech Lead's stop are checked when given, and two smaller corrections
+- #1648 #1336: A fault goes to the repository of the delivered card, texts that say what is gone, and smaller corrections
+- #1649 #965: The Tech Lead's page says which card each criterion goes on
+- #1651 #1336: The turn that tells a piece of news lets go of the sources it read
+- #1652 #1275: The bounds of the sessions are listed, and a person is shown everything kept about them
+- #1650 #1275: Whoever writes the cards is told where the written rules are, and what the old breakdown read is removed
+- #1655 #1275: One guideline that cannot be resolved hides no other written rule, and a test holds the line a fault is told
+- #1653 #1275: The old product page says only what is so
+- #1656 #21: preview prove brings up a whole product, and the long journey asks preflight where the installation is
+- #1657 #21: The long journey does what the product asks of a person today
+- #1662 #21: The long journey asks for a change that needs both repositories
+- #1664 #21: The journey asks for adjustments the requirement leaves open, and says at once when a pass changed nothing
+- #1663 A card on a Jira tracker can be split, and comments reach it, issue #1666
+- #1671 The notes of 0.3.17 reach main, issue #1669
+- #1665 #21: A pass a person asked for that changed nothing says so, with what the builder answered
+- #1667 #21: The news of a delivery says how far the change got
+- #1675 #21: A change a person asks for is built where the requirement is silent
+- #1677 #1676: A release that is frozen ends before it writes anything, issue #1676
+- #1679 #21: Whoever asked for a change hears it is ready, and the review knows they asked
+- #1680 #21: The long journey's team merges a change the platform keeps for it
+
 ## 0.3.17 (2026-12-26)
 
 ### Fixes
