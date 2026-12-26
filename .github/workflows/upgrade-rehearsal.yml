@@ -47,3 +47,29 @@ jobs:
           git rev-parse HEAD
           sh scripts/rehearse-upgrade.sh --from v0.3.17 --to v0.4.0 --report "$RUNNER_TEMP/rehearsal.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/rehearsal.md"
+
+  own:
+    name: scripts/nightly_release.py own, from main, on the version pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+      - name: what the version pull request holds
+        env:
+          HEAD: ${{ inputs.sha }}
+          GITHUB_REPOSITORY: BeeverForge/beeverforge-oss
+        run: |
+          base=$(git merge-base origin/main "$HEAD")
+          echo "base $base, head $HEAD"
+          git branch -r --contains "$HEAD"
+          python3 scripts/nightly_release.py own --title "The package declares 0.4.0" --branch version/0.4.0 --base "$base" --head "$HEAD" --root . | tee -a "$GITHUB_STEP_SUMMARY"
+          for f in integration-contract openapi; do
+            git show "$base:docs/reference/$f.json" | python3 -m json.tool > "$RUNNER_TEMP/before.json"
+            git show "$HEAD:docs/reference/$f.json" | python3 -m json.tool > "$RUNNER_TEMP/after.json"
+            echo "== $f.json, one value a line"
+            diff "$RUNNER_TEMP/before.json" "$RUNNER_TEMP/after.json" || true
+          done
