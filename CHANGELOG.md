@@ -7,6 +7,31 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.17 (2026-12-26)
+
+### Fixes
+
+- **A card on a Jira tracker can be split into parts, and the platform's comments reach it.** The platform passed the card's reference to Jira as `#PROJ-31`, and everything from the `#` on is cut off an address, so Jira was asked about no card: a split always failed, and what the pre-flight and the tech lead had to say on a card was lost. A reference is now read as its key wherever it is handed to Jira, with or without the `#`, and one that is not a key is refused by name before anything is sent (#1666).
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.16
+
+- #1666 A card on a Jira tracker is never split, and the platform's comments do not reach it (pull request #1668)
+
+### Merged since v0.3.16
+
+- #1668 [0.3] A card on a Jira tracker can be split, and comments reach it (#1663), issue #1666
+
 ## 0.3.16 (2026-12-24)
 
 ### Highlights
