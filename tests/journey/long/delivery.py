@@ -54,6 +54,13 @@ def forge(run: Run) -> dict[str, dict]:
     return platform.pull_requests([(PROJECT, c["pr"]) for c in run.state["changes"]])
 
 
+def journal(run: Run, issue: str) -> list[dict]:
+    """The whole journal of a card's job, kept for the report."""
+    platform: Platform = run.state["platform"]
+    run.records[f"events {issue}"] = events = platform.get(f"/api/jobs/{PROJECT}/{issue}/events")
+    return events
+
+
 def heads(run: Run) -> dict[str, str]:
     """Repository → the head of the change waiting in it: the wave holds one per repository."""
     read = forge(run)
@@ -113,8 +120,7 @@ def start(run: Run, cards: list[str]) -> None:
         change = {"issue": issue, "repo": repo, "pr": pr}
         changes.append(change)
         wave.append(change)
-        events = platform.get(f"/api/jobs/{PROJECT}/{issue}/events")
-        run.records[f"events {issue}"] = events
+        events = journal(run, issue)
         run.check(f"card {issue} ran in the box",
                   any("box image" in e.get("message", "") for e in events), events[-5:])
         run.check(f"card {issue}'s tests ran and passed",
@@ -216,14 +222,24 @@ class Adjust:
             instruction = scenario.adjustments[change["repo"]][nth // len(changes)]
             offered = card_view(run, issue).get("adjust") or {}
             run.require(f"card {issue} offers another pass", offered.get("offered"), offered)
-            before = forge(run)[pr]["head"]
+            before, told = forge(run)[pr]["head"], len(journal(run, issue))
             run.said("requester", instruction)
             run.said("product owner", door.act("product_adjust", number=issue,
                                                instruction=instruction)[0])
 
-            def passed(issue=issue, pr=pr, before=before):
-                return (at(run, issue, ("awaiting_your_merge",))
-                        and forge(run)[pr]["head"] != before)
+            def passed(issue=issue, pr=pr, before=before, told=told, nth=nth):
+                if not at(run, issue, ("awaiting_your_merge",)):
+                    return False
+                # THE JOURNAL BEFORE THE HEAD: a pass writes its `pr` line after its push, so a
+                # line that is there with the head as it was is a pass that made no version
+                since = journal(run, issue)[told:]
+                if forge(run)[pr]["head"] != before:
+                    return True
+                if any(e.get("kind") == "pr" for e in since):
+                    raise StageFailed(f"adjustment {nth + 1}: the pass ended and changed nothing: "
+                                      + " / ".join(e.get("message", "") for e in since
+                                                   if e.get("kind") in ("note", "pr")))
+                return False
 
             run.wait_for(f"adjustment {nth + 1}: a new head waiting on a person", passed,
                          within=PASS_WITHIN, every=30)

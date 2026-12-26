@@ -361,7 +361,8 @@ class FakeWorld(World):
                  "action": {"pr_url": self.pr(i)}} for i, j in self.jobs.items()]}
         if path.endswith("/events"):
             return 200, [{"kind": "note", "message": "box image: `box`"},
-                         {"kind": "validation", "message": self.wrong.get("tests", "test: PASS")}]
+                         {"kind": "validation", "message": self.wrong.get("tests", "test: PASS")},
+                         *self.jobs[path.split("/")[-2]].get("passes", [])]
         if path.startswith("/api/preview/") and path.endswith("/rebuild"):
             self.build()
             return 200, {"ok": True, "message": "", "data": {}}
@@ -422,7 +423,12 @@ class FakeWorld(World):
                 "accept": self.wrong.get("accept", {"offered": True, "head": job["head"]})}}
         elif action == "product_adjust":
             job = self.jobs[params["number"]]
-            job["head"] = hashlib.sha1((job["head"] + params["instruction"]).encode()).hexdigest()
+            if answer := self.wrong.get("pass_changes_nothing"):
+                job["passes"] = [{"kind": "note", "message": answer},
+                                 {"kind": "pr", "message": "nothing was pushed"}]
+            else:
+                job["head"] = hashlib.sha1(
+                    (job["head"] + params["instruction"]).encode()).hexdigest()
             message = "On it."
         elif action == "product_accept_change":
             job = self.jobs[params["number"]]
@@ -1079,6 +1085,8 @@ def test_the_page_is_opened_through_redirects_with_each_hosts_cookie():
     (6, {"preview_fails": "the build failed. Press start again."}, "the preview failed"),
     (7, {"adjust": {"offered": False, "note": "Ask an admin to send it back."}},
      "offers another pass"),
+    (7, {"pass_changes_nothing": "The requirement fixes that sentence."},
+     "changed nothing: The requirement fixes that sentence."),
     (8, {"accept": {"offered": True, "head": "0" * 40}}, "about the head that was tried"),
     (10, {"zombies": ["12 (git)"]}, "no zombie process"),
     (8, {"moved_after_the_last_preview": True}, "about the head that was tried"),
