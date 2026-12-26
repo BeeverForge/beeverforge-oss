@@ -795,6 +795,22 @@ def test_each_adjustment_is_asked_on_the_card_whose_repository_can_make_it(tmp_p
     assert _adjusted(alone) == [("1", asked["harbourline"][0]), ("1", asked["harbourline"][1])]
 
 
+@pytest.mark.parametrize("view, leaks", [
+    ({"body": "KeyError/ValueError become 400.",
+      "adjust": {"offered": True, "criteria": ["a ValueError answers 400"]}}, False),
+    ({"body": "The work.", "adjust": {"offered": False, "note": "ValueError: no such card"}}, True),
+])
+def test_an_exception_of_the_projects_own_code_in_a_cards_brief_is_no_failure_shown(view, leaks):
+    class Door:
+        turns = room = staticmethod(lambda: [])
+        act = staticmethod(lambda action, **params: ("", {"card": view}))
+
+    run = core.Run(FakeWorld(), "c" * 40)
+    run.state.update(door=Door(), installed=True)
+    assert delivery.card_view(run, "1") == view      # the stages read the whole of it
+    assert bool(invariants.no_machinery_in_what_a_person_reads(run)) is leaks
+
+
 def test_every_language_has_two_adjustments_for_each_repository_of_the_preview():
     for scenario in requester.SCENARIOS.values():
         assert set(scenario.adjustments) == set(synthetic.BUILT)
