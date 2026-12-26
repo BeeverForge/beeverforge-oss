@@ -292,7 +292,7 @@ line-length = 100
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.per-file-ignores]
-"beeverforge/api/app.py" = ["E501"]  # the inlined self-contained HTML/JS panel has long lines
+"beeverforge/api/app.py" = ["E501"]  # a few of its comments and calls run past the limit
 "tests/*" = ["E501"]  # test fixtures (json blobs, activity lists) read better on one line
 "addons/*/tests/*" = ["E501"]  # the add-on packages' tests, moved out of tests/ as they were
 

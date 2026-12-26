@@ -93,6 +93,33 @@ def test_the_core_serves_no_page(path):
     assert "html" not in answer.headers["content-type"], answer.text[:200]
 
 
+@pytest.mark.parametrize("engine", ["/usr/bin/temporal", None], ids=["the engine", "no engine"])
+def test_up_says_the_api_answers_and_no_panel_is_served(monkeypatch, tmp_path, engine):
+    """A machine with no engine was told "the panel works" by a command that serves none. The one
+    sentence that may name the panel says how to open it."""
+    from beeverforge import cli
+    from beeverforge.runtime import host
+
+    for var in ("TEMPORAL_ADDRESS", "TEMPORAL_UI_URL", "BEEVERFORGE_PANEL_URL", "TEMPORAL_PORT",
+                "TEMPORAL_UI_PORT", "PANEL_PORT"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(host, "the_engine", lambda: engine)
+    monkeypatch.setattr(host, "the_client", lambda: True)
+    started: list[str] = []
+    monkeypatch.setattr(host, "run", lambda plan, **_: started.extend(n for n, _argv in plan) or 0)
+
+    result = CliRunner().invoke(cli.app, ["up"])
+    said = " ".join(result.output.split())
+
+    assert result.exit_code == 0, said
+    assert started == (["engine", "worker", "core"] if engine else ["core"])
+    how = "docs/setup/one-machine.md says how to open the panel on it"
+    assert how in said and "with no page of its own" in said
+    assert "panel" not in said.replace(how, ""), said
+
+
 # ── a file that still holds one of the rows ──────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("row", ASKED)

@@ -1403,7 +1403,7 @@ def init_deployment(
         # THE NEXT COMMAND IS THE ONE THAT STARTS IT. `docker compose --env-file …` is the other
         # runtime's, and printing it here sent a person who had just said "this machine" to
         # install Docker.
-        typer.echo(f"\nthen: `beeverforge up` — the engine, the worker and the panel, here. "
+        typer.echo(f"\nthen: `beeverforge up` — the engine, the worker and the core's API, here. "
                    f"({dest} is read by all three.)")
     else:
         build = " --build" if _builds_from_this_checkout(Path.cwd()) else ""
@@ -4351,18 +4351,18 @@ def people_list() -> None:
 
 #: Said when `worker --with-panel` is asked to start with nowhere for the worker to dial (#363).
 NO_ENGINE_DECLARED = (
-    "the worker and the panel cannot start: nobody said where the durable engine is, and this "
+    "the worker and the core cannot start: nobody said where the durable engine is, and this "
     "command starts none. Set `TEMPORAL_ADDRESS` to the engine's host:port — and "
     "`TEMPORAL_NAMESPACE` and `TEMPORAL_API_KEY` for a hosted engine — and start it again; on a "
     "machine that should run its own engine, use `beeverforge up` instead.")
 
-#: Said when `worker --with-panel` would serve an OPEN panel off the loopback (review of #406).
+#: Said when `worker --with-panel` would serve an OPEN core off the loopback (review of #406).
 OPEN_PANEL_OFF_THE_LOOPBACK = (
-    "the worker and the panel cannot start: the panel would listen on {host} with no sign-in — "
+    "the worker and the core cannot start: the core would listen on {host} with no sign-in — "
     "neither `BEEVERFORGE_PANEL_TOKEN` nor `BEEVERFORGE_PANEL_TOKENS` is set — so anybody who "
-    "can reach that port could manage this factory, and in this mode the panel's process holds "
+    "can reach that port could manage this factory, and in this mode the core's process holds "
     "the worker's credentials. Pass `BEEVERFORGE_PANEL_TOKEN` (or per-person "
-    "`BEEVERFORGE_PANEL_TOKENS`) into the container and start it again, or hold the panel to the "
+    "`BEEVERFORGE_PANEL_TOKENS`) into the container and start it again, or hold the core to the "
     "container with `--panel-host 127.0.0.1`.")
 
 
@@ -4370,14 +4370,14 @@ OPEN_PANEL_OFF_THE_LOOPBACK = (
 def worker_cmd(
     with_panel: bool = typer.Option(
         False, "--with-panel",
-        help="Also serve the panel, supervised with the worker: one container command against a "
-             "remote engine"),
+        help="Also serve the core's API, supervised with the worker: one container command "
+             "against a remote engine. It has no page: the panel is an image of its own"),
     panel_host: str | None = typer.Option(
-        None, help="With --with-panel: the interface the panel listens on (default 0.0.0.0, "
-                   "which needs a panel sign-in such as BEEVERFORGE_PANEL_TOKEN; 127.0.0.1 "
+        None, help="With --with-panel: the interface the core listens on (default 0.0.0.0, "
+                   "which needs a sign-in such as BEEVERFORGE_PANEL_TOKEN; 127.0.0.1 "
                    "keeps it to the container, for a sidecar)"),
     panel_port: int | None = typer.Option(
-        None, help=f"With --with-panel: where the panel listens (default: the port "
+        None, help=f"With --with-panel: where the core listens (default: the port "
                    f"`{_PANEL.reach_vars[0]}` or `{_PANEL.port_var}` names, else "
                    f"{_PANEL.default_port})"),
 ) -> None:
@@ -4387,10 +4387,10 @@ def worker_cmd(
     compose file runs exactly that; a person on their own machine had to know the module path,
     which is the kind of thing a platform should not ask anybody to remember.
 
-    With `--with-panel` it also serves the panel and stops both together: the published worker
-    image's command for one long-lived container against an engine run elsewhere. It ends with
-    the status of whichever process ended, and SIGTERM stops both. The panel shares the worker's
-    environment, credentials included, so off the loopback it refuses to start a panel that
+    With `--with-panel` it also serves the core's API, with no page, and stops both together: the
+    published worker image's command for one long-lived container against an engine run elsewhere.
+    It ends with the status of whichever process ended, and SIGTERM stops both. The core shares the
+    worker's environment, credentials included, so off the loopback it refuses to start a core that
     asks for no sign-in (set `BEEVERFORGE_PANEL_TOKEN` or `BEEVERFORGE_PANEL_TOKENS`).
 
     Without the durable engine's client library (the `runtime` extra) it refuses in one sentence
@@ -4415,12 +4415,12 @@ def _refuse_panel_flags_without_the_panel(panel_host: str | None, panel_port: in
     """A panel flag without `--with-panel` is refused, not dropped (#363).
 
     A container command that names `--panel-host 127.0.0.1` and forgets `--with-panel` would
-    otherwise run a worker alone and serve no panel, in silence. Like `_refuse_without_the_client`,
+    otherwise run a worker alone and serve no API, in silence. Like `_refuse_without_the_client`,
     this answers before the command becomes the worker process, so it speaks to the terminal."""
     if panel_host is not None or panel_port is not None:
-        typer.echo("worker: --panel-host and --panel-port only say where the panel listens, and "
-                   "without --with-panel no panel is started; add --with-panel to serve it "
-                   "beside the worker, or drop the panel flags.", err=True)
+        typer.echo("worker: --panel-host and --panel-port only say where the core listens, and "
+                   "without --with-panel it is not started; add --with-panel to serve it "
+                   "beside the worker, or drop the two flags.", err=True)
         raise typer.Exit(code=2)
 
 
@@ -4460,7 +4460,8 @@ def _worker_with_panel(*, panel_host: str, panel_port: int | None) -> None:
 
     for line in planned.said:
         say(f"! {line}")
-    say(f"the panel will be at {planned.reach[_PANEL.name]} (listening on {panel_host})")
+    say(f"the core will answer at {planned.reach[_PANEL.name]} (listening on {panel_host}): the "
+        f"API, with no page of its own")
     # THE WORKER IS GIVEN ITS TIME TO STOP, which is longer than a panel's: what it runs is
     # let finish, and what cannot is cancelled (`worker.DRAIN_SECONDS`)
     code = host.run(planned.plan, say=say, env=planned.env, grace=_WORKER_STOPS_WITHIN_S)
@@ -4514,25 +4515,28 @@ def _the_panel_would_be_open() -> bool:
 @app.command("up")
 def up(
     panel_port: int | None = typer.Option(
-        None, help=f"Where the panel listens (default: the port `{_PANEL.reach_vars[0]}` or "
+        None, help=f"Where the core listens (default: the port `{_PANEL.reach_vars[0]}` or "
                    f"`{_PANEL.port_var}` names, else {_PANEL.default_port})"),
     engine: bool = typer.Option(True, "--engine/--no-engine",
                                 help="Start the durable engine's dev server when `temporal` is "
                                      "on PATH"),
 ) -> None:
-    """Start the whole factory on THIS machine: the durable engine, the worker and the panel.
+    """Start the whole factory on THIS machine: the durable engine, the worker and the core's API.
 
     THE HOST'S `docker compose up` (ADR-0049 D9). The processes and their supervision live in
     `beeverforge.runtime.host`; this command is the front end — it asks the questions a person
     answers on the command line and prints what happened.
 
     WITHOUT THE ENGINE IT STILL RUNS. `temporal` missing is not a failure: the attended commands
-    (`run`, `poll`) and the whole panel work without it, so this says what is off and starts what
-    it can rather than refusing."""
+    (`run`, `poll`) and the whole API work without it, so this says what is off and starts what
+    it can rather than refusing.
+
+    IT SERVES NO PAGE. The panel is a repository and an image of its own, run in front of the core:
+    docs/setup/one-machine.md."""
     from beeverforge.runtime import host
 
     # THE BINARY AND ITS LIBRARY ARE TWO INSTALLS (#171), and `host.durable_half` names whichever
-    # is missing — the binary alone, once, sent a reader into a crash that took the panel down.
+    # is missing — the binary alone, once, sent a reader into a crash that took the core down.
     binary, missing = host.durable_half(engine)
     if missing:
         typer.echo(f"! {missing}")
@@ -4556,11 +4560,11 @@ def up(
                f"its own. docs/setup/one-machine.md says how to open the panel on it")
     code = host.run(deployment.plan, say=typer.echo, env=deployment.env)
     if not binary:
-        # "THE PANEL WORKS", WITH OR WITHOUT THE LIBRARY (#178). Between #174 and #178 this line
-        # left the panel out on an install without `temporalio`, because its page answered 500;
-        # the page's words no longer come from modules that import the engine's client, and
+        # "THE API ANSWERS", WITH OR WITHOUT THE LIBRARY (#178). Between #174 and #178 this line
+        # left it out on an install without `temporalio`, because its floor answered 500; its
+        # words no longer come from modules that import the engine's client, and
         # `tests/test_the_panel_serves_without_the_engines_client.py` holds that.
-        typer.echo("the durable half is off: `run` and `poll` work, the panel works, and the "
+        typer.echo("the durable half is off: `run` and `poll` work, the API answers, and the "
                    "human merge gate, park/resume and the deadlines wait for the engine.")
     if code:
         raise typer.Exit(code)

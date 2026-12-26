@@ -33,7 +33,7 @@ from beeverforge.listeners import ENGINE, ENGINE_UI, PANEL
 #: different product from one that says which command to run.
 TEMPORAL_HINT = ("the durable engine is off: `temporal` is not on your PATH. Install it — "
                  "`brew install temporal`, or https://temporal.io/setup/install-temporal-cli — "
-                 "and re-run. Everything attended (`run`, `poll`, the panel) works without it; "
+                 "and re-run. Everything attended (`run`, `poll`, the API) works without it; "
                  "what waits for it is the human merge gate, park/resume and every deadline.")
 
 
@@ -41,11 +41,11 @@ TEMPORAL_HINT = ("the durable engine is off: `temporal` is not on your PATH. Ins
 #: extra, so an install that followed the older one-machine page (`pip install -e .`) does not
 #: have it — and `TEMPORAL_HINT` told that same reader to put `temporal` on the PATH (#171).
 #:
-#: IT SAYS THE PANEL WORKS WITHOUT IT, SINCE #178 — and from #174 until then it could not. Measured
-#: 2026-09-18 on an interpreter with `temporalio` blocked, the panel process served but its page
-#: (`/`) and `/api/floor` answered 500: both reached `runtime.temporal.view` for words and an
-#: import that sat outside its `try`. Those now come from `runtime/temporal/vocabulary.py`, and
-#: `tests/test_the_panel_serves_without_the_engines_client.py` asks every GET route of the panel
+#: IT SAYS THE API WORKS WITHOUT IT, SINCE #178 — and from #174 until then it could not. Measured
+#: 2026-09-18 on an interpreter with `temporalio` blocked, the core's process served but
+#: `/api/floor` answered 500: it reached `runtime.temporal.view` for words and an import that sat
+#: outside its `try`. Those now come from `runtime/temporal/vocabulary.py`, and
+#: `tests/test_the_panel_serves_without_the_engines_client.py` asks every GET route of the core
 #: in an interpreter where the library cannot be found.
 #:
 #: BOTH DOORS, SINCE #368. It named only the checkout's install, which a person who installed from
@@ -60,7 +60,7 @@ RUNTIME_INSTALL = ("`pip install -e '.[runtime]'` in the checkout you installed 
 
 RUNTIME_HINT = ("the durable engine is off: `temporal` is on your PATH, but this install has no "
                 "`temporalio` — the `runtime` extra, which the worker runs on. Install it — "
-                f"{RUNTIME_INSTALL} — and re-run. Everything attended (`run`, `poll`, the panel) "
+                f"{RUNTIME_INSTALL} — and re-run. Everything attended (`run`, `poll`, the API) "
                 "works without it; what waits for it is the human merge gate, park/resume and "
                 "every deadline.")
 
@@ -171,7 +171,7 @@ def processes(*, panel_port: int, state: Path, engine: str | None,
                                 str(state / "temporal.db"), "--port", str(engine_port),
                                 "--ui-port", str(ui_port)]))
         plan.append(("worker", [sys.executable, "-m", "beeverforge.runtime.temporal.worker"]))
-    plan.append(("panel", [sys.executable, "-m", "beeverforge.cli", "serve",
+    plan.append(("core", [sys.executable, "-m", "beeverforge.cli", "serve",
                            "--port", str(panel_port)]))
     return plan
 
@@ -228,7 +228,7 @@ def worker_and_panel(*, panel_host: str, panel_port: int | None,
     """
     started = listeners.started_by_up(env, panel_port=panel_port, durable=False)
     plan = [("worker", [sys.executable, "-m", "beeverforge.runtime.temporal.worker"]),
-            ("panel", [sys.executable, "-m", "beeverforge.cli", "serve", "--host", panel_host,
+            ("core", [sys.executable, "-m", "beeverforge.cli", "serve", "--host", panel_host,
                        "--port", str(started.ports[PANEL.name])])]
     return Deployment(plan=plan, env=started.child_env(env), reach=dict(started.reach),
                       said=started.said)

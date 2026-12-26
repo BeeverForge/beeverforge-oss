@@ -81,7 +81,7 @@ def _started(plan) -> dict[str, int]:
         if name == "engine":
             ports["engine"] = _after(argv, "--port")
             ports["engine UI"] = _after(argv, "--ui-port")
-        if name == "panel":
+        if name == "core":
             ports["panel"] = _after(argv, "--port")
     return ports
 
@@ -256,7 +256,7 @@ def test_an_engine_declared_elsewhere_is_left_alone_when_no_engine_starts(monkey
     plan, env, said, code = _up(monkeypatch, "--no-engine")
 
     assert code == 0, said
-    assert [name for name, _ in plan] == ["panel"]
+    assert [name for name, _ in plan] == ["core"]
     assert env["TEMPORAL_ADDRESS"] == "engine.example:7233"
     assert "TEMPORAL_UI_URL" not in env, "no engine UI was started, so none is announced"
 
