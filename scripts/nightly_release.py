@@ -10,7 +10,8 @@ GitHub or Docker, so each one is a function a test can ask:
   kind          what this run releases, the night's patch or a hotfix, and the merge that started it
   due           does this run take tonight: the first to start after 02:00 in Lisbon
   plan          is there a release to make, which version, and upgraded from which release:
-                a fragment in `changes/`, or anything merged since the last release (#909)
+                a fragment in `changes/`, or anything merged since the last release (#909);
+                nothing while the ruleset `release freeze` is on (#1676)
   go            whose go the run has: the night's, an admin's, or a release manager's to wait for
   rerun         whether a job that writes as the App has that go in the attempt it runs in (#969)
   hotfix        a merge that carries the label dispatches the hotfix (#982)
@@ -155,6 +156,8 @@ RECOVERY_STEP = "allow one scheduled recovery before merge"
 ENVIRONMENT = "release"
 BY_HAND = "release-by-hand"
 MANAGERS = "release-managers"
+#: The tag ruleset that stops every release while it is enabled, whoever starts it (#1676).
+FREEZE = "release freeze"
 #: The one branch both environments deploy from.
 MAIN = "main"
 
@@ -893,6 +896,56 @@ def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
     raise Stop(f"`{kind}` is not a kind of release: it is `nightly` or `patch`")
 
 
+def frozen(*, repo: str, run: Callable[[list[str]], str] | None = None) -> str:
+    """Why nothing may be released now, or '' (#1676): the tag ruleset `FREEZE` is enabled.
+
+    THE RULESET IS WHAT STOPS A RELEASE, this only reads it: enabled, it refuses every `v*` tag,
+    the release App's too, and nobody bypasses it. A night that did not ask would merge its version
+    pull request and fail at the tag, and `main` would declare a final version that has no tag.
+
+    WHAT IS NOT KNOWN IS NEVER "NOT FROZEN": rulesets that cannot be read, none of that name (it was
+    renamed or deleted, and a renamed one still refuses the tag), or an enforcement this does not
+    know, stops the release. Any token can read them: the repository is public."""
+    run = run or _command
+    setup = ("so nothing says whether releases are frozen, and nothing is released "
+             "(docs/RELEASING.md, \"Freezing releases\")")
+    try:
+        listed = json.loads(run(["gh", "api", f"repos/{repo}/rulesets?targets=tag&per_page=100"]))
+        found = [one.get("enforcement") for one in listed
+                 if one.get("name") == FREEZE and one.get("target") == "tag"]
+    except (Stop, ValueError, AttributeError, TypeError) as error:
+        raise Stop(f"the repository's rulesets could not be read ({error}), {setup}") from None
+    if not found:
+        raise Stop(f"the repository has no tag ruleset `{FREEZE}`, {setup}")
+    if "active" in found:
+        return (f"releases are frozen: the ruleset `{FREEZE}` is enabled, and refuses every "
+                f"release tag until an admin disables it (docs/RELEASING.md, \"Freezing "
+                f"releases\")")
+    # `evaluate` only reports what the ruleset would have refused: it refuses nothing.
+    unknown = [str(one) for one in found if one not in ("disabled", "evaluate")]
+    if unknown:
+        raise Stop(f"the ruleset `{FREEZE}` is `{', '.join(unknown)}`, which this script does not "
+                   f"know, {setup}")
+    return ""
+
+
+def unless_frozen(found: Plan, kind: str, *, repo: str, still: bool = False,
+                  run: Callable[[list[str]], str] | None = None) -> Plan:
+    """The plan, unless releases are frozen (#1676). Asked only when there is something to release.
+
+    A NIGHT THAT IS FROZEN ENDS GREEN, as one with nothing to release does: somebody decided it.
+    Its plan step ran, so it took its night: lifting the freeze in the morning releases nothing by
+    itself that day, and the next night does not name this one as missed. A HOTFIX STOPS, and its
+    reason is written in the issue: somebody waits for it, and no later run releases it for them.
+    So does any release at its go (`still`), which has a tracking issue already."""
+    why = frozen(repo=repo, run=run) if found.release else ""
+    if not why:
+        return found
+    if kind == "nightly" and not still:
+        return Plan(False, why)
+    raise Stop(f"{why}. Nothing was merged or tagged: once it is lifted, start the release again")
+
+
 def next_patch(tags: list[str]) -> tuple[str, str]:
     """The last final release and the patch that follows it, both as tags. It asks nothing about
     `changes/` or what `main` declares: a pull request's rehearsal needs the two names, whether or
@@ -1531,6 +1584,15 @@ def pull_request(
             reran = seen.failed
         wait(seen.names)
 
+    # A FREEZE PUT ON WHILE THE CHECKS RAN (#1676): the tag would be refused after this merge. Asked
+    # for a final alone: a development version follows a release that is out already.
+    if final:
+        why = frozen(repo=repo, run=run)
+        if why:
+            raise Stop(f"{why}. #{number} is not merged, and nothing was tagged: once it is "
+                       f"lifted, start the release again. "
+                       f"https://github.com/{repo}/pull/{number}")
+
     # A PULL REQUEST THAT MERGED MEANWHILE MAY CARRY A FRAGMENT the notes did not assemble: its
     # change would ship in this release and be noted in the next one. A development version
     # assembles no notes, so `main` may move under it.
@@ -1751,8 +1813,8 @@ def main(argv: list[str] | None = None) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
 
     try:
-        needs_repo = ("due", "go", "rerun", "labelled", "ci", "left", "published", "pull-request",
-                      "hotfix", "missed", "not-started", "track")
+        needs_repo = ("due", "plan", "go", "rerun", "labelled", "ci", "left", "published",
+                      "pull-request", "hotfix", "missed", "not-started", "track")
         if args.command in needs_repo and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "kind":
@@ -1783,8 +1845,10 @@ def main(argv: list[str] | None = None) -> int:
             declared = declared_in(PYPROJECT.read_text(encoding="utf-8"))
             last = last_final(tags)
             merged = merges(merged_commits("v{}.{}.{}".format(*last), "HEAD")) if last else []
-            found = plan(args.kind, declared, tags, fragments_in(Path(".")), merged,
-                         merge=_number(args.merge, "merge"))
+            found = unless_frozen(
+                plan(args.kind, declared, tags, fragments_in(Path(".")), merged,
+                     merge=_number(args.merge, "merge")),
+                args.kind, repo=repo, still=bool(args.still))
             if args.still and (not found.release or found.version != args.still):
                 # AT THE GO (review of 42f2609): what merged since the plan is checked as the plan
                 # checked it, and the release is `main` as it is now, or nothing.
