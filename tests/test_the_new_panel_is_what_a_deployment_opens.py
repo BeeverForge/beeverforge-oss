@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import re
 import socket
+import subprocess
 
 import dockerfiles
 import pytest
@@ -271,3 +272,32 @@ def test_the_installer_waits_for_the_core_and_not_for_the_panels_files(script):
                        (dockerfiles.ROOT / script).read_text(encoding="utf-8"))
     assert asked == ["/healthz"]
     assert TestClient(app.app).get(asked[0]).status_code == 200
+
+
+# ── what still names it ──────────────────────────────────────────────────────────────────────────
+
+#: The page, the two modules that served it and led back to it, and the five rows.
+GONE = re.compile("|".join([r"panel\.html", r"\bfrontend\.py\b", r"\bway_back\b", *ASKED]))
+#: What a release said, what was decided, and this removal's note until a release takes it in.
+HISTORY = ("CHANGELOG.md", "docs/adr/", "changes/")
+#: What tells a person that the rows are no longer read, and the tests that hold the removal.
+SAYS_IT_IS_GONE = {
+    "beeverforge/onboarding/retired_rows.py",
+    "docs/configuration.md",
+    "tests/test_the_new_panel_is_what_a_deployment_opens.py",
+    "tests/test_the_panel_image_the_compose_file_pins_answers_in_front_of_the_core.py",
+    "tests/test_the_wheel_ships_what_the_platform_needs.py",
+}
+
+
+def test_no_other_file_names_the_page_its_modules_or_its_rows():
+    """A document or a comment that sends somebody to them sends them to nothing."""
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=dockerfiles.ROOT, capture_output=True,
+                            text=True, encoding="utf-8", check=True).stdout.split("\0")
+    files = [name for name in listed if name and not name.startswith(HISTORY)
+             and (dockerfiles.ROOT / name).is_file()]
+    named = {name for name in files if GONE.search(
+        (dockerfiles.ROOT / name).read_text(encoding="utf-8", errors="replace"))}
+
+    assert "beeverforge/onboarding/retired_rows.py" in named, "nothing was read"
+    assert named <= SAYS_IT_IS_GONE, sorted(named - SAYS_IT_IS_GONE)

@@ -121,13 +121,13 @@ is not described here.
   echo "panel token: $TF_VAR_panel_token"                   # keep it — it's the access key
   terraform output -raw panel_apprunner_url                 # → https://xxxx.eu-west-2.awsapprunner.com
   ```
-  - `panel_token` → `BEEVERFORGE_PANEL_TOKEN`. **All `/api/*` routes require it** (reads too); the
-    panel's own files are open but useless without it. Sent as a Bearer header (fetch) or a
+  - `panel_token` → `BEEVERFORGE_PANEL_TOKEN`. **All `/api/*` routes require it**, reads
+    too. Sent as a Bearer header (fetch) or a
     same-origin cookie / `?token=` (SSE). The live socket (`/api/stream`) reads all three, in
     that order, and is opened or refused on exactly the answer a `GET` would get — a browser
     cannot set a header on a WebSocket, a dashboard of your own can. Share the **URL + this
     token** with viewers. The product chat's socket (`/api/product/stream`) is gated the same
-    way as a read of the product area, so a product credential opens it; the page opens it with
+    way as a read of the product area, so a product credential opens it; the panel opens it with
     the cookie alone and puts no credential in its address.
   - **`BEEVERFORGE_PANEL_TOKENS` — one secret per person (C-26).** Prefer this: with the shared token
     alone, everybody holding it is the same person, so *who approved that production release* has
