@@ -140,11 +140,12 @@ def document() -> dict[str, object]:
 
 
 def render() -> str:
-    """`document()` as compact JSON text — deterministic key order, canonical separators, a newline.
+    """`document()` as JSON text — deterministic key order, one entry on each line, a newline.
 
-    Compact rather than indented: every action, check and name is in it, and the file is attached
-    to every release asset list; it is read by a program, not by a person."""
-    return json.dumps(document(), separators=(",", ":"), ensure_ascii=False) + "\n"
+    Indented, as `openapi.json` is: a program reads the file, and a person and the semantic review
+    read its changes. On one line of 57 KB a new version was a change of 115 KB, which GitHub's API
+    leaves out, so nobody could say what the pull request changed in it."""
+    return json.dumps(document(), indent=2, ensure_ascii=False) + "\n"
 
 
 #: How an answer names the contract when no `--file` was given.
