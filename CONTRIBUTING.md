@@ -11,7 +11,7 @@ git clone https://github.com/BeeverForge/beeverforge-oss.git
 cd beeverforge-oss
 python3.12 -m venv .venv     # any Python >= 3.12 (pyproject.toml's requires-python)
 source .venv/bin/activate    # make calls whichever pip, python and ruff come first on PATH
-make install                 # pip install -e '.[dev]', plus each package under addons/ where there is one
+make install                 # install .[dev] and any add-ons using constraints.txt
 make lint                    # ruff check beeverforge/ tests/, then shellcheck over the scripts that ship
 make test                    # python -m pytest -q
 ```
