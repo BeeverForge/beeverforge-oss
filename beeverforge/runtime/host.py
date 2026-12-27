@@ -1,10 +1,11 @@
 """The factory as three processes on this machine — the host's `docker compose up` (ADR-0049 D9).
 
-Compose is four processes in a file: the durable engine and its database, the worker and the
-panel. Unpacked, three of them run here as they are — the engine's dev server is one binary with a
-SQLite file behind it, the worker is a module this package ships, and the panel is `beeverforge
-serve`, the very command compose runs in its container. What Docker adds is the box's isolation,
-which the `local` runtime gives up out loud.
+Compose is five processes in a file: the durable engine and its database, the worker, the core and
+the panel. Unpacked, three of them run here as they are — the engine's dev server is one binary with
+a SQLite file behind it, the worker is a module this package ships, and the core is `beeverforge
+serve`, the very command compose runs in its container. The panel is an image of its own, and
+nothing here starts it (docs/setup/one-machine.md). What Docker adds is the box's isolation, which
+the `local` runtime gives up out loud.
 
 IT LIVES HERE AND NOT IN `cli.py` because a front end may not do the work: the action layer's own
 guard refuses `Popen` and `terminate` in a command module by name, and it is right to — a surface
@@ -70,7 +71,7 @@ RUNTIME_TOO = ("This install has no `temporalio` either — the `runtime` extra,
                f"worker runs on — so install it beside the binary: {RUNTIME_INSTALL}.")
 
 #: What ANY surface says when it is asked for the engine on an install without its client library
-#: (#178): `beeverforge worker`, the floor, and the panel's engine routes. One sentence, because
+#: (#178): `beeverforge worker`, the floor, and the core's engine routes. One sentence, because
 #: before it there were three answers to one condition — this module's hint (only `up` said it),
 #: `runtime extra not installed (…)` in the panel, and a raw `ModuleNotFoundError: No module named
 #: 'temporalio'` from `beeverforge worker`, which is the one a person actually met.
@@ -79,7 +80,7 @@ RUNTIME_TOO = ("This install has no `temporalio` either — the `runtime` extra,
 #: port; this one's remedy is an install, and no amount of restarting fixes it.
 CLIENT_MISSING = ("this install has no `temporalio` — the `runtime` extra, the durable engine's "
                   f"client library. Install it — {RUNTIME_INSTALL} — and restart. Everything "
-                  "attended (`run`, `poll`, the panel) works without it.")
+                  "attended (`run`, `poll`, the API) works without it.")
 
 
 def the_client_is_what_is_missing(exc: BaseException) -> bool:
@@ -153,7 +154,7 @@ def processes(*, panel_port: int, state: Path, engine: str | None,
 
     THE WORKER ONLY WHERE THERE IS AN ENGINE TO WORK FOR. It connects at startup and exits when
     nothing answers, and one dying process ends the set — so on a machine with no `temporal`
-    binary, starting it would take the panel down with it and deliver NOTHING from a command whose
+    binary, starting it would take the core down with it and deliver NOTHING from a command whose
     whole promise is that the attended half still works.
 
     AND ONLY WHERE IT CAN START AT ALL (#171). `temporalio` is the `runtime` extra, the one-machine
@@ -213,18 +214,18 @@ def deployment(*, panel_port: int | None, state: Path, engine: str | None,
 
 def worker_and_panel(*, panel_host: str, panel_port: int | None,
                      env: Mapping[str, str] | None = None) -> Deployment:
-    """The worker and the panel, against an engine somebody else runs (#363).
+    """The worker and the core, against an engine somebody else runs (#363).
 
     THE PUBLISHED WORKER IMAGE AS ONE LONG-LIVED CONTAINER: `beeverforge worker --with-panel`.
     No engine is started and none is planned — the worker dials what `TEMPORAL_ADDRESS` says, and
-    the panel reads the same. `processes` is left alone on purpose: there the worker is planned
+    the core reads the same. `processes` is left alone on purpose: there the worker is planned
     only beside an engine this machine starts, which is `up`'s promise and not this one.
 
-    THE PANEL'S BIND IS AN ARGUMENT. In a container that publishes the panel's port it must listen
+    THE CORE'S BIND IS AN ARGUMENT. In a container that publishes the core's port it must listen
     on every interface; in one that publishes nothing and is reached from a sidecar, on the
     loopback only.
 
-    Raises `listeners.CannotHonour` for a panel port it cannot start on; the front end says it.
+    Raises `listeners.CannotHonour` for a port it cannot start on; the front end says it.
     """
     started = listeners.started_by_up(env, panel_port=panel_port, durable=False)
     plan = [("worker", [sys.executable, "-m", "beeverforge.runtime.temporal.worker"]),
@@ -285,7 +286,7 @@ def run(plan: list[tuple[str, list[str]]], *, say, grace: float = GRACE_S,
         while True:
             for name, child in started:
                 if child.poll() is not None:
-                    # ONE DYING ENDS THE SET. A worker that exited while the panel keeps serving
+                    # ONE DYING ENDS THE SET. A worker that exited while the core keeps serving
                     # is a factory that looks up and takes no cards — the silent half-state this
                     # platform exists to refuse.
                     say(f"✗ {name} exited ({child.returncode}) — stopping the rest")
@@ -337,7 +338,7 @@ def _stop(started: list[tuple[str, subprocess.Popen]], *, grace: float) -> None:
     """Ask every child to stop, give them `grace` together, then make the rest.
 
     A CHILD THAT DID NOT STOP WAS LEFT RUNNING. `wait(timeout=10)` inside a suppressed block gave up
-    and moved on, so a panel whose shutdown was held by an open stream outlived the set that
+    and moved on, so a core whose shutdown was held by an open stream outlived the set that
     started it — holding the port a fresh `up` needs."""
     for _, child in started:
         with contextlib.suppress(Exception):
