@@ -777,7 +777,8 @@ class JiraTracker:
                     return
                 out.append(line)
             elif kind == "heading":
-                level = (node.get("attrs") or {}).get("level")
+                attrs = node.get("attrs")
+                level = attrs.get("level") if isinstance(attrs, dict) else None
                 prefix = ("#" * level + " ") if type(level) is int and 1 <= level <= 6 else ""
                 out.append(prefix + inline(node))
             elif kind in ("bulletList", "orderedList"):
