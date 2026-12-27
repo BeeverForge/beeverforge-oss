@@ -1813,9 +1813,15 @@ def main(argv: list[str] | None = None) -> int:
     opening.add_argument("version")
     opening.add_argument("--issue", default="", help="the release's tracking issue")
     opening.add_argument("--as", dest="author", default="", help="the release App's slug")
-    listing = commands.add_parser("lists", help="CI, on a release's own pull request: its "
-                                                "notes list exactly what merged")
+    merging = commands.add_parser("merged", help="what a version's notes list, as the JSON "
+                                                 "`release_notes.py assemble --merged` takes")
+    merging.add_argument("version")
+    merging.add_argument("--base", default="origin/main", help="what the pull request goes into")
+    merging.add_argument("--head", default="HEAD", help="the pull request's branch")
+    listing = commands.add_parser("lists", help="CI, on every pull request: a release's own "
+                                                "lists exactly what merged")
     listing.add_argument("--branch", required=True, help="the pull request's head branch")
+    listing.add_argument("--into", required=True, help="the pull request's base branch")
     listing.add_argument("--base", required=True, help="the pull request's base commit")
     listing.add_argument("--head", required=True, help="the pull request's head commit")
     owning = commands.add_parser("own", help="the review of a release's own pull request, as "
@@ -1838,7 +1844,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         needs_repo = ("due", "plan", "go", "rerun", "labelled", "ci", "left", "published",
-                      "pull-request", "hotfix", "missed", "not-started", "track", "lists")
+                      "pull-request", "hotfix", "missed", "not-started", "track", "lists",
+                      "merged")
         if args.command in needs_repo and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "kind":
@@ -1938,11 +1945,16 @@ def main(argv: list[str] | None = None) -> int:
             print(published(args.tag, repo=repo))
         elif args.command == "push":
             _command(["git", "push", "origin", args.ref])
+        elif args.command == "merged":
+            print(json.dumps(merged_for(args.version, args.base, args.head, repo=repo)))
         elif args.command == "lists":
             version = args.branch.removeprefix("version/")
-            if not _FINAL.match(version):
-                print(f"`{args.branch}` declares no final version, so it assembles no notes and "
-                      f"there is no list to check.")
+            # A PATCH ON A RELEASE LINE CARRIES WHAT A PERSON PICKED, so its notes are not made of
+            # what `main` took. A development version and a candidate assemble no notes.
+            if version == args.branch or not _FINAL.match(version) \
+                    or args.into.startswith("release/"):
+                print(f"`{args.branch}` into `{args.into}` is not a final version made from "
+                      f"`{MAIN}`, so there is no list to check.")
                 return 0
             with tempfile.TemporaryDirectory() as scratch:
                 listing = Path(scratch) / "merged.json"

@@ -217,7 +217,8 @@ release's version pull request. It reads the history of `main` and GitHub again,
 the pull request starts from, and fails with the lines that differ. The semantic review sees
 neither, so for these two lists it relies on this check. It fails too when somebody edits, before
 the merge, the title of an issue or of a pull request that is listed, or the description that
-closes an issue: run the release again.
+closes an issue: run the release again. A pull request that is not a final version made from
+`main` passes at once.
 
 **`CHANGELOG.md`**, at the root of the repository, holds every version's notes, newest first, from
 0.1.0 on.
@@ -480,7 +481,6 @@ candidate, and for a night or a hotfix the workflow could not finish.
   pull request merged since the last tag that is not one of the release's own (the development
   version, notes brought back): `git log --first-parent --oneline vX.Y.Z..main`. A night with
   neither releases nothing, and `assemble` refuses a version with no fragment and nothing merged.
-  By hand, the list for `--merged` is what `scripts/nightly_release.py`'s `merged_since` returns.
 - **Open the tracking issue**, `Release x.y.z`, from the template at the end of this page.
 - **`main`'s CI is green** on the commit the release will start from.
 - **Read the notes as they stand** and put them in the tracking issue:
@@ -503,9 +503,14 @@ A pull request on `main`, titled "The package declares x.y.z", with the label `n
   `docs/reference/integration-contract.json` written again (see [Versions](#versions));
 - for a final, its notes, in the same commit:
   ```bash
-  python3 scripts/release_notes.py assemble x.y.z --date <the release date>
+  git fetch --tags origin main
+  GITHUB_REPOSITORY=BeeverForge/beeverforge-oss \
+    python3 scripts/nightly_release.py merged x.y.z > /tmp/merged.json
+  python3 scripts/release_notes.py assemble x.y.z --date <the release date> --merged /tmp/merged.json
   ```
-  It writes the section `## x.y.z (<the release date>)` at the top of `CHANGELOG.md`, removes the
+  The first command after the fetch reads from GitHub, with your `gh` login, what merged since the
+  release before; without it the notes lack the two lists, and the check `release-lists` refuses
+  them. The second writes the section `## x.y.z (<the release date>)` at the top of `CHANGELOG.md`, removes the
   fragments it used, and prints the notes as the release page will carry them: they are the pull
   request's body. The check `release-note` refuses a final version whose notes are not in
   `CHANGELOG.md`, or whose pull request leaves a fragment behind;
@@ -517,7 +522,8 @@ squash-merged.
 
 **Merge it as soon as its checks pass.** A pull request that merges on `main` after those checks
 ran may bring a fragment the notes did not assemble. If `main` moved since they ran, update the
-branch and let them run again: the check `release-note` then refuses the fragment left behind.
+branch and let them run again: the check `release-note` then refuses the fragment left behind, and
+`release-lists` the merge the notes do not list.
 
 ### 3. Verifying the commit to be tagged
 

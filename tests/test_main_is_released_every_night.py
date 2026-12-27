@@ -2682,10 +2682,11 @@ def test_a_re_run_whose_issue_is_open_writes_nothing_before_its_steps(tmp_path):
 
 def test_every_command_the_workflows_give_the_script_is_one_it_has():
     """Kept as a YAML read: a command the script lacks fails only at 02:00, and one no workflow
-    runs is code production never runs (`declare` is the release manager's, by hand)."""
+    runs is code production never runs (`declare` and `merged` are the release manager's, by
+    hand)."""
     has = set(re.search(r"\{([a-z,-]+)\}", _usage()).group(1).split(","))
     given = set(_given())
-    assert given == has - {"declare"}, "a command no workflow runs, or one the script lacks"
+    assert given == has - {"declare", "merged"}, "a command no workflow runs, or one the script lacks"
 
 
 def test_every_option_the_workflows_give_a_command_is_one_it_has_and_the_other_way():

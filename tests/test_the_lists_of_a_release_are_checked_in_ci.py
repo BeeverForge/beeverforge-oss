@@ -49,6 +49,10 @@ LISTS = """### Issues closed since v0.7.0
 """
 
 
+def _job() -> dict:
+    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["release-lists"]
+
+
 def _git(repo: Path, *args: str) -> str:
     done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
@@ -95,19 +99,22 @@ class Release:
         _git(self.repo, "add", "-A")
         _commit(self.repo, "The package declares 0.7.1")
 
-    def check(self, branch: str = "version/0.7.1") -> subprocess.CompletedProcess[str]:
-        """The job's step, as GitHub runs it on that branch's checkout."""
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["release-lists"]["steps"]
-        [step] = [one for one in steps if "run" in one]
+    def bash(self, script: str, **given: str) -> subprocess.CompletedProcess[str]:
         answers = self.tools / "answers.json"
         answers.write_text(json.dumps(self.answers), encoding="utf-8")
         env = {**os.environ, "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}",
-               "GH_ANSWERS": str(answers), "GITHUB_REPOSITORY": "o/r", "BRANCH": branch,
-               "BASE": _git(self.repo, "rev-parse", self.main)}
+               "GH_ANSWERS": str(answers), "GITHUB_REPOSITORY": "o/r", **given}
         for name in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"):
             env.pop(name, None)
-        return subprocess.run(["bash", "-e", "-c", step["run"]], cwd=self.repo, env=env,
+        return subprocess.run(["bash", "-e", "-c", script], cwd=self.repo, env=env,
                               capture_output=True, text=True, timeout=60)
+
+    def check(self, branch: str = "version/0.7.1",
+              into: str = "main") -> subprocess.CompletedProcess[str]:
+        """The job's step, as GitHub runs it on that branch's checkout."""
+        [step] = [one for one in _job()["steps"] if "run" in one]
+        return self.bash(step["run"], BRANCH=branch, INTO=into,
+                         BASE=_git(self.repo, "rev-parse", self.main))
 
 
 @pytest.fixture
@@ -178,11 +185,50 @@ def test_a_version_with_no_section_fails(release):
     assert "no section for 0.7.2" in done.stderr
 
 
-@pytest.mark.parametrize("branch", ["version/0.7.2.dev0", "version/0.8.0rc1"])
-def test_a_version_that_assembles_no_notes_has_no_list_to_check(release, branch):
+@pytest.mark.parametrize("branch, into", [
+    ("version/0.7.2.dev0", "main"),             # assembles no notes
+    ("version/0.8.0rc1", "main"),
+    ("version/0.7.1", "release/0.7"),           # carries what a person picked
+    ("the-page-installs-the-candidate", "main"),
+    ("0.7.1", "main"),
+])
+def test_a_pull_request_that_is_no_final_made_from_main_passes_at_once(release, branch, into):
     release.answers.clear()                     # nothing is asked of GitHub
 
-    done = release.check(branch=branch)
+    done = release.check(branch=branch, into=into)
 
     assert done.returncode == 0, done.stderr
     assert "no list to check" in done.stdout
+
+
+def test_the_job_runs_on_every_pull_request_with_a_token_that_only_reads():
+    """Kept as a YAML read: only GitHub decides whether a job runs, with which token and on which
+    commits. A job skipped on a release would leave its lists unchecked and tell nobody."""
+    job = _job()
+    assert "if" not in job
+    assert job["permissions"] == {"contents": "read", "issues": "read", "pull-requests": "read"}
+    [checkout] = [one for one in job["steps"] if str(one.get("uses", "")).startswith("actions/")]
+    assert checkout["with"] == {"ref": "${{ github.event.pull_request.head.sha }}",
+                                "fetch-depth": 0}
+    [step] = [one for one in job["steps"] if "run" in one]
+    assert "if" not in step
+    assert step["env"] == {"GH_TOKEN": "${{ github.token }}",
+                           "BRANCH": "${{ github.head_ref }}", "INTO": "${{ github.base_ref }}",
+                           "BASE": "${{ github.event.pull_request.base.sha }}"}
+
+
+def test_the_notes_made_by_hand_as_the_document_says_pass(release):
+    """docs/RELEASING.md, "The version pull request": the list is read, then handed over."""
+    _git(release.repo, "switch", "-q", "-c", "version/0.7.1")
+    done = release.bash(
+        "python3 scripts/nightly_release.py merged 0.7.1 --base main > ../merged.json\n"
+        "python3 scripts/release_notes.py assemble 0.7.1 --date 2026-10-21 "
+        "--merged ../merged.json")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.endswith(release.lists), done.stdout
+    _git(release.repo, "add", "-A")
+    _commit(release.repo, "The package declares 0.7.1")
+
+    done = release.check()
+
+    assert done.returncode == 0, done.stderr
