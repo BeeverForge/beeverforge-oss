@@ -3,7 +3,7 @@
 version: 1
 base_branch: main
 
-# The required checks, the Opus review check included, are the merge gate: a change merges itself
+# The required checks, the BVL's review included, are the merge gate: a change merges itself
 # once every one of them passes. A change the factory's own review marks not verified still goes to
 # a person until #1200 lands.
 merge_policy: auto
