@@ -13,12 +13,16 @@ correction writes is made on purpose, there.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
 import pytest
 
+from beeverforge.actions import catalog
+from beeverforge.actions.base import Actor
 from beeverforge.adapters.tracker.parse import parse_ticket_body
+from beeverforge.product import confirm
 from beeverforge.product.module import ProductModule, card_with_parts
 from tests.a_product_session import ADMIN, OUTSIDER, Session, git_bed, session  # noqa: F401
 
@@ -169,13 +173,44 @@ def test_a_text_with_criteria_of_its_own_replaces_them_and_keeps_the_proof_of_th
     assert read.acceptance_criteria[1].verified_by == "manual_verify"
 
 
-def test_a_section_the_new_text_brings_takes_the_place_of_the_cards_own(session):
-    ref, _ = _agreed(session)
+@pytest.mark.parametrize("section, said", [
+    ("Out of scope", "Out of scope said before:"),
+    ("Open questions", "The open questions said before:")])
+def test_a_section_the_new_text_brings_takes_the_place_of_the_cards_own(session, section, said):
+    """The card says it once, and the note keeps what the card said before."""
+    ref, body = _agreed(session)
+    tracker = _module(session)._tracker()
+    if section not in body:
+        tracker.update_body(ref, f"{body.rstrip()}\n\n## {section}\n\n- the import\n")
     done = _module(session).correct_card(ref, actor=ADMIN, text=(
-        "Finance needs the rate.\n\n## Out of scope\n\n- the report\n"))
-    body = _module(session)._tracker().get_ticket(ref).raw
-    assert done.ok and body.count("## Out of scope") == 1
-    assert "- the report" in body and "- the import" not in body and "a total row" in body
+        f"Finance needs the rate.\n\n## {section}\n\n- the report\n"))
+    body = tracker.get_ticket(ref).raw
+    assert done.ok and body.count(f"## {section}") == 1
+    assert "- the report" in body and "a total row" in body
+    note = [c.body for c in tracker.comments(ref, limit=20)][-1]
+    assert said in note and "> - the import" in note, note
+
+
+@pytest.mark.parametrize("door", ["the act", "the confirmed correction"])
+def test_each_door_keeps_the_criteria_and_says_so(session, door):
+    """What the person reads, and the card they find, through the act of a front end and through
+    the yes given in a conversation."""
+    ref, before = _agreed(session)
+    if door == "the act":
+        done = asyncio.run(catalog._product_correct_card(
+            project="acme", number=ref, by=Actor(id=ADMIN, via="panel"),
+            text="Finance needs the rate.", yes=True))
+        assert done.ok, done.message
+        said = done.message
+    else:
+        said = str(confirm._confirm_correct(
+            session.project, {"number": ref, "text": "Finance needs the rate."},
+            module=_module(session), user=ADMIN, lang="en"))
+    assert "The acceptance criteria stay as they were." in said, said
+    card = _module(session)._tracker().get_ticket(ref).raw
+    assert card == before.replace("Finance needs VAT.", "Finance needs the rate.")
+    read = parse_ticket_body(id="", title="", body=card, repo="").acceptance_criteria
+    assert [(c.text, c.verified_by) for c in read] == [(c["must"], c["proof"]) for c in AGREED_BAR]
 
 
 def test_the_same_parts_again_write_nothing(session):

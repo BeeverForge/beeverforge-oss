@@ -7031,8 +7031,9 @@ class ProductModule:
             return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused("parts_unclear", number=number,
                                                          language=lang))
-        after, old_text = _corrected(before, kind, text) if text else (before, "")
+        after, old_text, brought = _corrected(before, kind, text) if text else (before, "", {})
         after, parts_were = _with_the_parts(after, parts, kind, card.title or "")
+        parts_were = {**parts_were, **brought}
         old_bar: list[str] = []
         if bar:
             after, old_bar = _with_the_bar(after, bar)
@@ -8482,17 +8483,17 @@ def may_narrow(body: str) -> bool:
     The one answer `parked_view`, `resume_parked` and the role's prompt share."""
     return filed_by_the_product_role(body) in _WHAT_WAS_ASKED
 
-#: The sections of a card that a text given for what was asked may bring with it. Its criteria are
-#: read before (`_without_its_bar`).
-_BROUGHT_BY_A_TEXT = ("Out of scope", "Open questions")
+#: The sections of a card that a text given for what was asked may bring with it, by the name the
+#: note says each with. Its criteria are read before (`_without_its_bar`).
+_BROUGHT_BY_A_TEXT = {"out_of_scope": "Out of scope", "questions": "Open questions"}
 
 
 def _as_said(text: str) -> str:
     return " ".join((text or "").split())
 
 
-def _corrected(body: str, kind: str, text: str) -> tuple[str, str]:
-    """`(new body, the text it replaced)`.
+def _corrected(body: str, kind: str, text: str) -> tuple[str, str, dict[str, str]]:
+    """`(new body, the text it replaced, what each section the new text brings said before)`.
 
     SURGERY (`_with_section`): only the section that holds what was asked is replaced. Everything
     else on the card stays as it was, but a section the new text brings, which takes the place of
@@ -8503,10 +8504,12 @@ def _corrected(body: str, kind: str, text: str) -> tuple[str, str]:
     # THE CARD KEEPS THE NAME IT WAS WRITTEN WITH (#429): a correction to a Portuguese card
     # rewrites its `## O que foi pedido`, never renames the section into another language
     named = old.split("\n", 1)[0].lstrip("#").strip() if old else heading
-    for section in _BROUGHT_BY_A_TEXT:
-        if _section_of(text, section):
+    were: dict[str, str] = {}
+    for name, section in _BROUGHT_BY_A_TEXT.items():
+        if (had := _section_of(body, section)) and _section_of(text, section):
+            were[name] = had.partition("\n")[2].strip()
             body = _without_section(body, section)
-    return _with_section(body, heading, f"## {named}\n\n{text.strip()}"), old_text
+    return _with_section(body, heading, f"## {named}\n\n{text.strip()}"), old_text, were
 
 
 def _without_its_bar(text: str) -> tuple[str, list[str]]:
@@ -8653,9 +8656,8 @@ def _with_the_parts(body: str, parts: dict, kind: str = "", title: str = "") -> 
     takes it away. It is a part of its own (`context`), REPLACED when it is given, alone or inside
     the new objective: put back beside the new one, the card told the builder both. A card of
     `kind` the classic pens wrote has no `Objective`: what was asked of it is its own section,
-    rewritten there, and ONLY THE PARTS GIVEN CHANGE. As a new `text` it took the criteria and the
-    out of scope away with it, which is the rule of a request said again. `title` is what the
-    builder is given as the objective of a card with no such section, and stays it."""
+    rewritten there, and ONLY THE PARTS GIVEN CHANGE. `title` is what the builder is given as the
+    objective of a card with no such section, and stays it."""
     were: dict = {}
     for name, ours in _PART_SECTIONS.items():
         if name not in parts and not (name == "objective" and parts.get("context")):
