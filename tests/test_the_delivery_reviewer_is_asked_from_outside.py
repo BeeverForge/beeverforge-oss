@@ -136,7 +136,16 @@ def test_the_pipeline_asks_the_model_the_recorded_calibration_asked(ask, claude,
 
 
 def test_the_pipeline_hands_the_credential_to_the_round_alone():
-    """What it installs and what it downloads run without the credential of the model."""
-    assert [name for name, step in _steps().items() if "secrets." in json.dumps(step)] == [
-        "Run the round"]
-    assert ".bvl/delivery-reviewer.py" in _steps()["Run the round"]["run"] and ADAPTER.is_file()
+    """What it installs and what it downloads run without the credential of the model: outside the
+    `env` of the round's own step, nothing of the file names it — the file's `env`, the job's or a
+    step with no name included."""
+    whole = yaml.safe_load(PIPELINE.read_text())
+    [the_round] = [step for step in whole["jobs"]["evaluate"]["steps"]
+                   if step.get("name") == "Run the round"]
+
+    assert the_round.pop("env") == {
+        "CLAUDE_CODE_OAUTH_TOKEN": "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"}
+    # an expression reads `SECRETS` as `secrets`
+    rest = json.dumps(whole).lower()
+    assert "secrets" not in rest and "claude_code_oauth_token" not in rest
+    assert ".bvl/delivery-reviewer.py" in the_round["run"] and ADAPTER.is_file()
