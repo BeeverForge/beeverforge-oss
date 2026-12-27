@@ -89,6 +89,10 @@ class Release:
         self.tools.mkdir()
         (self.tools / "gh").write_text(GH, encoding="utf-8")
         (self.tools / "gh").chmod(0o755)
+        # the step says `python3`: the interpreter that runs this suite, not the machine's
+        python = self.tools / "python3"
+        python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+        python.chmod(0o755)
 
     def notes(self, text: str, branch: str = "version/0.7.1") -> None:
         """The version pull request's commit, with `text` as the end of its notes."""

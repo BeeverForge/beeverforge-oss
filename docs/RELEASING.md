@@ -500,9 +500,10 @@ A pull request on `main`, titled "The package declares x.y.z", with the label `n
   ```
   The first command after the fetch reads from GitHub, with your `gh` login, what merged since the
   release before; without it the notes lack the two lists, and the check `release-lists` refuses
-  them. The second writes the section `## x.y.z (<the release date>)` at the top of `CHANGELOG.md`, removes the
-  fragments it used, and prints the notes as the release page will carry them: they are the pull
-  request's body. The check `release-note` refuses a final version whose notes are not in
+  them. A patch on a `release/x.y` branch leaves out that command and `--merged`: they read what
+  `main` took, and the patch carries what was picked. The second writes the section
+  `## x.y.z (<the release date>)` at the top of `CHANGELOG.md`, removes the fragments it used, and
+  prints the notes as the release page will carry them: they are the pull request's body. The check `release-note` refuses a final version whose notes are not in
   `CHANGELOG.md`, or whose pull request leaves a fragment behind;
 - for a candidate, the version line only: its page reads the fragments so far.
 
