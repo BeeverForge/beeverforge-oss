@@ -5005,7 +5005,8 @@ class JobRunner:
                          account: str = "") -> tuple[float, RunResult | None]:
         """Run the gates on what a repair pass (`broke` names it) committed. One it left red gets
         ONE PASS from what the gate printed, and the gates again, before anybody is called (#1222):
-        what a gate that fails after the first pass gets.
+        what a gate that fails after the first pass gets, and what one that only ran out of time
+        never does (`_out_of_time`).
 
         THE BOUND IS THE BUILD'S (`repair_max_attempts`), counted on `result.repair_attempts` where
         its own passes are: a second counter would let one job spend the bound twice. And no pass is
@@ -5039,6 +5040,8 @@ class JobRunner:
             if made and _never_ran(result.validations):
                 tried, cause = (
                     _never_ran_reason(result.validations, repaired=True), PROJECT)
+            elif slow := _out_of_time_reason(result.validations):
+                tried, cause = f"{slow}.", PROJECT
             elif made:
                 tried, cause = (
                     "One repair pass was made from what the gate printed, and it still fails.",
@@ -5112,11 +5115,16 @@ class JobRunner:
                            + _failing_gates_said(result.validations,
                                                  self._in_the_gates_reach()))
         else:
-            reason = (f"{broke} broke a gate: {gates}{more}\n\n{tried}\n\n"
-                      + _failing_gates_said(result.validations, self._in_the_gates_reach()))
+            # A GATE OUT OF TIME WAS BROKEN BY NOBODY: it said nothing of what the pass did
+            said = (f"{tried} It was run after {broke}." if _out_of_time(result.validations)
+                    else f"{broke} broke a gate: {gates}{more}\n\n{tried}")
+            reason = f"{said}\n\n" + _failing_gates_said(result.validations,
+                                                         self._in_the_gates_reach())
         result.hold_cause = cause
-        result.stop = stops.of(stops.PASS_BROKE_A_GATE, step=broke, check=_red(result.validations),
-                               tried={"repair": result.repair_attempts})
+        result.stop = stops.of(
+            stops.GATE_OUT_OF_TIME if _out_of_time(result.validations)
+            else stops.PASS_BROKE_A_GATE, step=broke, check=_red(result.validations),
+            tried={"repair": result.repair_attempts})
         result.resume_handle, where = self._kept_for_a_hold(ticket, ws, branch, session)
         reason += f"\n\n{where}"
         result.state, result.note = JobState.ON_HOLD, reason
@@ -9087,10 +9095,10 @@ class JobRunner:
 
         ITS BOUND IS THE BUILD'S (`repair_max_attempts`), counted on `result.repair_attempts` where
         the build's own passes are — a second counter would let one job spend the bound twice — and
-        it stops where the build's loop stops: a gate that could not run, a failure that reads only
-        what the commit drops, the effort budget and the cost ceiling. None when the gates are green
-        after it (the caller publishes), else the hold: the same sentence as before, and under it
-        the gates that failed and whether a pass was made."""
+        it stops where the build's loop stops: a gate that could not run or only ran out of time, a
+        failure that reads only what the commit drops, the effort budget and the cost ceiling. None
+        when the gates are green after it (the caller publishes), else the hold: the same sentence
+        as before, and under it the gates that failed and whether a pass was made."""
         said, made, used = "", False, False
         met = conflict_record.opened(self, "red")
         met.gates = "red"
@@ -9109,6 +9117,8 @@ class JobRunner:
         limit = self._why_no_more_passes()
         if _never_ran(validations):
             said = "no repair pass was made: " + _never_ran_reason(validations)
+        elif slow := _out_of_time_reason(validations):
+            said = f"no repair pass was made: {slow}"
         elif result.repair_attempts >= self.manifest.repair_max_attempts:
             said = (f"no repair pass was made: the job is at its pass limit (its "
                     f"{self.manifest.repair_max_attempts} repair attempt(s) are used)")
@@ -9166,20 +9176,25 @@ class JobRunner:
                 return self._it_waits_for_main(ticket, result, compared, base, at=todays)
             said = ("one repair pass was made, and "
                     + _never_ran_reason(validations, repaired=True) if _never_ran(validations)
+                    else f"one repair pass was made, and {slow}"
+                    if (slow := _out_of_time_reason(validations))
                     else "one repair pass was made and the gates still fail")
+        # ONLY ITS TIME IS SHORT: another build of the card would meet the same limit
+        slow = _out_of_time(validations)
         absent = _never_ran_reason(validations, repaired=made)
         tried = (f"{said}:\n\n" + _failing_gates_said(validations, self._in_the_gates_reach())
                  + self._not_compared_said(base))
-        starts_over, why = self._starts_over_with_its_merge_withdrawn(pr, used)
+        starts_over, why = self._starts_over_with_its_merge_withdrawn(pr, used and not slow)
         return self._hold(
             ticket, owner,
             f"PR {pr} rebased onto {base} but validations then failed — needs a human"
             f"{_gates_named(validations)}\n\n{tried}{why}",
             JobState.ON_HOLD, branch=branch, pr_url=pr,
-            hold_cause=PROJECT if absent else _cause_at_the_merge(said), starts_over=starts_over,
-            decision=self._the_question_about(ticket, met, tried),
-            stop=stops.of(stops.RED_ON_THE_NEW_BASE, base=base, pull_request=pr,
-                          check=_red(validations), tried={"repair": result.repair_attempts}))
+            hold_cause=PROJECT if absent or slow else _cause_at_the_merge(said),
+            starts_over=starts_over, decision=self._the_question_about(ticket, met, tried),
+            stop=stops.of(stops.GATE_OUT_OF_TIME if slow else stops.RED_ON_THE_NEW_BASE, base=base,
+                          pull_request=pr, check=_red(validations),
+                          tried={"repair": result.repair_attempts}))
 
     def _decided_again(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,

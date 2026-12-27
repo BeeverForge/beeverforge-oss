@@ -10,6 +10,7 @@ gate that failed, with no reason in what was kept of its output.
 from __future__ import annotations
 
 import asyncio
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -151,7 +152,7 @@ class _Mends:
 def test_a_gate_that_only_ran_out_of_time_gets_no_repair_and_says_what_gives_it_more(
         repo, tmp_path, out_of_time, repairs):  # noqa: F811
     """Each round costs the gate's whole time, and a gate that named no failure gives a builder
-    nothing to mend: the card stops on the first run, with its work on its branch."""
+    nothing to mend: the card stops on the first run."""
     builder = _Mends()
     runner, box = _run(repo, tmp_path, Manifest(
         validate={"test": GATE}, repair_max_attempts=3),
@@ -168,6 +169,41 @@ def test_a_gate_that_only_ran_out_of_time_gets_no_repair_and_says_what_gives_it_
         assert "`test` was stopped after 30 minutes (`timeouts.gate_minutes`" in ended.note
         assert ended.repair_attempts == 0 and "repair pass" not in ended.note
         assert len([c for c in asked if GATE in c]) == 1, "it ran again, or the base was asked"
+
+
+def test_the_card_that_ran_out_of_time_goes_on_from_its_work_once_the_gate_has_more(
+        repo, tmp_path):  # noqa: F811
+    """What was built is on the card's branch at the stop, and the Resume starts from it: the gate
+    is run again over that same work, and nothing is built a second time."""
+    gate, found = "grep -q built work.txt", []
+
+    def kept():
+        return subprocess.check_output(["git", "rev-parse", "refs/heads/beeverforge/1"],
+                                       cwd=tmp_path / "origin.git", text=True).strip()
+
+    class _Finds(_Mends):
+        def execute(self, *, workspace, **_):
+            from beeverforge.adapters.agent.base import AgentRunResult
+
+            there = workspace.path / "work.txt"
+            found.append(there.read_text() if there.exists() else "")
+            return (AgentRunResult(ok=True, summary="it is all there") if found[-1]
+                    else self._writes(workspace, "built"))
+
+    stopped, _ = _run(repo, tmp_path, Manifest(validate={"test": gate}), slow=(gate,),
+                      agent=_Finds())
+    ended = stopped.run("#1")
+    built = kept()
+    assert ended.stop.code == "gate-out-of-time" and ended.resume_handle, ended.note
+
+    again, box = _run(repo, tmp_path / "again", Manifest(
+        validate={"test": gate}, timeouts=Timeouts(gate_minutes=60)), agent=_Finds())
+    done = again.run("#1", resume_handle=ended.resume_handle)
+
+    assert done.state is JobState.PR_OPEN, done.note
+    assert found == ["", "built\n"], "the second run did not start from what the first one built"
+    assert box.waits[gate] == 3600
+    assert kept() == built, "something was built a second time"
 
 
 @pytest.mark.parametrize("beside", ["a failure", "a failure that was mended"])

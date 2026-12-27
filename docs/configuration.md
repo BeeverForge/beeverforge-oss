@@ -398,7 +398,9 @@ environments: {}          # map of name → target; e.g. {staging: {...}, prod: 
 
 # Bounded gate repair (ADR-0001 D-12). When one of YOUR gates fails, the executor gets this many
 # fix attempts before the card is handed to a human. Default 5; 0 disables. The cost ceiling and
-# the effort budget end the repairs earlier.
+# the effort budget end the repairs earlier. A gate that only reached its time names no failure to
+# fix, so when every red gate did, the card stops at once and says which setting gives it more
+# (`timeouts.gate_minutes`, or the gate's own `timeout_minutes`).
 repair_max_attempts: 5
 
 # Bounded review-repair (ADR-0006). A criterion the review reads as not met earns this many
