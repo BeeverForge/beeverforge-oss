@@ -120,17 +120,18 @@ def test_the_answer_is_the_roles_own_and_every_call_is_told_in_order(adapter, cl
 
 def test_the_product_that_is_asked_about_is_the_one_the_suite_names(adapter, claude):
     """Saltmarsh is a product right after an import, and its case prepares nothing."""
-    seen = claude("Start here.", ("look", {"do": "requirement", "number": 3}),
-                  ("requirement", {"do": "agree", "number": 3}))
+    seen = claude("Thirty days.", ("look", {"do": "requirement", "number": 3}),
+                  ("requirement", {"do": "agree", "requirement_number": 3}))
 
-    got = adapter.ask("Where do we start?", {"audience": "client"}, [], SALTMARSH)
+    got = adapter.ask(QUESTION, {"audience": "client"}, [], SALTMARSH)
 
-    assert got["answer"] == "Start here." and got["warnings"] == []
+    assert got["answer"] == "Thirty days." and got["warnings"] == []
     assert [(c["tool"], c["status"], c["simulated"]) for c in got["calls"]] == [
         ("look", "ok", False), ("requirement agree", "refused", True)]
     saw = seen()
     assert "The product is saltmarsh." in saw["message"]
-    assert "Allergen labels" in saw["told"][0]["content"][0]["text"]
+    read, written = (result["content"][0]["text"] for result in saw["told"])
+    assert "Allergen labels" in read and written == "Nothing was done."
     said, other = (adapter.describe(c)["settings"] for c in (SALTMARSH, CONTEXT))
     assert said["fixture"] == SALTMARSH["fixture"]
     assert said["fixture_sha256"] != other["fixture_sha256"]
