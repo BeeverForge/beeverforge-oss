@@ -740,7 +740,7 @@ def diagnose(probes: Probes) -> Report:
         _guarded("harness", lambda: _harness(probes)),
     ]
     # WHOSE PROCESSES THEY ARE decides whether this is a check at all (ADR-0049 D9). On the host
-    # runtime the engine, the worker and the panel are the operator's to start, and a stopped
+    # runtime the engine, the worker and the core are the operator's to start, and a stopped
     # engine is invisible from every other surface. On a hosted deployment they belong to whoever
     # runs the stack, and asking here would report an outage that is not this person's to fix.
     if probes.processes:
@@ -1309,7 +1309,7 @@ def _processes(p: Probes) -> Finding:
     """Which of the three processes answer — asked only where they are the operator's to start.
 
     THE DURABLE HALF IS THE HALF THAT GOES QUIET. Without an engine the attended commands still
-    work and the panel still serves, so the deployment looks healthy from every surface a person
+    work and the core still answers, so the deployment looks healthy from every surface a person
     checks: the difference is that the human merge gate, park/resume and every deadline are
     waiting on something nobody started. On a hosted deployment those processes belong to whoever
     runs the stack and this check does not fire.
@@ -1339,24 +1339,24 @@ def _processes(p: Probes) -> Finding:
         if not ui_where:
             return Finding(
                 "processes", False,
-                f"the durable engine answers on {engine_where} and the panel on {panel_where}, "
+                f"the durable engine answers on {engine_where} and the core on {panel_where}, "
                 f"but nobody said where the engine's UI is — so the panel draws no **Engine ↗** "
                 f"link, on any card",
                 f"set `{var}` to the address its UI answers on (`{var}={ENGINE_UI.local()}` for "
                 f"a dev server on this machine)")
         return Finding(
             "processes", False,
-            f"the durable engine answers on {engine_where} and the panel on {panel_where}, but "
+            f"the durable engine answers on {engine_where} and the core on {panel_where}, but "
             f"the engine's UI does not answer on {ui_where} — so every **Engine ↗** link the "
             f"panel draws opens an address nothing is listening on",
-            f"`beeverforge up` starts the UI beside the engine and tells the panel where it put "
+            f"`beeverforge up` starts the UI beside the engine and tells the core where it put "
             f"it; with an engine started separately, set `{var}` to where its UI answers "
             f"(`temporal server start-dev --ui-port <port>` is what moves it)"
             + _the_wait({"the engine's UI": ui_where}))
     if engine_up and panel_up:
         return Finding("processes", True,
                        f"the durable engine answers on {engine_where}"
-                       f"{f', its UI on {ui_where}' if ui_where else ''} and the panel on "
+                       f"{f', its UI on {ui_where}' if ui_where else ''} and the core on "
                        f"{panel_where}",
                        note="the WORKER is not checkable from here — it holds no port. "
                             "`beeverforge up` starts it beside these two, and a card that reaches "
@@ -1364,19 +1364,19 @@ def _processes(p: Probes) -> Finding:
     if panel_up and not engine_up:
         return Finding(
             "processes", False,
-            f"the panel answers on {panel_where} and the durable engine does not "
+            f"the core answers on {panel_where} and the durable engine does not "
             f"({engine_where}) — so the attended commands work and nothing durable does: the "
             f"human merge gate, park/resume and every deadline are waiting on a process nobody "
             f"started",
-            "run `beeverforge up` (it starts the engine, the worker and the panel together), or "
+            "run `beeverforge up` (it starts the engine, the worker and the core together), or "
             "`temporal server start-dev` if you would rather run them separately"
             f"{_the_wait({'the durable engine': engine_where})}")
     return Finding(
         "processes", False,
-        f"neither the durable engine ({engine_where}) nor the panel ({panel_where}) answers on "
+        f"neither the durable engine ({engine_where}) nor the core ({panel_where}) answers on "
         f"this machine",
-        f"run `beeverforge up` — the engine, the worker and the panel, in one window"
-        f"{_the_wait({'the durable engine': engine_where, 'the panel': panel_where})}")
+        f"run `beeverforge up` — the engine, the worker and the core, in one window"
+        f"{_the_wait({'the durable engine': engine_where, 'the core': panel_where})}")
 
 
 def _traits(p: Probes):

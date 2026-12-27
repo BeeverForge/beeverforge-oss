@@ -4430,14 +4430,14 @@ _WORKER_STOPS_WITHIN_S = 140.0
 
 
 def _worker_with_panel(*, panel_host: str, panel_port: int | None) -> None:
-    """`worker --with-panel`: the worker and the panel under `host.run`, which supervises (#363).
+    """`worker --with-panel`: the worker and the core under `host.run`, which supervises (#363).
 
-    NOT `up --no-engine`, which plans the panel alone and never a worker — a worker there, beside
-    the `localhost` engine address `init` writes, would exit at once and take the panel down.
+    NOT `up --no-engine`, which plans the core alone and never a worker — a worker there, beside
+    the `localhost` engine address `init` writes, would exit at once and take the core down.
 
     A DEPLOYMENT PROCESS, so its lines are the log's (review of #406): it is the worker image's
     container command, and what it says sits in the container's log beside the worker's and the
-    panel's lines. Its log is set up first, and every line it and `host.run` say goes through
+    core's lines. Its log is set up first, and every line it and `host.run` say goes through
     `logs.announce` — printed as it always was, or a JSON line at its level. Only a refusal before
     anything starts speaks to the terminal, from `_the_set_or_a_refusal`."""
     from beeverforge.observability import logs
@@ -4462,7 +4462,7 @@ def _worker_with_panel(*, panel_host: str, panel_port: int | None) -> None:
         say(f"! {line}")
     say(f"the core will answer at {planned.reach[_PANEL.name]} (listening on {panel_host}): the "
         f"API, with no page of its own")
-    # THE WORKER IS GIVEN ITS TIME TO STOP, which is longer than a panel's: what it runs is
+    # THE WORKER IS GIVEN ITS TIME TO STOP, which is longer than the core's: what it runs is
     # let finish, and what cannot is cancelled (`worker.DRAIN_SECONDS`)
     code = host.run(planned.plan, say=say, env=planned.env, grace=_WORKER_STOPS_WITHIN_S)
     if code:
@@ -4470,7 +4470,7 @@ def _worker_with_panel(*, panel_host: str, panel_port: int | None) -> None:
 
 
 def _the_set_or_a_refusal(*, panel_host: str, panel_port: int | None):
-    """The worker and the panel, planned — or a refusal, before anything starts (#363).
+    """The worker and the core, planned — or a refusal, before anything starts (#363).
 
     Like `_refuse_without_the_client`, each refusal here answers before the command becomes the
     supervisor of anything, so it speaks to the terminal, on stderr."""
@@ -4478,7 +4478,7 @@ def _the_set_or_a_refusal(*, panel_host: str, panel_port: int | None):
     from beeverforge.runtime import host
 
     # NOWHERE TO DIAL IS A SENTENCE, NOT A SET THAT STARTS AND DIES: the worker would exit on its
-    # first connection and its exit would end the panel with it.
+    # first connection and its exit would end the core with it.
     if not listeners.ENGINE.declared():
         typer.echo(f"✗ {NO_ENGINE_DECLARED}", err=True)
         raise typer.Exit(code=1)

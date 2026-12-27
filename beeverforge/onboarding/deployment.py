@@ -697,7 +697,7 @@ def _host_runtime_block(a: Answers, p: Probes) -> str:
     binary = harness_binary(a.harness)
     return f"""
 # ── The runtime: this machine, and nothing hosted ──
-# `beeverforge up` starts three processes here: the durable engine, the worker and the panel.
+# `beeverforge up` starts three processes here: the durable engine, the worker and the core's API.
 # There is no container runtime and no vendor account anywhere in this file.
 #
 # WHAT THIS RUNTIME GIVES UP, said plainly: a job runs in a git worktree on this machine rather

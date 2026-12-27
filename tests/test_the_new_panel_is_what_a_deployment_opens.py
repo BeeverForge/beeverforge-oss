@@ -17,6 +17,7 @@ import logging
 import re
 import socket
 import subprocess
+from types import SimpleNamespace
 
 import dockerfiles
 import pytest
@@ -119,6 +120,19 @@ def test_up_says_the_api_answers_and_no_panel_is_served(monkeypatch, tmp_path, e
     how = "docs/setup/one-machine.md says how to open the panel on it"
     assert how in said and "with no page of its own" in said
     assert "panel" not in said.replace(how, ""), said
+
+
+@pytest.mark.parametrize("engine", [True, False], ids=["engine up", "engine down"])
+@pytest.mark.parametrize("core", [True, False], ids=["core up", "core down"])
+def test_the_doctor_says_that_up_starts_the_core_and_not_a_panel(engine, core):
+    from beeverforge import doctor
+
+    found = doctor._processes(SimpleNamespace(processes=lambda: {
+        "engine": (engine, "localhost:7233"), "engine UI": (engine, "localhost:8233"),
+        "panel": (core, "localhost:8787")}))
+
+    assert found.ok == (engine and core)
+    assert "the core" in found.message and "panel" not in f"{found.message} {found.remedy}", found
 
 
 # ── a file that still holds one of the rows ──────────────────────────────────────────────────────
@@ -290,6 +304,7 @@ SAYS_IT_IS_GONE = {
 }
 
 
+@pytest.mark.whole_tree
 def test_no_other_file_names_the_page_its_modules_or_its_rows():
     """A document or a comment that sends somebody to them sends them to nothing."""
     listed = subprocess.run(["git", "ls-files", "-z"], cwd=dockerfiles.ROOT, capture_output=True,
