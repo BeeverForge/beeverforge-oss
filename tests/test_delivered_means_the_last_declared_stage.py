@@ -783,10 +783,31 @@ def test_how_far_a_delivery_got_is_asked_of_the_cards_that_built_it(monkeypatch)
     project = SimpleNamespace(name=ROOM)
     monkeypatch.setattr(events, "_where_to_try", lambda project, ref: "")
 
+    def facts():
+        return loops._facts_of(project, loop, title="", language="en")
+
     def reached():
-        return loops._facts_of(project, loop, title="", language="en").reached
+        return facts().reached
 
     assert reached().startswith("it was released and is live")
+    # the cancelled card and the split one are named by their titles all the same
+    assert facts().cards == ["500 one", "501 cancelled", "502 split"]
+
+    # a board read in part gives no titles, and the splits it shows are still followed
+    with monkeypatch.context() as partly:
+        partly.setattr(product_board, "read_board", lambda _project, limit=0: (board, "in part"))
+        assert facts().cards == ["500", "501", "502"]
+        assert reached().startswith("it was released and is live")
+
+    # a board that cannot be read leaves the cards the delivery names, less the cancelled one
+    def unread(_project, limit=0):
+        raise RuntimeError("no board")
+
+    with monkeypatch.context() as unreadable:
+        unreadable.setattr(product_board, "read_board", unread)
+        unreadable.setitem(records, "502", live)
+        assert facts().cards == ["500", "501", "502"]
+        assert reached().startswith("it was released and is live")
 
     # one part through its stages with no release: what is said is true of both
     records["504"] = history("pr_opened", "merged", "delivered")
