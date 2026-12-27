@@ -1086,8 +1086,9 @@ switch decides who answers what people write on the cards: the deployment whose 
   claim another deployment, or a live job of the same deployment, took in the meantime is never
   touched; one `BEEVERFORGE_CLAIM_RELEASED <card>` line says each release. A stopped job's workflow
   is terminated and runs no code, so the stop asks the worker to release it.
-- **The forge deletes a claim only while it is the one read.** GitHub's release is GraphQL
-  `updateRefs` with `beforeOid` the claim's own tag object, and Azure DevOps' a ref update with
+- **The forge deletes a claim only while it is the one read.** If GitHub rejects the claim’s
+  tag object in GraphQL `updateRefs`, Git retries the deletion with `--force-with-lease` using
+  that same tag object ID. Azure DevOps uses a ref update with
   `oldObjectId` its own commit: a claim retaken between the read and the delete stays, and the
   release refuses saying it changed. The forge credential needs `contents: write` (GitHub) or
   permission to delete refs (Azure DevOps).
