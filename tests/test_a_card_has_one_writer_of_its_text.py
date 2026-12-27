@@ -122,6 +122,62 @@ def test_one_part_of_a_classic_card_changes_and_takes_no_other_away(session, par
     assert ("".join(value) in body) and "## Objective" not in body
 
 
+#: a card with everything a correction of its text could take away
+AGREED_BAR = [{"must": "the export has the rate", "proof": "manual_verify"},
+              {"must": "a total row closes it", "proof": "test"}]
+
+
+def _agreed(session: Session, language: str = "en") -> tuple[str, str]:
+    ref = _written(session, language=language)
+    assert _module(session).correct_card(ref, actor=ADMIN, parts={
+        "criteria": AGREED_BAR, "out_of_scope": ["the import"]}).ok
+    return ref, _module(session)._tracker().get_ticket(ref).raw
+
+
+@pytest.mark.parametrize("language, said", [
+    ("en", "The acceptance criteria stay as they were."),
+    ("pt-BR", "Os critérios de aceite ficaram como estavam.")])
+def test_a_new_text_alone_changes_the_text_and_says_that_the_criteria_stay(session, language, said):
+    """A card lost nine criteria its owner had agreed, with the proof of each, to a correction of
+    its description that asked to keep them."""
+    ref, before = _agreed(session, language)
+    done = _module(session, language).correct_card(ref, actor=ADMIN, text="Finance needs the rate.")
+    tracker = _module(session)._tracker()
+    assert done.ok and tracker.get_ticket(ref).raw == before.replace(
+        "Finance needs VAT.", "Finance needs the rate."), "only what was asked changed"
+    note = [c.body for c in tracker.comments(ref, limit=20)][-1]
+    assert said in done.also and said in note and "> Finance needs VAT." in note
+
+
+@pytest.mark.parametrize("given", [{"title": "Export: the rate"}, {"text": "Finance needs VAT."}])
+def test_nothing_is_said_of_the_criteria_when_the_text_did_not_change(session, given):
+    ref, _ = _agreed(session)
+    done = _module(session).correct_card(ref, actor=ADMIN, **given)
+    assert done.ok and "criteria" not in done.also
+
+
+def test_a_text_with_criteria_of_its_own_replaces_them_and_keeps_the_proof_of_the_same_one(session):
+    ref, _ = _agreed(session)
+    done = _module(session).correct_card(ref, actor=ADMIN, text=(
+        "Finance needs the rate.\n\n## Acceptance criteria\n\n- the file opens in a sheet\n"
+        "- the export has the rate\n"))
+    read = parse_ticket_body(id="", title="", repo="",
+                             body=_module(session)._tracker().get_ticket(ref).raw)
+    assert done.ok and "stay" not in done.also
+    assert [c.text for c in read.acceptance_criteria] == ["the file opens in a sheet",
+                                                          "the export has the rate"]
+    assert read.acceptance_criteria[1].verified_by == "manual_verify"
+
+
+def test_a_section_the_new_text_brings_takes_the_place_of_the_cards_own(session):
+    ref, _ = _agreed(session)
+    done = _module(session).correct_card(ref, actor=ADMIN, text=(
+        "Finance needs the rate.\n\n## Out of scope\n\n- the report\n"))
+    body = _module(session)._tracker().get_ticket(ref).raw
+    assert done.ok and body.count("## Out of scope") == 1
+    assert "- the report" in body and "- the import" not in body and "a total row" in body
+
+
 def test_the_same_parts_again_write_nothing(session):
     ref = _written(session)
     _module(session).correct_card(ref, actor=ADMIN, parts=PARTS)

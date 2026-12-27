@@ -1014,12 +1014,9 @@ def _confirm_correct(project, entry, *, module, user, lang) -> str:
     from beeverforge.product.voice import card_corrected
 
     cfg = getattr(project, "product", None)
-    # THE SAME TWO READINGS OF AN OK AS CLOSE AND ALIGN. A measure is how many criteria went with
-    # the old text; anything else is what did not happen, said after the headline.
-    measured = bool(_A_MEASURE.fullmatch((getattr(result, "detail", "") or "").strip()))
     said = _still_to_say(
         card_corrected(number=entry["number"], existed=bool(result.existed),
-                       noted=not _unfinished(result), criteria_removed=measured, language=lang,
+                       noted=not _unfinished(result), language=lang,
                        agent_name=getattr(cfg, "agent_name", "") or ""),
         result, lang, project=project)
     return _unchanged("\n\n".join(filter(None, [said, getattr(result, "also", "")])), result)
