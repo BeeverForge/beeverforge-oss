@@ -147,11 +147,11 @@ class _Mends:
         return self._writes(workspace, f"mended {self.repairs}")
 
 
-@pytest.mark.parametrize("out_of_time, repairs", [(True, 1), (False, 3)])
-def test_a_gate_that_only_ran_out_of_time_gets_one_repair_and_says_what_gives_it_more(
+@pytest.mark.parametrize("out_of_time, repairs", [(True, 0), (False, 3)])
+def test_a_gate_that_only_ran_out_of_time_gets_no_repair_and_says_what_gives_it_more(
         repo, tmp_path, out_of_time, repairs):  # noqa: F811
-    """Each round costs the gate's whole time: a suite that had outgrown its thirty minutes went
-    five rounds, until the attempt's own limit ended it after four and a half hours."""
+    """Each round costs the gate's whole time, and a gate that named no failure gives a builder
+    nothing to mend: the card stops on the first run, with its work on its branch."""
     builder = _Mends()
     runner, box = _run(repo, tmp_path, Manifest(
         validate={"test": GATE}, repair_max_attempts=3),
@@ -166,7 +166,26 @@ def test_a_gate_that_only_ran_out_of_time_gets_one_repair_and_says_what_gives_it
     assert ended.hold_cause == ("project" if out_of_time else "code")
     if out_of_time:
         assert "`test` was stopped after 30 minutes (`timeouts.gate_minutes`" in ended.note
-        assert len([c for c in asked if GATE in c]) == 2, "the base was asked what it cannot say"
+        assert ended.repair_attempts == 0 and "repair pass" not in ended.note
+        assert len([c for c in asked if GATE in c]) == 1, "it ran again, or the base was asked"
+
+
+@pytest.mark.parametrize("beside", ["a failure", "a failure that was mended"])
+def test_a_failure_beside_a_gate_out_of_time_is_still_repaired(
+        repo, tmp_path, beside):  # noqa: F811
+    """Only a card whose gates ALL named nothing stops at once: a failure another gate names is
+    repaired as ever, and once it is gone, what is left out of time gets no pass of its own."""
+    lint = GATE if beside == "a failure" else "test ! -f work.txt || grep -q mended work.txt"
+    slow = "echo the whole suite"
+    builder = _Mends()
+    runner, _ = _run(repo, tmp_path, Manifest(
+        validate={"test": slow, "lint": lint}, repair_max_attempts=3), slow=(slow,), agent=builder)
+
+    ended = runner.run("#1")
+
+    assert ended.state is JobState.ON_HOLD, ended.note
+    assert builder.repairs == (3 if beside == "a failure" else 1)
+    assert ended.stop.code == ("gates-red" if beside == "a failure" else "gate-out-of-time")
 
 
 def test_a_list_of_tests_stopped_at_its_time_is_counted_and_named(
