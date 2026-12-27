@@ -202,6 +202,35 @@ async def test_the_card_read_promises_an_answer_only_on_an_open_card(deployment,
 
 # ── the first look a deployment takes ───────────────────────────────────────────────────────────
 
+def test_one_look_separates_late_comments_without_searching_the_backlog(deployment, monkeypatch):
+    now = datetime(2026, 12, 27, tzinfo=UTC)
+    cutoff = now - comments.LOOKBACK
+    tracker = _GitHub()
+    for body, stamp in [("recent", now.isoformat()), ("unknown", "unreadable"),
+                        ("boundary", cutoff.isoformat()), ("same moment", cutoff.isoformat())]:
+        tracker.say("12", body, author=ASKER)
+        tracker.thread[-1]["createdAt"] = stamp
+    for seconds in range(1, 41):
+        tracker.say("12", f"late {seconds}", author=ASKER)
+        tracker.thread[-1]["createdAt"] = (cutoff - timedelta(seconds=seconds)).isoformat()
+
+    # Count work, independent of machine speed. Searching the late list for each comment
+    # compares even the late comments with one another (780 comparisons for 40 of them).
+    comparisons = 0
+    equal = comments.Pending.__eq__
+
+    def counted(left, right):
+        nonlocal comparisons
+        comparisons += 1
+        return equal(left, right)
+
+    monkeypatch.setattr(comments.Pending, "__eq__", counted)
+    look = comment_watch.new(deployment, tracker, now=now)
+    assert [p.body for p in look.comments] == ["boundary", "same moment", "recent", "unknown"]
+    assert [p.body for p in look.late] == [f"late {i}" for i in range(40, 0, -1)]
+    assert comparisons <= len(tracker.thread)
+
+
 def _never_looked(project) -> None:
     (project_log_dir(project) / comment_watch.FROM_FILE).unlink(missing_ok=True)
 

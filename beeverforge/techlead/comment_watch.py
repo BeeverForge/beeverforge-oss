@@ -193,9 +193,18 @@ def new(project, tracker, *, now: datetime | None = None) -> Look:
         log.warning("%s project=%s — the threads of %s could not be read; they are read again at "
                     "the next look", UNREAD, name, ", ".join(f"#{c}" for c in unread[:10]))
     said.sort(key=lambda p: p.at)
-    old = [p for p in said if (at := comments._when(p.at)) and at < now - comments.LOOKBACK]
-    return Look(comments=tuple(p for p in said if p not in old), unread=tuple(unread),
-                late=tuple(old), closed=closed,
+    # Classify each comment once. Searching the late list again took 239,800 equality
+    # comparisons for 800 pending comments when half were late.
+    cutoff = now - comments.LOOKBACK
+    waiting: list[comments.Pending] = []
+    late: list[comments.Pending] = []
+    for pending in said:
+        at = comments._when(pending.at)
+        if at is not None and at < cutoff:
+            late.append(pending)
+        else:
+            waiting.append(pending)
+    return Look(comments=tuple(waiting), unread=tuple(unread), late=tuple(late), closed=closed,
                 then=replace(then, owed=frozenset(unread)))
 
 
