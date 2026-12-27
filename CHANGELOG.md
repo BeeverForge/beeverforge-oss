@@ -7,6 +7,62 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.4.1 (2026-12-27)
+
+### Fixes
+
+- **The Tech Lead no longer answers comments on closed cards, nor old ones after an upgrade.** The first look at a project's comments read the last seven days and answered them, most on cards closed for days. Now a comment on a closed card gets no note and no answer, and a card closed while its answer waited gets none either (#1682).
+  - A deployment that never read a project's comments starts at the moment of its first look, and answers nothing written before it.
+  - Turning a project's rounds off (`beeverforge project set-rounds`) now also ends its answers that wait for their turn.
+
+### Upgrade notes
+
+- **The core's old page is gone, and so is the way back to it.** Release 0.4.0 was the last one that could return to the page the core served itself. On the compose stack the panel, an image of its own, answers on `PANEL_PORT` (8787 unless you moved it) at every address the old page had, so bookmarks and the links in your cards still open. If you went back to the old page on 0.4.0, upgrade as usual and open the same address: the panel's image is downloaded and started (#1654).
+
+  **Five rows of `.env.compose` are no longer read: delete them.** They are `BEEVERFORGE_PANEL_REPLICAS`, `BEEVERFORGE_PANEL_PULL`, `BEEVERFORGE_CORE_PAGE`, `BEEVERFORGE_CORE_PORT` and `BEEVERFORGE_DEFAULT_FRONT_END`. A file that still holds them does not stop the upgrade or the core: the installer and the core's log name each one that asked for something that is gone.
+
+  **The core no longer publishes a port of its own on the compose stack.** That was 8786, or what `BEEVERFORGE_CORE_PORT` said. A script, a monitor or a proxy that called it calls `PANEL_PORT` instead, where the panel passes on the API, its streams, the sign-in, the previews and `/healthz`. A firewall rule that closed 8786 can go.
+
+  **If your deployment has screens of its own and runs no panel**, write this `docker-compose.override.yml` beside `docker-compose.yml` before you upgrade, or the panel is started on `PANEL_PORT`. The core then answers there alone, with the API and no page. The guide is [Running without the panel](https://github.com/BeeverForge/beeverforge-oss/blob/main/docs/reference/building-a-front-end.md#4-running-without-the-panel).
+
+  ```yaml
+  services:
+    panel:
+      deploy: {replicas: 0}
+      pull_policy: never
+    core:
+      ports: ["${PANEL_BIND:-127.0.0.1}:${PANEL_PORT:-8787}:8787"]
+  ```
+
+  **If you run the core without the compose file**, with `beeverforge up`, `beeverforge serve`, `beeverforge worker --with-panel` or the worker image on a host of your own, its address now answers the API and no page. On one machine, [this guide](https://github.com/BeeverForge/beeverforge-oss/blob/main/docs/setup/one-machine.md) says how to open the panel in front of it, which needs Node 24 and a clone of the panel's repository. The board, the jobs and the approvals are in the `beeverforge` commands too.
+
+  **`beeverforge conformance-client` now needs `--manifest`.** Without one it used to check the core's old page. A CI job that calls it bare stops with exit code 2: name the manifest of your own front end.
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.0
+
+- #881 What the nightly release's own pull requests may contain (pull request #1684)
+- #1687 An evaluation kept outside this repository can ask the delivery reviewer (pull request #1685)
+- #1682 The Tech Lead answers old comments on closed cards: a closed card must get no comment and no action (pull request #1686)
+- #1654 The core still ships its old page, panel.html, with the rows, the routes and the port that served it (pull request #1658)
+- #1688 The evaluation of the delivery reviewer runs in a pipeline that a person starts (pull request #1689)
+
+### Merged since v0.4.0
+
+- #1684 The package declares 0.4.1.dev0, issue #881
+- #1685 The delivery reviewer can be asked by an evaluation kept outside this repository, issue #1687
+- #1686 #1682: A closed card gets no answer from the Tech Lead, and a first look answers nothing old, issue #1682
+- #1658 #1654: The core serves no page: panel.html, its way back and its second port are gone, issue #1654
+- #1689 #1688: The evaluation of the delivery reviewer runs in a pipeline that a person starts, issue #1688
+
 ## 0.4.0 (2026-12-26)
 
 ### Highlights
