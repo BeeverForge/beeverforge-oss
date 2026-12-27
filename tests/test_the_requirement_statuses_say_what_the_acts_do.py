@@ -1,7 +1,7 @@
 """What each requirement status allows is said once, and the acts agree with it (#1335).
 
 WHAT WAS MISSING. `GET /api/v1/vocabulary` carried nothing about requirements: the table of what
-each status means and allows lived in `panel.html` alone, so a front end other than that page either
+each status means and allows lived in the core's old page alone, so any other front end either
 copied it or offered every act on every row and let the server refuse.
 
 THE RULE THIS FILE HOLDS, for every status the corpus knows:
@@ -12,8 +12,7 @@ THE RULE THIS FILE HOLDS, for every status the corpus knows:
      acts are driven where they decide it — `authoring._set_status_accepted` and
      `_set_status_dropped` (the writers `product_accept` and `product_drop` end in),
      `roles.breakdown` (what `product_break_down` asks) — and `_can_accept`, the read the
-     Accept button waits on;
-  3. the page reads the table from the vocabulary and keeps no copy of it.
+     Accept button waits on.
 
 WHERE THE ACTS DISAGREED WITH THE PAGE'S OLD TABLE: `product_drop` takes an `accepted` requirement
 back ("any live state can be abandoned, including accepted"), and the page offered Drop on
@@ -22,7 +21,6 @@ proposed and observed rows only. The table follows the acts.
 
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -30,7 +28,6 @@ import pytest
 from beeverforge.product import corpus
 from beeverforge.product.authoring import _set_status_accepted, _set_status_dropped
 
-ROOT = Path(__file__).resolve().parents[1]
 STATUSES = [rule.status for rule in corpus.STATUS_RULES]
 ACTS = {corpus.ACT_ACCEPT, corpus.ACT_DROP, corpus.ACT_BREAK_DOWN}
 
@@ -122,19 +119,3 @@ def test_the_accept_button_waits_on_the_same_answer(status):
     allowed = corpus.ACT_ACCEPT in next(r for r in corpus.STATUS_RULES if r.status == status).acts
 
     assert _can_accept(status) is allowed
-
-
-# ── 3. the page keeps no copy ───────────────────────────────────────────────────────────────────
-
-def test_the_page_reads_the_table_from_the_vocabulary_and_keeps_none():
-    page = (ROOT / "beeverforge" / "api" / "panel.html").read_text(encoding="utf-8")
-
-    assert "VOCAB.requirement_statuses" in page
-    for sentence in (rule.meaning for rule in corpus.STATUS_RULES):
-        assert sentence not in page, f"the page still carries its own copy of: {sentence}"
-
-
-def test_the_page_is_handed_the_table_when_it_renders():
-    from beeverforge.frontend import _panel_vocabulary
-
-    assert _panel_vocabulary()["requirement_statuses"] == corpus.status_words()

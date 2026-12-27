@@ -1,6 +1,6 @@
 # Building a front end of your own
 
-The panel is BeeverForge's **default** front end, not a privileged one: it is a page that calls the
+The panel is BeeverForge's front end, not a privileged one: it is a page that calls the
 same API anybody else may call. This page takes you from nothing to a screen of your own.
 [The front end's API](the-front-end-api.md) is the contract itself; what follows only points into it.
 
@@ -63,24 +63,30 @@ Only `GET` and `POST` with the `Authorization` and `Content-Type` headers are ad
 the credential (401, or a 403 for its area) is sent without the CORS headers, so from another address
 the browser reports it as a failed request and your page cannot read its sentence.
 
-## 4. Turning the default front end off
+## 4. Running without the panel
 
-```bash
-BEEVERFORGE_DEFAULT_FRONT_END=off
+The core serves no page, so a core started without the compose file has nothing to turn off. On the
+compose stack the panel is a container of its own. To start none, write this
+`docker-compose.override.yml` beside `docker-compose.yml`, which Compose reads by itself and an
+upgrade through the installer leaves alone:
+
+```yaml
+services:
+  panel:
+    deploy: {replicas: 0}     # do not start the panel's image
+    pull_policy: never        # nor download it
+  core:
+    ports: ["${PANEL_BIND:-127.0.0.1}:${PANEL_PORT:-8787}:8787"]
 ```
 
-On the compose stack the panel is a container of its own, and four rows of `.env.compose` turn it off
-instead: the column "no page" of [configuration](../configuration.md#the-default-front-end-on-or-off).
-
-The API, its streams, the sign-in, the previews and the health probes are served as before. `/`,
-`/p/…`, `/product/…` and `/logs/…` answer 404 and say why
-([configuration](../configuration.md#the-default-front-end-on-or-off)).
+Then `docker compose --env-file .env.compose up -d`. The core answers on the panel's port with the
+API, its streams, the sign-in, the previews and the health probes, and `/` is a 404. Leaving the
+panel running costs one small container: it passes the same API on at the same address.
 
 What stays in the core, as of now:
 
 - **The sign-in pages** — the password form, the invitation page and the identity provider's
-  callback — are the core's, whatever this setting says.
-- **The default front end ships in the same image** as the API.
+  callback — are the core's.
 - **After a sign-out, or an invitation accepted, the browser is sent to `/`.** Serve your screen
   there on the same address. If nothing else answers `/`, the person lands on the 404 above: they
   are signed out, or signed in, all the same.
@@ -107,7 +113,7 @@ refused. The other streams and sockets are in [section 4](the-front-end-api.md#4
 ## 6. A working example
 
 One file: it lists the projects and shows each change as it happens. Save it as `index.html`, then,
-with a panel running on port 8787:
+with port 8787 free:
 
 ```bash
 python3 -m http.server 8000 --bind 127.0.0.1        # in the folder that holds index.html

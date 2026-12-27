@@ -21,12 +21,8 @@ WHAT IS PROVEN HERE:
 from __future__ import annotations
 
 import asyncio
-import pathlib
 
 import pytest
-
-PANEL = (pathlib.Path(__file__).resolve().parent.parent
-         / "beeverforge" / "api" / "panel.html").read_text(encoding="utf-8")
 
 #: The person who asked for the card, the product admin, and somebody who is neither.
 ASKER, ADMIN, STRANGER = "ana-asked-77", "po-admin-12", "somebody-else-42"
@@ -404,80 +400,6 @@ def test_the_words_under_the_card_are_in_the_projects_language():
     assert "daqui mesmo" in pt["note"]
     closes = card_controls(opened_by_product=False, started=False, removes=False, language="pt-BR")
     assert "só podem ser fechados" in closes["ask_remove"]
-
-
-# ── the page: the controls are drawn on both surfaces ───────────────────────────────────────────
-
-def test_the_drawer_draws_close_and_remove_for_EVERY_open_card_and_edit_only_for_the_boards():
-    controls = PANEL.split("function _bcontrols(c, where){")[1].split("\nfunction ")[0]
-    assert "${on.ask}('close')" in controls and "${on.ask}('remove')" in controls
-    assert "c.started ?" in controls, "Remove is offered on a card the factory has taken up"
-    assert "w.note" in controls and "w.ask_remove" in controls and "w.ask_close" in controls, (
-        "the words are the page's own instead of the card's, in the project's language")
-    close_at = controls.index("${on.ask}('close')")
-    assert "c.opened_by_product" not in controls[controls.index("const edit"):close_at].split(
-        "\n")[-1], "Close is hidden behind who opened the card again"
-
-
-def test_the_board_drawer_writes_through_the_two_floor_rows():
-    board = PANEL.split("async function boardCardClose(){")[1].split("\n}")[0]
-    assert 'act("card_remove"' in board and 'act("card_close"' in board
-    assert "prompt(" not in board, "the confirmation went back to a browser prompt"
-
-
-def test_the_product_view_opens_a_card_and_writes_through_ITS_row():
-    view = PANEL.split("async function pvBoardLoad(){")[1].split("function pvDocSearch(")[0]
-    assert 'act("product_board"' in view and 'act("product_withdraw_card"' in view
-    assert '_bcontrols(c,"product")' in view, "the product view draws a second set of controls"
-    assert "cards===null" in view and "!cards.length" in view, (
-        "an unreadable board and an empty one are drawn as the same thing")
-
-
-# ── the product view, EXECUTED: a person opens their card and closes it from the card ──────────
-
-def test_the_product_view_is_DRIVEN_open_the_card_close_it_from_the_card_see_the_answer_there():
-    """The issue's acceptance test, on the page's own functions under node: the list is drawn, the
-    card opens with both controls and the sentence saying what they do, the reason is typed in the
-    card, the row is `product_withdraw_card` with that reason, and the product role's answer stays
-    on the card — which, closed now, offers no control. The rows themselves are proven above."""
-    import json
-
-    from tests.test_a_refusal_is_not_an_answer import run
-
-    words = {"close": "Close card", "remove": "Remove from the board", "confirm": "Confirm",
-             "cancel": "Cancel", "reason": "Why? (one line)", "ask_close": "Closing keeps it.",
-             "ask_remove": "Removing deletes it.", "note": "Close or remove asks it to, from here"}
-    card = {"ref": "7", "readable": True, "title": "A monthly report", "body": "asked",
-            "state": "open", "column": "Backlog", "opened_by_product": "request",
-            "started": False, "removes": True, "words": words}
-    stubs = ("let _prod={project:'acme'},_bd={};"
-             "let _pv={board:undefined,boardMsg:'',card:null,ask:null,said:null};"
-             f"const CARD={json.dumps(card)};const acts=[];"
-             "async function act(name,params){acts.push([name,params]);"
-             "if(name==='product_withdraw_card'){CARD.state='closed';"
-             "return {ok:true,message:'closed #7 — it leaves the list of work.',data:{}}}"
-             "const cards=CARD.state==='open'?[{ref:'7',title:CARD.title,column:'Backlog'}]:[];"
-             "return {ok:true,message:'',data:{cards,card:params.card?CARD:null}}}")
-    got = run("nodes['#pvBoard']=node();await pvBoardLoad();"
-              "const listed=nodes['#pvBoard'].innerHTML;"
-              "await pvCardOpen('7');const opened=nodes['#pvBoard'].innerHTML;"
-              "pvCardAsk('close');const asking=nodes['#pvBoard'].innerHTML;"
-              "_pv.ask.reason='filed twice';await pvCardClose();"
-              "return {listed,opened,asking,after:nodes['#pvBoard'].innerHTML,acts}",
-              "pvBoardLoad", "pvCardOpen", "pvCardRead", "pvCardAsk", "pvCardClose",
-              "paintPvBoard", "_bcontrols", "pvAdjustBlock", "pvAcceptBlock", "pvQueueBlock",
-              stubs=stubs)
-
-    assert 'data-r="7"' in got["listed"] and "A monthly report" in got["listed"], got["listed"]
-    assert "Close card" in got["opened"] and "Remove from the board" in got["opened"]
-    assert "Close or remove asks it to, from here" in got["opened"], "no sentence under the card"
-    assert "Closing keeps it." in got["asking"] and 'id="pv_reason"' in got["asking"], (
-        "the confirmation is not drawn in place, with the reason typed in the card")
-    assert ["product_withdraw_card", {"project": "acme", "number": "7", "reason": "filed twice",
-                                      "remove": False}] in got["acts"], got["acts"]
-    assert "closed #7 — it leaves the list of work." in got["after"], (
-        "the product role's answer did not stay on the card")
-    assert "Close card" not in got["after"], "a closed card still offers to be closed"
 
 
 # ── the product role SEES the removal: its board is another process's snapshot ──────────────────

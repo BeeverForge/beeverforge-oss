@@ -32,15 +32,15 @@ beeverforge init          # press Enter twice: your code and your tickets live H
 `init` writes a file for this deployment. Answered with its defaults it asks for no credential at
 all — the two axes read `local`, and the file says in words what that means.
 
-The `runtime` extra is the library the durable engine's worker runs on, and the panel's page needs
-it as well; `run` and `poll` work without it. `beeverforge up` starts the engine and its worker
+The `runtime` extra is the library the durable engine's worker runs on; the API, `run` and `poll`
+work without it. `beeverforge up` starts the engine and its worker
 only when both the extra and the `temporal` binary are here, and names whichever one is missing.
 
 The file also says where the three things `up` starts are: `TEMPORAL_ADDRESS` (the engine),
 `TEMPORAL_UI_URL` (the engine's UI, what the panel's **Engine ↗** links open) and
-`BEEVERFORGE_PANEL_URL` (the panel, what every card link points at). `up` starts each one on the
+`BEEVERFORGE_PANEL_URL` (the core's API, and what every card link points at). `up` starts each one on the
 port its line names and hands the same address to everything it starts, so moving one — 8080 is
-the usual collision — is editing that one line. `beeverforge up --panel-port 9000` moves the panel
+the usual collision — is editing that one line. `beeverforge up --panel-port 9000` moves the core
 for one run. A line `up` cannot start on, such as an engine on another machine, is refused in a
 sentence; `beeverforge doctor` checks that all three answer.
 
@@ -93,11 +93,24 @@ beeverforge poll myapp
 In progress while the agent works, In review when the pull request is open, Needs Review while it
 waits for a person to review or merge it, **Done** when the merge lands and nothing follows it.
 
-The panel shows the same thing in a browser, including the Board and the pull request:
+The panel shows the same thing in a browser, including the Board and the pull request. It is a
+repository of its own, [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel):
+the compose stack runs its image, and this door, which needs no Docker, runs its development server
+in front of the core. That needs Node 24 LTS and npm. Start the core, then, in a clone of that
+repository:
 
 ```bash
-beeverforge serve        # http://localhost:8787
+beeverforge serve        # the API on http://localhost:8787; `beeverforge up` starts it too
 ```
+
+```bash
+npm run setup
+PANEL_API=http://127.0.0.1:8787 npm run dev:live   # the panel on http://localhost:5173
+```
+
+It passes every API call, the streams and the sign-in to `PANEL_API`, so the browser talks to one
+address, as it does through the image. Its README says the rest. The core serves no page: a card's
+link, which names port 8787, opens on the panel once you put its port in it.
 
 On the Board, **new card** opens a form with the sections above, and the box under it says what
 pickup would make of the card while you write it — the same gate `poll` runs, asked of the draft.
@@ -108,21 +121,6 @@ same question from a shell:
 beeverforge act card_check -p myapp -P title="Add a health endpoint" -P body="## Objective
 Serve 200 at /health"
 ```
-
-That page is the core's own. The panel rebuilt in React, which replaces it, is the image of a
-repository of its own, [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel), and this door
-does not run it: the compose stack does
-([ONBOARDING, the new panel](../ONBOARDING.md#the-new-panel)). To open it in front of
-`beeverforge serve` instead, run its development server from a clone of that repository, which
-needs Node 24 LTS and npm:
-
-```bash
-npm run setup
-PANEL_API=http://127.0.0.1:8787 npm run dev:live   # the panel on http://localhost:5173
-```
-
-It passes every API call, the streams and the sign-in to `PANEL_API`, so the browser talks to one
-address, as it does through the image. Its README says the rest.
 
 ## What happens to your working tree
 

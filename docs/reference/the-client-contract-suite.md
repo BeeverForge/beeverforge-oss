@@ -1,10 +1,9 @@
 # The client contract suite — checking a front end against a release
 
-A front end built on BeeverForge's API — the default panel, or a screen of your own — can prove,
-against a given release, that it and the API still agree. You declare what your client uses in a
-small manifest. The suite asks a running API for each of those things and holds every answer to
-what the release promises. It ships in the package, and the core's own tests hold the default
-front end to it, so it is the same test the default front end has to pass.
+A front end built on BeeverForge's API — the panel, or a screen of your own — can prove, against a
+given release, that it and the API still agree. You declare what your client uses in a small
+manifest. The suite asks a running API for each of those things and holds every answer to what the
+release promises. It ships in the package, and the core's own tests run it too (section 5).
 
 ```bash
 beeverforge conformance-client http://localhost:8787 --manifest my-client.json --token-env MY_TOKEN
@@ -141,9 +140,8 @@ docker run --rm --network host -v "$PWD/my-client.json:/my-client.json:ro" \
   beeverforge conformance-client http://localhost:8787 --manifest /my-client.json
 ```
 
-The panel the image serves answers the API with or without the default front end turned on
-(`BEEVERFORGE_DEFAULT_FRONT_END`), so a deployment that runs only your screens is checked the same
-way.
+The API answers with or without the panel in front of it, so a deployment that runs only your
+screens is checked the same way.
 
 ### In CI
 
@@ -176,33 +174,17 @@ jobs:
         run: beeverforge conformance-client http://localhost:8787 --manifest my-client.json --token-env CLIENT_TOKEN
 ```
 
-## 5. The default front end is held to the same suite
+## 5. The core runs the same suite
 
-The default front end's manifest is read from the page the package ships each time it is asked
-for (`beeverforge.conformance.front_end`), never written by hand. The routes are the addresses the
-page calls, with the method each call names, and the event kinds are the ones it compares a frame's
-`kind` with. So the page and the manifest cannot drift there.
-
-**The fields are the exception: they are a list kept by hand beside the reader** (`FIELDS` and
-`EVENT_FIELDS`), because the page reads a body through variables that a reading of its text cannot
-follow. The core's tests check that each name still appears in the page's code, and the suite that
-each is still declared by the model. A release that drops a listed field fails, naming it. A field
-the page reads and the list does not name is not checked. Without `--manifest`, the command checks a
-deployment against it. `python -m beeverforge.conformance.front_end` prints it, which is also a
-worked example of the shape.
-
-What cannot be read off the page's text is written so the run names it, never guessed: a call
-whose method is not a string literal in its own options (`mfetch(u, o)`, `method: m`, `{...o}`)
-has the method `?`, and an address whose route is itself a runtime value (`` `/api/${x}` ``) is
-written `/api/${…}`. Each fails `client.route`, naming the call, the way a call to a route the
-release does not have does. Only the reader may write them: in a manifest you write, the method
-`?` and a path with `${…}` are refused like any method or path the suite cannot read, exit 2.
+`tests/fixtures/a_front_end.json` is a manifest of a whole front end: 41 routes and 12 event
+kinds, with the fields it reads of each. It is what the core's own page called, up to release 0.4.0,
+kept when that page was deleted: a worked example of the shape at full size.
 
 `tests/test_a_client_checks_itself_against_the_release.py` runs the suite with that manifest
 against the app on every run of the core's suite: populated, holding nothing, and with a
 credential. `tests/test_the_client_suite_runs_against_a_running_server.py` starts
 `beeverforge serve` and runs the command against it over HTTP, the event stream included. A change
-to the API that takes away something the page calls, or a field the list names, fails there.
+to the API that takes away a route, a field or an event kind it names fails there.
 
 ## 6. What is not here
 

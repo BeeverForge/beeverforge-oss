@@ -79,7 +79,7 @@ class Installation:
         self.tokens = {who: secrets.token_urlsafe(24) for who in (REQUESTER, ADMIN)}
         run.secrets.update(self.tokens.values())
         ports = {name: run.world.free_port() for name in
-                 ("PANEL_PORT", "BEEVERFORGE_CORE_PORT", "TEMPORAL_PORT", "TEMPORAL_UI_PORT")}
+                 ("PANEL_PORT", "TEMPORAL_PORT", "TEMPORAL_UI_PORT")}
         self.url = f"http://localhost:{ports['PANEL_PORT']}"
         home = environ.get("HOME", "")
         self.env = {k: environ[k] for k in KEPT_ENVIRONMENT if environ.get(k)}

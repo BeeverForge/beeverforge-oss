@@ -31,8 +31,6 @@ client where the workflow is not the thing under test:
 from __future__ import annotations
 
 import asyncio
-import json
-import pathlib
 import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -82,8 +80,6 @@ deployment, tracker, board, engine = (slice_1.deployment, slice_1.tracker, slice
 #: a git repository the real `JobRunner` opens a pull request from
 repo = test_walking_skeleton.repo
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-PANEL = (ROOT / "beeverforge" / "api" / "panel.html").read_text(encoding="utf-8")
 
 #: The head the card's preview was built from — what the requester tried — and a later push.
 HEAD = "c0ffee1234567890abcdef1234567890abcdef12"
@@ -679,38 +675,6 @@ def test_an_operator_may_accept_from_the_product_view_and_a_stranger_may_not(
     assert accept.standing("acme", ref).by == "op-1" and job.signals == []
 
 
-def test_the_product_view_is_DRIVEN_the_card_says_this_is_it_and_the_click_carries_the_head():
-    from tests.test_a_refusal_is_not_an_answer import run
-
-    words = {"close": "Close card", "remove": "Remove", "confirm": "Confirm", "cancel": "Cancel",
-             "reason": "Why?", "ask_close": "c", "ask_remove": "r", "note": "n"}
-    card = {"ref": "7", "readable": True, "title": "Export the list", "body": "asked",
-            "state": "open", "column": "In review", "opened_by_product": "request",
-            "started": True, "removes": True, "words": words, "adjust": {"offered": False},
-            "accept": {"offered": True, "head": HEAD,
-                       "words": {"accept": "This is it — accept", "note": "If it is right."}}}
-    stubs = ("let _prod={project:'acme'},_bd={};"
-             "let _pv={board:undefined,boardMsg:'',card:null,ask:null,said:null,adjusting:null};"
-             f"const CARD={json.dumps(card)};const acts=[];"
-             "async function act(name,params){acts.push([name,params]);"
-             "if(name==='product_accept_change'){CARD.accept={offered:false};"
-             "return {ok:true,message:'recorded: #7, as you tried it',data:{}}}"
-             "return {ok:true,message:'',data:{cards:[{ref:'7',title:CARD.title,"
-             "column:'In review'}],card:params.card?CARD:null}}}")
-    got = run("nodes['#pvBoard']=node();"
-              "await pvCardOpen('7');const opened=nodes['#pvBoard'].innerHTML;"
-              "await pvAcceptSend();return {opened,after:nodes['#pvBoard'].innerHTML,acts}",
-              "pvCardOpen", "pvCardRead", "paintPvBoard", "_bcontrols", "pvAdjustBlock",
-              "pvAcceptBlock", "pvAcceptSend", "pvQueueBlock", stubs=stubs)
-
-    assert "This is it — accept" in got["opened"] and "If it is right." in got["opened"]
-    assert ["product_accept_change", {"project": "acme", "number": "7", "head": HEAD}] in (
-        got["acts"]), got["acts"]
-    assert "recorded: #7, as you tried it" in got["after"], "the answer did not stay on the card"
-    assert "This is it — accept" not in got["after"], (
-        "the server says nothing is left to accept, and the page still draws the button")
-
-
 # ── 6. the person merging sees it: floor, inbox, tech-lead ──────────────────────────────────────
 
 def _gate_job(issue: str = "7", **action) -> dict:
@@ -766,25 +730,6 @@ def test_the_inbox_shows_the_person_merging_who_accepted_and_on_which_head(
     row = next(r for r in TestClient(app).get("/api/inbox").json() if r["kind"] == "merge")
 
     assert row["accepted"]["said"] == f"accepted by {ASKER} on {HEAD[:7]}", row
-    # …and the page draws it on the item's own line, executed
-    from tests.test_a_refusal_is_not_an_answer import run
-
-    got = run(f"return inboxQuestion({json.dumps(row)})", "inboxQuestion")
-    assert got.endswith(f"— accepted by {ASKER} on {HEAD[:7]}"), got
-
-
-def test_the_floor_bar_draws_it_beside_the_gates_answers():
-    """The floor row, where it draws a human gate: the server's sentence, amber when stale."""
-    from tests.test_a_refusal_is_not_an_answer import run
-
-    gate = PANEL.split('parked.action.kind=="merge_wait"')[1].split("} else if(parked)")[0]
-    assert gate.index("gateAcceptedLine(parked)") < gate.index('data-k="merge"'), (
-        "the acceptance is not drawn where the person merging decides")
-    got = run("return {now:gateAcceptedLine({accepted:{said:'accepted by ana on c0ffee1',"
-              "current:true}}),old:gateAcceptedLine({accepted:{said:'s',current:false}}),"
-              "none:gateAcceptedLine({})}", "gateAcceptedLine")
-    assert "accepted by ana on c0ffee1" in got["now"] and "b-ok" in got["now"]
-    assert "b-warn" in got["old"] and got["none"] == ""
 
 
 def test_the_tech_lead_is_told_who_accepted_and_on_which_head():

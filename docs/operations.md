@@ -840,12 +840,13 @@ manifest step with the reason, instead of writing `main`.
 
 Where the durable engine already runs somewhere else (a hosted Temporal namespace, or one your
 platform team operates), the published `beeverforge-worker` image runs the worker **and** the
-panel in one long-lived container. The image's entry point is `tini -s --`, so the command is
-the container's `CMD`. It needs the engine's variables and a panel sign-in,
+core's API in one long-lived container. It serves no page: the panel is an image of its own, run in
+front of it. The image's entry point is `tini -s --`, so the command is
+the container's `CMD`. It needs the engine's variables and a sign-in,
 `BEEVERFORGE_PANEL_TOKEN` (or per-person `BEEVERFORGE_PANEL_TOKENS`), which is **required**: the
-panel listens on every interface of the container, and without a token the command refuses to
-start, by name, rather than serve an open panel. Publish the port on the host's loopback, as the
-compose stack does, unless you mean to expose the panel — and then put TLS in front of it:
+core listens on every interface of the container, and without a token the command refuses to
+start, by name, rather than serve an open API. Publish the port on the host's loopback, as the
+compose stack does, unless you mean to expose it — and then put TLS in front of it:
 
 ```bash
 docker run -d --restart on-failure -p 127.0.0.1:8787:8787 \
@@ -854,10 +855,10 @@ docker run -d --restart on-failure -p 127.0.0.1:8787:8787 \
   python -m beeverforge.cli worker --with-panel
 ```
 
-For a container that publishes no port and whose panel is reached from a sidecar in the same
-network namespace, hold the panel to the loopback with `--panel-host 127.0.0.1`. There the
+For a container that publishes no port and whose API is reached from a sidecar in the same
+network namespace, hold the core to the loopback with `--panel-host 127.0.0.1`. There the
 command starts without a token, but anything else in that network namespace then reaches an open
-panel, so pass the token there too:
+API, so pass the token there too:
 
 ```bash
 docker run -d --restart on-failure \
@@ -866,12 +867,12 @@ docker run -d --restart on-failure \
   python -m beeverforge.cli worker --with-panel --panel-host 127.0.0.1
 ```
 
-**In this mode the panel shares the worker's environment and its credentials.** Both processes
-start from the container's one environment, so the panel's HTTP process holds whatever the
+**In this mode the core shares the worker's environment and its credentials.** Both processes
+start from the container's one environment, so the core's HTTP process holds whatever the
 worker holds: the GitHub App key, the model credential, the engine's API key. Removing them from
-the panel's process alone would separate nothing: the two run as one user in one container, and
-the panel's process can read the worker's environment (`/proc/<pid>/environ`) and its files
-anyway. That is why the panel token is required here. Keep the container's environment to what
+the core's process alone would separate nothing: the two run as one user in one container, and
+the core's process can read the worker's environment (`/proc/<pid>/environ`) and its files
+anyway. That is why the token is required here. Keep the container's environment to what
 the worker uses, and leave out what it does not:
 
 - the forge credential it does not use: `BEEVERFORGE_BOT_TOKEN` when the GitHub App's three
@@ -884,16 +885,16 @@ the worker uses, and leave out what it does not:
 - the vendor credentials of a tracker no project uses (`AZURE_DEVOPS_PAT`, `JIRA_API_TOKEN`);
 - `TEMPORAL_API_KEY` against an engine that does not ask for one.
 
-To keep the panel's process away from the worker's processes, its files and the Docker socket,
-run the compose stack, where the worker and the panel are separate containers and only the worker
-mounts the socket. Both of its containers still read every row of `.env.compose`, the GitHub App
-key and the model credential included: the panel's process mints the token its pages read the forge
+To keep the core's process away from the worker's processes, its files and the Docker socket,
+run the compose stack, where the worker and the core are separate containers and only the worker
+mounts the socket. Both of these containers still read every row of `.env.compose`, the GitHub App
+key and the model credential included: the core's process mints the token it reads the forge
 with, and reads a document filed from the panel with the model. For Claude Code that is the first of
 these that is set: a `BEEVERFORGE_AGENT_TOKENS` pool, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`.
-Blanking the row it uses, for the panel, breaks that. Any other row you add to the file, an add-on's
-credential for the worker included, reaches the panel's container too.
+Blanking the row it uses, for the core, breaks that. Any other row you add to the file, an add-on's
+credential for the worker included, reaches the core's container too.
 
-`--panel-port` moves the panel off 8787. The two processes stop together: `docker stop` (a
+`--panel-port` moves the core off 8787. The two processes stop together: `docker stop` (a
 SIGTERM, which `tini` hands on) stops both and the container exits 0; when either one ends on its
 own, the other is stopped and the container exits with the status of the one that ended, so a
 restart policy sees it. With `TEMPORAL_ADDRESS` unset the command refuses to start, by name. It
@@ -936,10 +937,12 @@ on the new one). `docker compose down`, `stop` and `restart` cut it too, and
 ## Web panel (observability + management)
 
 ```bash
-beeverforge serve            # http://127.0.0.1:8787
+beeverforge serve            # the core's API, on http://127.0.0.1:8787
 ```
 
-A self-contained page (no build step) served by FastAPI. It reads the registry
+The panel is an image of its own in front of that API
+([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)), which the
+compose stack starts; the core serves no page. The API reads the registry
 (projects) and the job journal (what each job is doing, live via SSE) and triggers
 runs — it is a *view* over the journal, not a separate system. From the panel you
 can: register a project, trigger a job, watch the live event feed of the agent's

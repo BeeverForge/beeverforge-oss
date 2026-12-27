@@ -5,8 +5,7 @@ last N kept changes of the base branch — the numbers, filters and settings of 
 (`observability/lane_history.py`) — deterministic, no model, any language and nothing to declare.
 A card is taken to touch the hot paths of the directories it predicts, so two cards in one
 directory meet on the file most changes pass through; the scan reads the record, the board's lane
-reading carries the hot paths and how many cards waited behind each, and the panel's board draws
-them. A repository with too little history has none, a history that cannot be read gives none and
+reading carries the hot paths and how many cards waited behind each. A repository with too little history has none, a history that cannot be read gives none and
 says so, and neither is ever a refusal. A path the project declared as a derived file (#1303)
 holds no card at the start, hot or not, and a project with one lane reads and computes nothing new.
 """
@@ -14,7 +13,6 @@ holds no card at the start, hot or not, and a project with one lane reads and co
 from __future__ import annotations
 
 import asyncio
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -388,61 +386,6 @@ def test_the_board_reads_no_hot_paths_when_the_hold_is_off(
     monkeypatch.setattr(hot_paths, "read", must_not_read)
     shown = board_view.lane_of(shop.project, [], language="en")
     assert "hot_paths" not in shown
-
-
-def _panel_board(board: dict) -> str:
-    """The product page's board (`pvBoardLoad` / `paintPvBoard`) driven under node over its own
-    functions, with the server's board answer stubbed."""
-    from tests.test_a_refusal_is_not_an_answer import run
-
-    stubs = ("let _prod={project:'acme'},_bd={};"
-             "let _pv={board:undefined,boardMsg:'',lane:null,card:null,ask:null,said:null,"
-             "adjusting:null};"
-             "async function act(name,params){"
-             "return {ok:true,message:'',data:" + json.dumps(board) + "}}")
-    return run("nodes['#pvBoard']=node();await pvBoardLoad();return nodes['#pvBoard'].innerHTML",
-               "pvBoardLoad", "paintPvBoard", stubs=stubs)
-
-
-def test_the_panels_board_draws_the_hot_paths_and_the_cards_that_waited_behind_each():
-    board = {"cards": [{"ref": "7", "title": "A card", "column": "Backlog"}],
-             "lane": {"lane": 2, "hot_paths": [
-                 {"path": "api/schema.py", "waited": 3},
-                 {"path": "web/other.py", "waited": 1}]}}
-
-    html = _panel_board(board)
-
-    assert html.count("data-hot-paths") == 1, html
-    assert "<code>api/schema.py</code>" in html and "3 cards waited" in html, html
-    assert "<code>web/other.py</code>" in html and "1 card waited" in html, html
-    assert html.index("<code>api/schema.py</code>") > html.index('data-r="7"'), html
-
-
-@pytest.mark.parametrize("board", [
-    {"cards": [{"ref": "7", "title": "A card", "column": "Backlog"}],
-     "lane": {"lane": 2, "hot_paths": []}},
-    {"cards": [{"ref": "7", "title": "A card", "column": "Backlog"}],
-     "lane": {"lane": 1, "hot_paths": [{"path": "api/schema.py", "waited": 3}]}},
-    {"cards": [{"ref": "7", "title": "A card", "column": "Backlog"}],
-     "lane": {"lane": 2, "hold_overlap": False}},
-    {"cards": [{"ref": "7", "title": "A card", "column": "Backlog"}]},
-], ids=["no hot paths", "one lane", "hold off", "no lane reading"])
-def test_the_panels_board_draws_no_hot_path_list_without_hot_paths(board):
-    html = _panel_board(board)
-
-    assert "data-hot-paths" not in html and "Hot paths" not in html, html
-    assert "waited" not in html, html
-
-
-def test_the_panels_board_escapes_a_hot_path_with_angle_brackets():
-    board = {"cards": [],
-             "lane": {"lane": 2, "hot_paths": [
-                 {"path": "<img src=x onerror=alert(1)>", "waited": 0}]}}
-
-    html = _panel_board(board)
-
-    assert "<img" not in html and "&lt;img src=x onerror=alert(1)&gt;" in html, html
-    assert "no card waited" in html, html
 
 
 # ── a declared derived file does not hold a card at the start, hot or not ───────────────────────

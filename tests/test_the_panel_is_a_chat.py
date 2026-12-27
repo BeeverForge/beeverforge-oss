@@ -14,8 +14,8 @@ the handshake, real per-person credentials — against a durable engine stood in
 (`Conversations`): each message is numbered the way the workflow numbers it and answered by the
 worker's OWN turn function (`activities._conversation_turn`), with only the product module behind
 the engine replaced. The workflow's own `watch` query, and the page context crossing it into the
-turn, are driven on Temporal's test server. The page's rule — no clock on the product chat — is
-held over `panel.html`, and its frame handling is executed under node.
+turn, are driven on Temporal's test server. What a page does with the frames — no clock on the
+product chat, a capped backoff — is the panel's own to hold (BeeverForge/beeverforge-panel).
 """
 
 from __future__ import annotations
@@ -23,12 +23,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import re
-import shutil
-import subprocess
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import anyio
@@ -41,8 +37,6 @@ from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.memory.transcript import Turn
 from beeverforge.runtime.temporal.io import TurnInput
 
-ROOT = Path(__file__).resolve().parent.parent
-PANEL = (ROOT / "beeverforge/api/panel.html").read_text()
 SOCKET = "/api/product/stream"
 
 ANA, BRUNO, CARLA, BIA = "tok-ana", "tok-bruno", "tok-carla", "tok-bia"
@@ -795,187 +789,7 @@ async def test_the_conversation_numbers_what_it_heard_and_published_and_carries_
         await env.shutdown()
 
 
-# ── the page: no clock on the product chat ──────────────────────────────────────────────────────
-
-def _code() -> str:
-    page = re.sub(r"/\*.*?\*/", "", PANEL, flags=re.S)
-    return "\n".join(re.sub(r"(^|\s)//.*$", r"\1", line) for line in page.splitlines())
-
-
-CODE = _code()
-
-
-def _function(name: str) -> str:
-    at = CODE.find(f"function {name}(")
-    assert at >= 0, f"the panel has no function {name}"
-    start = at - 6 if CODE[max(0, at - 6):at] == "async " else at
-    depth = 0
-    for pos in range(CODE.index("{", at), len(CODE)):
-        if CODE[pos] == "{":
-            depth += 1
-        elif CODE[pos] == "}":
-            depth -= 1
-            if depth == 0:
-                return CODE[start:pos + 1]
-    raise AssertionError(f"could not find the end of panel function {name}")
-
-
-def _product_chat_functions() -> list[str]:
-    """Every function the product chat runs: the product page's own, and every `pchat…` one."""
-    own = ["bootProduct", "renderProduct", "askProduct", "answerStaged", "setScope",
-           "paintScope", "paintThread", "prodLook", "pageContext", "paintSessions",
-           "loadSessions", "paintDocuments"]
-    # the product owner's surface (#335) draws the same conversation: its pieces are held to
-    # the same rules — no clock, no key named — and run in the same harness
-    return (own + sorted(set(re.findall(r"function (pchat[A-Za-z]*)\(", CODE)))
-            + sorted(set(re.findall(r"function (pv[A-Z][A-Za-z]*)\(", CODE))))
-
-
-def test_the_product_chat_reads_on_NO_clock():
-    """No polling on the product page (#266 slice 5's first criterion). The thirty-second room
-    read, the five-second follow-up and the thread read they both made are gone; the one timer
-    the chat keeps is the reconnect's backoff, and it re-opens the socket — it reads nothing."""
-    for name in _product_chat_functions():
-        body = _function(name)
-        assert "setInterval" not in body, f"{name} reads the product chat on a clock"
-        assert "_CHAT_TICK" not in body, f"{name} runs on the chat's polling tick"
-        assert "product_thread" not in body, f"{name} re-reads the thread"
-        if "setTimeout" in body:
-            assert name == "pchatReopen" and "setTimeout(pchatConnect," in body, (
-                f"{name} schedules something other than the socket's reconnect")
-    for gone in ("loadThread", "watchRoom", "followUp"):
-        assert f"function {gone}(" not in CODE, f"{gone} came back"
-
-
-def test_the_product_page_boots_as_the_product_page_for_an_operator_too():
-    """An operator's credential may read the floor, and the floor's boot starts five timers — so
-    on the product page it would poll on the product chat's behalf. The page boots as what it is."""
-    boot = _function("boot")
-    route = "if(curProduct()!==null){ bootProduct(); return; }"
-    assert route in boot, "an operator's product page runs the floor's clocks"
-    assert boot.index(route) < boot.index("setInterval"), "the clocks start before the route"
-
-
-def test_the_backoff_is_capped_and_a_reconnect_catches_up_by_subscribing():
-    reopen, opened = _function("pchatReopen"), _function("pchatConnect")
-    assert "Math.min(PCHAT_BACKOFF_MS" in reopen and "Math.pow(2" in reopen
-    assert "pchatSubscribe()" in opened, "a socket that comes back never asks for the catch-up"
-
-
-def test_no_credential_is_put_in_the_product_sockets_address():
-    opened = _function("pchatConnect")
-    assert "/api/product/stream`" in opened
-    assert "token" not in opened, "the socket's URL carries the credential"
-
-
-def test_every_message_carries_the_page_it_was_written_on():
-    assert "context:pageContext()" in _function("pchatSay")
-
-
-def test_the_chat_is_on_every_page():
-    """The floor's boot mounts the chat, and every render follows the page to its project."""
-    assert "pchatBoot()" in _function("boot")
-    assert "pchatFollowPage()" in _function("render")
-    assert "pchatUse(" in _function("renderProduct")
-
-
 # ── the page's own functions, executed ──────────────────────────────────────────────────────────
-
-_PRELUDE = r"""
-const nodes={};function node(){const n={innerHTML:"",textContent:"",value:"",style:{display:""},
-  scrollTop:0,scrollHeight:0,classList:{on:new Set(),toggle(c,v){v?this.on.add(c):this.on.delete(c)},
-  contains(c){return this.on.has(c)},add(c){this.on.add(c)},remove(c){this.on.delete(c)}},
-  focus(){}};return n}
-function $(s){return nodes[s]||null}
-const document={cookie:"",querySelectorAll(){return[]},body:{insertAdjacentHTML(){}}};
-const localStorage={getItem(){return null},setItem(){}};
-const crypto={getRandomValues(b){for(let i=0;i<b.length;i++)b[i]=i;return b}};
-let location={pathname:"/",protocol:"http:",host:"panel.test"};
-let _streamsEnded={};const sent=[];
-let me=null;const window={innerWidth:1400,addEventListener(){}};
-function api(){return Promise.resolve([])}
-function loadRequirements(){}
-"""
-
-
-def _run(script: str, *, pathname: str, board: str = "") -> object:
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not on PATH — the page's JavaScript cannot be executed here")
-    esc = next(line for line in CODE.splitlines() if line.startswith("const esc="))
-    backoff = next(line for line in CODE.splitlines() if line.startswith("const PCHAT_BACKOFF_MS="))
-    state = CODE[CODE.index("let _pc="):]
-    state = state[:state.index(";") + 1]
-    surface = CODE[CODE.index("let _pv="):]
-    state += "\n" + surface[:surface.index(";") + 1]
-    names = ["curProject", "curProduct", "curLogs", "curBoard", *_product_chat_functions()]
-    program = "\n".join([_PRELUDE, esc, backoff, state, board,
-                         *(_function(n) for n in names if n not in ("bootProduct",
-                                                                    "renderProduct",
-                                                                    "prodLook",
-                                                                    "loadSessions")),
-                         f"location.pathname={json.dumps(pathname)};",
-                         # A SCRIPT MAY AWAIT (#402): the click that answers a proposal is async
-                         "Promise.resolve((async()=>{" + script + "})())"
-                         ".then(v=>console.log(JSON.stringify(v)))"])
-    done = subprocess.run([node, "-e", program], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr[-1500:]
-    return json.loads(done.stdout)
-
-
-def test_on_card_42s_page_the_context_names_card_42():
-    got = _run("_pc.project='books';return pageContext()", pathname="/p/books/card/42")
-    assert got == {"page": "card", "project": "books", "card": "42"}
-
-
-def test_the_card_open_in_the_boards_drawer_is_the_one_the_person_is_looking_at():
-    got = _run("_pc.project='books';return pageContext()", pathname="/p/books/board",
-               board="let _bd={project:'books',card:'7'};")
-    assert got == {"page": "card", "project": "books", "card": "7"}
-
-
-def test_a_page_of_another_project_names_no_card_to_this_chat():
-    got = _run("_pc.project='shop';return pageContext()", pathname="/p/books/card/42")
-    assert got == {"page": "board"}
-
-
-def test_the_catch_up_keeps_the_proposal_waiting_and_the_reading_rows_reports():
-    """A history frame repaints from the store; what the store cannot repaint stays — the report of
-    a reading row, and the buttons of a proposal waiting for this person's answer."""
-    got = _run("""nodes['#prodThread']=node();
-      pchatFrame({kind:'reply',text:'Registro isto?',type:'answer',
-                  options:{token:'tok-1',approve:'Registrar',reject:'Não'}});
-      _pc.items.push({who:'agent',label:'Triage',text:'three cards wait',local:true});
-      pchatFrame({kind:'history',turns:[{role:'agent',actor:'Nina',text:'Registro isto?'}]});
-      return {html:nodes['#prodThread'].innerHTML,staged:_pc.staged}""",
-               pathname="/product/books")
-    assert got["staged"]["token"] == "tok-1"
-    assert "Registrar" in got["html"], "the repaint took the sign-off buttons away"
-    assert "three cards wait" in got["html"], "the reading row's report vanished"
-
-
-def test_the_page_asks_for_the_room_or_its_own_and_never_names_a_key():
-    got = _run("""const s={readyState:1,send(x){sent.push(JSON.parse(x))}};
-      _pc.sock=s;_pc.project='books';_pc.room=true;pchatSubscribe();
-      _pc.room=false;pchatSubscribe();return sent""", pathname="/product/books")
-    assert got == [{"kind": "subscribe", "project": "books", "room": True},
-                   {"kind": "subscribe", "project": "books", "room": False}]
-
-
-def test_a_message_is_shown_at_once_and_marked_by_its_own_acknowledgement():
-    got = _run("""nodes['#prodThread']=node();
-      _pc.sock={readyState:1,send(x){sent.push(JSON.parse(x))}};_pc.live=true;_pc.project='books';
-      pchatSay('olá');const id=sent[0].id;
-      const before=nodes['#prodThread'].innerHTML;
-      pchatFrame({kind:'said',id,text:'olá',speaker:'ana',mine:true});
-      pchatFrame({kind:'ack',id,ok:true,text:'recebi sua mensagem'});
-      return {sent,before,after:nodes['#prodThread'].innerHTML,items:_pc.items.length}""",
-               pathname="/product/books")
-    assert got["sent"][0]["kind"] == "say" and got["sent"][0]["context"] == {
-        "page": "product", "project": "books"}
-    assert "sending…" in got["before"] and "recebi sua mensagem" in got["after"]
-    assert got["items"] == 1, "the page's own message was drawn twice"
-
 
 
 def test_a_queued_message_is_told_on_the_event_stream_to_its_sender_alone(chat, monkeypatch):

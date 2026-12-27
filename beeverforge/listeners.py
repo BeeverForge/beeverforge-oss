@@ -16,8 +16,7 @@ taught one consumer one address; the two sides still agreed only by coincidence.
 
 SO THE TABLE LIVES HERE AND EVERYTHING ELSE READS IT. It grew out of `preflight.PUBLISHED_PORTS`,
 which already named the three listeners and the variable that moves each port — and which only
-preflight read. `PUBLISHED_PORTS` is now derived from this table (`PUBLISHED_BY_COMPOSE`), so there
-is still one.
+preflight read. `PUBLISHED_PORTS` is now derived from `LISTENERS`, so there is still one table.
 
 THE STARTER SAYS WHAT IT STARTED. `started_by_up` resolves, from the deployment's own environment,
 the port each listener `beeverforge up` starts on AND the address every consumer is handed — one
@@ -122,17 +121,6 @@ PANEL = Listener("panel", "PANEL_PORT", 8787, ("BEEVERFORGE_PANEL_URL",), "http"
 #: the stack starts rather than after.
 LISTENERS: tuple[Listener, ...] = (PANEL, ENGINE_UI, ENGINE)
 
-#: The core behind the panel, on the compose stack alone (BeeverForge/beeverforge-panel#20,
-#: ADR-0059 D7). There the panel's image answers `PANEL_PORT` and passes every request on over the
-#: stack's own network, and the core keeps a published port beside it for one release, because
-#: moving that port onto `PANEL_PORT` is part of the way back (`way_back.py`). NO `reach_vars`:
-#: nobody is sent to it, every link names the panel. NOT IN `LISTENERS`: `beeverforge up` starts no
-#: such listener, its panel is the core.
-CORE = Listener("core", "BEEVERFORGE_CORE_PORT", 8786, (), "http")
-
-#: Every port `docker-compose.yml` publishes, which is what preflight has to find free.
-PUBLISHED_BY_COMPOSE: tuple[Listener, ...] = (*LISTENERS, CORE)
-
 #: The spellings of "this machine" a declaration may use. A name `up` cannot prove is this machine
 #: (a proxy, a tunnel's far end) is not in here, and is treated as somewhere else.
 _THIS_MACHINE = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -204,9 +192,9 @@ def _resolve(listener: Listener, env: Mapping[str, str], *, asked: int | None = 
             # the panel talking to the declared one while this one ran unused — the split.
             raise CannotHonour(
                 f"`{var}` is `{declared}`, which is not this machine, and `up` starts the "
-                f"{listener.name} HERE — the worker and the panel would talk to that one while "
+                f"{listener.name} HERE — the worker and the core would talk to that one while "
                 f"this one ran unused. Say `{var}={listener.local(at)}` to run it here, or pass "
-                f"`--no-engine` to serve the panel against the one you declared")
+                f"`--no-engine` to serve the core against the one you declared")
         # A URL A PERSON OPENS may be a name in front of this machine (a proxy, a tunnel). `up`
         # cannot know the mapping, so the declaration stands and the listener starts where the
         # port variable says.

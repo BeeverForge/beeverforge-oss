@@ -31,7 +31,7 @@ beeverforge init                              # the defaults: your code and your
 beeverforge project init myapp ~/code/myapp   # a path registers as itself — no owner, no board
 beeverforge doctor myapp                      # on this door, green IS the prerequisite list
 beeverforge box prove myapp                   # nothing is picked up until this is green
-beeverforge up                                # the panel, the worker and the durable engine
+beeverforge up                                # the API, the worker and the durable engine
 ```
 
 `init` answered with its defaults writes `~/.beeverforge/env` and asks for no credential at all:
@@ -39,11 +39,13 @@ the harness signs in as you, with the login it already has. `project init` scaff
 `.beeverforge/project.yaml` in your repository — commit it on your base branch, because that file
 is what the factory reads to know how to build and check your project.
 
-`up` serves the panel at `http://localhost:8787` — the Board, the job, the pull request. It starts
-the durable engine only when the `temporal` binary is on your PATH as well, and names whatever is
-missing. Without the engine everything attended still works — the panel, and
-`beeverforge poll myapp`, which takes what is in TO-DO one card at a time — and what waits for it
-is the human merge gate, park/resume and every deadline.
+`up` serves the API at `http://localhost:8787`, and no page: the panel, with the Board, the job and
+the pull request, is [a repository of its own](https://github.com/BeeverForge/beeverforge-panel),
+and the guide below says how to open it here. `up` starts the durable engine only when the
+`temporal` binary is on your PATH as well, and names whatever is missing. Without the engine
+everything attended still works — the API, and `beeverforge poll myapp`, which takes what is in
+TO-DO one card at a time — and what waits for it is the human merge gate, park/resume and every
+deadline.
 
 The whole door, including what happens to your working tree when a merge lands, is
 [docs/setup/one-machine.md](https://github.com/BeeverForge/beeverforge-oss/blob/main/docs/setup/one-machine.md).
