@@ -156,8 +156,8 @@ RUN sh /tmp/install-node.sh /usr/local && rm /tmp/install-node.sh
 # the layers above; uv/pnpm/yarn are the other managers the proposer recognises. Versions PINNED
 # for the same reason as the CLI below. dotnet/go/maven/cargo are deliberately NOT here — for a
 # stack beyond this floor the proof's remedy says so and `box.image` is the client's answer.
-RUN pip install --no-cache-dir uv==0.8.6 \
-    && npm install -g pnpm@10.14.0 yarn@1.22.22
+RUN pip install --no-cache-dir uv==0.13.4 \
+    && npm install -g pnpm@10.34.5 yarn@1.22.22
 
 # The agent executor. We run `claude -p` (CLI), never the Agent SDK. PIN the version: an
 # unpinned install drifts silently between builds (a cached layer once shipped an older CLI
