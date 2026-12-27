@@ -835,6 +835,25 @@ def merged_since(previous: str, ref: str, *, repo: str,
                         "pulls": by} for issue, by in closed.items()]}
 
 
+def merged_for(version: str, base: str, head: str, *, repo: str,
+               run: Callable[[list[str]], str] | None = None) -> dict:
+    """What the notes of the final `version` have to list, read again for its pull request: every
+    merge from the final before it to the commit where `head` leaves `base`.
+
+    Not to the tip of `base`: `main` may take a merge while the pull request waits, and that one
+    is the next version's."""
+    run = run or _command
+    numbers = tuple(int(part) for part in version.split("."))
+    tags = run(["git", "tag", "--list", "v*"]).split()
+    # THE FINAL BEFORE IT, not the newest: a run started again after the tag finds its own.
+    before = last_final([tag for tag in tags if (last_final([tag]) or numbers) < numbers])
+    if before is None:
+        raise Stop(f"the repository has no final release tag before {version}, so there is no "
+                   f"release its notes follow")
+    start = run(["git", "merge-base", base, head]).strip()
+    return merged_since("v{}.{}.{}".format(*before), start, repo=repo, run=run)
+
+
 def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
          merged: list[tuple[str, str, str]] | tuple = (), merge: int | None = None) -> Plan:
     """What tonight's run, or a hotfix started by hand, releases.
@@ -1782,6 +1801,17 @@ def main(argv: list[str] | None = None) -> int:
     opening.add_argument("version")
     opening.add_argument("--issue", default="", help="the release's tracking issue")
     opening.add_argument("--as", dest="author", default="", help="the release App's slug")
+    merging = commands.add_parser("merged", help="what a version's notes list, as the JSON "
+                                                 "`release_notes.py assemble --merged` takes")
+    merging.add_argument("version")
+    merging.add_argument("--base", default="origin/main", help="what the pull request goes into")
+    merging.add_argument("--head", default="HEAD", help="the pull request's branch")
+    listing = commands.add_parser("lists", help="CI, on every pull request: a release's own "
+                                                "lists exactly what merged")
+    listing.add_argument("--branch", required=True, help="the pull request's head branch")
+    listing.add_argument("--into", required=True, help="the pull request's base branch")
+    listing.add_argument("--base", required=True, help="the pull request's base commit")
+    listing.add_argument("--head", required=True, help="the pull request's head commit")
     owning = commands.add_parser("own", help="the review of a release's own pull request, as "
                                              "`key=value` lines")
     owning.add_argument("--title", required=True, help="the pull request's title")
@@ -1802,7 +1832,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         needs_repo = ("due", "plan", "go", "rerun", "labelled", "ci", "left", "published",
-                      "pull-request", "hotfix", "missed", "not-started", "track")
+                      "pull-request", "hotfix", "missed", "not-started", "track", "lists",
+                      "merged")
         if args.command in needs_repo and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "kind":
@@ -1902,6 +1933,25 @@ def main(argv: list[str] | None = None) -> int:
             print(published(args.tag, repo=repo))
         elif args.command == "push":
             _command(["git", "push", "origin", args.ref])
+        elif args.command == "merged":
+            print(json.dumps(merged_for(args.version, args.base, args.head, repo=repo)))
+        elif args.command == "lists":
+            version = args.branch.removeprefix("version/")
+            # A PATCH ON A RELEASE LINE CARRIES WHAT A PERSON PICKED, so its notes are not made of
+            # what `main` took. A development version and a candidate assemble no notes.
+            if version == args.branch or not _FINAL.match(version) \
+                    or args.into.startswith("release/"):
+                print(f"`{args.branch}` into `{args.into}` is not a final version made from "
+                      f"`{MAIN}`, so there is no list to check.")
+                return 0
+            with tempfile.TemporaryDirectory() as scratch:
+                listing = Path(scratch) / "merged.json"
+                listing.write_text(json.dumps(merged_for(version, args.base, args.head,
+                                                         repo=repo)), encoding="utf-8")
+                # NOT THROUGH `_command`, which keeps the end of what a command said: a difference
+                # is read whole.
+                return subprocess.run([sys.executable, str(Path(__file__).with_name(
+                    "release_notes.py")), "lists", version, "--merged", str(listing)]).returncode
         elif args.command == "own":
             # THE REPORT IS ONE LINE OF JSON, as the review's step outputs carry the model's.
             version, problems = own_pull_request(args.title, args.branch, args.base, args.head,
