@@ -7,6 +7,46 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.4.2 (2026-12-27)
+
+### New behaviour
+
+- **The integration contract attached to a release is written one entry a line.** `integration-contract.json` holds the same keys and values as before and is larger, so a script that compares the file byte by byte sees a difference once (#1699).
+
+### Fixes
+
+- **Jira cards remain readable when a heading has malformed attributes.** BeeverForge keeps the heading text and reads the sections that follow (#1672).
+- **Delivery updates look up their cards in one read of the board.** BeeverForge now finds the card titles and the split cards together, reducing the time it takes to prepare an update on a large board (#1681).
+
+### Security
+
+- **Rebuilt sandboxes include uv 0.13.4 and pnpm 10.34.5.** uv removes the emSign ECC Root CA - G3 certificate from its bundled trust store after the compromise of intermediate keys. pnpm fixes how it handles package paths during installation (#1678).
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.1
+
+- #1694 An evaluation kept outside this repository can ask the product role, in a pipeline that a person starts (pull request #1695)
+
+### Merged since v0.4.1
+
+- #1695 #1694: An evaluation kept outside this repository can ask the product role, issue #1694
+- #1672 Keep Jira cards readable when heading attributes are malformed
+- #1641 Fix the checkout and pip setup order in contributor onboarding
+- #1678 Update sandbox uv and pnpm to patched releases
+- #1681 Read the board once when preparing delivery news
+- #1699 The integration contract is written one entry a line
+
 ## 0.4.1 (2026-12-27)
 
 ### Fixes
