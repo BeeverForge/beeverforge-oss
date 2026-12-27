@@ -308,6 +308,30 @@ gitignored real list (`tests/.identity-forbidden.txt`) when a maintainer's machi
 list is optional on every run, a fork never holds it, and writing it in CI from a repository
 secret is a later, optional convenience rather than a gate.
 
+## Semantic review
+
+The BeeverForge Verification Lab (BVL) reviews every pull request that is not a draft, once CI's
+`test` has passed on its head. It reads the change against what was agreed, and leaves one comment
+with its findings and the check `BVL OSS Review` on the commit. Each push is reviewed again. While
+`test` is running or red, the review waits.
+
+What was agreed is a linked issue, or a comment on it, by somebody who can write to this repository
+or by the BeeverForge factory app. Without one, the pull request's own description counts when its
+author can write here, so say in it what the change has to do.
+
+`test` and `BVL OSS Review` are required on `main` and on `release/*`, and the rulesets take `BVL
+OSS Review` from the BVL's GitHub App (`bvl-beeverforge`) alone. Only a pass lets a merge through:
+changes requested, an inconclusive review and one that could not finish do not. The nightly
+release's own pull requests are reviewed like any other ([docs/RELEASING.md](docs/RELEASING.md)).
+
+A maintainer asks for another review in the BVL, on the repository's page, with **Review again**.
+What the review checks is edited there too, with versions.
+
+**The Opus review is off.** Its workflow, `.github/workflows/opus-semantic-review.yml`, is kept
+disabled for a while so that there is a way back: enable the workflow, require
+`opus/semantic-review` in both rulesets in place of `BVL OSS Review`, and revert the change that
+made the nightly release wait for `BVL OSS Review`.
+
 ## Licensing, and why there is no CLA to sign
 
 This project is Apache-2.0 (`LICENSE`), and **Apache-2.0 §5 already settles what happens to your
