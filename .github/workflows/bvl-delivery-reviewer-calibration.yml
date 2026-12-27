@@ -47,6 +47,8 @@ jobs:
             install -m 0755 claude "$RUNNER_TEMP/agent/bin/claude"
           )
           DISABLE_AUTOUPDATER=1 "$RUNNER_TEMP/agent/bin/claude" --version
+          # A version that does not know the model does not have its name: the job ends here.
+          grep -aqF claude-opus-5-6 "$RUNNER_TEMP/agent/bin/claude"
           echo "$RUNNER_TEMP/agent/bin" >> "$GITHUB_PATH"
           echo "DISABLE_AUTOUPDATER=1" >> "$GITHUB_ENV"
           # The model of the calibration recorded in tests/fixtures/review_calibration.

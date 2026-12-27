@@ -11,7 +11,9 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -133,6 +135,33 @@ def test_the_pipeline_asks_the_model_the_recorded_calibration_asked(ask, claude,
 
     assert ask(CHANGE)["model_used"] == recorded["model"]
     assert dict(settings)["BEEVERFORGE_HARNESS_REVIEWER"] == recorded["harness"]
+
+
+@pytest.mark.parametrize("program, code", [
+    (b"\x00claude-opus-5-5\x00claude-opus-5-6\x00", 0), (b"\x00claude-opus-5-5\x00", 1)])
+def test_the_pipeline_ends_at_a_claude_code_that_does_not_know_the_model(tmp_path, program, code):
+    """The pipeline's own line, run over a program that has the model's name and one that has not."""
+    [asks] = [line for line in _steps()["Install the agent"]["run"].splitlines()
+              if line.startswith("grep ")]
+    (tmp_path / "agent" / "bin").mkdir(parents=True)
+    (tmp_path / "agent" / "bin" / "claude").write_bytes(program)
+
+    ended = subprocess.run(["bash", "-ec", asks],
+                           env={"PATH": os.environ["PATH"], "RUNNER_TEMP": str(tmp_path)})
+
+    assert ended.returncode == code
+
+
+def test_what_the_installation_writes_in_the_checkout_is_ignored_by_git():
+    """`pip install -e .` writes the package's metadata beside it, and a round of a checkout with
+    changes is marked as one. Everything else the step writes is under `$RUNNER_TEMP`."""
+    name = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["name"]
+    written = [f"{name}.egg-info/PKG-INFO", f"build/lib/{name}/__init__.py"]
+
+    seen = subprocess.run(["git", "check-ignore", "--no-index", *written], cwd=ROOT,
+                          capture_output=True, text=True)
+
+    assert seen.stdout.split() == written, seen.stderr
 
 
 def test_the_pipeline_hands_the_credential_to_the_round_alone():
