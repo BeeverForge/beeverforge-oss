@@ -1,7 +1,8 @@
 """An evaluation kept outside this repository asks the delivery reviewer through
 `.bvl/delivery-reviewer.py`, which calls it as the calibration does (ADR-0071).
 
-Nothing is stood in for but the harness's program, which prints what the pinned CLI prints.
+Nothing is stood in for but the harness's program, which prints what the pinned CLI prints. The
+pipeline that runs the evaluation is read as GitHub reads it: its YAML, parsed.
 """
 
 from __future__ import annotations
@@ -9,14 +10,19 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests import claude_cli_output as cli
 
-ADAPTER = Path(__file__).resolve().parents[1] / ".bvl" / "delivery-reviewer.py"
+ROOT = Path(__file__).resolve().parents[1]
+ADAPTER = ROOT / ".bvl" / "delivery-reviewer.py"
+PIPELINE = ROOT / ".github" / "workflows" / "bvl-delivery-reviewer-calibration.yml"
+RECORDED = ROOT / "tests" / "fixtures" / "review_calibration"
 CRITERION = "The export lists every row"
 CHANGE = {
     "title": "Export the bookings", "objective": "A person downloads the bookings.",
@@ -107,3 +113,30 @@ def test_a_reviewer_that_was_not_asked_is_an_error_and_no_outcome(ask, claude, s
 
     with pytest.raises(RuntimeError, match=why):
         ask(CHANGE)
+
+
+def _steps() -> dict[str, dict]:
+    return {s["name"]: s for s in yaml.safe_load(PIPELINE.read_text())["jobs"]["evaluate"]["steps"]
+            if "name" in s}
+
+
+def test_the_pipeline_asks_the_model_the_recorded_calibration_asked(ask, claude, monkeypatch):
+    """Two measurements of the reviewer are compared only when one model answered both."""
+    recorded = json.loads(max(RECORDED.glob("*.json")).read_text())["reviewer"]
+    settings = re.findall(r'^echo "(\w+)=(.+)" >> "\$GITHUB_ENV"$',
+                          _steps()["Install the agent"]["run"], re.M)
+    claude(cli.stdout(cli.init_event(), cli.result_event("")))
+    for name in ("BEEVERFORGE_HARNESS_REVIEWER", "BEEVERFORGE_REVIEWER_MODEL"):
+        monkeypatch.delenv(name)
+    for name, value in settings:
+        monkeypatch.setenv(name, value)
+
+    assert ask(CHANGE)["model_used"] == recorded["model"]
+    assert dict(settings)["BEEVERFORGE_HARNESS_REVIEWER"] == recorded["harness"]
+
+
+def test_the_pipeline_hands_the_credential_to_the_round_alone():
+    """What it installs and what it downloads run without the credential of the model."""
+    assert [name for name, step in _steps().items() if "secrets." in json.dumps(step)] == [
+        "Run the round"]
+    assert ".bvl/delivery-reviewer.py" in _steps()["Run the round"]["run"] and ADAPTER.is_file()
