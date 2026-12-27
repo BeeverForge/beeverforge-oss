@@ -212,6 +212,13 @@ and the release goes on. When no merged pull request closes an issue, the sectio
 nightly reads each title with `gh api repos/…/issues/<n>` and hands the issues to `assemble` in
 the same `--merged` file.
 
+**The check `release-lists`** (`.github/workflows/release-note.yml`) proves both lists on the
+release's version pull request. It reads the history of `main` and GitHub again, up to the commit
+the pull request starts from, and fails with the lines that differ. The semantic review sees
+neither, so for these two lists it relies on this check. It fails too when somebody edits, before
+the merge, the title of an issue or of a pull request that is listed, or the description that
+closes an issue: run the release again.
+
 **`CHANGELOG.md`**, at the root of the repository, holds every version's notes, newest first, from
 0.1.0 on.
 

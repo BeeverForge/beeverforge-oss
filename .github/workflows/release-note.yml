@@ -6,13 +6,18 @@
 # the whole suite again for a label, or skip it, and a skipped job reports as passed: a label added
 # after a red run would have shown the suite green on the same commit.
 #
-# NO TOKEN BEYOND THE DEFAULT, AND NONE IS USED. The labels come from the event itself, and the
+# NO TOKEN BEYOND THE DEFAULT, AND `release-note` USES NONE. The labels come from the event itself, and the
 # files from the merge commit GitHub builds for the pull request, whose first parent is the base,
 # so a pull request from a fork, with a read-only token, is checked the same way.
 #
 # THE LOGIC IS A SCRIPT THE SUITE RUNS (`scripts/release_notes.py check`), for the reason
 # `scripts/collect-release-assets.sh` gives: a `run:` block can only be executed here.
 # `tests/test_a_release_is_noted_by_its_pull_requests.py` runs it with fake inputs.
+#
+# `release-lists` IS FOR A RELEASE'S OWN PULL REQUEST ALONE. Its notes end with every issue closed
+# and every pull request merged since the release before, and the semantic review cannot say that
+# those lists are complete: it is shown neither the history of `main` nor what GitHub links to it.
+# So the job reads both again and compares, and the review reads that this check passed.
 name: release-note
 
 on:
@@ -39,3 +44,26 @@ jobs:
         run: |
           git diff --name-status --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
           python3 scripts/release_notes.py check --labels "$LABELS" < "$RUNNER_TEMP/changed"
+
+  release-lists:
+    # A patch on a release line carries what a person picked, so its notes are not made of what
+    # `main` took.
+    if: startsWith(github.head_ref, 'version/') && !startsWith(github.base_ref, 'release/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # the history since the release before, and its tag
+          fetch-depth: 0
+
+      - name: the notes list exactly what merged since the release before
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/nightly_release.py lists --branch "$BRANCH" --base "$BASE" --head HEAD

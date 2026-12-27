@@ -2438,7 +2438,8 @@ def _step(job: dict, step_id: str) -> dict:
 
 def _runs() -> list[str]:
     """Every `run:` the release's workflows hold, parsed: a comment naming a command runs nothing."""
-    return [step["run"] for path in (WORKFLOW, ON_A_PULL_REQUEST, REVIEW)
+    return [step["run"] for path in (WORKFLOW, ON_A_PULL_REQUEST, REVIEW,
+                                     WORKFLOWS / "release-note.yml")
             for job in _workflow(path)["jobs"].values() for step in job["steps"] if "run" in step]
 
 
