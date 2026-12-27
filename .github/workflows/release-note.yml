@@ -57,8 +57,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          # the history since the release before, and its tag
+          # The merge commit, as above, and not the pull request's head: GitHub takes this file
+          # from the merge, and the script of a branch older than it has no such command. With the
+          # history since the release before, and its tag.
           fetch-depth: 0
 
       - name: the notes list exactly what merged since the release before
@@ -67,6 +68,7 @@ jobs:
           BRANCH: ${{ github.head_ref }}
           INTO: ${{ github.base_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: >-
           python3 scripts/nightly_release.py lists
-          --branch "$BRANCH" --into "$INTO" --base "$BASE" --head HEAD
+          --branch "$BRANCH" --into "$INTO" --base "$BASE" --head "$HEAD"

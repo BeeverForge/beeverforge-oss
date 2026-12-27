@@ -487,7 +487,9 @@ candidate, and for a night or a hotfix the workflow could not finish.
 
 ### 2. The version pull request
 
-A pull request on `main`, titled "The package declares x.y.z", with the label `no-release-note`:
+A pull request on `main` from the branch `version/x.y.z`, titled "The package declares x.y.z", with
+the label `no-release-note`. CI knows a release by that branch: under another name, `release-lists`
+passes without reading the notes. It holds:
 - the version line (the next patch for the nightly release and for a hotfix, the next minor for a
   minor made by hand), and `docs/reference/openapi.json` and
   `docs/reference/integration-contract.json` written again (see [Versions](#versions));

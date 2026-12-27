@@ -20,7 +20,6 @@ import pytest
 import yaml
 
 from tests import the_git_bed
-from tests.the_git_bed import git_bed  # noqa: F401 — the fixture, by name
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "release-note.yml"
@@ -28,6 +27,8 @@ SCRIPTS = ("nightly_release.py", "release_notes.py")
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or os.name == "nt",
                                 reason="the step is a bash command, and its `gh` a script")
+
+git_bed = the_git_bed.git_bed
 
 #: `gh api <path>`, answered from the file `GH_ANSWERS` names, and a 404 for anything else.
 GH = f"""#!{sys.executable}
@@ -113,16 +114,17 @@ class Release:
         return subprocess.run(["bash", "-e", "-c", script], cwd=self.repo, env=env,
                               capture_output=True, text=True, timeout=60)
 
-    def check(self, branch: str = "version/0.7.1",
-              into: str = "main") -> subprocess.CompletedProcess[str]:
-        """The job's step, as GitHub runs it on that branch's checkout."""
+    def check(self, branch: str = "version/0.7.1", into: str = "main",
+              head: str = "HEAD") -> subprocess.CompletedProcess[str]:
+        """The job's step, for the pull request whose head is `head`, in the checkout as it is."""
         [step] = [one for one in _job()["steps"] if "run" in one]
         return self.bash(step["run"], BRANCH=branch, INTO=into,
-                         BASE=_git(self.repo, "rev-parse", self.main))
+                         BASE=_git(self.repo, "rev-parse", self.main),
+                         HEAD=_git(self.repo, "rev-parse", head))
 
 
 @pytest.fixture
-def release(git_bed, tmp_path) -> Release:  # noqa: F811
+def release(git_bed, tmp_path) -> Release:
     return Release(git_bed, tmp_path)
 
 
@@ -139,9 +141,13 @@ def test_what_main_took_after_the_pull_request_started_is_the_next_version_s(rel
     release.notes(release.lists)
     _git(release.repo, "switch", "-q", release.main)
     _commit(release.repo, "Merged while the pull request waits (#9540)")
-    _git(release.repo, "switch", "-q", "version/0.7.1")
+    # the merge commit GitHub builds, which `actions/checkout` hands over
+    _git(release.repo, "switch", "-q", "--detach")
+    _git(release.repo, "merge", "-q", "--no-ff", "version/0.7.1", "-m", "the merge")
 
-    assert release.check().returncode == 0, "it asks for a merge the release does not carry"
+    done = release.check(head="version/0.7.1")
+
+    assert done.returncode == 0, f"it asks for a merge the release does not carry: {done.stderr}"
 
 
 def test_a_check_run_again_after_the_tag_still_reads_from_the_release_before(release):
@@ -212,13 +218,13 @@ def test_the_job_runs_on_every_pull_request_with_a_token_that_only_reads():
     assert "if" not in job
     assert job["permissions"] == {"contents": "read", "issues": "read", "pull-requests": "read"}
     [checkout] = [one for one in job["steps"] if str(one.get("uses", "")).startswith("actions/")]
-    assert checkout["with"] == {"ref": "${{ github.event.pull_request.head.sha }}",
-                                "fetch-depth": 0}
+    assert checkout["with"] == {"fetch-depth": 0}, "the merge commit, with the whole history"
     [step] = [one for one in job["steps"] if "run" in one]
     assert "if" not in step
     assert step["env"] == {"GH_TOKEN": "${{ github.token }}",
                            "BRANCH": "${{ github.head_ref }}", "INTO": "${{ github.base_ref }}",
-                           "BASE": "${{ github.event.pull_request.base.sha }}"}
+                           "BASE": "${{ github.event.pull_request.base.sha }}",
+                           "HEAD": "${{ github.event.pull_request.head.sha }}"}
 
 
 def test_the_notes_made_by_hand_as_the_document_says_pass(release):
