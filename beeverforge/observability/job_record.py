@@ -204,15 +204,15 @@ def record_gate_runs(*, project: object, issue: str) -> None:
     `extra` its limit, how it ended and the tests it counted.
 
     THE JOURNAL, because it holds every run, and a job's result only the ones it ends with. A row
-    has its event's time and is keyed by it, so reading the journal again writes nothing twice; a
-    store that cannot write by key is written as an ordinary row. A line that cannot be read is
-    skipped.
+    has its event's time and is keyed by it, so reading the journal again writes nothing twice. A
+    store that cannot write by key is given no rows: it would take the earlier runs again at each
+    reading. A line that cannot be read is skipped.
 
     `project` is a `Project`, whose journal is read, or a registered project's name. BEST-EFFORT."""
     import json
 
     from beeverforge.observability.metrics import KeyedSink, MetricRecord
-    from beeverforge.observability.registry import deployment_metrics_sink
+    from beeverforge.observability.registry import deployment_metrics_sink, metrics_sink_kind
     from beeverforge.paths import events_file
     from beeverforge.registry import ProjectRegistry
 
@@ -222,6 +222,11 @@ def record_gate_runs(*, project: object, issue: str) -> None:
         if not journal.is_file():
             return
         sink = deployment_metrics_sink()
+        if not isinstance(sink, KeyedSink):
+            log.info("the checks of %s#%s have no rows: the metrics store %r cannot write a row "
+                     "only if its key is absent; the job's journal holds every run",
+                     found.name, issue, metrics_sink_kind())
+            return
         for line in journal.read_text(errors="replace").splitlines():
             try:
                 event = json.loads(line)
@@ -237,10 +242,7 @@ def record_gate_runs(*, project: object, issue: str) -> None:
                 extra={"gate": gate, "limit_seconds": data.get("limit_seconds"),
                        "exit_code": data.get("exit_code"), "passed": bool(data.get("passed")),
                        "advisory": bool(data.get("advisory")), "tests": data.get("tests")})
-            if isinstance(sink, KeyedSink):
-                sink.record_if_absent(row, key=f"gate_run#{issue}#{ts}#{gate}")
-            else:
-                sink.record(row)
+            sink.record_if_absent(row, key=f"gate_run#{issue}#{ts}#{gate}")
     except Exception as exc:  # noqa: BLE001 — telemetry is additive; never fail the job
         log.info("the checks of %s#%s were not recorded (%s)",
                  getattr(project, "name", project), issue, str(exc)[:160])

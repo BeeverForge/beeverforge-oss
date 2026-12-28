@@ -147,11 +147,14 @@ class CountedTests(BaseModel):
     """How many tests a check ran and how they ended, as its tool's own summary said it
     (`orchestrator/tests_counted.py`). None is "the output did not say", never 0."""
 
+    #: the tests the run was to execute: pytest's `selected` figure when it prints one
     collected: int | None = None
     passed: int | None = None
     failed: int | None = None
     skipped: int | None = None
     errors: int | None = None
+    #: tests left out by a selection (`-k`, `-m`), which `collected` does not count
+    deselected: int | None = None
     #: whose summary was read: "pytest", "dotnet", "jest", "vitest"
     tool: str = ""
 

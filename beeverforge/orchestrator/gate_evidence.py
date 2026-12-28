@@ -30,6 +30,8 @@ def _counts(result: ValidationResult) -> str:
     ended = ", ".join(f"{n} {word}" for n, word in (
         (tests.passed, "passed"), (tests.failed, "failed"), (tests.skipped, "skipped"),
         (tests.errors or None, "errors")) if n is not None)
+    left_out = f" · {tests.deselected} deselected" if tests.deselected else ""
     if tests.collected is None:
-        return ended
-    return f"{tests.collected} tests: {ended}" if ended else f"{tests.collected} tests"
+        return f"{ended}{left_out}"
+    said = f"{tests.collected} tests: {ended}" if ended else f"{tests.collected} tests"
+    return f"{said}{left_out}"

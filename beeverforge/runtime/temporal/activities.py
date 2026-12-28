@@ -7662,7 +7662,14 @@ async def _record_outcome(inp: HoldSyncInput) -> str:
         return record_job_ending(project=inp.project, issue=inp.issue, state=inp.state,
                                  pr_url=inp.pr_url)
 
+    def _the_checks() -> None:
+        # the runs of the checks since the last attempt recorded, from the journal
+        from beeverforge.observability.job_record import record_gate_runs
+
+        record_gate_runs(project=inp.project, issue=inp.issue)
+
     await asyncio.to_thread(_the_row)     # never raises: telemetry is additive
+    await asyncio.to_thread(_the_checks)  # nor this
     try:
         recorded = await asyncio.to_thread(_write)
     except Exception as exc:  # noqa: BLE001 — the job ended; the record failing must not undo it

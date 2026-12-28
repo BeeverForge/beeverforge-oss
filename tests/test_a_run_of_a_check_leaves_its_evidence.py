@@ -20,7 +20,7 @@ from beeverforge.registry import Project, ProjectRegistry
 
 def _counts(**numbers):
     return {"collected": None, "passed": None, "failed": None, "skipped": None, "errors": None,
-            **numbers}
+            "deselected": None, **numbers}
 
 
 PYTEST_VERBOSE = """\
@@ -65,7 +65,13 @@ ANSI = ("\x1b[32m=================== \x1b[32m\x1b[1m7 passed\x1b[0m\x1b[32m in 0
 
 
 @pytest.mark.parametrize("output, tool, counts", [
-    (PYTEST_VERBOSE, "pytest", _counts(collected=125, passed=120, failed=0, skipped=2, errors=0)),
+    (PYTEST_VERBOSE, "pytest", _counts(collected=122, deselected=3, passed=120, failed=0,
+                                       skipped=2, errors=0)),
+    ("collected 9 items / 1 error / 2 deselected / 1 skipped / 7 selected\n"
+     "7 passed, 1 skipped, 2 deselected, 1 error in 1.00s\n", "pytest",
+     _counts(collected=7, deselected=2, passed=7, failed=0, skipped=1, errors=1)),
+    ("120 passed, 3 deselected in 3.21s\n", "pytest",
+     _counts(deselected=3, passed=120, failed=0, skipped=0, errors=0)),
     (PYTEST_QUIET, "pytest", _counts(passed=120, failed=0, skipped=2, errors=0)),
     (PYTEST_FAILURES, "pytest",
      _counts(collected=126, passed=120, failed=3, skipped=2, errors=1)),
@@ -173,6 +179,17 @@ def test_each_line_of_the_pull_request_carries_its_evidence():
     assert lines["old"] == before
 
 
+def test_a_line_says_the_deselected_after_the_outcomes_and_only_when_there_are_any():
+    def line(output):
+        return gate_evidence.said(_result(seconds=5.0, limit_seconds=60,
+                                          tests=tests_counted.read(output)))
+
+    some = line(PYTEST_VERBOSE)
+    assert "122 tests" in some and some.endswith("3 deselected")
+    assert "deselected" not in line(PYTEST_QUIET)
+    assert "deselected" not in tests_counted.read(PYTEST_QUIET).model_dump(exclude_none=True)
+
+
 def test_a_figure_the_tool_did_not_give_is_left_out():
     said = gate_evidence.said(_result(seconds=5.0, limit_seconds=90, tests=CountedTests(
         passed=4, errors=2, tool="pytest")))
@@ -236,6 +253,36 @@ def test_every_run_in_the_journal_is_a_row_and_is_written_once(store, project):
         "advisory": False, "tests": {"passed": 120, "failed": 0, "tool": "pytest"}}
     assert first[0]["extra"]["passed"] is False and first[0]["extra"]["tests"] is None
     assert store() == first
+
+
+def test_a_later_passs_runs_are_rows_when_the_job_ends(store, project):
+    import asyncio
+
+    from beeverforge.runtime.temporal import activities
+    from beeverforge.runtime.temporal.io import HoldSyncInput
+
+    sink = FileEventSink(events_file(project, "7"))
+    sink.emit(_event(BUILD, gate="test", exit_code=0, passed=True, seconds=724.0))
+    record_gate_runs(project="acme", issue="7")
+    sink.emit(_event(REPAIR, gate="test", exit_code=0, passed=True, seconds=610.5))
+
+    asyncio.run(activities.record_outcome(
+        HoldSyncInput(project="acme", issue="7", state="merged", note="")))
+
+    assert [(r["ts"], r["wall_s"]) for r in store()] == [(BUILD, 724.0), (REPAIR, 610.5)]
+
+
+def test_a_store_that_cannot_write_by_key_is_given_no_rows(store, project, monkeypatch):
+    from beeverforge.observability import registry
+
+    taken = []
+    monkeypatch.setattr(registry, "deployment_metrics_sink",
+                        lambda: SimpleNamespace(record=taken.append))
+    _journal(project)
+
+    record_gate_runs(project="acme", issue="7")
+
+    assert taken == []
 
 
 def test_a_job_with_no_journal_records_nothing(store, project):
