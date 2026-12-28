@@ -381,7 +381,7 @@ SENTENCES: list[tuple[str, str, str, str]] = [
      "code"),
     (stops.GATE_OUT_OF_TIME, ON_HOLD, "`test` was stopped after 30 minutes "
      "(`timeouts.gate_minutes` in `.beeverforge/project.yaml` gives it more). It did not say what "
-     "it found, before and after a repair pass", "project"),
+     "it found, so it names no failure of this change to repair", "project"),
     (stops.GATE_DID_NOT_RUN, ON_HOLD, "a gate could not run, so nothing was proven about this "
      "diff: `test` (command not found).", ""),
     (stops.GATE_DID_NOT_RUN, ON_HOLD, "a gate could not run, so nothing was proven about this "
