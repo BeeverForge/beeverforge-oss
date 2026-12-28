@@ -726,9 +726,12 @@ A_NEW_REVIEW_DECIDES = "a-new-review-decides-a-corrected-change"
 #: what it leaves is read as whole as a correction of its own. One asked for before the rule keeps
 #: the merge a person's to the job's end: its people were told that it is theirs.
 AN_ASKED_CHANGE_IS_READ_WHOLE = "a-change-asked-for-at-the-merge-is-read-whole"
-#: The answers of the merge gate that ask the factory for a change: in words, or as the comments
-#: people left on the pull request.
-_ASKS_FOR_A_CHANGE = ("adjust", "address")
+#: THE ANSWER OF THE MERGE GATE THAT ASKS THE FACTORY FOR A CHANGE IN WORDS. Only that one: its
+#: words are the asker's own, sealed with the answer, and they are handed to the review that
+#: decides (`_people_asked`). The answer that takes its words from the comments on the pull
+#: request (`address`) is not: those comments are whoever's wrote them, a bot's included, and the
+#: review is not told them, so what that pass leaves is a person's to merge, as it was.
+_ASKS_IN_WORDS = ("adjust",)
 #: A PROJECT THAT TAKES THE COMMIT THAT WAS READ (read-commit): how long a request the forge took
 #: is given to land before the pull request is read (1.2 to 1.4 s, measured), and how many requests
 #: that merged nothing make the card a person's.
@@ -3346,10 +3349,11 @@ class JobWorkflow:
 
     def _what_they_did_at_the_gate(self, gate: dict) -> None:
         """WHETHER AN ANSWER OF THE GATE KEEPS THE MERGE A PERSON'S WHATEVER A NEW REVIEW SAYS
-        (`_a_person_holds_it`). A Merge, a review they asked for, a discard: they are deciding it,
-        and it is theirs for good. A CHANGE THEY ASK FOR IS NOT: the factory makes it, so the new
-        review of what it leaves reads all of it again and decides, as after a correction of the
-        factory's own (ADR-0003, amended 2026-12-28). The Tech Lead's session asking is the same.
+        (`_a_person_holds_it`). A Merge, a review they asked for, a discard, a pass on the comments
+        of the pull request: they are deciding it, and it is theirs for good. A CHANGE THEY ASK FOR
+        IN WORDS IS NOT: the factory makes it, so the new review of what it leaves is told those
+        words, reads all of it again and decides, as after a correction of the factory's own
+        (ADR-0003, amended 2026-12-28). The Tech Lead's session asking is the same.
 
         It waited for a person whenever anybody had asked for anything: a change whose checks
         passed and whose new review approved it stood at its merge for days, with the cards behind
@@ -3357,7 +3361,7 @@ class JobWorkflow:
 
         PATCHED by the change asked for: one asked before the rule keeps the merge theirs, as its
         people were told, and so does every later one of that job."""
-        if gate.get("answer") in _ASKS_FOR_A_CHANGE:
+        if gate.get("answer") in _ASKS_IN_WORDS:
             self._changes_asked += 1
             self._asked_and_not_made = True     # until its pass comes back having made it
             if workflow.patched(f"{AN_ASKED_CHANGE_IS_READ_WHOLE}-{self._changes_asked}"):

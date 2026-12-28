@@ -15,9 +15,9 @@ PINNED HERE, on the real `JobWorkflow` in a time-skipping engine with the harnes
     commit goes in, nobody is asked; it leaves something to a person: they are told once, with why;
   * EVERY WAY A COMMIT NOBODY READ COULD GO IN that was thought of, each with its test (section 2;
     the list is in the mutation plan `1303_a_corrected_change_is_read_again`);
-  * a change somebody asks for at the gate is made by the factory too, and its review decides the
-    same way; what was asked for and not made, and anything else a person does at the gate, makes
-    the merge theirs, for good;
+  * a change somebody asks for in words at the gate is made by the factory too, and its review
+    decides the same way; what was asked for and not made, a pass on the pull request's comments,
+    and anything else a person does at the gate, makes the merge theirs;
   * a project that takes the branch is as it was, and so is a job whose pass began before the rule.
 """
 # ruff: noqa: F811 — fixtures, imported by name
@@ -1084,17 +1084,24 @@ async def test_a_change_asked_for_at_the_merge_goes_in_when_the_new_review_appro
     assert _notices() == [] and _tellings() == [], "somebody was told that the merge is theirs"
 
 
-async def test_comments_left_on_the_pull_request_are_a_change_asked_for_too(env):
-    """`address`: the same pass, with its words taken from the comments on the pull request. What
-    it leaves is read whole and its review decides, as when the change is asked for in words."""
+async def test_a_pass_on_the_comments_of_the_pull_request_leaves_the_merge_theirs(env):
+    """`address`: the pass takes its words from the comments on the pull request, which are
+    whoever's wrote them, and the review is not told them. What it leaves is read for a person and
+    decides nothing, as before the rule, and neither does the review of a repair after it."""
     async with _worker(env):
-        done = await head._merged(await _asked_for_a_change(env, through="address"))
-
-    assert done.state is JobState.MERGED and _commits() == [PUSHED] and _only_by_its_commit()
-    [passed] = head._ADJUSTS
-    assert (passed.source, passed.instruction) == (REVIEW_THREAD, "")
-    assert [r.first for r in head._READS] == [READ]
-    assert _notices() == [] and _tellings() == [], "somebody was told that the merge is theirs"
+        h = await _asked_for_a_change(env, through="address")
+        await _when(env, _readings)
+        await _looks_go_on(env)
+        [passed] = head._ADJUSTS
+        assert (passed.source, passed.instruction) == (REVIEW_THREAD, "")
+        [read] = head._READS
+        assert (read.first, read.asked) == ("", []), "a review nobody told what was asked decided"
+        assert _commits() == [] and gate._MERGED == []
+        gate._CI[0] = gate.RED
+        await _when(env, lambda: len(head._READS) == 2)
+        await _looks_go_on(env)
+        assert [r.first for r in head._READS] == ["", ""] and _commits() == []
+        await h.terminate("done")
 
 
 @WHO_ASKS

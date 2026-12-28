@@ -199,11 +199,11 @@ job in flight replays what it did before as it ran, and is under the rule from i
 Decided by the product owner on 2026-12-28. It narrows the list "What makes the merge a person's for
 good" of the amendment of 2026-12-19, below, in one entry: a change they asked for.
 
-**What was decided.** When somebody asks for a change at the merge of a card, in words or as the comments
-they left on the pull request, the factory makes it. What it leaves is read again whole by a new automatic
-review, from the commit the change was first read at, exactly as after a correction of the factory's own.
-If that review approves it and the project merges by itself, that commit goes in with nobody. It is the
-same whether a person asked or the Tech Lead's session did.
+**What was decided.** When somebody asks, in words, for a change at the merge of a card, the factory makes
+it. What it leaves is read again whole by a new automatic review, from the commit the change was first read
+at, exactly as after a correction of the factory's own. If that review approves it and the project merges by
+itself, that commit goes in with nobody. It is the same whether a person asked or the Tech Lead's session
+did.
 
 **Why.** With `merge_policy: auto` the project's owner has said that a change the review approves goes in
 by itself. A change that somebody asked one more thing of then waited for a person's merge whatever the
@@ -225,6 +225,10 @@ so what was asked is read as part of the card.
 - a change that was asked for and not made: the pass changed nothing, pushed nothing, or cannot say. They
   still wait for it, so no review of a later correction decides for them. The next change they ask for,
   once made, is read whole and decides again;
+- a change made from the comments left on the pull request (the answer that takes its words from the
+  forge). Those comments are whoever's wrote them, a bot's included, and the review that would decide is
+  not told them, so it cannot say whether they were answered. It stays as it was: read for a person, and
+  theirs to merge;
 - a Merge they gave, a review they asked for, an order or an answer they took back;
 - a push by somebody else, and a pull request the job found already open.
 
