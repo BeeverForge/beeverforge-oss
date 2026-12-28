@@ -353,7 +353,8 @@ class Timeouts(BaseModel):
 
     #: each command of `setup:`
     setup_minutes: int = Field(30, ge=1, le=120)
-    #: a gate of `validate:` that declares no `timeout_minutes` of its own
+    #: a gate of `validate:` that declares no `timeout_minutes` of its own. When every red gate only
+    #: reached its time, the card stops with no repair pass
     gate_minutes: int = Field(30, ge=1, le=120)
     #: the command that lists the project's tests
     inventory_minutes: int = Field(5, ge=1, le=60)
@@ -820,7 +821,7 @@ class Manifest(BaseModel):
     # Bounded repair loop (ADR-0001 D-12): on failed validation the agent gets up to
     # this many fix attempts before the job fails. 0 disables repair. Five since #1124: a repair
     # is checked on the tests it can have changed, not on the whole suite. The cost ceiling and
-    # the effort budget end the loop earlier.
+    # the effort budget end the loop earlier. Gates that only reached their time get none.
     repair_max_attempts: int = Field(5, ge=0, le=10)
 
     #: How long each step of a run is waited for on this project (`Timeouts`).

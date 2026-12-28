@@ -115,7 +115,7 @@ sequenceDiagram
 | Job activity timeout | **4 h** | Hard cap on a single job task | `start_to_close_timeout` |
 | Job heartbeat timeout | **120 s** | Worker dead → Temporal re-runs the activity (self-heal) | `heartbeat_timeout` |
 | Promotion activity timeout | **40 min** | Cap on a staging/prod deploy task | `start_to_close_timeout` |
-| Validation timeout | **30 min** | Cap on each gate of the project | `timeouts.gate_minutes` in the manifest |
+| Validation timeout | **30 min** | Cap on each gate of the project. When every red gate only reached it, the card stops with no repair | `timeouts.gate_minutes` in the manifest |
 
 All defaults; each is a one-line change.
 

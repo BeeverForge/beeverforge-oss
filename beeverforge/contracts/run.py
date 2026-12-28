@@ -143,6 +143,22 @@ class FailingTests(BaseModel):
     unread: str = ""
 
 
+class CountedTests(BaseModel):
+    """How many tests a check ran and how they ended, as its tool's own summary said it
+    (`orchestrator/tests_counted.py`). None is "the output did not say", never 0."""
+
+    #: the tests the run was to execute: pytest's `selected` figure when it prints one
+    collected: int | None = None
+    passed: int | None = None
+    failed: int | None = None
+    skipped: int | None = None
+    errors: int | None = None
+    #: tests left out by a selection (`-k`, `-m`), which `collected` does not count
+    deselected: int | None = None
+    #: whose summary was read: "pytest", "dotnet", "jest", "vitest"
+    tool: str = ""
+
+
 class ValidationResult(BaseModel):
     """One declared validation command, run by the platform (not the agent)."""
 
@@ -184,6 +200,15 @@ class ValidationResult(BaseModel):
     #: EVERYTHING IT PRINTED, for whoever is in the same walk: what is red on the base is cut out of
     #: it and held against it, and the last lines may not have the failure. It travels nowhere.
     whole: str = Field(default="", exclude=True, repr=False)
+    #: How long the command took as the factory saw it, on the wall the limit is applied to; None
+    #: when not measured, and so are the two below for a check that could not run. NOT SERIALIZED,
+    #: as `failures`, nor are they: a measurement is a record, kept by the job's journal, and no
+    #: part of a brief.
+    seconds: float | None = Field(default=None, exclude=True, repr=False)
+    #: The time it had.
+    limit_seconds: int | None = Field(default=None, exclude=True, repr=False)
+    #: The tests its output counted; None when it counted none.
+    tests: CountedTests | None = Field(default=None, exclude=True, repr=False)
 
     def __eq__(self, other: object) -> bool:
         """Two of them are one by what travels, so one that came back from a run's history is the

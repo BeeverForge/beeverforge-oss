@@ -38,6 +38,7 @@ import pytest
 
 from beeverforge.adapters.sandbox import WorktreeSandbox
 from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
+from beeverforge.adapters.sandbox.timeouts import timeout_result
 from beeverforge.contracts import AgentRunResult, JobState, Manifest
 from beeverforge.observability import NullEventSink
 from beeverforge.orchestrator import JobRunner, merge_conflict
@@ -446,6 +447,32 @@ def test_a_rebase_that_validated_red_uses_the_builds_own_repair_bound(tmp_path, 
     assert "no repair pass was made: the job is at its pass limit (its 0 repair attempt(s) are " \
         "used)" in result.note
     assert "`test` exited 1" in result.note
+
+
+@pytest.mark.parametrize("passes", [0, 1])
+def test_a_rebase_whose_gate_only_ran_out_of_time_gets_no_repair_and_no_second_build(
+        tmp_path, world, passes):
+    """At once, or after the pass that a failure it did name was given: what is short is its time,
+    and neither a pass nor another build of the card gives it any."""
+    builder = Builder([lambda ws, box: (ws.path / "tried.txt").write_text("x\n")])
+    runner, box, forge, tracker, origin = the_job(
+        tmp_path, world, base_files=POISONED, builder=builder, validate=NO_POISON)
+    runner._may_start_over = True
+    run = box.run
+
+    def out_of_time(**asked):
+        got = run(**asked)
+        late = NO_POISON["test"] in asked["command"] and got[0]
+        return (timeout_result(asked["command"], asked["timeout"], "")
+                if late and len(builder.briefs) == passes else got)
+
+    box.run = out_of_time
+
+    result = runner.run("#41")
+
+    assert _held(result) and not forge.merged and len(builder.briefs) == passes, result.note
+    assert result.stop.code == "gate-out-of-time" and result.hold_cause == PROJECT
+    assert "`timeouts.gate_minutes`" in result.note and not result.starts_over
 
 
 def test_a_rebase_red_on_tests_the_new_base_fails_too_gets_no_repair_pass(tmp_path, world):
