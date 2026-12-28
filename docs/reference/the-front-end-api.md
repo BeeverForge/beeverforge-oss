@@ -440,11 +440,16 @@ without the card. `per_param` names a parameter whose value changes the answer: 
 for what it resolves to with no parameter. `step_up: true` marks a row allowed only after the
 identity provider steps the person up.
 
-Without `project`, the read answers only the rows of the catalogue that name no project, from the
-deployment-wide grants; every other row is absent. An unknown project is 404 `{"detail": …,
-"code": "no_such_project"}`, in the routes' own sentence and naming nothing else; a project the
-caller may not see answers exactly the same way. A grant source the policy cannot read refuses
-the whole read with 503 `unavailable` — never a partial answer or "allowed".
+Without `project`, the read answers, from the deployment-wide grants, the rows of the catalogue that
+name no project and the rows that register the project they name: `project_add`, `project_init` and
+`product_start`. For those three it is the answer for a name nobody has registered yet, so a button
+that adds a project asks there; for a name already registered, ask with `project`. Every other row
+is absent, and a core older than this answer leaves those three out too.
+
+An unknown project is 404 `{"detail": …, "code": "no_such_project"}`, in the routes' own sentence and
+naming nothing else; a project the caller may not see answers exactly the same way. A grant source
+the policy cannot read refuses the whole read with 503 `unavailable` — never a partial answer or
+"allowed".
 
 `GET /api/v1/version` lists `reads` — the typed reads this core serves for the caller, including
 `"may"` and `"may_card"`. A front end reads `reads` once: it asks `GET /api/v1/may` only when

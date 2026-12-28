@@ -17891,6 +17891,7 @@ CATALOG: dict[str, ActionSpec] = {
             # `product/before_code.py`, where a reading that stopped at the catalogue's edge did not
             # see it, so a board credential could start a product until this said so
             installation=True,
+            registers_project=True,
             params={
                 "project": "the name of the project to register, e.g. `acme`",
                 "docs_repo": "its context repository, as its forge names it or by its clone "
@@ -19358,6 +19359,7 @@ CATALOG: dict[str, ActionSpec] = {
                       "language", "tracker", "options",
                       "enabled"),
             installation=True,
+            registers_project=True,
             params={
                 "options": "axis.key=value options for a first registration — `tracker.<key>`, "
                            "`forge.<key>` or `box.<key>`, the same keys the option verbs take "
@@ -19446,6 +19448,7 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project",),
             optional=("repo_path", "repo", "board_owner", "language", "provider", "reach_only"),
             installation=True,
+            registers_project=True,
             params={
                 "reach_only": "`true` from a door that cannot see the operator's paths (the panel, "
                               "#689): a checkout that is not there is skipped and said, never made",

@@ -5855,8 +5855,9 @@ async def what_a_caller_may_do(request: Request, project: str = "", card: str = 
 
     `roles` names every role the caller holds on that project, from every grant source; `actions`
     maps every catalogued row to its decision, the reason and the policy's own sentence. Without
-    `project`, only the rows that name no project answer, from the deployment-wide grants. A grant
-    source the policy cannot read refuses the whole read with 503, never a partial answer.
+    `project`, two kinds of row answer, from the deployment-wide grants: those that name no
+    project, and those that register the one they name, as `project_add` does. A grant source the
+    policy cannot read refuses the whole read with 503, never a partial answer.
     """
     from beeverforge.policy import authz
 
@@ -5914,7 +5915,7 @@ async def what_a_caller_may_do(request: Request, project: str = "", card: str = 
         card_out = ref
     out_actions: dict[str, dict[str, object]] = {}
     for row_name, spec in actions.CATALOG.items():
-        if proj is None and "project" in spec.parameters:
+        if proj is None and not spec.answers_without_a_project:
             continue
         got = actions.admit(spec, by=actor, project=proj.name if proj is not None else "",
                             project_grants=proj, on=on)

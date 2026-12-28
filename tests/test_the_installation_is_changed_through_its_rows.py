@@ -855,6 +855,22 @@ def test_a_row_that_writes_the_installation_is_declared_an_installation_row():
         "OPERATORS_LEVERS names a row that no longer writes the installation, or is declared one")
 
 
+@pytest.mark.whole_tree
+def test_a_row_that_registers_the_project_it_names_says_so_and_only_such_a_row():
+    """`GET /api/v1/may` without a project answers for these rows (`answers_without_a_project`),
+    so the declaration is read off what the runners write: a row that starts registering is asked
+    to say so, and one that acts on a registered project cannot slip into that answer."""
+    registers = {name for name, what in _catalog_writes().items() if "ProjectRegistry.add" in what}
+    declared = {name for name, spec in catalog.CATALOG.items() if spec.registers_project}
+
+    assert declared == registers, (
+        f"these rows register a project and do not say `registers_project=True`: "
+        f"{sorted(registers - declared)}; these say so and register none: "
+        f"{sorted(declared - registers)}")
+    assert "project_add" in registers, "the reading no longer sees the row that adds a project"
+    assert all("project" in catalog.CATALOG[name].required for name in declared), declared
+
+
 # ── 2. the administrator's, by every door ──────────────────────────────────────────────────────
 
 INSTALLATION = sorted(name for name, spec in catalog.CATALOG.items() if spec.installation)
