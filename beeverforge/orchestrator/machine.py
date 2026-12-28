@@ -136,12 +136,14 @@ from beeverforge.orchestrator import (
     conflict_record,
     derived_files,
     dotnet_tests,
+    gate_evidence,
     gate_on_base,
     integration,
     merge_conflict,
     read_again,
     session_tests,
     setup_failure,
+    tests_counted,
     unpushed,
 )
 from beeverforge.orchestrator.at_a_commit import run_at
@@ -570,6 +572,8 @@ _TESTS_SHOWN_OF_A_GATE = 3
 #: of the end of what it printed, which is where a runner says why.
 GATE_EVENT_TESTS = 50
 GATE_EVENT_TAIL_CHARS = 4000
+#: What a check is timed by
+_gate_clock = time.monotonic
 
 
 def _failing_gates(validations: list[ValidationResult]) -> list[ValidationResult]:
@@ -10741,7 +10745,9 @@ class JobRunner:
             # hangs must not hold the floor for the test timeout.
             timeout = gate_seconds(gate, self.manifest)
             with handed_to(self.sandbox):
+                began = _gate_clock()
                 rc, out = self.sandbox.run(workspace=ws, command=cmd, timeout=timeout)
+                seconds = round(_gate_clock() - began, 1)
             # THE SHELL'S VERDICT ON THE COMMAND, kept apart from the gate's verdict on the code.
             unrunnable = could_not_run(rc, out)
             # THE PROJECT'S CLASS CAN PROMOTE AN ADVISORY GATE TO BLOCKING, NEVER THE REVERSE — a
@@ -10762,6 +10768,10 @@ class JobRunner:
                         *gate_time(name, gate, self.manifest)) if timed_out(rc, out) else ""),
                 failing=dotnet_tests.of_a_gate(cmd, out) if rc != 0 and not unrunnable else None,
                 whole=out if rc != 0 else "",
+                # a check that could not run holds no measure
+                seconds=None if unrunnable else seconds,
+                limit_seconds=None if unrunnable else timeout,
+                tests=None if unrunnable else tests_counted.read(out),
             )
             results.append(vr)
             # WHAT A RED GATE SAID, KEPT (#1250): the command and `exit_code: 1` named nothing a
@@ -10776,6 +10786,10 @@ class JobRunner:
                            if tests else {})}
                 if whole := failures_said(said):
                     kept["failures"] = whole
+            if vr.seconds is not None:
+                kept.update(seconds=vr.seconds, limit_seconds=vr.limit_seconds)
+            if vr.tests is not None:
+                kept["tests"] = vr.tests.model_dump(exclude_none=True)
             self._emit(
                 ticket, "validation",
                 f"{name}: {'PASS' if vr.passed else ('COULD NOT RUN' if unrunnable else 'FAIL')}"
@@ -10783,7 +10797,8 @@ class JobRunner:
                 + (" · advisory" if advisory else "")
                 + (" · promoted by profile" if gate.advisory and not advisory else "")
                 + (" · only the tests the repair can have changed" if only else ""),
-                command=cmd, exit_code=rc, **kept,
+                command=cmd, exit_code=rc, gate=name, passed=vr.passed, advisory=advisory,
+                **kept,
             )
         return results
 
@@ -11006,7 +11021,8 @@ class JobRunner:
             # request — so if the line does not say it, nothing does.
             if v.unrunnable:
                 note += f" · could not run: {v.unrunnable}"
-            lines.append(f"- {mark} `{v.name}`: `{v.command}` (exit {v.exit_code}){note}")
+            lines.append(f"- {mark} `{v.name}`: `{v.command}` (exit {v.exit_code}){note}"
+                         f"{gate_evidence.said(v)}")
         known = [t for t in result.base_red if audit_on_base.advisories(t)]
         if tests := [t for t in result.base_red if t not in known]:
             lines += ["", "## Red on base",

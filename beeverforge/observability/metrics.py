@@ -33,6 +33,8 @@ log = logging.getLogger("beeverforge.metrics")
 MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "agent_loop",
                      # One time a change met its base at the merge step, and how it ended (#1303)
                      "conflict",
+                     # One run of one of the project's checks: its time, limit and test counts
+                     "gate_run",
                      "message", "channel_message",
                      # A card's preview, live or ended (ADR-0050) — written by the worker that
                      # started it and read by the panel, which holds no docker socket.
