@@ -114,9 +114,8 @@ COMPOSERS = {
                           language=lang)
         for other in (None, b) for linked in (True, False) for reasoned in (True, False)],
     "card_corrected": lambda a, b, lang: [
-        voice.card_corrected(number=a, existed=existed, noted=noted, criteria_removed=removed,
-                             language=lang)
-        for existed in (True, False) for noted in (True, False) for removed in (True, False)],
+        voice.card_corrected(number=a, existed=existed, noted=noted, language=lang)
+        for existed in (True, False) for noted in (True, False)],
     "correction_refused": lambda a, b, lang: [
         voice.correction_refused(reason, number=a, column="Doing", language=lang)
         for reason in voice._CORRECTION_REFUSED],

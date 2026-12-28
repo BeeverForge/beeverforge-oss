@@ -6883,11 +6883,14 @@ class ProductModule:
         request or a defect had none, so a request written down wrong could only be closed and
         asked for again, losing its number and its thread.
 
-        WHAT IS REPLACED, AND WHAT GOES WITH IT. `text` replaces the section that holds what was
+        WHAT IS REPLACED, AND WHAT STAYS. `text` replaces the section that holds what was
         asked (`O que foi pedido`) or what is happening (`O que está acontecendo`); `title` renames.
-        The criteria `refine` wrote were derived from the old text, so they are removed with it and
-        the reply offers to write new ones: criteria describing a request that no longer exists are
-        what an agent would build. The card keeps the old text, in a comment.
+        NOTHING ELSE GOES WITH IT: the acceptance criteria, how each is proven and every other
+        section stay as they were, because a person may have agreed them and the text that replaces
+        another does not say otherwise. They were removed as written from the old text, and a card
+        lost nine agreed criteria to a correction that asked to keep them. The reply and the note
+        say that they stayed, so that whoever asked reads them against the new text. The card keeps
+        the old text, in a comment.
 
         NOT ONCE THE FACTORY HAS IT, for the reason `card_edit` refuses: an agent works from the
         text it read at pickup. A column this platform does not map refuses too: it cannot say.
@@ -6933,7 +6936,7 @@ class ProductModule:
             card_said,
             correction_note,
             correction_refused,
-            criteria_counted,
+            criteria_stay_said,
         )
 
         number = canonical_ref(number)
@@ -6948,8 +6951,7 @@ class ProductModule:
         bar = list(dict.fromkeys(" ".join(str(c).split())
                                  for c in _in_repository_terms(self, list(criteria or ()), home)
                                  if str(c).strip()))
-        # A TEXT THAT BRINGS ITS OWN CRITERIA GIVES THE BAR: they went out with the old ones,
-        # and the card was left with none
+        # A TEXT THAT BRINGS ITS OWN CRITERIA GIVES THE BAR, which replaces the one the card has
         text, its_own = _without_its_bar(text)
         bar = bar or its_own
         lang = getattr(self.project, "language", None)
@@ -7029,15 +7031,15 @@ class ProductModule:
             return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused("parts_unclear", number=number,
                                                          language=lang))
-        after, old_text, removed = _corrected(before, kind, text) if text else (before, "", None)
+        after, old_text, brought = _corrected(before, kind, text) if text else (before, "", {})
         after, parts_were = _with_the_parts(after, parts, kind, card.title or "")
+        parts_were = {**parts_were, **brought}
         old_bar: list[str] = []
         if bar:
-            # what it said before is read in the card, never in what the new text already cleared
-            after, old_bar = _with_the_bar(after, bar)[0], _with_the_bar(before, bar)[1]
-        if after != before:
-            # EACH PROOF STAYS BESIDE ITS OWN CRITERION: the fence is read by position
-            after = proofs_follow_their_criteria(before, after)
+            after, old_bar = _with_the_bar(after, bar)
+            if after != before:
+                # EACH PROOF STAYS BESIDE ITS OWN CRITERION: the fence is read by position
+                after = proofs_follow_their_criteria(before, after)
         if parts.get("criteria"):
             from beeverforge.product.authoring import with_proves_with
 
@@ -7060,14 +7062,14 @@ class ProductModule:
         title_changed = bool(title) and title != (card.title or "").strip()
         if not text_changed and not title_changed and not bar_changed and not parts_were:
             return WriteResult(ok=True, existed=True, ref=f"#{number}")
-        if not text_changed or bar:
-            removed = None      # a bar given is not criteria taken away
 
         from beeverforge.product.board import forget_board
 
         failed = correction_refused("failed", number=number, language=lang)
         landed = {"title_changed": title_changed, "residue": ""}
         also = also_on_it_said(also_on_it(before, after), lang)
+        if text_changed and not bar and _section_of(after, "Acceptance criteria"):
+            also = " ".join(filter(None, [also, criteria_stay_said(lang)]))
         # A CRITERION MOVED BETWEEN CARDS MAY BE LEFT ON NONE: said, never refused
         if bar_changed and parts.get("criteria"):
             also = " ".join(filter(None, [also, self._left_uncarried(card, tickets, before, bar)]))
@@ -7107,9 +7109,8 @@ class ProductModule:
             return correction_note(
                 kind=kind, actor=actor, old_text=old_text, old_title=card.title or "",
                 text_changed=text_changed, title_changed=bool(landed["title_changed"]),
-                criteria_removed=removed is not None, language=lang, agent_name=self._name(),
-                bar_changed=bar_changed, old_bar=old_bar, with_a_pass=at_the_gate,
-                parts_were=parts_were) + (f"\n\n{also}" if also else "")
+                language=lang, agent_name=self._name(), bar_changed=bar_changed, old_bar=old_bar,
+                with_a_pass=at_the_gate, parts_were=parts_were) + (f"\n\n{also}" if also else "")
 
         unnoted = correction_refused("unnoted", number=number, language=lang)
         if at_the_gate:
@@ -7159,11 +7160,7 @@ class ProductModule:
                 residue = " ".join(filter(None, [residue, unnoted]))
         if residue:
             return WriteResult(ok=True, ref=f"#{number}", detail=residue, also=also)
-        # A MEASURE, NOT A RESIDUE (`confirm._unfinished`): how many criteria went with the old
-        # text, which the reply turns into the offer to write new ones.
-        return WriteResult(ok=True, ref=f"#{number}",
-                           detail=("" if removed is None
-                                   else criteria_counted(removed, language=lang)), also=also)
+        return WriteResult(ok=True, ref=f"#{number}", also=also)
 
     def _left_uncarried(self, card, tickets, before: str, bar: list[str]) -> str:
         """The sentence naming the criteria of `card`'s requirement that no card carries once its
@@ -8486,34 +8483,33 @@ def may_narrow(body: str) -> bool:
     The one answer `parked_view`, `resume_parked` and the role's prompt share."""
     return filed_by_the_product_role(body) in _WHAT_WAS_ASKED
 
-#: The sections `_with_criteria` appends when `refine` writes criteria from a card's own text.
-_REFINED_FROM_THE_TEXT = ("Acceptance criteria", "Out of scope", "Open questions")
+#: The sections of a card that a text given for what was asked may bring with it, by the name the
+#: note says each with. Its criteria are read before (`_without_its_bar`).
+_BROUGHT_BY_A_TEXT = {"out_of_scope": "Out of scope", "questions": "Open questions"}
 
 
 def _as_said(text: str) -> str:
     return " ".join((text or "").split())
 
 
-def _corrected(body: str, kind: str, text: str) -> tuple[str, str, int | None]:
-    """`(new body, the text it replaced, criteria removed)` — `None` when there were none to remove.
+def _corrected(body: str, kind: str, text: str) -> tuple[str, str, dict[str, str]]:
+    """`(new body, the text it replaced, what each section the new text brings said before)`.
 
-    SURGERY (`_with_section`): only the section that holds what was asked is replaced, and the
-    sections a refine derived from it are removed. Everything else on the card stays as it was."""
-    from beeverforge.adapters.tracker.parse import parse_ticket_body
-
+    SURGERY (`_with_section`): only the section that holds what was asked is replaced. Everything
+    else on the card stays as it was, but a section the new text brings, which takes the place of
+    the card's own: a card with two would be read as saying both."""
     heading = _WHAT_WAS_ASKED[kind]
     old = _section_of(body, heading)
     old_text = old.split("\n", 1)[1].strip() if "\n" in old else ""
     # THE CARD KEEPS THE NAME IT WAS WRITTEN WITH (#429): a correction to a Portuguese card
     # rewrites its `## O que foi pedido`, never renames the section into another language
     named = old.split("\n", 1)[0].lstrip("#").strip() if old else heading
-    removed: int | None = None
-    if any(_section_of(body, section) for section in _REFINED_FROM_THE_TEXT):
-        removed = len(parse_ticket_body(id="", title="", body=body, repo="").acceptance_criteria)
-        for section in _REFINED_FROM_THE_TEXT:
+    were: dict[str, str] = {}
+    for name, section in _BROUGHT_BY_A_TEXT.items():
+        if (had := _section_of(body, section)) and _section_of(text, section):
+            were[name] = had.partition("\n")[2].strip()
             body = _without_section(body, section)
-    # THE OLD ONES GO FIRST: the new text may bring an out of scope of its own, and that one stays
-    return _with_section(body, heading, f"## {named}\n\n{text.strip()}"), old_text, removed
+    return _with_section(body, heading, f"## {named}\n\n{text.strip()}"), old_text, were
 
 
 def _without_its_bar(text: str) -> tuple[str, list[str]]:
@@ -8660,9 +8656,8 @@ def _with_the_parts(body: str, parts: dict, kind: str = "", title: str = "") -> 
     takes it away. It is a part of its own (`context`), REPLACED when it is given, alone or inside
     the new objective: put back beside the new one, the card told the builder both. A card of
     `kind` the classic pens wrote has no `Objective`: what was asked of it is its own section,
-    rewritten there, and ONLY THE PARTS GIVEN CHANGE. As a new `text` it took the criteria and the
-    out of scope away with it, which is the rule of a request said again. `title` is what the
-    builder is given as the objective of a card with no such section, and stays it."""
+    rewritten there, and ONLY THE PARTS GIVEN CHANGE. `title` is what the builder is given as the
+    objective of a card with no such section, and stays it."""
     were: dict = {}
     for name, ours in _PART_SECTIONS.items():
         if name not in parts and not (name == "objective" and parts.get("context")):
