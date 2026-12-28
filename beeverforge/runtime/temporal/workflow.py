@@ -721,6 +721,14 @@ A_PASS_ARMS_NOTHING = "a-pass-arms-nothing"
 #: commit that was read. A job with a pass that began before it keeps the older rule to its end: its
 #: people were told that the merge is theirs.
 A_NEW_REVIEW_DECIDES = "a-new-review-decides-a-corrected-change"
+#: THE MARKER OF A CHANGE ASKED FOR AT THE MERGE WHOSE NEW HEAD A NEW REVIEW DECIDES (ADR-0003,
+#: amended 2026-12-28), suffixed with the change asked for it is. The factory makes that change, so
+#: what it leaves is read as whole as a correction of its own. One asked for before the rule keeps
+#: the merge a person's to the job's end: its people were told that it is theirs.
+AN_ASKED_CHANGE_IS_READ_WHOLE = "a-change-asked-for-at-the-merge-is-read-whole"
+#: The answers of the merge gate that ask the factory for a change: in words, or as the comments
+#: people left on the pull request.
+_ASKS_FOR_A_CHANGE = ("adjust", "address")
 #: A PROJECT THAT TAKES THE COMMIT THAT WAS READ (read-commit): how long a request the forge took
 #: is given to land before the pull request is read (1.2 to 1.4 s, measured), and how many requests
 #: that merged nothing make the card a person's.
@@ -2434,6 +2442,16 @@ class JobWorkflow:
     _first_read: str = ""
     _no_review_decides: bool = False
     _owed: tuple[str, ...] = ()
+    #: WHAT A PERSON DID AT THE GATE THAT KEEPS THE MERGE THEIRS WHATEVER A NEW REVIEW SAYS
+    #: (`_what_they_did_at_the_gate`): anything but a change they asked for and the factory made.
+    #: How many changes were asked for there (the key of each one's marker), and whether one of
+    #: them is read as a correction of the factory's is.
+    _a_person_holds_it: bool = False
+    _changes_asked: int = 0
+    _an_asked_change_decides: bool = False
+    #: THE LAST CHANGE ASKED FOR THERE WAS NOT MADE (`_an_asked_pass_came_back`): they still wait
+    #: for it, so no review decides until a change they ask for is made.
+    _asked_and_not_made: bool = False
     #: whether such a review already gave the merge back to the factory: from then on a reading
     #: somebody asks for, which looks at less, merges nothing
     _was_corrected: bool = False
@@ -3308,16 +3326,51 @@ class JobWorkflow:
         return before
 
     def _a_new_review_decides(self) -> bool:
-        """WHETHER THE NEXT READING OF THIS CHANGE DECIDES ITS MERGE: the factory itself corrected a
-        change that had been reviewed (`THE_FACTORYS_CORRECTIONS`: a push by somebody else, or a
-        change a person asked for, is none of them) on a project that takes the commit that was
-        read, and no person has answered at its gate.
+        """WHETHER THE NEXT READING OF THIS CHANGE DECIDES ITS MERGE: the factory itself wrote to a
+        change that had been reviewed (`_the_factory_wrote_it`: a push by somebody else is not) on
+        a project that takes the commit that was read, and nothing a person did at its gate keeps
+        the merge theirs (`_what_they_did_at_the_gate`).
 
         WHY ONLY THERE. The job completes the commit that reading names, and the forge refuses any
         other. A merge armed on the forge takes the branch, whatever is pushed to it afterwards, so
         where the merge takes the branch the merge after a pass stays a person's."""
-        return (self._after_a_pass in THE_FACTORYS_CORRECTIONS and not self._no_review_decides
-                and not self._a_person_answered)
+        return (self._the_factory_wrote_it() and not self._no_review_decides
+                and not self._a_person_holds_it and not self._asked_and_not_made)
+
+    def _the_factory_wrote_it(self) -> bool:
+        """Whether what wrote to the change after its review is the factory's own work: one of its
+        corrections (`THE_FACTORYS_CORRECTIONS`), or a change somebody asked it for at the merge
+        under the rule that such a change is read whole (`_an_asked_change_decides`)."""
+        return self._after_a_pass in THE_FACTORYS_CORRECTIONS or (
+            self._after_a_pass == A_CHANGE_ASKED_FOR and self._an_asked_change_decides)
+
+    def _what_they_did_at_the_gate(self, gate: dict) -> None:
+        """WHETHER AN ANSWER OF THE GATE KEEPS THE MERGE A PERSON'S WHATEVER A NEW REVIEW SAYS
+        (`_a_person_holds_it`). A Merge, a review they asked for, a discard: they are deciding it,
+        and it is theirs for good. A CHANGE THEY ASK FOR IS NOT: the factory makes it, so the new
+        review of what it leaves reads all of it again and decides, as after a correction of the
+        factory's own (ADR-0003, amended 2026-12-28). The Tech Lead's session asking is the same.
+
+        It waited for a person whenever anybody had asked for anything: a change whose checks
+        passed and whose new review approved it stood at its merge for days, with the cards behind
+        it, for a click that added nothing to what the review had read.
+
+        PATCHED by the change asked for: one asked before the rule keeps the merge theirs, as its
+        people were told, and so does every later one of that job."""
+        if gate.get("answer") in _ASKS_FOR_A_CHANGE:
+            self._changes_asked += 1
+            if workflow.patched(f"{AN_ASKED_CHANGE_IS_READ_WHOLE}-{self._changes_asked}"):
+                self._an_asked_change_decides = True
+                return
+        self._a_person_holds_it = True
+
+    def _an_asked_pass_came_back(self, made: bool) -> None:
+        """WHETHER THE CHANGE SOMEBODY ASKED FOR AT THE MERGE WAS MADE. One that changed nothing,
+        pushed nothing, found its passes spent or cannot say leaves them waiting for it: the review
+        of a correction the factory makes afterwards reads a change that still lacks what they
+        asked, and decides nothing. The next change they ask for, once made, is what the factory
+        acts on, and its review decides again."""
+        self._asked_and_not_made = not made
 
     async def _what_was_given_before(self) -> list[str]:
         """WHAT PEOPLE GAVE TO THE HEAD A PASS MAY HAVE REPLACED, taken back: `order`, a Merge the
@@ -4340,6 +4393,7 @@ class JobWorkflow:
         if sealed:
             # A PERSON ANSWERED: what follows is theirs, not the Tech Lead's to precede
             self._a_person_answered, self._lead, self._re_review_said = True, None, ""
+            self._what_they_did_at_the_gate(gate)
             if words:
                 self._asks_here = ""
                 self._it_is_theirs = self._it_is_theirs or not answers_for_itself(
@@ -6640,6 +6694,7 @@ class JobWorkflow:
                                                               str(gate.get("head") or ""))
             # A PERSON ANSWERED: what is done from here is theirs, not the Tech Lead's to precede
             self._a_person_answered, self._lead = True, None
+            self._what_they_did_at_the_gate(gate)
             # …AND FROM HERE THE MERGE IS THEIRS, unless it was the Tech Lead's session that asked
             self._it_is_theirs = self._it_is_theirs or not answers_for_itself(
                 str(gate.get("by") or ""))
@@ -6861,6 +6916,8 @@ class JobWorkflow:
                                 **self._what_the_gate_says_of_passes(params),
                                 "note": adjusts_spent_note(params.adjust_passes,
                                                            self._factory_passes)}
+            if (held or {}).get("factory") is not True:
+                self._an_asked_pass_came_back(False)    # asked, and the project's passes are spent
             return None
         go, ended = await self._its_turn(params, result)
         if not go:
@@ -6921,6 +6978,8 @@ class JobWorkflow:
         if self._a_tree_holds_the_pass(passed, result, gate):
             self._a_pass_is_not_spent(against_a_person=against_a_person)  # no agent ran
             return passed
+        if (held or {}).get("factory") is not True:
+            self._an_asked_pass_came_back(passed.code_changed is True and not passed.not_pushed)
         if passed.not_pushed:
             # THE PUSH DOOR PUSHED NOTHING (a merge somebody armed is in the way, or the forge
             # did not say): the card says why, and it is not one of the passes
@@ -7287,7 +7346,7 @@ class JobWorkflow:
             await self._the_merge_is_a_persons(
                 params, result, pr_url, on_the_card=False,
                 requester=self._telling_held or "requester" in self._owed,
-                why=THE_NEW_REVIEW_LEFT_IT if self._after_a_pass in THE_FACTORYS_CORRECTIONS
+                why=THE_NEW_REVIEW_LEFT_IT if self._the_factory_wrote_it()
                 else self._after_a_pass or (AFTER_THE_WAIT if self._it_waited
                                             else A_CRITERION_SETTLED))
 

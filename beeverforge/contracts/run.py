@@ -465,8 +465,10 @@ AFTER_THE_WAIT = "after-the-wait"
 A_CRITERION_SETTLED = "settled"
 THE_NEW_REVIEW_LEFT_IT = "read-again"
 #: THE FACTORY'S OWN CORRECTIONS of a change that had been reviewed. Where the project takes the
-#: commit that was read, a new review of what one left decides its merge; anything else that writes
-#: to the change, and anything a person did at its gate, leaves the merge theirs.
+#: commit that was read, a new review of what one left decides its merge, and so does the review of
+#: a change somebody asked for at the merge, which the factory makes too (ADR-0003, amended
+#: 2026-12-28: the job keeps which of its asked changes are under that rule). Anything else that
+#: writes to the change, and anything else a person did at its gate, leaves the merge theirs.
 THE_FACTORYS_CORRECTIONS = (A_REPAIR_PASS, A_PASS_AT_THE_MERGE, A_CRITERION_SETTLED)
 #: WHY THE FACTORY STOPPED ASKING FOR A MERGE NOBODY PUSHED TO: the forge refused it each time, the
 #: base requires no build any more, or its checks could not be read.
