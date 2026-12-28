@@ -11746,7 +11746,7 @@ async def record_job_metrics(inp: JobMetricsInput) -> None:
     # THE ROWS THEMSELVES ARE `observability/job_record.record_job`, because the ATTENDED driver
     # has to write exactly these and used to write none at all (see that module). What stays here
     # is this boundary's own business: the thread offload and the activity-level swallow.
-    from beeverforge.observability.job_record import record_job
+    from beeverforge.observability.job_record import record_gate_runs, record_job
 
     def _do() -> None:
         record_job(project=inp.project, issue=inp.issue, ts=inp.ts, state=inp.state,
@@ -11754,6 +11754,7 @@ async def record_job_metrics(inp: JobMetricsInput) -> None:
                    pr_url=inp.pr_url, knowledge=inp.knowledge, agent_runs=inp.agent_runs,
                    spent_turns=inp.spent_turns, effort_budget_turns=inp.effort_budget_turns,
                    lanes=inp.lanes, queue_position=inp.queue_position)
+        record_gate_runs(project=inp.project, issue=inp.issue)
 
     try:
         await asyncio.to_thread(_do)
