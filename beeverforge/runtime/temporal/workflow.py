@@ -2449,8 +2449,8 @@ class JobWorkflow:
     _a_person_holds_it: bool = False
     _changes_asked: int = 0
     _an_asked_change_decides: bool = False
-    #: THE LAST CHANGE ASKED FOR THERE WAS NOT MADE (`_an_asked_pass_came_back`): they still wait
-    #: for it, so no review decides until a change they ask for is made.
+    #: A CHANGE ASKED FOR THERE IS NOT MADE: from the asking until its pass comes back having made
+    #: it (`_an_asked_pass_came_back`). They still wait for it, so no review decides meanwhile.
     _asked_and_not_made: bool = False
     #: whether such a review already gave the merge back to the factory: from then on a reading
     #: somebody asks for, which looks at less, merges nothing
@@ -3359,17 +3359,23 @@ class JobWorkflow:
         people were told, and so does every later one of that job."""
         if gate.get("answer") in _ASKS_FOR_A_CHANGE:
             self._changes_asked += 1
+            self._asked_and_not_made = True     # until its pass comes back having made it
             if workflow.patched(f"{AN_ASKED_CHANGE_IS_READ_WHOLE}-{self._changes_asked}"):
                 self._an_asked_change_decides = True
                 return
         self._a_person_holds_it = True
 
     def _an_asked_pass_came_back(self, made: bool) -> None:
-        """WHETHER THE CHANGE SOMEBODY ASKED FOR AT THE MERGE WAS MADE. One that changed nothing,
-        pushed nothing, found its passes spent or cannot say leaves them waiting for it: the review
+        """WHETHER THE CHANGE SOMEBODY ASKED FOR AT THE MERGE WAS MADE. It is not from the moment
+        it is asked (`_what_they_did_at_the_gate`), so a pass that never came back, one a working
+        tree held, and one that found the project's passes spent leave it so without a word here.
+        One that changed nothing, pushed nothing or cannot say leaves them waiting too: the review
         of a correction the factory makes afterwards reads a change that still lacks what they
         asked, and decides nothing. The next change they ask for, once made, is what the factory
-        acts on, and its review decides again."""
+        acts on, and its review decides again.
+
+        SAID BEFORE `_the_pass_is_back`, which asks whether a new review decides in order to know
+        whether anybody is told before that review has read."""
         self._asked_and_not_made = not made
 
     async def _what_was_given_before(self) -> list[str]:
@@ -6916,8 +6922,6 @@ class JobWorkflow:
                                 **self._what_the_gate_says_of_passes(params),
                                 "note": adjusts_spent_note(params.adjust_passes,
                                                            self._factory_passes)}
-            if (held or {}).get("factory") is not True:
-                self._an_asked_pass_came_back(False)    # asked, and the project's passes are spent
             return None
         go, ended = await self._its_turn(params, result)
         if not go:
@@ -6957,6 +6961,8 @@ class JobWorkflow:
                               else once(adjust_pr)),
         )
         self._in_hand = None
+        if why == A_CHANGE_ASKED_FOR:
+            self._an_asked_pass_came_back(passed.code_changed is True and not passed.not_pushed)
         await self._the_pass_is_back(params, result, pr_url, passed, before, why)
         self._conflict_made += gate.get("source") == THE_BASE_MOVED
         if gate.get("source") == THE_BASE_MOVED and passed.code_changed is not True:
@@ -6978,8 +6984,6 @@ class JobWorkflow:
         if self._a_tree_holds_the_pass(passed, result, gate):
             self._a_pass_is_not_spent(against_a_person=against_a_person)  # no agent ran
             return passed
-        if (held or {}).get("factory") is not True:
-            self._an_asked_pass_came_back(passed.code_changed is True and not passed.not_pushed)
         if passed.not_pushed:
             # THE PUSH DOOR PUSHED NOTHING (a merge somebody armed is in the way, or the forge
             # did not say): the card says why, and it is not one of the passes

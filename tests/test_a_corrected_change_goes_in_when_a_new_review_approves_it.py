@@ -1143,6 +1143,55 @@ async def test_a_change_asked_for_again_and_made_is_read_whole_and_goes_in(env):
         done = await head._merged(h)
     assert done.state is JobState.MERGED and _commits() == [PUSHED] and _only_by_its_commit()
     assert [r.first for r in head._READS] == [READ]
+    assert _notices() == [] and _tellings() == [], "somebody was told that the merge is theirs"
+
+
+async def test_a_change_asked_for_again_whose_review_leaves_it_is_said_once_with_why(env):
+    """Whether it was made is known before anybody is told: the first one changed nothing and said
+    nothing; the second was made, so nobody hears until its review has read, and then they hear
+    that the review left it, once."""
+    after._ADJUST_SAYS.update(code_changed=False)
+    _ANSWERS[:] = [{"left_to_a_person": [A_TEST]}]
+    async with _worker(env):
+        h = await _asked_for_a_change(env)
+        await _looks_go_on(env)
+        assert head._READS == [] and _notices() == []
+        after._ADJUST_SAYS.update(code_changed=True)
+        await head._at_the_gate(h)
+        await answer_merge_gate(h, "adjust", "the two documents are still missing", "ana")
+        opening = len(after._TOLD)      # whoever asked for the card heard "ready for you" there
+        await _when(env, _notices)
+        await _looks_go_on(env)
+        assert _commits() == [] and gate._MERGED == []
+        assert [r.first for r in head._READS] == [READ]
+        assert _notices() == [JobWorkflow._the_operators_line(
+            after.JobParams(project="p", issue="12", language="en"), after.PR,
+            THE_NEW_REVIEW_LEFT_IT, False)]
+        assert len(after._TOLD) == opening + 1, "whoever asked for the card did not hear it once"
+        await h.terminate("done")
+
+
+async def test_a_change_asked_for_that_a_working_tree_held_is_made_on_resume_and_goes_in(env):
+    """The card's branch was checked out in another working tree, so the pass did not run and the
+    job parked. They still wait for what they asked: nothing is read and nothing goes in until the
+    resume runs that same pass, and what it leaves is read whole."""
+    after._ADJUST_SAYS.update(state=JobState.ON_HOLD, hold_cause="tree", merge_refused=True,
+                              code_changed=False, note="its branch is in another working tree")
+    async with _worker(env):
+        h = await _asked_for_a_change(env)
+
+        async def parked():
+            return await h.query(JobWorkflow.awaiting_action)
+
+        await gate._until("the job parked on the tree that holds its branch", parked)
+        assert head._READS == [] and _commits() == [] and gate._MERGED == []
+        after._ADJUST_SAYS.clear()      # the tree is freed
+        await h.signal(JobWorkflow.act_on_impediment, args=["resume", ""])
+        done = await head._merged(h)
+
+    assert done.state is JobState.MERGED and _commits() == [PUSHED] and _only_by_its_commit()
+    assert len(head._ADJUSTS) == 2, "the resume did not run the pass that was asked for again"
+    assert [r.first for r in head._READS] == [READ]
 
 
 async def test_a_correction_after_a_change_asked_for_is_read_whole_too(env):
@@ -1190,9 +1239,9 @@ async def test_a_change_asked_for_before_the_rule_keeps_the_merge_theirs_to_the_
                    data_converter=pydantic_data_converter).replay_workflow(then)
 
 
-#: A change at its merge that somebody asked one more change of, read for them and left to them, and
-#: a red build repaired after it: recorded on 8e5cca692, BEFORE a change asked for was read whole.
-#: A job that stood there when the rule was installed goes on as it was.
+#: A change at its merge that the Tech Lead's session asked one more change of, and then a person
+#: another, each read for them and left to them: recorded on 8e5cca692, BEFORE a change asked for
+#: was read whole. A job that stood there when the rule was installed goes on as it was.
 ASKED_BEFORE_THE_RULE = sorted((Path(__file__).parent / "fixtures"
                                 / "a_change_asked_for_before_the_rule").glob("*.json"))
 
@@ -1206,8 +1255,8 @@ async def test_a_job_asked_for_a_change_before_the_rule_replays(path):
 
 
 def test_the_histories_recorded_before_the_rule_are_there():
-    assert [p.stem for p in ASKED_BEFORE_THE_RULE] == ["a_person_asked",
-                                                       "the_tech_leads_session_asked"]
+    assert [p.stem for p in ASKED_BEFORE_THE_RULE] == [
+        "the_tech_leads_session_then_a_person_asked"]
 
 
 # ── 3b. anything else a person does at the gate makes the merge theirs ──────────────────────────
