@@ -73,6 +73,7 @@ from beeverforge.contracts.tech_lead import ITSELF
 from beeverforge.review import left as what_is_left
 from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import (
+    REVIEW_THREAD,
     THE_HEAD_MOVED,
     FiledDocuments,
     FileDocumentsInput,
@@ -1057,12 +1058,13 @@ WHO_ASKS = pytest.mark.parametrize("who", ["ana", ITSELF],
                                    ids=["a person", "the Tech Lead's session"])
 
 
-async def _asked_for_a_change(env, who: str = "ana"):
-    """A change at a person's merge, with its checks green, that `who` asks one more change of."""
+async def _asked_for_a_change(env, who: str = "ana", through: str = "adjust"):
+    """A change at a person's merge, with its checks green, that `who` asks one more change of: in
+    words (`adjust`), or as the comments left on its pull request (`address`)."""
     gate._CI[0], head._AUTO[0] = GREEN, False
     h = await gate._start(env.client)
     await head._at_the_gate(h)
-    await answer_merge_gate(h, "adjust", ASKED, who)
+    await answer_merge_gate(h, through, ASKED if through == "adjust" else "", who)
     return h
 
 
@@ -1082,6 +1084,19 @@ async def test_a_change_asked_for_at_the_merge_goes_in_when_the_new_review_appro
     assert _notices() == [] and _tellings() == [], "somebody was told that the merge is theirs"
 
 
+async def test_comments_left_on_the_pull_request_are_a_change_asked_for_too(env):
+    """`address`: the same pass, with its words taken from the comments on the pull request. What
+    it leaves is read whole and its review decides, as when the change is asked for in words."""
+    async with _worker(env):
+        done = await head._merged(await _asked_for_a_change(env, through="address"))
+
+    assert done.state is JobState.MERGED and _commits() == [PUSHED] and _only_by_its_commit()
+    [passed] = head._ADJUSTS
+    assert (passed.source, passed.instruction) == (REVIEW_THREAD, "")
+    assert [r.first for r in head._READS] == [READ]
+    assert _notices() == [] and _tellings() == [], "somebody was told that the merge is theirs"
+
+
 @WHO_ASKS
 async def test_what_the_review_of_a_change_asked_for_leaves_to_a_person_is_said_with_why(env, who):
     _ANSWERS[:] = [{"left_to_a_person": [A_TEST]}]
@@ -1096,10 +1111,13 @@ async def test_what_the_review_of_a_change_asked_for_leaves_to_a_person_is_said_
         await h.terminate("done")
 
 
-@pytest.mark.parametrize("pushed", [False, None], ids=["changed nothing", "cannot say"])
-async def test_a_change_asked_for_that_was_not_made_leaves_the_merge_theirs(env, pushed):
+@pytest.mark.parametrize("says", [
+    {"code_changed": False}, {"code_changed": None},
+    {"code_changed": True, "not_pushed": "Ana Souza set it to merge by itself, so nothing was pushed."},
+], ids=["changed nothing", "cannot say", "pushed nothing"])
+async def test_a_change_asked_for_that_was_not_made_leaves_the_merge_theirs(env, says):
     """They still wait for what they asked: no review of a later correction decides it for them."""
-    after._ADJUST_SAYS.update(code_changed=pushed)
+    after._ADJUST_SAYS.update(says)
     async with _worker(env):
         h = await _asked_for_a_change(env)
         await _looks_go_on(env)

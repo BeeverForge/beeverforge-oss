@@ -1,6 +1,6 @@
 # ADR 0003 — Autonomous merge on the current base
 
-- **Status:** Accepted; amended 2026-12-19 (#1303), and by ADR-0064 for more than one lane (#1324)
+- **Status:** Accepted; amended 2026-12-19 (#1303) and 2026-12-28 (a change asked for at the merge), and by ADR-0064 for more than one lane (#1324)
 - **Date:** 2026-07-16
 - **Relates to:** ADR-0001 [D-5] (generic worker), [D-12] (merge posture / bounded repair),
   ADR-0002 (execution budget)
