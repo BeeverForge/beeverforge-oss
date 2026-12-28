@@ -730,7 +730,9 @@ AN_ASKED_CHANGE_IS_READ_WHOLE = "a-change-asked-for-at-the-merge-is-read-whole"
 #: words are the asker's own, sealed with the answer, and they are handed to the review that
 #: decides (`_people_asked`). The answer that takes its words from the comments on the pull
 #: request (`address`) is not: those comments are whoever's wrote them, a bot's included, and the
-#: review is not told them, so what that pass leaves is a person's to merge, as it was.
+#: review is not told them, so what that pass leaves is a person's to merge, as it was. The same
+#: holds for a pass asked for in words that was also handed such comments
+#: (`_an_asked_pass_came_back`).
 _ASKS_IN_WORDS = ("adjust",)
 #: A PROJECT THAT TAKES THE COMMIT THAT WAS READ (read-commit): how long a request the forge took
 #: is given to land before the pull request is read (1.2 to 1.4 s, measured), and how many requests
@@ -3369,7 +3371,7 @@ class JobWorkflow:
                 return
         self._a_person_holds_it = True
 
-    def _an_asked_pass_came_back(self, made: bool) -> None:
+    def _an_asked_pass_came_back(self, made: bool, *, with_comments: bool) -> None:
         """WHETHER THE CHANGE SOMEBODY ASKED FOR AT THE MERGE WAS MADE. It is not from the moment
         it is asked (`_what_they_did_at_the_gate`), so a pass that never came back, one a working
         tree held, and one that found the project's passes spent leave it so without a word here.
@@ -3378,9 +3380,19 @@ class JobWorkflow:
         asked, and decides nothing. The next change they ask for, once made, is what the factory
         acts on, and its review decides again.
 
+        A PASS THAT WAS ALSO HANDED COMMENTS LEFT ON THE PULL REQUEST KEEPS THE MERGE A PERSON'S,
+        for good, as the answer that takes its words from them does (`address`). A pass asked for
+        in words carries the threads still open on the pull request beside those words
+        (`review/threads.beside`). They are whoever's wrote them, a bot's included, and the review
+        that would decide is told the words alone: it cannot say whether a comment was answered or
+        was where an edit came from. What came back says whether it was handed any: one answer for
+        each thread it was given (`RunResult.threads`), and none where nothing was pushed.
+
         SAID BEFORE `_the_pass_is_back`, which asks whether a new review decides in order to know
         whether anybody is told before that review has read."""
         self._asked_and_not_made = not made
+        if with_comments:
+            self._a_person_holds_it = True
 
     async def _what_was_given_before(self) -> list[str]:
         """WHAT PEOPLE GAVE TO THE HEAD A PASS MAY HAVE REPLACED, taken back: `order`, a Merge the
@@ -6966,7 +6978,8 @@ class JobWorkflow:
         )
         self._in_hand = None
         if why == A_CHANGE_ASKED_FOR:
-            self._an_asked_pass_came_back(passed.code_changed is True and not passed.not_pushed)
+            self._an_asked_pass_came_back(passed.code_changed is True and not passed.not_pushed,
+                                          with_comments=bool(passed.threads))
         await self._the_pass_is_back(params, result, pr_url, passed, before, why)
         self._conflict_made += gate.get("source") == THE_BASE_MOVED
         if gate.get("source") == THE_BASE_MOVED and passed.code_changed is not True:

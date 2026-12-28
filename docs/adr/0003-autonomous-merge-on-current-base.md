@@ -225,10 +225,11 @@ so what was asked is read as part of the card.
 - a change that was asked for and not made: the pass changed nothing, pushed nothing, or cannot say. They
   still wait for it, so no review of a later correction decides for them. The next change they ask for,
   once made, is read whole and decides again;
-- a change made from the comments left on the pull request (the answer that takes its words from the
-  forge). Those comments are whoever's wrote them, a bot's included, and the review that would decide is
-  not told them, so it cannot say whether they were answered. It stays as it was: read for a person, and
-  theirs to merge;
+- a change made from the comments left on the pull request: the answer that takes its words from the
+  forge, and a change asked for in words whose pass was also handed comments that somebody left open on the
+  pull request. Those comments are whoever's wrote them, a bot's included, and the review that would decide
+  is not told them, so it cannot say whether they were answered or were where an edit came from. It stays
+  as it was: read for a person, and theirs to merge;
 - a Merge they gave, a review they asked for, an order or an answer they took back;
 - a push by somebody else, and a pull request the job found already open.
 

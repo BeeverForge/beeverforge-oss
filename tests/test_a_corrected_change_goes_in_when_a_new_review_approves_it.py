@@ -1105,6 +1105,39 @@ async def test_a_pass_on_the_comments_of_the_pull_request_leaves_the_merge_their
 
 
 @WHO_ASKS
+async def test_a_change_asked_for_in_words_that_also_carried_the_comments_leaves_the_merge_theirs(
+        env, who):
+    """A pass asked for in words is also handed the comments still open on the pull request. They
+    are whoever's wrote them and the review is told the words alone, so what such a pass leaves is
+    read for a person and decides nothing, as a pass on the comments does. For good: neither the
+    review of a repair after it decides, nor that of the next change asked for in words, although
+    that one carried no comment."""
+    after._ADJUST_SAYS.update(threads=[{"id": "thread-1"}])    # one answer per thread it was given
+    async with _worker(env):
+        h = await _asked_for_a_change(env, who)
+        await _when(env, _readings)
+        await _looks_go_on(env)
+        [passed] = head._ADJUSTS
+        assert (passed.source, passed.instruction) != (REVIEW_THREAD, ""), "not asked in words"
+        [read] = head._READS
+        assert read.first == "", "a review that was not told the comments decided"
+        assert _commits() == [] and gate._MERGED == []
+        gate._CI[0] = gate.RED
+        await _when(env, lambda: len(head._READS) == 2)
+        await _looks_go_on(env)
+        assert [r.first for r in head._READS] == ["", ""] and _commits() == []
+        after._ADJUST_SAYS.clear()      # the next change asked for carries no comment
+        gate._CI[0] = GREEN
+        await head._at_the_gate(h)
+        await answer_merge_gate(h, "adjust", "the two documents are still missing", "ana")
+        await _when(env, lambda: len(head._READS) == 3)
+        await _looks_go_on(env)
+        assert [r.first for r in head._READS] == ["", "", ""]
+        assert _commits() == [] and gate._MERGED == []
+        await h.terminate("done")
+
+
+@WHO_ASKS
 async def test_what_the_review_of_a_change_asked_for_leaves_to_a_person_is_said_with_why(env, who):
     _ANSWERS[:] = [{"left_to_a_person": [A_TEST]}]
     async with _worker(env):
