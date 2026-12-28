@@ -1182,8 +1182,11 @@ VOCABULARY_PATH = "/api/v1/vocabulary"
 #: a browser discovers which surface to render for itself, and a page that cannot ask that would
 #: have to guess — which for a scoped credential means rendering the dashboard it may not read and
 #: filling it with 403s. The vocabulary is the words either surface renders with (#783): the same
-#: on every deployment of a version, but for the panel's name.
-_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH, "/api/v1/may")
+#: on every deployment of a version, but for the panel's name. The version read says, in `reads`,
+#: which typed reads this core serves, `may` among them: a credential that may make a read has to be
+#: able to learn that it is served (BeeverForge/beeverforge-panel#332). WHAT ELSE THAT READ SAYS IS
+#: STILL THE FLOOR'S, and it is the route that keeps it there (`deployment_version`).
+_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH, "/api/v1/may", health.VERSION_PATH)
 
 #: Path prefixes that belong to the product area. Everything else under `/api/` is the FLOOR, by
 #: default and on purpose: a route added later is out of a scoped credential's reach until
@@ -6598,12 +6601,21 @@ async def readyz() -> JSONResponse:
 
 
 @app.get(health.VERSION_PATH, **_reads(read_models.VersionRead))
-def deployment_version() -> dict:
+def deployment_version(request: Request) -> dict:
     """Which version this deployment runs: the package, the image, the kind of address the engine
     is reached at, and every add-on installed, with its distribution, version, axis and kind.
     `reads` lists the typed reads this core serves, so a front end asks a new read only when it is
-    listed."""
-    return {**health.version(), "reads": ["may", "may_card"]}
+    listed. A credential for the product area alone is answered `version` and `reads`, without the
+    other keys."""
+    # WHAT IS INSTALLED IS THE FLOOR'S TO READ. The caller is the one the gate admitted, and the
+    # question is the one the gate asks of a floor path, so a credential the floor refuses is told
+    # no more than this. The version is no secret of the floor's: `/openapi.json` says it to
+    # anybody. LEFT OUT, NEVER NULL: `image: null` says this process runs outside an image
+    subject = request.state.subject  # None on an open deployment, which scopes nobody
+    scopes = _scopes_of(subject) if subject is not None else None
+    said = (health.version() if scopes is None or actions.FLOOR in scopes
+            else {"version": __version__})
+    return {**said, "reads": ["may", "may_card"]}
 
 
 @app.get(factory_health.PATH, **_reads(read_models.HealthRead))

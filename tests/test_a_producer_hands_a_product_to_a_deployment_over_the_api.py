@@ -498,7 +498,7 @@ def test_a_mapped_producer_group_is_no_product_credential():
     f"/api/product/{NAME}/documents", f"/api/product/{NAME}/system",
     f"/api/product/{NAME}/search?q=a", f"/api/product/{NAME}/attachments",
     "/api/product/projects", f"/api/board/{NAME}", "/api/v1/may", "/api/projects",
-    f"/api/preview/{NAME}/1",
+    f"/api/preview/{NAME}/1", "/api/v1/version",
 ])
 def test_a_producer_reads_nothing_else_of_the_deployment(door, path):
     said = door.client.get(path, headers=PRODUCER)

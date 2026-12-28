@@ -5329,7 +5329,7 @@
     "/api/v1/version": {
       "get": {
         "summary": "Deployment Version",
-        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.\n`reads` lists the typed reads this core serves, so a front end asks a new read only when it is\nlisted.",
+        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.\n`reads` lists the typed reads this core serves, so a front end asks a new read only when it is\nlisted. A credential for the product area alone is answered `version` and `reads`, without the\nother keys.",
         "operationId": "deployment_version_api_v1_version_get",
         "responses": {
           "200": {
@@ -13853,7 +13853,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "VersionRead",
-        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client.\n`reads` lists the typed reads this core serves — an older client ignores it, and a client\nagainst a core without it keeps its own behaviour."
+        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client.\n`reads` lists the typed reads this core serves — an older client ignores it, and a client\nagainst a core without it keeps its own behaviour. A credential for the product area alone is\nanswered `version` and `reads`; the other keys are then left out, never null."
       },
       "VocabularyRead": {
         "properties": {

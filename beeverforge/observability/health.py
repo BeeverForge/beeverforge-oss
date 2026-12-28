@@ -15,7 +15,9 @@ THREE ANSWERS, AND WHAT EACH MAY COST:
     failing check is named, and only a check that failed; a supervisor reads 503.
   · `version()` — the package, the image, the kind of address the engine is reached at, and every
     add-on installed with its distribution, version, axis and kind. Behind the credential like the
-    rest of `/api/`, because which add-ons a deployment carries is a fact about the deployment.
+    rest of `/api/`, because which add-ons a deployment carries is a fact about the deployment:
+    the floor's, so a credential for the product area alone is told the version and nothing else
+    of it (`api/app.py::deployment_version`).
 
 WHAT READINESS MAY COST, AND THE ANSWER IS "LITTLE, AND NEVER SOMEBODY ELSE'S". It is asked by
 anybody, with no credential, as often as they like, so (review of #818, measured: 300 requests at
