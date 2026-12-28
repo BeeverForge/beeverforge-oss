@@ -36,7 +36,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from beeverforge import gitpin
 from beeverforge.adapters.tracker.base import CardInWork
@@ -1568,6 +1568,18 @@ def _loosened_by_hand(work: Work, meta: dict, changed: list[str], now: dict) -> 
     return loosened.said("".join(parts))
 
 
+def _only_a_persons(desk: Desk, paths: list[str]) -> list[str] | None:
+    """Which of `paths` only a person lets in: a pipeline definition, the project's own file for the
+    factory or a policy file. None when the list of protected paths could not be read."""
+    from beeverforge.policy import protected
+
+    manifest = _manifest(desk)
+    if protected.floor_unreadable(manifest):
+        return None
+    return sorted(set(protected.violations(list(paths), manifest))
+                  | {p for p in paths if limits.is_a_pipeline(p)})
+
+
 def _refuse_what_only_a_person_may_change(desk: Desk, ref: str, changed: list[str],
                                           tests: list[str]) -> None:
     """A pipeline, the manifest or a policy file is never pushed by the Tech Lead's hand: the
@@ -1575,15 +1587,11 @@ def _refuse_what_only_a_person_may_change(desk: Desk, ref: str, changed: list[st
     anybody reads it, and a merge already armed on the change never reads the new head again. The
     same rule as the merge's (`policy.protected`), applied BEFORE the push, where it can still stop
     it; and a change a merge is armed on takes no edit to a test either."""
-    from beeverforge.policy import protected
-
-    manifest = _manifest(desk)
-    if protected.floor_unreadable(manifest):
+    hits = _only_a_persons(desk, changed)
+    if hits is None:
         raise Refused("Not handed in: this installation could not read its own list of protected "
                       "paths, so nothing says what may be pushed. Nothing was pushed. "
                       "platform_fault with that, and ask_person.")
-    hits = sorted(set(protected.violations(list(changed), manifest))
-                  | {p for p in changed if limits.is_a_pipeline(p)})
     if hits:
         raise Refused(
             f"Not handed in: the bench changes {', '.join(hits[:8])}: a pipeline definition, the "
@@ -1750,6 +1758,123 @@ def _commit_and_push(desk: Desk, ref: str, work: Work, meta: dict, what_you_did:
                  loosens=loosens, head=head)
 
 
+def _on_the_bench(desk: Desk, number: str) -> tuple[str, Work]:
+    ref = _ref(desk, number)
+    work = _work(desk, ref)
+    if not work.meta() or not work.bench.is_dir():
+        raise Refused(f"#{ref} is not on your bench: `take` it first. Nothing was done.")
+    return ref, work
+
+
+def _inside_the_bench(work: Work, ref: str, path: str) -> str:
+    """`path` as it is called from the root of the card's bench. Taken as the session may spell it:
+    whole, as `take` lists it (`bench/<card>/…`) or from the bench's root. No link is followed and
+    git's own names are never touched."""
+    typed = str(path or "")
+    if not typed.strip() or "\0" in typed:
+        raise Refused("No path was given. Nothing was done.")
+    outside = Refused(f"`{typed}` is not inside the bench of #{ref}. Nothing was done.")
+    asked = PurePosixPath(typed)
+    if asked.is_absolute():
+        if not asked.is_relative_to(work.bench):
+            raise outside
+        parts = asked.relative_to(work.bench).parts
+    else:
+        parts = asked.parts[2:] if asked.parts[:2] == ("bench", ref) else asked.parts
+    walked: list[str] = []
+    for part in parts:
+        if part == "..":
+            if not walked:
+                raise outside
+            walked.pop()
+            continue
+        if part.lower() == ".git":
+            raise Refused(f"`{typed}` is git's own, and the bench holds files only. Nothing was "
+                          f"done.")
+        walked.append(part)
+        if os.path.islink(os.path.join(work.bench, *walked)):
+            raise Refused(f"`{typed}` goes through a symbolic link. Nothing was done.")
+    real = os.path.realpath(os.path.join(work.bench, *walked))
+    if not walked or not real.startswith(os.path.realpath(work.bench) + os.sep):
+        raise outside
+    return "/".join(walked)
+
+
+def _a_file_on_the_bench(work: Work, ref: str, path: str) -> str:
+    rel = _inside_the_bench(work, ref, path)
+    if not os.path.isfile(work.bench / rel):
+        raise Refused(f"`{rel}` is not a file on the bench of #{ref}. Nothing was done.")
+    return rel
+
+
+def _not_only_a_persons(desk: Desk, paths: list[str]) -> None:
+    """Asked before the bench is touched: `hand_in` refuses these, and a file taken away or moved
+    cannot be put back with the session's own edits."""
+    hits = _only_a_persons(desk, paths)
+    if hits is None:
+        raise Refused("This installation could not read its own list of protected paths, so "
+                      "nothing says what may be changed. platform_fault with that, and ask_person. "
+                      "Nothing was done.")
+    if hits:
+        raise Refused(f"{', '.join(hits)}: a pipeline definition, the project's own file for "
+                      f"the factory (`.beeverforge/project.yaml`) or a policy file, which only a "
+                      f"person changes. Nothing was done.")
+
+
+def _prune(work: Work, folder: Path) -> None:
+    """The folders left empty, up to the bench's root and never the root."""
+    while folder != work.bench:
+        try:
+            folder.rmdir()
+        except OSError:
+            return
+        folder = folder.parent
+
+
+def _bench_done(ref: str, act: str, said_so: str) -> Done:
+    """An edit of the bench, like the session's own: no try, no row the limits read, nothing on the
+    card. `hand_in` is what is counted and told."""
+    return Done(f"{said_so} `hand_in` carries it.", (Act(act, f"#{ref}", True, said_so),))
+
+
+def remove_from_bench(desk: Desk, number: str, path: str) -> Done:
+    """One file off the bench."""
+    ref, work = _on_the_bench(desk, number)
+    rel = _a_file_on_the_bench(work, ref, path)
+    _not_only_a_persons(desk, [rel])
+    try:
+        (work.bench / rel).unlink()
+    except OSError as exc:
+        raise Refused(f"`{rel}` could not be removed ({exc.strerror}). Nothing was done.") from exc
+    _prune(work, (work.bench / rel).parent)
+    return _bench_done(ref, "remove_from_bench", f"Removed `{rel}` from the bench of #{ref}.")
+
+
+def move_on_bench(desk: Desk, number: str, path: str, to: str) -> Done:
+    """One file of the bench under another name."""
+    ref, work = _on_the_bench(desk, number)
+    rel = _a_file_on_the_bench(work, ref, path)
+    new = _inside_the_bench(work, ref, to)
+    source, target = work.bench / rel, work.bench / new
+    if os.path.lexists(target):
+        raise Refused(f"`{new}` is already on the bench of #{ref}. Nothing was done.")
+    _not_only_a_persons(desk, [rel, new])
+    # A PATH GIT IGNORES IS NOT COMMITTED: `hand_in` would carry the file's removal and not the
+    # file, and the change would lose it with nobody having asked for that
+    if _git(work, "check-ignore", "-q", "--", new)[0] == 0:
+        raise Refused(f"`{new}` is a path git ignores in this repository, so `hand_in` would carry "
+                      f"the removal of `{rel}` and not the file. Nothing was done.")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(target)
+    except OSError as exc:
+        _prune(work, target.parent)
+        raise Refused(f"`{rel}` could not be moved to `{new}` ({exc.strerror}). Nothing was "
+                      f"done.") from exc
+    _prune(work, source.parent)
+    return _bench_done(ref, "move_on_bench", f"Moved `{rel}` to `{new}` on the bench of #{ref}.")
+
+
 # ── what the role is told about them ────────────────────────────────────────────────────────────
 
 NUMBER_OF_CARD = said(TEXT, "the card, as the board spells it")
@@ -1881,6 +2006,16 @@ TOOLS: tuple[Tool, ...] = (
               TEXT, "what you changed and why, two or three sentences; it is the commit message "
                     "and is written on the card")}, ["number", "what_you_did"]), hand_in,
           writes=True),
+    _tool("remove_from_bench", "Remove one file from your bench. Takes the card and the file's "
+          "path inside the bench. Refused for a path outside the bench, a folder, and a pipeline, "
+          "the project's own file for the factory or a policy file. `hand_in` carries the removal.",
+          arguments({"number": NUMBER_OF_CARD, "path": TEXT}, ["number", "path"]),
+          remove_from_bench, writes=True),
+    _tool("move_on_bench", "Move or rename one file on your bench. Takes the card, the file's path "
+          "and its new path, both inside the bench. Refused when the new path exists or is one "
+          "git ignores, and for the same paths `remove_from_bench` refuses. `hand_in` carries it.",
+          arguments({"number": NUMBER_OF_CARD, "path": TEXT, "to": TEXT},
+                    ["number", "path", "to"]), move_on_bench, writes=True),
 )
 
 __all__ = ["TOOLS", "WORDS"]
