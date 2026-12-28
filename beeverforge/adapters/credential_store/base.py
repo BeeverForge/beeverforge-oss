@@ -31,7 +31,11 @@ class CredentialStore(Protocol):
 
     def resolve(self, name: str) -> str | None:
         """The secret stored under `name`, read now; None when the store holds nothing there.
-        Raises `CredentialRefused` when it holds something it will not hand over."""
+        Raises `CredentialRefused` when it holds something it will not hand over.
+
+        ANYTHING ELSE IT RAISES IS "CANNOT BE READ JUST NOW" — unreachable, a timeout — and never a
+        refusal: a job asks again for a few minutes (`patience`). So let the client library's own
+        exception out, and do not turn it into `CredentialRefused` or None."""
         ...
 
     def describe(self, name: str) -> str:

@@ -1553,6 +1553,11 @@ NOT_A_CONSUMER: dict[str, str] = {
                                 "names that store in a missing credential's remedy (#904): it "
                                 "is made to run before the stack, builds, lists and asks no store, and "
                                 "reads no credential through one",
+} | {
+    module: "it only opens the block in which a job waits for a store that is away "
+            "(`credential_store.patience.a_job_waits`) and asks no store itself: a refusal ends "
+            "that wait at once (`test_a_job_waits_for_a_credential_store_that_is_away.py`)"
+    for module in ("beeverforge/cli.py", "beeverforge/runtime/boxed_job.py")
 }
 
 

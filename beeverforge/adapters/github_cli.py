@@ -81,6 +81,11 @@ class LoginRefused(RuntimeError):
     A `RuntimeError`, as every other failure of a `gh` call these adapters raise is."""
 
 
+class LoginUnreachable(LoginRefused):
+    """The store of that credential could not be reached, which says nothing about the credential.
+    A `LoginRefused` to whoever catches one: `gh` runs on no other login here either."""
+
+
 def credential_of(adapter) -> str | None:
     """`adapter`'s token, read now — its provider's, else its static one — or a `LoginRefused`
     when there is none and the store refused the one meant (`adapter.refused`). What each GitHub

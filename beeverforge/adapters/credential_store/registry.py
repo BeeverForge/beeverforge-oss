@@ -30,6 +30,10 @@ asks in keep it: `chain` walks a fallback and stops AT a refusal, never past it,
 mapping read as one walk, answers nothing from its first refusal on. A reader that asks "is a
 credential configured?" asks `refusals` too, and a door a refused name would close stays closed.
 
+A STORE THAT RAISES HAS NOT REFUSED (`Answer.failed`), and a job asks it again until it answers or a
+bound runs out (`patience`). Nothing is used in the credential's place meanwhile, so for every
+reader that does not wait a failure still ends the walk as a refusal does.
+
 NAMES AND REFERENCES, NEVER VALUES. What this module logs, and what `describe` and `source`
 answer, say where a secret is and whether it is there. A value leaves only through `stored` and
 `resolve`, to the caller that uses it, and nothing here keeps one.
@@ -48,6 +52,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from beeverforge import plugins
+from beeverforge.adapters.credential_store import patience
 from beeverforge.adapters.credential_store.base import CredentialRefused, CredentialStore
 
 log = logging.getLogger("beeverforge.credential_store")
@@ -152,9 +157,10 @@ class Answer:
     refused: str = ""
     #: True when `refused` is a store that FAILED — it raised rather than answering: unreachable,
     #: a timeout, a defect — and not one that said no on purpose (`CredentialRefused`). Both are
-    #: refusals to every reader that uses the credential, since nothing is used in its place; a
-    #: re-read of a credential already held may tell them apart, because a store that went quiet
-    #: has said nothing about the credential (review of CORE!664).
+    #: refusals to a reader that uses the credential, since nothing is used in its place; a job
+    #: asks a store that failed again (`patience`), and a re-read of a credential already held
+    #: tells them apart, because a store that went quiet has said nothing about the credential
+    #: (review of CORE!664).
     failed: bool = False
 
 
@@ -162,14 +168,27 @@ class Answer:
 NOTHING = Answer()
 
 
-def _ask(kind: str, name: str, *, quiet: bool = False) -> Answer:
-    """What the store `kind` answers for `name`. Never raises: an unknown kind and a store that
-    refuses or fails are an `Answer` that says why, by reference, and holds nothing. `quiet` is
-    for a reader that asks only WHETHER it refuses (the doctor) and says so itself, or that uses
-    nothing it reads (a scrub): what it is told goes to DEBUG, never to a warning. The third quiet
-    reader is the re-read of a held token (`credentials.stored_token_provider`), which says the
-    failure in its own WARNING; so a quiet failure still carries what the store raised in its
-    message, and only the traceback is left to the loud path."""
+def _ask(kind: str, name: str, *, quiet: bool = False, waits: bool | None = None) -> Answer:
+    """What the store `kind` answers for `name` (`_ask_once`), asked again while it FAILS when the
+    reader `waits` and is a job's (`patience.until_it_answers`, which raises `StoreUnreachable`
+    when the job has waited long enough). `waits` unset is every reader but a quiet one."""
+    if waits is None:
+        waits = not quiet
+    if not waits:
+        return _ask_once(kind, name, quiet=quiet)
+    return patience.until_it_answers(
+        f"{kind}:{name}", lambda first: _ask_once(kind, name, quiet=quiet, first=first))
+
+
+def _ask_once(kind: str, name: str, *, quiet: bool = False, first: bool = True) -> Answer:
+    """What the store `kind` answers for `name`, asked once. Never raises: an unknown kind and a
+    store that refuses or fails are an `Answer` that says why, by reference, and holds nothing.
+    `quiet` is for a reader that asks only WHETHER it refuses (the doctor) and says so itself, or
+    that uses nothing it reads (a scrub): what it is told goes to DEBUG, never to a warning. The
+    third quiet reader is the re-read of a held token (`credentials.stored_token_provider`), which
+    says the failure in its own WARNING; so a quiet failure still carries what the store raised in
+    its message, and only the traceback is left to the loud path. `first` is False for a job's
+    further asks of a store that failed, which are said once by the wait and not one by one."""
     reference = f"{kind}:{name}"
     try:
         store = build_store(kind)
@@ -192,23 +211,23 @@ def _ask(kind: str, name: str, *, quiet: bool = False) -> Answer:
         # uses the credential asks loudly and says it at WARNING, with the traceback.
         # AND WHAT IT RAISED IS SAID EITHER WAY (review of e8138e9): quiet left only the class name,
         # so a store defect met by the re-read of a held token reached no log, at any level
-        log.log(logging.DEBUG if quiet else logging.WARNING,
-                "the %s credential store failed reading `%s` (%s: %s); it is treated as a refusal "
-                "and nothing is used in its place", kind, name, type(exc).__name__, exc,
-                exc_info=not quiet)
+        loud = first and not quiet
+        log.log(logging.WARNING if loud else logging.DEBUG,
+                "the %s credential store failed reading `%s` (%s: %s); nothing is used in its "
+                "place", kind, name, type(exc).__name__, exc, exc_info=loud)
         return Answer(reference=reference,
                       refused=f"the {kind} store failed reading `{name}` ({type(exc).__name__})",
                       failed=True)
     return Answer(reference=reference, value=value) if value else NOTHING
 
 
-def _declared(name: str, *, quiet: bool = False) -> Answer | None:
+def _declared(name: str, *, quiet: bool = False, waits: bool | None = None) -> Answer | None:
     """What the declared store answers for `name` — its value, or its refusal — and None when it
     holds nothing there and the environment is the next to ask."""
     kind = deployment_store()
     if kind == ENV:
         return None
-    found = _ask(kind, name, quiet=quiet)
+    found = _ask(kind, name, quiet=quiet, waits=waits)
     return found if (found.value or found.refused) else None
 
 
@@ -225,10 +244,11 @@ def stored(name: str) -> str | None:
     return os.environ.get(name) or None
 
 
-def lookup(name: str, *, quiet: bool = False) -> Answer:
+def lookup(name: str, *, quiet: bool = False, waits: bool | None = None) -> Answer:
     """What answers for the deployment credential `name` — the declared store's value or refusal,
-    else the variable — as an `Answer`, so a reader can tell "refused" from "not held"."""
-    declared = _declared(name, quiet=quiet)
+    else the variable — as an `Answer`, so a reader can tell "refused" from "not held".
+    `waits` is `_ask`'s: for a quiet reader that is about to use the credential."""
+    declared = _declared(name, quiet=quiet, waits=waits)
     if declared is not None:
         return declared
     value = os.environ.get(name) or None
@@ -265,11 +285,12 @@ def held(names: Iterable[str]) -> dict[str, str]:
     return {name: value for name in names if (value := stored(name)) is not None}
 
 
-def refusals(names: Iterable[str]) -> dict[str, str]:
+def refusals(names: Iterable[str], *, waits: bool = False) -> dict[str, str]:
     """`{name: why}` for each of `names` the deployment's store refuses now — never a value. Asked
-    quietly: the reader that asks says it, once, in its own words."""
+    quietly: the reader that asks says it, once, in its own words. `waits` is for one that runs on
+    these names next, so that a job does not take a store that is away for one that refuses."""
     return {name: found.refused for name in names
-            if (found := lookup(name, quiet=True)).refused}
+            if (found := lookup(name, quiet=True, waits=waits)).refused}
 
 
 def look(reference: object, *, quiet: bool = False) -> Answer:

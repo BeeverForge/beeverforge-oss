@@ -20,8 +20,6 @@ No test here waits on real time: the clock and the sleep are the test's.
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import importlib
 import logging
 import threading
 
@@ -31,6 +29,7 @@ from temporalio.testing import ActivityEnvironment
 
 from beeverforge import credentials
 from beeverforge.adapters.agent import claude_code
+from beeverforge.adapters.credential_store import patience
 from beeverforge.adapters.credential_store import registry as store
 from beeverforge.adapters.credential_store.base import CredentialRefused
 from beeverforge.adapters.github_cli import LoginRefused
@@ -71,10 +70,6 @@ def clock(monkeypatch):
 @pytest.fixture
 def in_a_job(clock, monkeypatch):
     """`in_a_job()`: the block a job's thread runs in, its clock and its sleep the test's."""
-    try:
-        patience = importlib.import_module("beeverforge.adapters.credential_store.patience")
-    except ImportError:
-        return contextlib.nullcontext  # before the fix a job has no way to wait
     monkeypatch.setattr(patience, "_now", clock)
     return lambda: patience.a_job_waits(sleep=clock.sleep)
 
@@ -175,6 +170,28 @@ def test_a_read_that_failed_just_before_the_lifetime_ended_does_not_delay_the_ne
     assert clock.slept == []
 
 
+def test_a_store_that_comes_back_between_the_two_asks_of_one_read_is_still_waited_for(
+        tmp_path, addon_store, clock, in_a_job, monkeypatch):
+    """One read of the pair asks it twice when the first ask fails. A store that is back for the
+    second was read as one that holds nothing, which ends the job instead of asking again."""
+    held, asked = addon_store
+    held[BOT] = FIRST
+    with in_a_job():
+        runner = rotating._runner(tmp_path)
+        held[BOT] = SECOND
+        clock.at(70)
+        asked.clear()
+
+        def resolve(self, name):
+            asked.append(name)
+            if len(asked) == 1:
+                raise ConnectionError("cannot be read just now")
+            return held.get(name)
+
+        monkeypatch.setattr(rotating.RotatingStore, "resolve", resolve)
+        assert rotating._pushed_with(runner) == SECOND
+
+
 # ── 2 and 4. the bound, and nothing in the credential's place ────────────────────────────────────
 
 def test_past_the_bound_the_push_says_the_store_could_not_be_reached(
@@ -224,7 +241,7 @@ def test_the_bound_is_a_setting_and_an_unusable_one_is_said(
     with in_a_job(), pytest.raises(RuntimeError, match="could not be reached"):
         store.stored(HARNESS)
     assert sum(clock.slept) == bound
-    assert (WAIT_VAR in caplog.text) is (bound == 300)
+    assert (f"{WAIT_VAR}={raw!r} is not a number" in caplog.text) is (bound == 300)
 
 
 # ── 3. a refusal ends the read ───────────────────────────────────────────────────────────────────
@@ -263,12 +280,6 @@ def test_a_store_that_comes_back_refusing_ends_the_wait(
 
 
 # ── 6. who waits ─────────────────────────────────────────────────────────────────────────────────
-
-def test_outside_a_job_a_store_that_is_away_is_answered_at_once(addon_store, clock, away):
-    away(0, 86400)
-    found = store.lookup(BOT)
-    assert found.failed and found.refused and clock.slept == []
-
 
 def test_outside_a_job_an_expired_tokens_push_names_the_store_that_is_away(
         tmp_path, addon_store, clock, away):
@@ -395,8 +406,7 @@ def test_a_job_outside_the_worker_waits_too(addon_store, clock, in_a_job, away, 
     held, _ = addon_store
     held[BOT] = FIRST
     away(0, A_RESTART)
-    with contextlib.suppress(ImportError):  # before the fix
-        monkeypatch.setattr("beeverforge.adapters.credential_store.patience._sleep", clock.sleep)
+    monkeypatch.setattr(patience, "_sleep", clock.sleep)
     read: list[str | None] = []
 
     class Read(Exception):

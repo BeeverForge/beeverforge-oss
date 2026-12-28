@@ -154,9 +154,13 @@ into a token; this one says where a held secret is read from, and every credenti
 by a name it spells asks it, from the environment or through any other mapping
 (`tests/test_every_stored_credential_is_read_through_the_store.py`). A row's builder takes no
 argument and reads its own settings; one that raises — a vault whose address was never set — is
-a store that cannot be built: a reference to it is refused by name, and a reader that walks every
+a store that cannot be built (so a row connects in `resolve`, not in its builder): a reference to
+it is refused by name, and a reader that walks every
 installed store, as the product's facts and the certify pack do to withhold what they hold, passes
-it over (`tests/test_a_store_that_cannot_be_built_takes_no_reader_down.py`).*
+it over (`tests/test_a_store_that_cannot_be_built_takes_no_reader_down.py`). `resolve` says no by
+raising `CredentialRefused`, which is final; anything else it raises means that the credential
+cannot be read just now, and a job asks again for up to `BEEVERFORGE_CREDENTIAL_STORE_WAIT` seconds
+(`tests/test_a_job_waits_for_a_credential_store_that_is_away.py`).*
 
 *Since 2026-11-22 a source of knowledge beside the product's own repositories is an axis too, as
 ADR-0052 D15 decided — `knowledge_source.<kind>` returns a `KnowledgeSource` with one method,

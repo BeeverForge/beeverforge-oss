@@ -34,6 +34,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
+from beeverforge.adapters.credential_store import patience
 from beeverforge.adapters.credential_store import registry as credential_store
 from beeverforge.adapters.credential_store.registry import stored
 from beeverforge.contracts.bot import BotIdentity
@@ -773,6 +774,10 @@ def axis_answer_for(project, axis: str, *, announce: bool = True, quiet: bool = 
     found = _axis_answer(project, axis, generic, announce=announce, quiet=quiet)
     if found.value and found.reference == f"generic:{axis}" and pair and pair[-1].value:
         return credential_store.Answer(reference=pair[-1].reference, value=found.value)
+    if not (found.value or found.refused) and pair and pair[-1].refused:
+        # THE PAIR'S FIRST ANSWER STANDS: `_axis_answer` asks it again for its refusal, and a store
+        # that came back between the two said neither, which read as "the store holds nothing"
+        return pair[-1]
     return found
 
 
@@ -802,6 +807,11 @@ def stored_token_provider(project, axis: str, found=None):
         what a job without a stored token uses, and beside a stored one the forge is composed
         exactly as before.
 
+    A STORE THAT RAISES IS WAITED FOR ONCE THE LIFETIME IS UP, by a job and inside a bound
+    (`patience`): a store restarting for 40 s ended a job of three hours. The wait is the
+    provider's, outside the held token's lock, so no other caller waits behind it; inside the
+    lifetime the held token is handed out at once. When the bound runs out, `LoginUnreachable`.
+
     ONCE THE LIFETIME IS UP, A READ THAT FAILED IS SAID BY NAME: a refusal (#822), or a store that
     answers nothing, raises `LoginRefused` naming the reference — never the value — so neither the
     expired token (whose 401 would blame the credential, not the read) nor `gh`'s own login is
@@ -822,7 +832,7 @@ def stored_token_provider(project, axis: str, found=None):
         return None
     ttl, clock = _stored_token_ttl(), _now
     interval = min(STORED_TOKEN_REREAD_SECONDS, ttl / 2)
-    refused, read_at = "", clock()
+    refused, failed, read_at = "", False, clock()
     retry_at = 0.0
     good_at = read_at  # the last read that answered: what a held token's lifetime runs from
     # THE READ JUST MADE IS THE FIRST: its interval starts now, and a first use inside it asks
@@ -830,13 +840,13 @@ def stored_token_provider(project, axis: str, found=None):
     seeded = True
 
     def fresh() -> tuple[str, float] | None:
-        nonlocal refused, retry_at, good_at
+        nonlocal refused, failed, retry_at, good_at
         if clock() < retry_at:
             return None  # a read failed under a minute ago: the held token answers, or nothing
         # QUIET, because the sentence below is the one that says what happens: the store's own
         # ("nothing is used in its place") is false while the held token is still handed out
         again = axis_answer_for(project, axis, announce=False, quiet=True)
-        refused = again.refused
+        refused, failed = again.refused, again.failed
         if again.value:
             good_at = clock()
             return again.value, good_at + ttl
@@ -845,17 +855,26 @@ def stored_token_provider(project, axis: str, found=None):
         # mint fails: a store down from job minute 10 was asked 4 times per push, each with a
         # warning and, for a store that raised, a traceback — and a store that times out stalled
         # every push behind it.
-        retry_at = clock() + min(60.0, interval)
+        now, over = clock(), good_at + ttl
+        retry_at = now + min(60.0, interval)
+        waiting = failed and patience.waits_for(reference)
+        if waiting:
+            # …BUT A JOB THAT HOLDS NOTHING USABLE IS WAITING FOR THIS READ: asked again when the
+            # lifetime ends, and from then on as often as the wait asks, whoever else asks too
+            retry_at = min(retry_at, over) if now < over else now + patience.FIRST_PAUSE_SECONDS
         # WHAT HAPPENS MEANWHILE, said as it is (review of e8138e9): past the lifetime nothing is
         # used, and the retry is in `retry_at - now` seconds, which is under a minute when the
         # interval is
         meanwhile = (f"the token read before it is used until {STORED_TOKEN_TTL_VAR} has passed "
-                     f"since it was read" if clock() < good_at + ttl
+                     f"since it was read" if now < over
                      else "nothing is used in its place")
-        log.warning("the %s credential `%s` %s when it was read again — %s, and the store is asked "
-                    "again in %d s", axis, reference,
-                    f"was refused ({refused})" if refused else "answered nothing", meanwhile,
-                    int(retry_at - clock()))
+        # a wait is said once, by the wait, and not at each of its asks
+        log.log(logging.DEBUG if waiting and now >= over else logging.WARNING,
+                "the %s credential `%s` %s when it was read again — %s, and the store is asked "
+                "again in %d s", axis, reference,
+                f"could not be read ({refused})" if failed else
+                f"was refused ({refused})" if refused else "answered nothing", meanwhile,
+                int(retry_at - now))
         return None
 
     def read() -> tuple[str, float] | None:
@@ -873,14 +892,35 @@ def stored_token_provider(project, axis: str, found=None):
     # before it ends, which is `interval` after it was read
     held = ShortLivedToken(read, margin=ttl - interval, clock=clock)
 
+    def answered(first_ask: bool):
+        # the read `provider` has just made is the first ask
+        token = None if first_ask else held()
+        return credential_store.Answer(reference=reference, value=token) if token else \
+            credential_store.Answer(reference=reference, refused=refused, failed=failed)
+
     def provider() -> str | None:
         token = held()
         if token:
             return token
-        from beeverforge.adapters.github_cli import LoginRefused
+        from beeverforge.adapters.github_cli import LoginRefused, LoginUnreachable
 
-        why = (f"was refused by the credential store when it was read again ({refused})"
-               if refused else
+        found, waited = answered(True), 0.0
+        if found.failed:
+            try:
+                found = patience.until_it_answers(reference, answered)
+            except patience.StoreUnreachable as exc:
+                waited = exc.waited
+            if found.value:
+                return found.value
+            if found.failed:
+                raise LoginUnreachable(
+                    f"the {axis} credential `{reference}` could not be read again, because its "
+                    f"store could not be reached{f' for {waited:.0f} s' if waited else ''} "
+                    f"({found.refused}), and the token read before it has outlived its lifetime — "
+                    f"nothing is used in its place, not that token and not this machine's own "
+                    f"login; run the job again once the store answers")
+        why = (f"was refused by the credential store when it was read again ({found.refused})"
+               if found.refused else
                "answered nothing when it was read again, and the token read before it has "
                "outlived its lifetime")
         raise LoginRefused(f"the {axis} credential `{reference}` {why} — nothing is used in its "
