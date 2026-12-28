@@ -1393,11 +1393,14 @@ class _Runner:
                 "covers these commands. Answer it, or run `beeverforge box prove` first",
                 on=self.on))
             return True
+        from beeverforge.orchestrator import check_base
         from beeverforge.orchestrator.machine import JobRunner
 
         host = _GateHost(sandbox=self.box, manifest=self.p.manifest())
         try:
-            results = JobRunner._run_validations(host, self.workspace, self.touched, self.ticket)
+            with check_base.told(self.box, self.workspace):     # as a job's checks are
+                results = JobRunner._run_validations(host, self.workspace, self.touched,
+                                                     self.ticket)
         except Exception as exc:  # noqa: BLE001
             self.finish(_fail("gates", f"the gate loop raised: {_cause(exc)}",
                               _remedy_for(exc, "this is the platform's own validation runner, "

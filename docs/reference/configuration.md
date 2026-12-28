@@ -58,6 +58,28 @@ components: {}               # only if polyglot or with risk zones
 That is what makes any stack work at the calling surface — and it is also the entire extent of the
 stack knowledge, so a language the presets do not know still works, it just brings its own commands.
 
+**A command that picks its tests from the change reads `BEEVERFORGE_BASE_COMMIT`.** It is the full id
+of the commit the job's branch is based on: the one it was cut from, where a reopened pull request
+left the base, and, after the platform rebased the branch or merged the base in, the base's new
+commit. The commit is in the workspace, so `git diff "$BEEVERFORGE_BASE_COMMIT"` is the change alone.
+Do not measure from `origin/<base>`: the platform moves no ref in the workspace, so after a rebase
+that name still means the old base, and the base's own new commits read as part of the change.
+
+```sh
+# scripts/test-the-change, run by `test: "sh scripts/test-the-change"`
+if [ -n "$BEEVERFORGE_BASE_COMMIT" ]; then
+  changed=$(git diff --name-only "$BEEVERFORGE_BASE_COMMIT") || exit 1
+  echo "$changed" | grep -qv '^docs/' || exit 0   # only documents changed
+fi
+exec pytest -q
+```
+
+Every `validate:` command of a job has it, and so has the coding agent, so that the command it runs
+picks the tests the check will. **When it is not set, run everything**: it is not set where there is
+no change to measure (`beeverforge box prove`, and a check run on the base to see whether the base
+fails it too), in `setup:` and `test_inventory:`, or when the base is not known (a box from an add-on
+that does not say it). A command that ignores it runs as it always did.
+
 The floor (`beeverforge conformance`) requires `test` and `security`. Note that it is a command somebody
 runs, not a gate on the job path — see [05](../STATUS.md).
 

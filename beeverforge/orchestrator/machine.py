@@ -132,6 +132,7 @@ from beeverforge.orchestrator import (
     base_red,
     base_red_hold,
     base_rules,
+    check_base,
     clean_environment,
     conflict_record,
     derived_files,
@@ -4166,8 +4167,9 @@ class JobRunner:
             ctx.size_rule = ""
             self._set_state(ticket, JobState.IMPLEMENTING)
             building = True
-            agent_result = self.agent.execute(sandbox=self._agents_box(), workspace=ws,
-                                              context=ctx)
+            with check_base.told(self.sandbox, ws):
+                agent_result = self.agent.execute(sandbox=self._agents_box(), workspace=ws,
+                                                  context=ctx)
             for action in agent_result.actions:
                 self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
             self._take_the_names(agent_result)
@@ -5332,12 +5334,13 @@ class JobRunner:
         double — is handed ONE text, the instruction first, which is what every harness was
         handed until now. It keeps working; what it loses is the boundary, and if it still closes
         with a sentence of its own about failed validations, that sentence is its row's to fix."""
-        if takes_instruction(self.agent):
-            res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
-                                    failure_log=brief.words, instruction=brief.instruction)
-        else:
-            res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
-                                    failure_log=f"{brief.instruction}\n\n{brief.words}")
+        with check_base.told(self.sandbox, ws):
+            if takes_instruction(self.agent):
+                res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
+                                        failure_log=brief.words, instruction=brief.instruction)
+            else:
+                res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
+                                        failure_log=f"{brief.instruction}\n\n{brief.words}")
         return self._take_the_names(res)
 
     def _hand(self, door: str, ws: Workspace, context: AgentContext, brief: _Brief,
@@ -5350,12 +5353,14 @@ class JobRunner:
         resume, handed no words, is the order alone, byte for byte what it was handed before.
         `_repair` is not folded in here only because its keyword is `failure_log`, not `brief`."""
         ask = getattr(self.agent, door)
-        if takes_instruction(self.agent, door):
+        with check_base.told(self.sandbox, ws):
+            if takes_instruction(self.agent, door):
+                return self._take_the_names(ask(
+                    sandbox=self._agents_box(), workspace=ws, context=context,
+                    brief=brief.words, instruction=brief.instruction, **also))
             return self._take_the_names(ask(
                 sandbox=self._agents_box(), workspace=ws, context=context,
-                brief=brief.words, instruction=brief.instruction, **also))
-        return self._take_the_names(ask(sandbox=self._agents_box(), workspace=ws, context=context,
-                                        brief=brief.one_text, **also))
+                brief=brief.one_text, **also))
 
     def _agents_box(self):
         """The box as an agent pass is handed it: the test runs the agent starts in it are bounded
@@ -8558,9 +8563,8 @@ class JobRunner:
         as_read = result.read_commit is not None and self._head(ws) == result.read_commit
         read_before = result.read_commit
         try:
-            status = self.sandbox.rebase_onto_base(
-                workspace=ws, base=base, remote_url=self.forge.push_remote()
-            )
+            status = check_base.rebase(self.sandbox, ws, base=base,
+                                       remote_url=self.forge.push_remote())
         except RuntimeError as exc:  # git's own sentence, redacted by the box (#276)
             return self._hold(ticket, owner, f"could not rebase: {exc}", JobState.ON_HOLD,
                               branch=branch, pr_url=pr,
@@ -9373,8 +9377,9 @@ class JobRunner:
         if not scans or (head and head == self._scanned):
             return ""
         for name, gate in scans.items():
-            rc, out = self.sandbox.run(workspace=ws, command=gate.command,
-                                       timeout=gate_seconds(gate, self.manifest))
+            with check_base.told(self.sandbox, ws):
+                rc, out = self.sandbox.run(workspace=ws, command=gate.command,
+                                           timeout=gate_seconds(gate, self.manifest))
             if rc == 0:
                 continue
             if why := could_not_run(rc, out):
@@ -9438,8 +9443,9 @@ class JobRunner:
         if not (scans or audits) or len(failed_steps_of(self.forge, pr_url) or ()) != 1:
             return ""
         for name, gate in scans.items():
-            ran = self.sandbox.run(workspace=ws, command=gate.command,
-                                   timeout=gate_seconds(gate, self.manifest))
+            with check_base.told(self.sandbox, ws):
+                ran = self.sandbox.run(workspace=ws, command=gate.command,
+                                       timeout=gate_seconds(gate, self.manifest))
             if ran[0] != 0 and not could_not_run(*ran):
                 return self._rotate_it(name)
         for name, command in audits.items():
@@ -10555,8 +10561,9 @@ class JobRunner:
         # would raise there, caught silently by that stage's own broad `except Exception`.
         profile = getattr(self, "_profile", None)
         promoted = profile.promoted_gates(self._risk.level) if profile is not None else frozenset()
-        got = self._run_validations(ws, touched, ticket, promoted_gates=promoted, scoped=scoped,
-                                    reach=self._in_the_gates_reach)
+        with check_base.told(self.sandbox, ws):
+            got = self._run_validations(ws, touched, ticket, promoted_gates=promoted,
+                                        scoped=scoped, reach=self._in_the_gates_reach)
         # the head a declared secret scan passed on is pushed without a second one; asked of the
         # manifest in hand, as this method is also driven on a holder that has no method of ours
         if scans := unpushed.secret_scans(self.manifest, touched):

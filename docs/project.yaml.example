@@ -135,6 +135,8 @@ setup:
 # `pytest`, the smallest `-n` among them is also the most workers such a run gets in the box (none
 # named: the one in your pytest configuration, else 1), so name the number your box is known to hold.
 # It runs the tests of the files it changed and is refused the whole suite, which runs here.
+# A command that picks its tests from the change measures it from `$BEEVERFORGE_BASE_COMMIT`, never
+# from `origin/<base>`, and runs everything when it is not set (docs/reference/configuration.md).
 validate:
   test: "pytest -q"
   lint: "ruff check ."

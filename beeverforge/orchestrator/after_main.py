@@ -23,7 +23,13 @@ from dataclasses import dataclass, field
 from beeverforge.adapters.sandbox.base import Workspace
 from beeverforge.contracts import JobState, ReviewResult, RunResult, ValidationResult
 from beeverforge.contracts.run import FAILS_ALONE, GOES_ON, IN_CONFLICT, MainLine
-from beeverforge.orchestrator import base_red, base_red_hold, gate_on_base, merge_conflict
+from beeverforge.orchestrator import (
+    base_red,
+    base_red_hold,
+    check_base,
+    gate_on_base,
+    merge_conflict,
+)
 from beeverforge.orchestrator.errors import SetupFailed
 from beeverforge.orchestrator.validation import applicable_validations, as_gate
 
@@ -62,8 +68,8 @@ def todays(runner, ws: Workspace, base: str) -> str:
 def take_it_in(runner, ws: Workspace, base: str) -> tuple[str, str]:
     """`(how it went, the commit)` of taking today's `base` into the workspace's branch, which is
     then measured from that commit. The branch is moved in the workspace and nowhere else."""
-    status = runner.sandbox.rebase_onto_base(workspace=ws, base=base,
-                                             remote_url=runner.forge.push_remote())
+    status = check_base.rebase(runner.sandbox, ws, base=base,
+                               remote_url=runner.forge.push_remote())
     latest = merge_conflict.latest_base(runner.sandbox, ws, base, runner.forge.push_remote())
     # THE COMMIT THE BRANCH STANDS ON NOW, not one that landed since; in conflict it stands on none
     commit = base_red.normalised_commit(latest.tip if status == "conflict" else latest.under)

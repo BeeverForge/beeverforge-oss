@@ -70,6 +70,16 @@ class Workspace(BaseModel):
     # to lease: the remote is this repository and the branch is its own ref, or a box outside
     # this tree made the workspace; the push is the plain `--force` it always was.
     lease: str | None = None
+    # THE COMMITS OF THE BASE THE HOST BROUGHT TO THIS BRANCH, oldest first: the one it was cut from
+    # or left the base at, then each one a rebase or a merge brought in. What the project's checks
+    # are told they are based on (`orchestrator/check_base.py`), and nothing else: `base_commit`
+    # stays what the diff is read from, and moves at a different moment. () → not known. None → the
+    # box that made this workspace does not say, and `base_commit` answers for it.
+    bases: tuple[str, ...] | None = None
+
+    @property
+    def known_bases(self) -> tuple[str, ...]:
+        return self.bases if self.bases is not None else tuple(filter(None, [self.base_commit]))
 
     @property
     def diff_base(self) -> str:
@@ -343,7 +353,8 @@ class SandboxAdapter(Protocol):
         the rebased commit, runs in the box, with no credential.
         Returns "up_to_date" (nothing to do), "rebased" (moved onto a newer base → the caller
         re-validates before merging), or "conflict" (textual conflict → aborted, tree left
-        clean for a human)."""
+        clean for a human). A box that rebased appends the base's commit to `workspace.bases`; one
+        that does not leaves the project's checks without it, never with the old one."""
         ...
 
     def cleanup(self, *, workspace: Workspace) -> None:

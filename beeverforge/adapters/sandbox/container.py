@@ -994,6 +994,8 @@ class ContainerSandbox(SandboxAdapter):
 
             if not remote_url or _is_this_repo(remote_url, repo_path):
                 rules_commit = rules_at_fork(host_clone, base_branch, branch)
+        # with no forge named, the clone's own base may be older than the one the branch stands on
+        stands = base_commit or (rules_commit if remote_url else None)
 
         cname = _container_name(self.project, safe)
         # A LEFTOVER WEARING OUR NAME IS DEBRIS, NOT A NEIGHBOUR (#165). The worker dying under an
@@ -1089,7 +1091,7 @@ class ContainerSandbox(SandboxAdapter):
         # orchestrator sees it (the bind-mounted clone) — what host-side readers must use.
         return Workspace(path=Path(_WORKDIR), host_path=host_clone,
                          branch=branch, base_branch=base_branch, base_commit=base_commit,
-                         rules_commit=rules_commit,
+                         rules_commit=rules_commit, bases=(stands,) if stands else (),
                          lease=_lease_of(host_clone, branch, checkout_existing))
 
     #: What git says when the global config it was asked to write cannot be written - the only
@@ -1601,12 +1603,12 @@ class ContainerSandbox(SandboxAdapter):
         with said_of_the_rebase():
             target, ambient_env = self._push_door(remote_url)
             with self._frozen(workspace.branch) as git_dir:
-                status, commit = rebase_in_the_hosts_own_repository(
+                status, commit, onto = rebase_in_the_hosts_own_repository(
                     git_dir=git_dir, branch=workspace.branch, base=base, target=target, run=_host,
                     redact=_redact, ambient_env=ambient_env)
             if status == "rebased":
-                bring_the_workspace_to(commit, sandbox=self, workspace=workspace, git_dir=git_dir,
-                                       redact=_redact)
+                bring_the_workspace_to(commit, sandbox=self, workspace=workspace, onto=onto,
+                                       git_dir=git_dir, redact=_redact)
         return status
 
     def cleanup(self, *, workspace: Workspace) -> None:

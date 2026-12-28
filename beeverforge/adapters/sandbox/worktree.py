@@ -1265,9 +1265,13 @@ class WorktreeSandbox(SandboxAdapter):
         # since the job started (another card merged). The merge base is the commit the job was
         # cut from, so a fresh `Workspace` pins the same rules the first process did.
         rules_commit = rules_at_fork(repo_path, base_branch, branch) if kept else None
+        # a branch of a clone fetched back with no forge to read its base from stands on a base
+        # nobody named: this clone's own may be older than it
+        stands = base_commit or rules_commit or (_tip(wt, "HEAD") if from_base else "")
         # host_path == path here: the worktree IS on the orchestrator's filesystem.
         return Workspace(path=wt, host_path=wt, branch=branch, base_branch=base_branch,
-                         base_commit=base_commit, rules_commit=rules_commit, lease=lease)
+                         base_commit=base_commit, rules_commit=rules_commit, lease=lease,
+                         bases=(stands,) if stands else ())
 
     def _added(
         self, *, repo_path: Path, wt: Path, base_branch: str, branch: str,
@@ -1533,8 +1537,9 @@ class WorktreeSandbox(SandboxAdapter):
             base_commit = self._read_the_forges_base(
                 repo_path=repo_path, wt=tip, base_branch=base_branch, branch=branch,
                 remote_url=remote_url, from_base=False, drop_branch=False)
+        stands = base_commit or (rules_at_fork(repo_path, base_branch, branch) if here else None)
         return Workspace(path=tip, host_path=tip, branch=branch, base_branch=base_branch,
-                         base_commit=base_commit)
+                         base_commit=base_commit, bases=(stands,) if stands else ())
 
     def _brought_in(self, branch: str, repo_path: Path, base_branch: str,
                     remote_url: str | None) -> tuple[str, str]:
@@ -2016,12 +2021,12 @@ class WorktreeSandbox(SandboxAdapter):
         # push's door, and the workspace is moved by a command run as the job.
         with said_of_the_rebase():
             target, git_dir, ambient_env = self._push_from(workspace, remote_url)
-            status, commit = rebase_in_the_hosts_own_repository(
+            status, commit, onto = rebase_in_the_hosts_own_repository(
                 git_dir=git_dir, branch=workspace.branch, base=base, target=target, run=_run,
                 redact=_redact, ambient_env=ambient_env)
             if status == "rebased":
-                bring_the_workspace_to(commit, sandbox=self, workspace=workspace, git_dir=git_dir,
-                                       redact=_redact)
+                bring_the_workspace_to(commit, sandbox=self, workspace=workspace, onto=onto,
+                                       git_dir=git_dir, redact=_redact)
         return status
 
     def cleanup(self, *, workspace: Workspace) -> None:
