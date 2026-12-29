@@ -13,6 +13,7 @@ passes them only what the box passes (`a_box_without_a_daemon`). The builder is 
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,7 +29,6 @@ from beeverforge.orchestrator import (
     JobRunner,
     after_main,
     check_base,
-    gate_on_base,
     merge_conflict,
 )
 from beeverforge.orchestrator.machine import _Brief
@@ -319,19 +319,24 @@ def test_the_first_rounds_checks_are_told_as_a_jobs_are(world):
 
 # ── who is not told, and when nothing is said ───────────────────────────────────────────────────
 
-def test_the_setup_the_test_inventory_and_a_check_run_on_the_base_are_not_told(world):
-    runner = _runner(world, setup=[world.check("setup")],
-                     test_inventory=f"{world.check('inventory')}; echo tests/test_a.py::test_a")
-    runner.run("#41")
-    ws = world.prepare() if world.box.__class__ is WorktreeSandbox else None
+def test_the_setup_and_the_test_inventory_are_not_told(world):
+    _runner(world, setup=[world.check("setup")],
+            test_inventory=f"{world.check('inventory')}; echo tests/test_a.py::test_a").run("#41")
 
     for name in ("setup", "inventory"):
         assert {said for said, _ in world.told(name)} == {"unset"}, name
-    if ws is not None:      # on the base there is no change: a selection by it would run nothing
-        _commit(ws.host_path, {"shared.py": "ALPHA = 10\n"}, "the card's")
-        ran, why = gate_on_base.run(world.box, ws, world.first, world.check("base"), timeout=60)
-        assert ran and not why
-        assert world.told("base") == [("unset", [])]
+
+
+def test_a_failed_check_run_again_on_the_base_is_not_told(world):
+    """On the base there is no change: a selection by it would run nothing, and call it green."""
+    red = (f"{world.check()}; echo stood $(git rev-parse HEAD) >> {world.log}; "
+           "echo 'it is broken'; exit 1")
+
+    result = _runner(world, validate={"test": red}).run("#41")
+
+    (card, *_), (base, *_) = world.told("stood")
+    assert card != world.first and base == world.first, result.note
+    assert world.told() == [(world.first, ["shared.py"]), ("unset", [])]
 
 
 class SaysNothing(WorktreeSandbox):
@@ -386,3 +391,48 @@ def test_what_a_check_is_recorded_as_does_not_carry_the_variable(world):
     result: RunResult = _runner(world).run("#41")
 
     assert [v.command for v in result.validations if v.name == "test"] == [world.check()]
+
+
+# ── the example a project copies ────────────────────────────────────────────────────────────────
+
+def _only_documents(repo: Path) -> None:
+    _commit(repo, {"docs/guide.md": "# guide, again\n"}, "the card's")
+
+
+def _a_move_into_docs(repo: Path) -> None:
+    _git(repo, "mv", "src/a.py", "docs/a.py")
+    _git(repo, "commit", "-qm", "the card's")
+
+
+def _a_new_file_not_added(repo: Path) -> None:
+    _only_documents(repo)
+    (repo / "src/new.py").write_text("NEW = 1\n")
+
+
+@pytest.mark.parametrize("change, base_known, tests_run", [
+    (_only_documents, True, False),
+    (_a_move_into_docs, True, True),
+    (_a_new_file_not_added, True, True),
+    (_only_documents, False, True),
+])
+def test_the_documented_example_skips_the_tests_for_documents_alone(
+        tmp_path, change, base_known, tests_run):
+    page = (Path(__file__).parents[1] / "docs/reference/configuration.md").read_text()
+    (example,) = [block.split("```")[0] for block in page.split("```sh\n")[1:]
+                  if block.startswith("# scripts/test-the-change")]
+    repo, tools = tmp_path / "repo", tmp_path / "tools"
+    for directory in (repo / "src", repo / "docs", tools):
+        directory.mkdir(parents=True)
+    _git(repo, "init", "-q")
+    base = _commit(repo, {"src/a.py": FIRST, "docs/guide.md": "# guide\n"}, "the base")
+    change(repo)
+    (tools / "pytest").write_text("#!/bin/sh\necho the tests ran\n")
+    (tools / "pytest").chmod(0o755)
+    env = {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path),
+           "GIT_CONFIG_NOSYSTEM": "1", **({check_base.VARIABLE: base} if base_known else {})}
+
+    done = subprocess.run(["sh", "-c", example], cwd=repo, env=env, capture_output=True,
+                          text=True, timeout=60)
+
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout == ("the tests ran\n" if tests_run else "")
