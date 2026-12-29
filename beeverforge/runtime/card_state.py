@@ -53,6 +53,9 @@ RUNNING, PARKED = "running", "parked"
 MERGED, AWAITING_REFINEMENT, ENDED, ASKED = "merged", "awaiting_refinement", "ended", "asked"
 NOT_STARTED, UNREADABLE = "not_started", "unreadable"
 CLOSED, UNKNOWN = "closed", "unknown"
+#: A CARD A WORK COLUMN HOLDS WITH NO JOB IN THIS ENGINE, WHOSE CLAIM ANOTHER DEPLOYMENT HOLDS (a
+#: shared board, `runtime/claims.py`): its job runs in that deployment's engine. Never stranded.
+HELD_ELSEWHERE = "held_elsewhere"
 #: A CARD HELD FOR A PERSON'S ACCEPTANCE OF VERIFYING IT BY HAND (`readiness.MANUAL_UNACCEPTED`):
 #: not started, not refined, not ended — it waits for its requester or a product admin to accept.
 AWAITING_ACCEPTANCE = "awaiting_acceptance"
@@ -60,7 +63,7 @@ AWAITING_ACCEPTANCE = "awaiting_acceptance"
 #: the people, its work kept. Never stranded: only a person's act moves it.
 LEFT = "left_unanswered"
 KINDS = (RUNNING, PARKED, MERGED, AWAITING_REFINEMENT, ENDED, ASKED, NOT_STARTED, UNREADABLE,
-         CLOSED, UNKNOWN, AWAITING_ACCEPTANCE, LEFT)
+         CLOSED, UNKNOWN, AWAITING_ACCEPTANCE, LEFT, HELD_ELSEWHERE)
 
 #: The log line of a state that could not be read.
 UNREAD = "BEEVERFORGE_CARD_STATE_UNREAD"
@@ -91,6 +94,8 @@ class CardState:
     ending: object | None = None
     #: why the card is where it is, as its record says it (the latest move's reason)
     why: str = ""
+    #: the deployment whose claim holds the card (`HELD_ELSEWHERE`)
+    held_by: str = ""
 
     @property
     def live(self) -> bool:
@@ -128,7 +133,8 @@ class CardState:
         return {"kind": self.kind, "live": self.live, "started": self.started,
                 "stranded": self.stranded, "column": self.column, "stage": self.stage,
                 "job_state": self.job_state, "waiting_on": self.waiting_on,
-                "answer_it": self.answer_it, "gate": self.gate, "why": self.why,
+                "held_by": self.held_by, "answer_it": self.answer_it, "gate": self.gate,
+                "why": self.why,
                 "ended": None if ending is None else {
                     "outcome": getattr(ending, "outcome", ""), "at": getattr(ending, "at", ""),
                     "reason": getattr(ending, "reason", ""), "by": getattr(ending, "by", "")}}
@@ -522,7 +528,38 @@ def of(project, ref: str, *, board=None, rows: list[dict] | None = None,
     if kind in (NOT_STARTED, ENDED, ASKED, AWAITING_REFINEMENT) and _waits_for_acceptance(
             project, card, tracker):
         kind = AWAITING_ACCEPTANCE
+    if kind in (NOT_STARTED, ENDED, AWAITING_REFINEMENT):
+        other = _held_by_another(project, card, stage)
+        if other is not None:
+            return CardState(ref=card, kind=other[0], column=where, stage=stage, why=other[1],
+                             held_by=other[2])
     return CardState(ref=card, kind=kind, column=where, stage=stage, ending=ending, why=why)
+
+
+def _held_by_another(project, card: str, stage: str) -> tuple[str, str, str] | None:
+    """`(kind, why, deployment)` for a card of a shared board's work column whose claim another
+    deployment holds (`HELD_ELSEWHERE`) or whose claim could not be read (`UNREADABLE`: a failed
+    lookup is unknown, never absence); None when this deployment may treat it as unheld — the
+    board is not shared, the card is not in a work column, nobody holds it, or this deployment's
+    own claim does. A project that does not share its board reads nothing."""
+    from beeverforge.adapters.board.columns import WORK_KEYS
+    from beeverforge.runtime import claims
+
+    if not claims.shared_board(project) or stage not in WORK_KEYS:
+        return None
+    name = str(getattr(project, "name", "") or "")
+    try:
+        from beeverforge.runtime.temporal.activities import _forge_for
+
+        holder = claims.holder_of(project, card, forge=_forge_for(project))
+        me = claims.deployment_id()
+    except Exception as exc:  # noqa: BLE001 — said by name; the card is then not moved
+        log.warning("%s %s#%s — its claim could not be read (%s)", UNREAD, name, card,
+                    str(exc)[:160])
+        return UNREADABLE, "its claim could not be read", ""
+    if holder is None or holder.deployment == me:
+        return None
+    return HELD_ELSEWHERE, f"its claim is held by {holder.deployment}", holder.deployment
 
 
 def stranded_among(project, cards: list[tuple[str, str, str]], *, tracker=None) -> set[str]:
@@ -598,6 +635,7 @@ _SAID = {
         UNREADABLE: "whether a job holds {card} could not be read just now",
         CLOSED: "{card} is closed",
         UNKNOWN: "what happened to {card} could not be settled from what could be read",
+        HELD_ELSEWHERE: "{card} has no job here: deployment {holder} holds its claim and works it",
     },
     "pt-BR": {
         RUNNING: "um trabalho está em andamento no {card} agora",
@@ -617,6 +655,8 @@ _SAID = {
         UNREADABLE: "não consegui ler agora se há um trabalho no {card}",
         CLOSED: "o {card} está fechado",
         UNKNOWN: "não consegui saber o que aconteceu com o {card} a partir do que deu para ler",
+        HELD_ELSEWHERE: ("o {card} não tem trabalho aqui: a implantação {holder} detém a "
+                         "reivindicação dele e o executa"),
     },
 }
 
@@ -628,7 +668,8 @@ def said(state: CardState, *, language: str | None = None) -> str:
 
     table = _pick(_SAID, language)
     return table[state.kind].format(card=f"#{state.ref}",
-                                    on=said_waiting_on(state.waiting_on, language))
+                                    on=said_waiting_on(state.waiting_on, language),
+                                    holder=state.held_by)
 
 
 # ── a card with nothing behind it goes where it belongs ────────────────────────────────────────
