@@ -136,6 +136,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `orchestrator/machine.py::_GATE_TAIL_LINES` | `5` | lines of one gate in the note | earlier ones stay in the journal | `said` | — |
 | `orchestrator/machine.py::_GATE_TAIL_CHARS` | `400` | the same in characters | as above | `said` | — |
 | `orchestrator/machine.py::_GATE_LINE_CHARS` | `160` | one such line | its end is cut and it ends in `…` | `said` | — |
+| `orchestrator/machine.py::OBJECTIVE_KEPT` | `400` | the objective in a pull request's description, on a forge that limits one | what is over gives way first, with a line saying that the card has all of it | `said` | — |
+| `orchestrator/gate_evidence.py::COMMAND_SHOWN` | `160` | a check's command on its line of the pull request | its end is cut and it ends in `…` | `said` | — |
 | `orchestrator/machine.py::FINDING_LIMIT` | `600` | the builder's last words when it gave no reason | cut, with a mark | `said` | — |
 | `orchestrator/machine.py::_MAX_PATCHED_WORKFLOWS` | `50` | workflow files whose dropped diff is kept | later files are named without their diff | `said` | — |
 | `orchestrator/machine.py::_MAX_PATCH_CHARS` | `30000` | that diff on the pull request | it is not quoted whole, and says so | `said` | — |

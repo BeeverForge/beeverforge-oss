@@ -1980,6 +1980,48 @@ def _with_passes(rows: list[str], passes: list[PassAccount]) -> list[str]:
     return rows[:start] + section + rows[end:]
 
 
+#: What the objective keeps of itself on a forge that limits a description, however long the rest:
+#: enough to say what the change is for. The card holds all of it, and the lead line names it.
+OBJECTIVE_KEPT = 400
+_OBJECTIVE_CUT = "[the objective is cut here to fit this forge: the card has all of it]"
+
+
+def _the_objective(before: list[str]) -> tuple[int, int] | None:
+    """The rows of the objective in `before`, between its heading and the last `## Validations`, or
+    None for a body this platform did not write."""
+    end = _sections_from(before) - 1
+    start = next((i + 1 for i in range(max(end, 0)) if before[i] == "## Objective"), None)
+    return None if start is None else (start, end)
+
+
+def _the_fence_left_open(text: str) -> str:
+    """The code fence `text` opens and never closes, or "". As CommonMark reads it: a block ends
+    only on a row of its own character, at least as long, with nothing after it, so a shorter
+    fence inside a longer one is text of the block and closes nothing."""
+    opened = ""
+    for row in text.split("\n"):
+        if not opened:
+            fence = _A_FENCE.match(row)
+            opened = fence[1] if fence else ""
+        elif re.fullmatch(rf" {{0,3}}{re.escape(opened[0])}{{{len(opened)},}}[ \t]*", row):
+            opened = ""
+    return opened
+
+
+def _objective_rows(text: str, room: int, *, was_cut: bool) -> list[str]:
+    """`text` in `OBJECTIVE_KEPT` characters and `room` more, cut between words, with the line that
+    says so. A code fence or a comment the cut left open would swallow the checks below it."""
+    most = OBJECTIVE_KEPT + room
+    if len(text) > most:
+        text, was_cut = re.sub(r"\s\S*\Z", "", text[:most]).rstrip(), True
+        if text.rfind("<!--") > text.rfind("-->"):
+            text = text[:text.rfind("<!--")].rstrip()
+        opened = _the_fence_left_open(text)
+        if opened:
+            text += "\n" + opened
+    return [*text.split("\n"), *(["", _OBJECTIVE_CUT] if was_cut else []), ""]
+
+
 def _fit_to_forge(before: list[str], account: _Account, after: list[str],
                   ceiling: tuple[int, Callable[[str], int]] | None,
                   notes: _Notes | None = None) -> list[str]:
@@ -1989,30 +2031,39 @@ def _fit_to_forge(before: list[str], account: _Account, after: list[str],
     Azure Repos refuses over 4,000 UTF-16 units, and its adapter's last-resort cut is from the end:
     the `Cost:` line first, then the newest pass, then the review. So, on a forge that declares a
     limit (`description_ceiling`), measured in ITS unit:
-      (a) the oldest pass lines go first, one at a time, each folded into the count of earlier
+      (a) the objective goes first, down to `OBJECTIVE_KEPT`: it is the one part that stands whole
+          somewhere else, on the card, and a long one left no room for the checks and the review;
+      (b) then the oldest pass lines, one at a time, each folded into the count of earlier
           passes, until the body fits or only the newest is left;
-      (b) then the executor's quoted block is cut from its end, its cut line saying how much is
+      (c) then the executor's quoted block is cut from its end, its cut line saying how much is
           shown, down to nothing but the cut line if it must.
-    What `before` and `after` hold — the review, the `Cost:` line — always survives. Where they
-    alone are over the limit, the section is cut to its heading, claim, cut line and newest pass,
-    the warning names it, and the adapter's own cut stays the backstop: cutting the objective is
-    not this function's to do. A forge that declares nothing has no limit, and every decided line
-    stands.
+    What `before` holds under the objective and `after` hold — the checks, the review, the `Cost:`
+    line — always survives. Where they alone are over the limit, the section is cut to its heading,
+    claim, cut line and newest pass, the warning names it, and the adapter's own cut stays the
+    backstop. A forge that declares nothing has no limit, and every decided line stands.
 
     THE CHANGE NOTES (#1196) sit between `before` and the account and give way last: the account is
     superseded by them, so only an account already cut to its heading and newest pass leaves them
     cut, from their end, with their own line giving both lengths."""
     passes = account.passes[-AGENT_PASSES_SHOWN:]
     earlier = account.earlier + len(account.passes) - len(passes)
+    at = _the_objective(before) if ceiling else None
+    objective = "\n".join(before[slice(*at)]).strip("\n") if at else ""
+    was_cut = objective.endswith(_OBJECTIVE_CUT)
+    objective = objective.removesuffix(_OBJECTIVE_CUT).rstrip("\n") if was_cut else objective
 
-    def composed(older: int, room: int, notes_room: int) -> list[str]:
+    def composed(objective_room: int, older: int, room: int, notes_room: int) -> list[str]:
         gone = max(0, len(passes) - 1 - older)  # the newest always stands
         acct = _Account(quote=account.quote, total=account.total, passes=passes[gone:],
                         earlier=earlier + gone)
-        return [*before, *(_notes_lines(notes, room=notes_room) if notes else []),
+        first = before if at is None else [
+            *before[:at[0]], *_objective_rows(objective, objective_room, was_cut=was_cut),
+            *before[at[1]:]]
+        return [*first, *(_notes_lines(notes, room=notes_room) if notes else []),
                 *_account_lines(acct, room=room), *after]
 
-    rows = fitted(composed, [max(0, len(passes) - 1), AGENT_ACCOUNT_MAX, PR_NOTES_MAX], ceiling,
+    rows = fitted(composed, [max(0, len(objective) - OBJECTIVE_KEPT), max(0, len(passes) - 1),
+                             AGENT_ACCOUNT_MAX, PR_NOTES_MAX], ceiling,
                   what="the pull request's description")
     cut = next((m for m in map(_CUT.match, rows) if m), None)
     if cut:  # a bound hit is logged
@@ -11028,8 +11079,8 @@ class JobRunner:
             # request — so if the line does not say it, nothing does.
             if v.unrunnable:
                 note += f" · could not run: {v.unrunnable}"
-            lines.append(f"- {mark} `{v.name}`: `{v.command}` (exit {v.exit_code}){note}"
-                         f"{gate_evidence.said(v)}")
+            lines.append(f"- {mark} `{v.name}`: `{gate_evidence.command(v)}` "
+                         f"(exit {v.exit_code}){note}{gate_evidence.said(v)}")
         known = [t for t in result.base_red if audit_on_base.advisories(t)]
         if tests := [t for t in result.base_red if t not in known]:
             lines += ["", "## Red on base",
