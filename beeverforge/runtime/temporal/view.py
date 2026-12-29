@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from datetime import UTC
 
 from temporalio.api.enums.v1 import PendingActivityState
-from temporalio.client import Client, WorkflowExecutionStatus
+from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 
 from beeverforge.contracts.state import JobState
 from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
@@ -850,7 +850,25 @@ def _without_the_failure(park: dict | None) -> dict | None:
     return {name: value for name, value in park.items() if name != "failure"}
 
 
-async def _domain_state(client: Client, wf) -> tuple[str, dict | None, bool]:
+def _the_reason_told(failure: object, note: object) -> tuple[dict, object]:
+    """`({failure, failure_cut}, note)` as a job's detail gives them: the whole text the job failed
+    with (`RunResult.failure`), `None` for a job that has none, and whether its start was dropped to
+    fit `contracts/run.py::FAILURE_MAX`, which a text cut there says by beginning with "…".
+
+    EVERY CREDENTIAL IS WITHHELD, each with a mark where it stood (`failure_evidence.as_typed`): the
+    workflow wrote the text and cannot scrub, and a tool that failed quotes its own command line.
+    The note with it: it is the front of the same error. Reads this process's secrets, files
+    included, so it is called on a thread."""
+    from beeverforge.runtime.failure_evidence import as_typed
+
+    whole = str(failure or "").strip()
+    if not whole:
+        return {"failure": None, "failure_cut": False}, note
+    return {"failure": as_typed(whole), "failure_cut": whole.startswith("…")}, as_typed(note)
+
+
+async def _domain_state(client: Client, wf, *,
+                        with_failure: bool = False) -> tuple[str, dict | None, bool]:
     """The job's domain state, any operator ACTION it's parked on, and whether the workflow is
     genuinely LIVE. Running: a single-line park (impediment/rate-limit) surfaces its real state
     ('on_hold'/'needs_refinement'/'paused') plus the action payload {kind,state,note} so the
@@ -858,15 +876,17 @@ async def _domain_state(client: Client, wf) -> tuple[str, dict | None, bool]:
     RunResult's state (cached), or 'failed'. A visibility-lagged 'running' that describe()
     reveals as closed/gone is corrected here (live=False) — never the stale 'in production'
     ghost. live distinguishes a truly-running park from a COMPLETED-with-that-result run (both
-    read e.g. 'on_hold'), so the caller can trust it for the live-card decision."""
+    read e.g. 'on_hold'), so the caller can trust it for the live-card decision.
+    `with_failure` leaves a park's raw failure text in the action, for a caller that scrubs it."""
     true = await _true_status(client, wf)
     if true == WorkflowExecutionStatus.RUNNING:
         try:
             handle = client.get_workflow_handle(wf.id, run_id=wf.run_id)
-            # parked (impediment/pause)? Without the whole text of a failure: a person is shown the
-            # note, and what a failing tool printed can quote a credential. Whoever diagnoses from
-            # it asks the job itself and scrubs it (`RunResult.failure`)
-            act = _without_the_failure(await handle.query(JobWorkflow.awaiting_action))
+            # parked (impediment/pause)? Without the whole text of a failure: a list gives the
+            # note, and what a failing tool printed can quote a credential. The job's detail gives
+            # it scrubbed (`_the_reason_told`), and whoever diagnoses from it asks the job itself
+            act = await handle.query(JobWorkflow.awaiting_action)
+            act = act if with_failure else _without_the_failure(act)
             if act:
                 return (act.get("state") or "on_hold"), act, True
             mw = await handle.query(JobWorkflow.awaiting_merge)  # PR open, in the merge watch?
@@ -1004,6 +1024,22 @@ def _why(state: str, result: dict) -> str:
     return note or state
 
 
+async def _what_it_failed_on(handle) -> dict:
+    """`_the_reason_told` of a job whose workflow failed: it has no result, and the engine holds
+    the error it ended with. Nothing where the engine does not say it."""
+    from beeverforge.contracts.run import FAILURE_MAX
+    from beeverforge.util.causes import describe_whole
+
+    try:
+        await handle.result()
+    except WorkflowFailureError as exc:
+        return (await asyncio.to_thread(
+            _the_reason_told, describe_whole(exc, limit=FAILURE_MAX), None))[0]
+    except Exception as exc:  # noqa: BLE001 — the card says that it failed, and not on what
+        log.info("could not read what %s failed on (%s)", handle.id, str(exc)[:120])
+    return {}
+
+
 @_bounded_read("the job's detail")
 async def job_detail(client: Client, project: str, issue: str, namespace: str) -> dict:
     """The card-click briefing: runtime, cost, PR, WHY it's in this state, the review verdict
@@ -1039,14 +1075,19 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         # and `verdict` was published for exactly this (#149: a rejected pull request must not
         # look like an approved one). This is the same one-question-two-answers class as the floor
         # and the inbox (#164), and the poorer answer was on the deciding surface.
-        state, action, _live = await _domain_state(client, desc)
+        state, action, _live = await _domain_state(client, desc, with_failure=True)
         # A JOB THAT DID NOT ANSWER IS NOT ASKED THE REST (#145): each question would wait again
         out["unread"] = bool(client.silent)
         if out["unread"]:
             return {**out, "state": state, "action": None, "review": None, "why": DID_NOT_ANSWER}
         state, action = await _once_merged(project, issue, state, action)
         out["state"] = state
-        out["action"] = action
+        told, note = await asyncio.to_thread(
+            _the_reason_told, (action or {}).get("failure"), (action or {}).get("note"))
+        out.update(told)
+        if told["failure"]:
+            action = {**action, "note": note}
+        action = out["action"] = _without_the_failure(action)
         out["refused"] = (await _gate_refusal(client, wf_id)
                           if state == "awaiting_prod_approval" else "")
         if action and action.get("pr_url"):
@@ -1068,6 +1109,8 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
     if desc.status != WorkflowExecutionStatus.COMPLETED:
         out["state"] = "failed"
         out["why"] = "The workflow itself failed."
+        if desc.status == WorkflowExecutionStatus.FAILED:
+            out.update(await _what_it_failed_on(handle))
         return out
     try:
         r = await handle.result()
@@ -1075,8 +1118,11 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         log.info("could not read the result of %s (%s) — reporting it as failed", handle.id, exc)
         return {**out, "state": "failed", "why": "The workflow failed before producing a result."}
     r = r if isinstance(r, dict) else {}
+    told, note = await asyncio.to_thread(_the_reason_told, r.get("failure"), r.get("note"))
+    r = {**r, "note": note}
     state = r.get("state") or "done"
     out.update({
+        **told,
         "state": state,
         "cost_usd": r.get("total_cost_usd"),
         "pr_url": r.get("pr_url"),

@@ -8714,12 +8714,34 @@
               }
             ],
             "title": "Error"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "failure_cut": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Cut"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "JobDetailRead",
-        "description": "`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why."
+        "description": "`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why.\n\n`failure` is the whole text a job that failed past its retries failed with, held or ended, with\nevery credential in it shown as `[credential withheld]`; the note and `why` quote its beginning.\n`null` where the job has none: its note is then all there is. At most 6,000 characters are kept,\nthe end of a longer text, cut between two lines or two words: `failure_cut` is then `true`, and\n`failure` begins with `…`. Both are absent when the job did not answer (`unread`)."
       },
       "JournalJob": {
         "properties": {

@@ -282,7 +282,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/health` | floor | the factory's state for a monitor: the overall status, the factory's checks and the same checks for every project, each `ok`, `warn`, `fail` or `unknown` with its value, threshold and since when — every check in [`health.md`](health.md) |
 | GET | `/api/v1/inbox` | floor | what needs a person right now, in one shape for every channel |
 | GET | `/api/v1/jobs` | floor | the local jobs |
-| GET | `/api/v1/jobs/{project}/{issue}/detail` | floor | one job's briefing: runtime, cost, pull request, why it is where it is |
+| GET | `/api/v1/jobs/{project}/{issue}/detail` | floor | one job's briefing: runtime, cost, pull request, why it is where it is, and the whole reason of one that failed (below) |
 | GET | `/api/v1/loops/{project}` | floor | everything the agents are still waiting on |
 | GET | `/api/v1/messages/{project}` | floor | what the factory has said to a project, and what it waits to hear |
 | GET | `/api/v1/may` | every credential | what this caller may do on a project, or on one card of it, from the one admission function `perform` asks |
@@ -341,6 +341,22 @@ used (its `id`, `version`, `hash` and `source`, and in `levels` the level it gav
 the rubric, 0 to 4, `null` when it did not score every one). An attempt that recorded none says so,
 and the configuration in force now is never shown in its place. `acceptance` is `null`: the result
 per acceptance criterion of the card is on the pull request, not in these records.
+
+**Why a job failed, whole.** A job that failed past its retries is held with a note that quotes the
+first 150 characters of the error, cut between two words and ended with `…`. That note is what the
+job list and the inbox carry. `GET /api/v1/jobs/{project}/{issue}/detail` gives the rest, in two
+fields at the top of the body, the same for a job that is held and for one that ended:
+
+- `failure`: the whole text, with its line breaks, or `null` for a job that did not fail this way,
+  whose note is all there is. Every credential the platform recognises is shown as
+  `[credential withheld]`, in `failure` and in the note and `why` beside it. That covers the
+  secrets this deployment holds and text shaped like one (a token by its prefix, a password in an
+  address, an `Authorization` header, a value under a name like `password`); a secret of somebody
+  else's with no such shape is not recognised.
+- `failure_cut`: `true` when the text was longer than the 6,000 characters that are kept. Its end is
+  kept, where a tool puts its reason, and `failure` begins with `…`.
+
+Both are absent when the job did not answer (`unread: true`), and from an older deployment.
 
 **The project's guidelines.** `GET /api/v1/product/{project}/guidelines` answers the documents the
 project's manifest names in `docs.guidelines`, in its order, as the head of the project's base

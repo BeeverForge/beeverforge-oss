@@ -116,7 +116,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `contracts/checks.py::MOST_KEPT` | `6` | failing checks a decision carries | the rest are not kept; the park note names and counts them | `said` | — |
 | `contracts/checks.py::MOST_EVIDENCE_CHARS` | `4096` | one check's evidence in the history | its telling lines stay, with the size left out | `said` | — |
 | `contracts/checks.py::MOST_FINDINGS_CHARS` | `16000` | a declared review's findings in a repair | the same cut | `said` | — |
-| `contracts/run.py::FAILURE_MAX` | `6000` | a failure's whole text in a result | its start is dropped, and the text begins with `…` | `said` | — |
+| `contracts/run.py::FAILURE_MAX` | `6000` | a failure's whole text in a result | its start is dropped, and the text begins with `…`; the job's detail says it as `failure_cut` | `said` | — |
+| `adapters/sandbox/container.py::SAID_MAX` | `4000` | docker's or git's own words in the error of a box | their start is dropped, and what is left begins with `…` | `said` | — |
 | `contracts/handover.py::NAMES_PER_CRITERION` | `3` | tests the builder names per criterion | the fourth and later are dropped; three tests are proof enough, and the change holds the others | `harmless` | — |
 | `contracts/handover.py::NAME_MAX` | `4096` | one test's name | the name is cut; no path a repository is checked out with is this long | `harmless` | — |
 | `contracts/run.py::CRITERIA_KEPT` | `200` | criteria whose proof a result keeps | the rest are one more criterion nobody proved, for a person | `said` | — |

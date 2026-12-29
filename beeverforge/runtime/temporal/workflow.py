@@ -420,14 +420,31 @@ def _goes_on_with_no_builder(parked: RunResult) -> bool:
     return bool(parked.documents_unfiled) or code.startswith("end-to-end-")
 
 
+def _quoted(exc: BaseException, params: JobParams, limit: int) -> str:
+    """An error as the note of a stop quotes it, cut at a word; the whole is beside the note
+    (`RunResult.failure`).
+
+    AT THE CHARACTER IN A JOB BEGUN BEFORE STOPS HAD A CODE, as `_read_as` is for every job: that
+    one is read by its note."""
+    return describe(exc, limit=limit, whole_words=params.stops_have_codes)
+
+
+def _read_as(exc: BaseException, limit: int) -> str:
+    """The text the class of a failure's stop is read from (`typed`): cut where it always was,
+    whatever the note shows. The class decides what the job does next, and half a word can be what
+    a rule matched ("rate limit" of "rate limits"), so another cut would replay as other commands
+    (TMPRL1100)."""
+    return describe(exc, limit=limit, whole_words=False)
+
+
 def _the_park_of_a_failed_run_job(exc: BaseException, params: JobParams) -> RunResult:
     """What a `run_job` that failed past its own retries parks as: a timed-out attempt's park
     (`_an_attempt_past_its_limit`), else the failure named, as it always was."""
     return _an_attempt_past_its_limit(exc, params) or RunResult(
         ticket_id=params.issue, state=JobState.ON_HOLD,
-        note=f"job errored after retries: {describe(exc, limit=150)}",
+        note=f"job errored after retries: {_quoted(exc, params, 150)}",
         failure=describe_whole(exc, limit=FAILURE_MAX),
-        stop=_a_stop(params, stops.JOB_FAILED, note=describe(exc, limit=150)),
+        stop=_a_stop(params, stops.JOB_FAILED, note=_read_as(exc, 150)),
     )
 
 
@@ -1074,7 +1091,7 @@ def _the_park_of_a_job_that_keeps_losing_its_worker(exc: BaseException,
     return RunResult(
         ticket_id=params.issue, state=JobState.ON_HOLD, hold_cause=CAUSE_ENVIRONMENT,
         note=f"the worker running this job went away twice in a row, so it was not run a third "
-             f"time: {describe(exc, limit=150)}. Resume it when the worker stays up",
+             f"time: {_quoted(exc, params, 150)}. Resume it when the worker stays up",
         stop=_a_stop(params, stops.WORKER_LOST),
         failure=describe_whole(exc, limit=FAILURE_MAX))
 
@@ -3858,7 +3875,7 @@ class JobWorkflow:
         self._turn_wanted = self._turn is not None and self._turn.number == number
 
     def _not_merged(self, result: RunResult, pr_url: str | None, note: str, *,
-                    stop: stops.Stop | None = None) -> RunResult:
+                    stop: stops.Stop | None = None, failure: str = "") -> RunResult:
         """The park of a merge that was not made, and what its resume goes back to: the watch on
         the open pull request, never the builder (slice 3d).
 
@@ -3867,7 +3884,7 @@ class JobWorkflow:
         either may be rewritten by a card about wording without anybody thinking about this."""
         self._refused_merge = result
         return RunResult(ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=pr_url,
-                         merge_refused=True, note=note, stop=stop)
+                         merge_refused=True, note=note, stop=stop, failure=failure)
 
     async def _waits_for_its_turn(self, params: JobParams, result: RunResult) -> RunResult | None:
         """Ask for the turn and wait for it, or for an ending or an answer: None, and the watch
@@ -3897,9 +3914,10 @@ class JobWorkflow:
             return self._not_merged(
                 result, result.pr_url,
                 note="the change was not merged, because the factory could not put it in its "
-                     f"repository's line to merge ({describe(exc, limit=160)}): check that the "
+                     f"repository's line to merge ({_quoted(exc, params, 160)}): check that the "
                      "engine answers and the project is still registered, then resume",
-                stop=_a_stop(params, stops.JOB_FAILED, note=describe(exc, limit=160)))
+                stop=_a_stop(params, stops.JOB_FAILED, note=_read_as(exc, 160)),
+                failure=describe_whole(exc, limit=FAILURE_MAX))
         with contextlib.suppress(TimeoutError):
             await workflow.wait_condition(
                 lambda: self._my_turn or bool(self._pr_end) or self._gate is not None,
@@ -5306,7 +5324,7 @@ class JobWorkflow:
             except ActivityError as exc:
                 if not workflow.patched(_A_SILENT_FORGE_KEEPS_THE_WATCH):
                     raise
-                why = describe(exc)[:200] or "no answer"
+                why = describe(exc, limit=200) or "no answer"
             said = "build.expired.refused" if why else "build.expired.asked"
         self._expired_said = tl_voice.say(tl_voice.NARRATION, said, params.language, why=why,
                                           at=f"{workflow.now():%H:%M}")
@@ -6276,7 +6294,7 @@ class JobWorkflow:
             if self._main_broke == _MAIN_RUNS_MAY_BREAK:
                 await self._coord_say(tl_voice.say(
                     tl_voice.NARRATION, "main.red.broke", params.language, issue=params.issue,
-                    n=self._main_broke, why=describe(exc)[:200]), "needs_action")
+                    n=self._main_broke, why=describe(exc, limit=200)), "needs_action")
             await self._rest(_CI_POLL if self._main_broke < _MAIN_RUNS_MAY_BREAK
                              else _CI_SLOW_POLL, True)
             return None
@@ -6382,7 +6400,7 @@ class JobWorkflow:
             # A FORGE OR A REGISTRY THAT DOES NOT ANSWER KEEPS THE WATCH: the card is not run again
             if not workflow.patched(_A_SILENT_FORGE_KEEPS_THE_WATCH):
                 raise
-            why = describe(exc)[:200] or "no answer"
+            why = describe(exc, limit=200) or "no answer"
         if why:
             self._checks_refused += 1
             self._merge_wait = {"pr_url": pr_url, "auto": True, "note": tl_voice.say(
@@ -7806,7 +7824,8 @@ class JobWorkflow:
         `_pr_left_open`); `pr_closed` is the discard's, which has just closed it."""
         if not by_a_person or not workflow.patched("a-skip-is-recorded"):
             return RunResult(ticket_id=result.ticket_id, state=JobState.ON_HOLD,
-                             pr_url=result.pr_url, note=why, stop=result.stop)
+                             pr_url=result.pr_url, note=why, stop=result.stop,
+                             failure=result.failure)
         kept_said = await self._keep_its_documents(params, result) if workflow.patched(
             "a-skip-keeps-its-documents") else ""
         pr = "" if pr_closed else self._pr_left_open(result)
@@ -7820,7 +7839,7 @@ class JobWorkflow:
             + (f"\n\n{kept_said}" if kept_said else ""),
             open_pr=pr, event_id=self._skip_event(), stop=result.stop)
         return RunResult(ticket_id=result.ticket_id, state=JobState.SKIPPED,
-                         pr_url=result.pr_url, note=why,
+                         pr_url=result.pr_url, note=why, failure=result.failure,
                          total_cost_usd=result.total_cost_usd,
                          stop=_a_stop(params, stops.SET_ASIDE, was=stops.code_of(result.stop)))
 

@@ -82,6 +82,7 @@ from beeverforge.adapters.sandbox.stopping import (
     own_group,
 )
 from beeverforge.observability import logs
+from beeverforge.util.causes import its_end
 
 log = logging.getLogger("beeverforge.sandbox.container")
 
@@ -146,6 +147,11 @@ def _container_name(project: str | None, safe_branch: str) -> str:
 
 #: How long a host command may take before `_host` gives up on it (`subprocess.TimeoutExpired`).
 _HOST_TIMEOUT = 120
+#: The most characters of docker's or git's own words an error of this box quotes, the END kept: the
+#: reason comes last, after every layer that was pulled. They were cut at 300, inside a word, before
+#: anything kept them, so the "whole" reason of a job that failed ended there too. Under
+#: `contracts/run.py::FAILURE_MAX`, which leaves room for the sentence around them.
+SAID_MAX = 4000
 
 
 def _host(cmd: list[str], timeout: int = _HOST_TIMEOUT,
@@ -197,7 +203,7 @@ def _unread(out: str, served: Sequence[str], what: str) -> RuntimeError:
         return gitowner.Refused(what, "git said nothing more")
     if served:
         return gitowner.Refused(words, detail=what)
-    return RuntimeError(f"{what}: {words[:300]}")
+    return RuntimeError(f"{what}: {its_end(words, SAID_MAX)}")
 
 
 def _served_by_its_owner(remote_url: str | None,
@@ -1061,7 +1067,8 @@ class ContainerSandbox(SandboxAdapter):
             # produced a Workspace that looked fine while every later `docker exec` landed in
             # SOMEBODY ELSE'S container: another client's checkout, cache and network.
             raise RuntimeError(
-                f"could not start the box {cname!r} (docker run exited {rc}): {out.strip()[:300]}"
+                f"could not start the box {cname!r} (docker run exited {rc}): "
+                f"{its_end(out, SAID_MAX)}"
                 + _NO_INIT_BINARY * any(w in out for w in ("init binary", "catatonit")))
         # A PROJECT THAT CHOSE THE MACHINE'S IDENTITY IS HANDED A TOKEN AND NOT THE IDENTITY
         # (#1236): the box is cut off from the metadata endpoint before anything runs in it, and

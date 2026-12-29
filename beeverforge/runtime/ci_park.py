@@ -22,7 +22,7 @@ import re
 
 from beeverforge.adapters.forge.base import ERROR_TOKEN, error_anchored_excerpt
 from beeverforge.contracts.checks import FINDINGS_HEADING, CiDecision, carries_findings
-from beeverforge.util.cut import line_of
+from beeverforge.util.cut import at_a_word, line_of
 
 #: How many failing checks the note shows whole; the rest are counted.
 MOST_CHECKS = 3
@@ -157,5 +157,5 @@ def short(text: str) -> str:
     head = [lines[0]] if lines else []
     found = next((line for line in lines[1:] if line.startswith(LABEL)), "")
     if not found:
-        return (text or "")[:200]
+        return at_a_word(text or "", 200)
     return "\n".join(head + [found])[:400]
