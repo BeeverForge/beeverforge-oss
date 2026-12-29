@@ -112,9 +112,26 @@ def test_a_fold_written_inside_a_code_block_closes_nothing():
     assert "</details>" not in body[:body.index("## Validations")]
 
 
-def test_a_tag_the_cut_leaves_half_written_is_dropped():
-    body = _body("What it is for. <details " + "data-x " * 900 + ">\ninside\n</details>")
+@pytest.mark.parametrize("tag", ["<details " + "data-x " * 900 + ">",
+                                 "<details\n" + "  data-x\n" * 900 + ">"],
+                         ids=["on one row", "over several rows"])
+def test_a_tag_the_cut_leaves_half_written_is_dropped(tag):
+    body = _body("What it is for. " + tag + "\ninside\n</details>")
     assert "<details" not in body[:body.index("## Validations")]
+    _keeps_what_only_it_says(body)
+
+
+def test_a_less_than_sign_in_a_sentence_is_no_tag_and_stays():
+    body = _body("The answer must come in < 200 ms. " + "One more thing the change does. " * 200)
+    assert "in < 200 ms. One more thing the change does. One more" in body
+    _keeps_what_only_it_says(body)
+
+
+def test_a_fold_named_in_a_code_span_closes_nothing():
+    body = _body("What it is for.\n\n<details><summary>More</summary>\n\n"
+                 "The tag `</details>` ends it.\n\n" + MANY + "</details>")
+    above = [row for row in body[:body.index(_OBJECTIVE_CUT)].splitlines() if row]
+    assert above[-1] == "</details>"
     _keeps_what_only_it_says(body)
 
 
