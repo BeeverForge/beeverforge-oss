@@ -12,6 +12,7 @@ import subprocess
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from pathlib import Path
 
 from beeverforge.adapters import github_host, github_spend
@@ -313,6 +314,39 @@ _CHECKS_QUERY = (
     " isRequired(pullRequestNumber: $number) }"
     " } } } } } } } } }")
 
+#: WHY A PULL REQUEST'S CHECKS FAILED, which `gh pr checks` has no field for: one question for all
+#: of them, 2 points of the 5,000 an hour, answered in 1.7 to 3.6 s (measured 2026-12-29). An
+#: Actions job says it in its annotations and leaves `title` and `summary` empty; another app's
+#: check says it in those two. `{steps}` is left out for an App without Actions: Read (#963).
+_REASONS_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!) { rateLimit { cost }"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+    " commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {"
+    " __typename"
+    " ... on CheckRun { name detailsUrl completedAt title summary{steps}"
+    " annotations(first: 10) { nodes { annotationLevel message } } }"
+    " ... on StatusContext { context targetUrl description }"
+    " } } } } } } } } }")
+#: How long that question may take. The checks are already read, and whoever waits for them waits
+#: for this too: the watch's look at them has two minutes in all.
+_REASONS_WITHIN = 20
+
+#: An Actions job as its check links it. The address is of one attempt, so what GitHub says of it
+#: once it failed stays true.
+_ACTIONS_JOB = re.compile(r"[^/]+/[^/]+/actions/runs/\d+/job/\d+(?:[/?#]|$)")
+#: The annotation every failed step leaves: said only when there is no other.
+_ONLY_AN_EXIT = re.compile(r"Process completed with exit code \d+\.?$")
+#: For how long a job with no steps is one that never started. GitHub forgets the steps of an old
+#: job, and then answers 0 for one that ran: seen at 95 days and not at 85 (2026-12-29).
+_STEPS_KEPT_DAYS = 80
+
+#: Why each failed check failed, once GitHub said it, by pull request, name and link: a red check
+#: is looked at every few minutes for days, and by every open page. When it was read, too: what is
+#: not a reason of an Actions job is asked about again, because another app's check may fail again
+#: at the same address, and a job's annotation may come after its end.
+_REASONS: BoundedDict[tuple[str, str, str], tuple[float, tuple[str, bool]]] = BoundedDict(1000)
+_REASONS_KEPT_SECONDS = 120
+
 #: A check's state in `gh`'s five words (`pkg/cmd/pr/checks/aggregate.go`); any other is pending.
 _BUCKETS = {"SUCCESS": "pass", "SKIPPED": "skipping", "NEUTRAL": "skipping", "ERROR": "fail",
             "FAILURE": "fail", "TIMED_OUT": "fail", "ACTION_REQUIRED": "fail",
@@ -397,7 +431,8 @@ class GitHubForge(ForgeAdapter):
     #: WHAT THIS FORGE CAN DO BEYOND THE PORT (`contracts/forge_capabilities.py`, #1299). The core
     #: asks for nothing that is not here, and a contract test holds each name.
     capabilities = frozenset({
-        "merge_gates", "named_check", "check_findings", "rerun_failed", "rerun_check",
+        "merge_gates", "named_check", "check_findings", "check_reasons", "rerun_failed",
+        "rerun_check",
         "review_comments", "answer_threads", "pr_ended_by", "claims", "release_claims",
         "changed_files", "file_link", "deploy_history", "run_contents", "test_run",
         "pinned_merge", "change_requests", "releases", "create_repository", "branch_protection",
@@ -421,6 +456,8 @@ class GitHubForge(ForgeAdapter):
         #: GitHub refused this adapter the workflow of a check (#963): `gh pr checks` is not asked
         #: again, `_checks_without_the_workflow` is
         self._no_actions_read = False
+        #: what `pr_checks` read of the statuses that carry their own words (`check_reasons`)
+        self._described: dict[tuple[str, str], str] = {}
 
     @property
     def token(self) -> str | None:
@@ -1621,6 +1658,8 @@ class GitHubForge(ForgeAdapter):
             for r in rows
         ]
         said = {r.get("name"): str(r.get("description") or "").strip().lower() for r in rows}
+        self._described = {(str(r.get("name") or ""), str(r.get("link") or "")): d
+                           for r in rows if (d := str(r.get("description") or "").strip())}
         for row in out:
             declared = self.declared_checks.get(row["name"])
             if declared is not None:
@@ -1632,6 +1671,85 @@ class GitHubForge(ForgeAdapter):
                 words = {str(w).strip().lower() for w in getattr(declared, "inconclusive", [])}
                 row["inconclusive"] = bool(said.get(row["name"])) and said[row["name"]] in words
         return out
+
+    def check_reasons(self, *, pr: str, checks: Sequence[tuple[str, str]],
+                      ) -> dict[tuple[str, str], tuple[str, bool]]:
+        """What `contracts/checks.py::say_why` asks: why each of `checks` failed, by its name and
+        link, and whether it never started.
+
+        ONE REQUEST AT MOST, and none for a status, whose description came with `pr_checks`, nor
+        for a check already read (`_REASONS`). A check past the first hundred is not answered.
+
+        NEVER STARTED is an Actions job GitHub ended before its first step: an account that is
+        locked, a runner nobody gave it, a newer run that took its place. Said only while GitHub
+        still knows the steps (`_STEPS_KEPT_DAYS`), and never of another app's check, which has
+        none.
+
+        RAISES `RuntimeError` WHEN GITHUB COULD NOT BE READ: that is not "it gives no reason"."""
+        import json as _json
+
+        now = self.clock()
+        found: dict[tuple[str, str], tuple[str, bool]] = {}
+        for of in checks:
+            read_at, kept = _REASONS.get((pr, *of)) or (0.0, None)
+            if of in self._described:
+                found[of] = (self._described[of], False)
+            elif kept is not None and (now - read_at < _REASONS_KEPT_SECONDS
+                                       or (kept[0] and self._is_a_job(of[1]))):
+                found[of] = kept
+        if all(of in found for of in checks):
+            return found
+        owner, _, name = self._repo_of_pr(pr).partition("/")
+        number = pr.rstrip("/").rsplit("/", 1)[-1]
+        if not (owner and name and number.isdigit()):
+            raise RuntimeError(f"`{pr}` does not name a pull request")
+        steps = "" if self._no_actions_read else " steps(first: 1) { totalCount }"
+        try:
+            got = self._gh(["api", "graphql", "-f",
+                            f"query={_REASONS_QUERY.replace('{steps}', steps)}",
+                            "-f", f"owner={owner}", "-f", f"name={name}",
+                            "-F", f"number={number}"], timeout=_REASONS_WITHIN)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"GitHub did not answer in {_REASONS_WITHIN} s") from None
+        if got.returncode != 0:
+            raise self._failure(got, "GitHub did not say why the checks failed: "
+                                     f"{_redact(got.stderr).strip()[-160:]}")
+        try:
+            commits = _json.loads(got.stdout)["data"]["repository"]["pullRequest"]["commits"]
+            rollup = commits["nodes"][0]["commit"]["statusCheckRollup"] or {"contexts": {}}
+            nodes = [n for n in rollup["contexts"].get("nodes") or [] if isinstance(n, dict)]
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+            raise RuntimeError("GitHub answered something that is not the pull request's checks "
+                               f"({type(exc).__name__})") from None
+        for n in nodes:
+            of = (str(n.get("name") or n.get("context") or ""),
+                  str(n.get("detailsUrl") or n.get("targetUrl") or ""))
+            if of in checks and of not in found:
+                found[of] = self._why_it_failed(n)
+                _REASONS[(pr, *of)] = (now, found[of])
+        return found
+
+    @staticmethod
+    def _is_a_job(link: str) -> bool:
+        return bool(_ACTIONS_JOB.match(github_host.path_here(link)))
+
+    def _why_it_failed(self, node: dict) -> tuple[str, bool]:
+        """`(the reason GitHub gives for one failed check, or "", whether it never started)`."""
+        own = next((said for key in ("title", "summary", "description")
+                    if (said := str(node.get(key) or "").strip())), "")
+        notes = [str(a.get("message") or "").strip()
+                 for a in (node.get("annotations") or {}).get("nodes") or []
+                 if isinstance(a, dict) and a.get("annotationLevel") == "FAILURE"]
+        notes.sort(key=lambda note: not note or bool(_ONLY_AN_EXIT.match(note)))
+        try:
+            age = self.clock() - datetime.fromisoformat(
+                str(node.get("completedAt") or "").replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            age = float("inf")          # not known to be recent: the steps prove nothing
+        never = (not own and (node.get("steps") or {}).get("totalCount") == 0
+                 and age < _STEPS_KEPT_DAYS * 86400
+                 and self._is_a_job(str(node.get("detailsUrl") or "")))
+        return own or next(iter(notes), ""), never
 
     def check_findings(self, *, pr: str, name: str) -> str:
         """The body of the newest PR comment that starts with `name`'s declared marker and names

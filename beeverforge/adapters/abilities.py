@@ -122,6 +122,14 @@ FORGE = Abilities(
                  "pt-BR": "ela pergunta a uma pessoa, com o link da verificação"},
         needless={"local": _NO_PIPELINES}),
     Ability(
+        "check_reasons",
+        lost={"en": "say why a check failed, or that it never started",
+              "pt-BR": "dizer por que uma verificação falhou, ou que ela nem começou"},
+        instead={"en": "the check is named, with its link",
+                 "pt-BR": "a verificação é citada, com o link"},
+        lacks={"azure_devops": "the evaluation read there says how a policy stands, and not why"},
+        needless={"local": _NO_PIPELINES}),
+    Ability(
         "declared_checks",
         instead={"en": "a row that cannot read findings is told of no declared check",
                  "pt-BR": "quem não lê o que uma verificação escreveu não é avisado de nenhuma"},

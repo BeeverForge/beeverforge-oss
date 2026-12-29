@@ -115,6 +115,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `runtime/ci_park.py::_FINDINGS_LINE_CHARS` | `200` | one such line | its end is cut, with a mark | `said` | — |
 | `contracts/checks.py::MOST_KEPT` | `6` | failing checks a decision carries | the rest are not kept; the park note names and counts them | `said` | — |
 | `contracts/checks.py::MOST_EVIDENCE_CHARS` | `4096` | one check's evidence in the history | its telling lines stay, with the size left out | `said` | — |
+| `contracts/checks.py::REASONS_SAID` | `3` | different reasons one sentence quotes for its failed checks | every check is still named; the panel's read has the reason of each | `harmless` | — |
 | `contracts/checks.py::MOST_FINDINGS_CHARS` | `16000` | a declared review's findings in a repair | the same cut | `said` | — |
 | `contracts/run.py::FAILURE_MAX` | `6000` | a failure's whole text in a result | its start is dropped, and the text begins with `…` | `said` | — |
 | `contracts/handover.py::NAMES_PER_CRITERION` | `3` | tests the builder names per criterion | the fourth and later are dropped; three tests are proof enough, and the change holds the others | `harmless` | — |

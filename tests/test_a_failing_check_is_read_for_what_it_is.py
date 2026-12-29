@@ -761,4 +761,5 @@ async def test_the_job_detail_reads_the_rows_the_way_the_watch_does(monkeypatch)
     rows = await view._pr_checks("p", PR)  # noqa: SLF001 — the reader the detail view calls
     assert rows == [{"name": "Work item linking", "bucket": "fail", "state": "rejected",
                      "blocking": False, "advisory": True, "kind": "process", "url": "",
-                     "remedy": ""}]
+                     "remedy": "", "reason": "", "no_reason": "not-supported",
+                     "never_started": False}]

@@ -429,6 +429,23 @@ says the core did not open it, or opened it before the record existed. That is n
 nobody having asked. The read is the floor's, needs no admin, and a record that cannot be read
 answers 503 instead of looking like an empty one.
 
+**Why a check failed.** Each entry of `ci_checks` in `GET /api/v1/jobs/{project}/{issue}/detail`
+carries, beside its `name`, `bucket`, `blocking` and `url`, three fields about a failed check:
+
+- `reason`: why it failed, in the forge's own words, one line of at most 160 characters with the
+  credentials and the markup taken out. It is still text somebody else wrote: draw it as text.
+- `never_started`: `true` for a check the forge ended before its first step (a locked account, no
+  runner, a newer run in its place). Nothing about the change was looked at, so do not call it a
+  failed one. `false` also when the forge does not say.
+- `no_reason`: why `reason` is empty on a failed check. `not-given`: the forge was asked and gives
+  none. `not-supported`: the platform cannot ask this forge (Azure DevOps today). `unread`: it was
+  asked and could not be read. `not-yet`: its answer was slower than this read could wait; it goes
+  on being read, and the next read of the detail has it.
+
+All three are empty (`""`, `false`, `""`) on a check that is not failed. On GitHub the reason costs
+one more request, made only when a check failed, and it is remembered: a job of GitHub Actions is
+not asked about again once it said why.
+
 **The requirement each card carries out.** Each card of `GET /api/v1/board/{project}`, the cards
 in Done that were closed as delivered included, and of the board published through the sink
 carries `requirement`: the number of the requirement its own `## Source` section cites (or, for a

@@ -519,6 +519,7 @@ its gates and its runs the answer is that there are none.
 | merge a change on the pass of the check `merge_verified_by` names | yes | yes | no | a change whose review could not verify it waits for a person |
 | merge a change only at the commit that was checked | yes | yes | yes | the merge the watch would make is not made, and the card waits for a person |
 | read what a failing check reported | yes | yes | no | a failing one stops the card for a person, who reads it on the forge |
+| read why a check failed, or that it never started | yes | no | no | the check is named with its link, and a person reads the reason on the forge |
 | run a failed build again | yes | yes | no | an agent is sent to repair it, and a person runs it again on the forge when no change to the code settles it |
 | run a review check again | yes | no | no | a person runs it again on the forge |
 | read the review comments on a pull request | yes | yes | no | a person says what to change with `adjust` |

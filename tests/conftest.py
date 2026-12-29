@@ -343,10 +343,12 @@ def _a_place_given_is_counted_where_its_test_is(monkeypatch, request, tmp_path_f
 def _the_boards_process_state_starts_empty() -> None:
     """The board metadata cache and the GraphQL hold live for the process (#728): a test that
     filled one must not hand the next its columns, or its spent budget."""
+    from beeverforge.adapters.forge import github as github_forge
     from beeverforge.adapters.tracker import github_project, parse
     from beeverforge.product import criterion_kinds
     from beeverforge.runtime import ready
 
+    github_forge._REASONS.clear()       # why a check failed, by an address the tests share
     # …nor a card the door turned away: it is remembered by project and number, which the tests
     # share, and the next test's pickup put its own card of that number last
     ready._TURNED_AWAY.clear()
