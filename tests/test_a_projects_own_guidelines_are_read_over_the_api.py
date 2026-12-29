@@ -20,6 +20,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from beeverforge import namespace
+from beeverforge.adapters.forge import registry
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.registry import ProjectRegistry
@@ -138,6 +139,14 @@ def test_a_repository_still_on_the_folders_former_name_is_read(served):
     assert [g["text"] for g in served.said()["guidelines"]] == [STYLE, TESTING]
 
 
+def test_a_manifest_only_in_the_former_folder_beside_the_current_one_is_not_read(served):
+    """The core refuses it by name everywhere else: the current folder is the one that is read."""
+    _git(served.repo, "mv", namespace.DIR, namespace.FORMER_DIR)
+    _commit(served.repo, {f"{namespace.DIR}/other.md": "x"})
+
+    assert served.get().status_code == 503
+
+
 def test_a_product_started_before_its_code_declares_none(served):
     ProjectRegistry().add(_project("idea", ""))
 
@@ -167,28 +176,80 @@ def test_it_reads_the_base_branch_and_not_a_jobs_branch_or_the_working_tree(serv
                                                               _entry("docs/testing.md", TESTING)]}
 
 
-def test_it_reads_the_base_branch_the_manifest_declares(served):
-    _git(served.repo, "branch", "develop")
-    _commit(served.repo, {".beeverforge/project.yaml": _manifest([], base_branch="develop")})
-
-    said = served.said()
-
-    assert said["revision"] == _git(served.repo, "rev-parse", "develop")
-    assert len(said["guidelines"]) == 2, "develop's own manifest names two"
+MANIFEST = ".beeverforge/project.yaml"
+BOTH = ["docs/style.md", "docs/testing.md"]
 
 
-def test_a_repository_with_no_main_and_no_declared_base_is_read_where_it_stands(served):
-    _git(served.repo, "branch", "-m", "main", "master")
+def _unknown(got) -> str:
+    assert got.status_code == 503, got.text
+    assert "unknown, not none" in got.json()["detail"]
+    return got.json()["detail"]
 
-    assert served.said()["revision"] == _git(served.repo, "rev-parse", "master")
+
+def test_with_no_main_and_no_declared_base_no_branch_is_guessed(served):
+    """A job here is refused, since `main` names nothing: so is the read, whatever is checked out."""
+    _git(served.repo, "branch", "-m", "main", "trunk")
+    _unknown(served.get())
+    _git(served.repo, "checkout", "-q", "-b", "beeverforge/7")
+    _commit(served.repo, {"docs/style.md": "WHAT A JOB WROTE\n"})
+
+    assert "base_branch" in _unknown(served.get()), "it says what settles it"
+
+
+@pytest.mark.parametrize("committed", [True, False], ids=["committed", "uncommitted"])
+@pytest.mark.parametrize("edit", [
+    _manifest(["docs/new.md"], base_branch="develop"), _manifest(["docs/new.md"]),
+    "docs: [unclosed", None], ids=["changed", "dropped", "broken", "deleted"])
+def test_what_is_checked_out_does_not_move_the_base(served, edit, committed):
+    base = _commit(served.repo, {MANIFEST: _manifest(BOTH, base_branch="trunk")})
+    _git(served.repo, "branch", "-m", "main", "trunk")
+    for other in ("develop", "beeverforge/7"):
+        _git(served.repo, "checkout", "-q", "-b", other, "trunk")
+        _commit(served.repo, {"docs/style.md": f"WHAT {other} SAYS\n"})
+    if edit is None:
+        (served.repo / MANIFEST).unlink()
+    else:
+        (served.repo / MANIFEST).write_text(edit)
+    if committed:
+        _commit(served.repo, {})
+
+    assert served.said() == {"revision": base, "guidelines": [_entry("docs/style.md", STYLE),
+                                                              _entry("docs/testing.md", TESTING)]}
+
+
+def test_a_manifest_nobody_can_read_speaks_for_no_branch(served):
+    _git(served.repo, "checkout", "-q", "-b", "trunk")
+    trunk = _commit(served.repo, {MANIFEST: _manifest(BOTH, base_branch="trunk")})
+    _git(served.repo, "checkout", "-q", "main")
+    _commit(served.repo, {MANIFEST: "docs: [unclosed"})
+
+    assert served.said()["revision"] == trunk
+
+
+def _named_by_the_registry(name: str, repo_path, branch: str, kind: str = "local") -> None:
+    ref = ProviderRef(kind=kind, repo=name if kind == "local" else f"acme/{name}",
+                      options={"base_branch": branch})
+    ProjectRegistry().add(_project(name, repo_path, kind=kind, tracker=ref))
+
+
+def test_two_branches_that_each_name_themselves_are_settled_by_the_registry(served):
+    _git(served.repo, "checkout", "-q", "-b", "develop")
+    develop = _commit(served.repo, {MANIFEST: _manifest(BOTH, base_branch="develop")})
+
+    said = _unknown(served.get())
+    _named_by_the_registry("named", served.repo, "develop")
+
+    assert "develop" in said and "main" in said
+    assert served.said("named")["revision"] == develop
 
 
 @pytest.fixture
 def hosted(served, monkeypatch):
     """The same repository behind a forge: the core reads it from its own cached clone."""
     ProjectRegistry().add(_project("web", "https://github.com/acme/web.git", kind="github"))
-    monkeypatch.setattr("beeverforge.adapters.forge.registry.clone_url_for",
-                        lambda _p, _repo="", *, token=None: f"file://{served.repo}")
+    real = registry.clone_url_for
+    monkeypatch.setattr(registry, "clone_url_for", lambda p, repo="", *, token=None: (
+        f"file://{served.repo}" if p.forge.kind == "github" else real(p, repo, token=token)))
     return served
 
 
@@ -200,6 +261,59 @@ def test_a_hosted_project_is_read_from_the_forge_as_it_stands_now(hosted):
     assert hosted.said("web") == {"revision": merged,
                                   "guidelines": [_entry("docs/style.md", "AS MERGED\n"),
                                                  _entry("docs/testing.md", TESTING)]}
+
+
+@pytest.fixture(params=["local", "github"])
+def either(request, hosted):
+    """A project whose registry names the branch asked for, on a local repository or behind a
+    forge: `either(branch)` answers what is read of it."""
+    def said(branch: str):
+        _named_by_the_registry("named", hosted.repo if request.param == "local" else
+                               "https://github.com/acme/named.git", branch, kind=request.param)
+        return hosted.get("named")
+    return SimpleNamespace(repo=hosted.repo, get=said)
+
+
+def test_the_registry_says_where_the_manifest_is_read_and_the_manifest_names_the_base(either):
+    """As a job has it: the registry's branch is where its manifest is read, and the job is cut
+    from the `base_branch` that manifest declares."""
+    _git(either.repo, "checkout", "-q", "-b", "develop")
+    develop = _commit(either.repo, {"docs/style.md": "DEVELOP'S\n"})
+    _git(either.repo, "checkout", "-q", "main")
+    _commit(either.repo, {MANIFEST: _manifest([], base_branch="develop")})
+
+    got = either.get("main")
+
+    assert got.status_code == 200, got.text
+    assert (got.json()["revision"], len(got.json()["guidelines"])) == (develop, 2)
+
+
+def test_a_manifest_that_declares_no_base_means_main_wherever_it_is_read(either):
+    main = _git(either.repo, "rev-parse", "main")
+    _git(either.repo, "checkout", "-q", "-b", "release")
+    _commit(either.repo, {"docs/style.md": "THE RELEASE'S\n"})
+
+    got = either.get("release")
+
+    assert got.status_code == 200, got.text
+    assert got.json()["revision"] == main
+
+
+def test_a_branch_the_registry_names_and_nobody_has_is_a_503(either):
+    _unknown(either.get("nowhere"))
+
+
+@pytest.mark.parametrize("base", ["main", "develop"], ids=["the default", "declared"])
+def test_a_forge_that_stops_answering_is_a_503_and_not_the_clone_it_left(hosted, base):
+    _commit(hosted.repo, {MANIFEST: _manifest(BOTH, base_branch=base)})
+    _git(hosted.repo, "branch", "develop")
+    first = hosted.said("web")
+    away = hosted.repo.rename(hosted.tmp / "away")
+
+    _unknown(hosted.get("web"))
+
+    away.rename(hosted.repo)
+    assert hosted.said("web") == first
 
 
 def test_a_declared_base_the_forge_lacks_is_a_503_and_never_another_branch(hosted):
