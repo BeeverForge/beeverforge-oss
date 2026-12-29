@@ -6904,9 +6904,12 @@ async def read_ci_checks(inp: MergeCheckInput) -> CiDecision:
         lambda: _forge_reading_declared_checks(ProjectRegistry().get(inp.project), inp.pr_url))
 
     def decided() -> CiDecision:
+        from beeverforge.runtime.failure_evidence import scrubbed
+
         # …AND RECORDED AS AN EXCERPT: the whole logs of every failing check were stored in the
         # job's history through `evidence`, though only the kept checks' excerpts are read back
-        made = _without_credentials_in(for_the_history(decide(read_checks(forge, inp.pr_url))))
+        made = _without_credentials_in(for_the_history(decide(
+            read_checks(forge, inp.pr_url, clean=scrubbed))))
         # NOTHING WAS SUPPOSED TO RUN on a forge that declares it has no CI: the watch is told so,
         # and does not wait on — or hand to a person — a reading that is the forge's whole answer
         if made.verdict == NOTHING_RAN and declares_no_checks(forge):

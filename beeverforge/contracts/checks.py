@@ -73,6 +73,9 @@ status another app posted, red beside some failed build, was "repaired" from the
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -114,6 +117,15 @@ INCONCLUSIVE = "inconclusive"
 #: THE CLAUSE A FORGE SAYS WHEN THE COMMENT IT FOUND NAMES AN OLDER HEAD — written once, here,
 #: because the table tells that cause from every other by it (`_findings_of`).
 OLDER_HEAD = "names an older commit than the pull request's head"
+
+#: Why a failing check has no `reason`, in a word a front end branches on: the forge was asked and
+#: gives none; the platform cannot ask this forge; it was asked and could not be read; and, on the
+#: panel's read alone, its answer had not come yet (`view._pr_checks`).
+NOT_GIVEN, NOT_SUPPORTED, UNREAD, NOT_YET = "not-given", "not-supported", "unread", "not-yet"
+#: The most of a forge's words about one check that is kept: a line in a note the board cuts at 400.
+REASON_CHARS = 160
+#: How many different reasons one sentence quotes. Every check is still named.
+REASONS_SAID = 3
 
 #: THE FIRST LINE OF THE EVIDENCE OF A CHECK THAT DECLARES WHERE ITS FINDINGS LIVE. The platform
 #: writes it, ahead of the findings, so the repair pass is told it is acting on a review's
@@ -159,6 +171,14 @@ class Check(BaseModel):
     inconclusive: bool = False
     #: A declared check whose findings are of an older head than the pull request's.
     stale: bool = False
+    #: WHY A FAILING CHECK FAILED, in the forge's own words, one line (`say_why`, `as_said`). ""
+    #: when there is none, and then `no_reason` says which kind of none; both are "" for a check
+    #: that is not failing, for one whose log is `evidence`, and for one nobody asked about.
+    reason: str = ""
+    no_reason: str = ""
+    #: A failing check that never ran: the forge ended it before its first step, so nothing about
+    #: the change was looked at. False also when the forge does not say.
+    never_started: bool = False
 
     @property
     def failing(self) -> bool:
@@ -218,6 +238,10 @@ class CiDecision(BaseModel):
     evidence: str = ""
     #: Non-blocking checks that are failing — shown, never acted on.
     advisory: list[str] = Field(default_factory=list)
+    #: The sentence about them (`advisory_note`), with why each failed. Written with the decision,
+    #: because only its reader has the reasons; "" in a history recorded before it, whose wait is
+    #: worded from the names, as it was.
+    advisory_said: str = ""
     #: The forge declares that no check ever runs on it (`declares_no_checks`): `none` is then its
     #: whole answer, not a pull request nobody has looked at yet, and the merge watch does not
     #: wait on it. False on every other forge, and in every history recorded before it existed.
@@ -325,6 +349,20 @@ def _names(checks: list[Check]) -> str:
     return ", ".join(f"'{c.name}'" for c in checks)
 
 
+def _how(checks: list[Check]) -> str:
+    """How failing checks stand, those with one reason together: `'a', 'b' did not start ("...")`.
+    A check that never started is not called failing: it said nothing about the change."""
+    quoted = list(dict.fromkeys(c.reason for c in checks if c.reason))[:REASONS_SAID]
+    alike: dict[tuple[bool, str], list[Check]] = {}
+    for c in checks:
+        alike.setdefault((c.never_started, c.reason if c.reason in quoted else ""), []).append(c)
+    return ", ".join(
+        f"{_names(these)} "
+        + ("did not start" if never else "is failing" if len(these) == 1 else "are failing")
+        + (f' ("{reason}")' if reason else "")
+        for (never, reason), these in alike.items())
+
+
 def decide(checks: list[Check]) -> CiDecision:
     """THE table. Pure: the same checks always give the same act, and no forge is named here."""
     required = [c for c in checks if c.blocking]
@@ -346,6 +384,8 @@ def decide(checks: list[Check]) -> CiDecision:
             verdict = "success"
         stands = any(verifies(c.blocking, c.kind) for c in checks)
         return CiDecision(verdict=verdict, advisory=advisory, verified_on_the_forge=stands,
+                          advisory_said=advisory_note([c for c in checks
+                                                       if c.advisory and c.failing]),
                           expired=next(
             (c.expired for c in required if c.expired), ""))
 
@@ -388,7 +428,7 @@ def decide(checks: list[Check]) -> CiDecision:
     if blind:
         where = next((c.url for c in blind if c.url), "")
         said.append(
-            f"{_names(blind)} {'is' if len(blind) == 1 else 'are'} failing and the forge has no "
+            f"{_how(blind)} and the forge has no "
             f"failure log for {'it' if len(blind) == 1 else 'them'}, so there is nothing a repair "
             f"pass could act on — read {'it' if len(blind) == 1 else 'them'} on the forge"
             + (f" ({where})" if where else "") + " and fix or re-run what is behind "
@@ -425,8 +465,77 @@ def declares_typed_checks(forge: object) -> bool:
     return FORGE.ask(forge, "checks_are_typed", False) is True
 
 
-def read(forge: object, pr: str) -> list[Check]:
-    """The pull request's checks, typed, with the failure log attached where one is needed.
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_TAG = re.compile(r"<!--.*?-->|<[^<>]*>", re.DOTALL)
+_LINK = re.compile(r"!?\[([^\[\]]*)\]\([^()\s]*\)")
+#: The emphasis, the code marks and the quote of Markdown; not `_`, which names are written with.
+_MARKS = re.compile(r"[`*~|]+|^\s*>+")
+_SENTENCE_END = re.compile(r"[.!?](?= )")
+#: How much of a text its one line is looked for in: an app may write 65,535 characters.
+_LOOKED_AT = 4000
+
+
+def as_said(text: str, clean: Callable[[str], str]) -> str:
+    """One line of what a forge says of a check, fit for a note, or "" (`Check.reason`).
+
+    IT IS SOMEBODY ELSE'S TEXT: any workflow prints an annotation and any app writes a summary, and
+    a note is a card's comment, a channel's message and a page. What a terminal or a browser acts on
+    goes first, so that it cannot hide a credential from `clean`, which reads the text whole: a cut
+    could leave half of one. Then the markup, and the `@` that would call somebody."""
+    text = _ANSI.sub("", text)
+    text = "".join(c for c in text if c in "\n\t " or unicodedata.category(c)[0] != "C")
+    text = _LINK.sub(r"\1", _TAG.sub("", clean(text)[:_LOOKED_AT])).replace("<", "‹")
+    lines = [" ".join(_MARKS.sub("", line).split()) for line in text.split("\n")]
+    # A SUMMARY OFTEN OPENS WITH ITS HEADING, which names it and says nothing
+    said = next((line for line in lines if line and not line.startswith("#")),
+                next((line.lstrip("# ") for line in lines if line.strip("# ")), ""))
+    if len(said) > REASON_CHARS:
+        whole = [m.end() for m in _SENTENCE_END.finditer(said) if m.end() <= REASON_CHARS]
+        said = said[:whole[-1]] if whole else said[:REASON_CHARS - 1].rstrip() + "…"
+    return said.replace("@", "@\u200b")
+
+
+def unexplained(checks: list[Check]) -> list[Check]:
+    """The failing checks nobody can say the reason of yet: no reason, and no log to read it in."""
+    return [c for c in checks if c.failing and not c.reason and not c.evidence.strip()]
+
+
+def say_why(forge: object, pr: str, checks: list[Check], clean: Callable[[str], str]) -> None:
+    """Write on each failing check why it failed, where `forge` can say (`Check.reason`), and which
+    kind of nothing it is where it cannot (`Check.no_reason`).
+
+    ASKED ONLY WHEN SOMETHING FAILED AND NO LOG SAYS WHY, and once for all of them: on GitHub that
+    is one more request. NEVER RAISES: a check whose reason could not be read is still a check that
+    failed, and what the watch does about it does not wait for its reason.
+
+    A ROW ANSWERS `check_reasons(pr=, checks=[(name, url), ...])` with `{(name, url): (the reason in
+    its own words or "", whether the check never started)}`. One it leaves out it could not tell.
+
+    `clean` takes the credentials out (`runtime/failure_evidence.scrubbed`). Handed in, because the
+    contracts import nothing that reads this process's secrets."""
+    blank = unexplained(checks)
+    if not blank:
+        return
+    ask = FORGE.ask(forge, "check_reasons")
+    if not callable(ask):
+        for c in blank:
+            c.no_reason = NOT_SUPPORTED
+        return
+    said: dict[tuple[str, str], tuple[str, bool]] = {}
+    try:
+        said = {of: (as_said(str(text or ""), clean), never is True) for of, (text, never) in
+                dict(ask(pr=pr, checks=[(c.name, c.url) for c in blank])).items()}
+    except Exception as exc:  # noqa: BLE001 - the reason is a courtesy; the checks stand
+        log.warning("could not read why %s failed on %s (%s)", _names(blank), pr, str(exc)[:160])
+    for c in blank:
+        c.reason, c.never_started = said.get((c.name, c.url), ("", False))
+        c.no_reason = ("" if c.reason else
+                       NOT_GIVEN if (c.name, c.url) in said else UNREAD)
+
+
+def read(forge: object, pr: str, *, clean: Callable[[str], str] | None = None) -> list[Check]:
+    """The pull request's checks, typed, with the failure log attached where one is needed — and,
+    for a caller that says them to somebody and hands in `clean`, why each one failed (`say_why`).
 
     RAISES WHAT THE FORGE RAISES. An unreadable gate is not an absent one — the caller degrades
     (the merge watch treats it as pending and says so), it does not get an empty list that reads
@@ -472,6 +581,8 @@ def read(forge: object, pr: str) -> list[Check]:
         logs = str(forge.failed_ci_logs(pr=pr) or "")
         for c in ordinary:
             c.evidence = logs
+    if clean is not None:
+        say_why(forge, pr, checks, clean)
     return checks
 
 
@@ -556,16 +667,17 @@ def _from_the_aggregate(forge: object, pr: str) -> list[Check]:
     return [Check(name="the forge's required checks", bucket=bucket, state=verdict)]
 
 
-def advisory_note(names: list[str]) -> str:
-    """What the card says about checks that are failing and cannot stop the merge — "" for none.
+def advisory_note(checks: list[Check] | list[str]) -> str:
+    """What the card says about checks that failed and cannot stop the merge — "" for none. A name
+    alone is a check of a decision recorded before `CiDecision.advisory_said`.
 
     SAID, because a red chip nobody explains reads as a gate the factory is about to act on or
     has missed; and NEVER ACTED ON, which the sentence says too."""
-    if not names:
+    if not checks:
         return ""
-    one, quoted = len(names) == 1, ", ".join(f"'{n}'" for n in names)
-    return (f"{quoted} {'is' if one else 'are'} failing and cannot "
-            f"stop this merge — advisory, so nothing is repaired for {'it' if one else 'them'}")
+    return (f"{_how([c if isinstance(c, Check) else Check(name=c) for c in checks])} and cannot "
+            f"stop this merge — advisory, so nothing is repaired for "
+            f"{'it' if len(checks) == 1 else 'them'}")
 
 
 def nothing_ran_note(quiet: timedelta, bound: timedelta) -> str:
@@ -586,5 +698,6 @@ def as_rows(checks: list[Check]) -> list[dict]:
     """The checks as the panel's rows: what `pr_checks` always answered, plus what each one is.
     The log is left out — it is a repair's input, and the panel draws chips."""
     return [{"name": c.name, "bucket": c.bucket, "state": c.state, "blocking": c.blocking,
-             "advisory": c.advisory, "kind": c.kind, "url": c.url, "remedy": c.remedy}
+             "advisory": c.advisory, "kind": c.kind, "url": c.url, "remedy": c.remedy,
+             "reason": c.reason, "no_reason": c.no_reason, "never_started": c.never_started}
             for c in checks]

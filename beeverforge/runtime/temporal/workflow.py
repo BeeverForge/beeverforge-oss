@@ -6047,7 +6047,7 @@ class JobWorkflow:
                     if unverified:
                         said.append(nothing_ran_note(quiet, _NOTHING_RAN_GRACE))
                     if asked is not None and asked.advisory:
-                        said.append(advisory_note(asked.advisory))
+                        said.append(asked.advisory_said or advisory_note(asked.advisory))
                     # PAST THE PROJECT'S PASSES, THE STANDING WAIT SAYS WHO DECIDES (#448) — on
                     # every look, not only in the one answer refused: this dict is rebuilt each
                     # round, and a note set by a refusal lasted until the next read of the checks

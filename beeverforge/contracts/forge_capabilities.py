@@ -54,6 +54,10 @@ CAPABILITIES: dict[str, Capability] = {
         "read what a failing check reported",
         "a failing one stops the card for a person, who reads it on the forge",
         ("check_findings_why",)),
+    "check_reasons": Capability(
+        "read why a check failed, or that it never started",
+        "the check is named with its link, and a person reads the reason on the forge",
+        ("check_reasons",)),
     "rerun_failed": Capability(
         "run a failed build again",
         "an agent is sent to repair it, and a person runs it again on the forge when no change to "

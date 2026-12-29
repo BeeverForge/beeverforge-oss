@@ -1143,12 +1143,26 @@ def _ci_provider(project: str) -> str:
         return ""
 
 
+#: The reads of why a check failed that outlived the page that asked: the loop keeps no reference
+#: of its own to a task, and one collected half way would read nothing.
+_REASONS_BEING_READ: set[asyncio.Future] = set()
+
+
 async def _pr_checks(project: str, pr_url: str) -> list[dict]:
     """The PR's CI checks (e2e / vitest / pg_integration / …) — the other half of the picture the
-    sandbox gates don't show. Best-effort: [] on any error (no creds, gh missing)."""
+    sandbox gates don't show. Best-effort: [] on any error (no creds, gh missing).
+
+    …AND WHY EACH FAILED ONE FAILED, IN THE TIME THAT IS LEFT. The whole detail has
+    `read_deadline()`, past it the page has nothing and the engine is taken for silent, and the
+    forge may need longer than that to say why. So the checks and their reasons share half of it: a
+    reason that is late is `not-yet` in this answer, goes on being read, and is in the next one,
+    because the forge's row remembers it."""
     import asyncio
 
-    def _fetch() -> list[dict]:
+    from beeverforge.contracts import checks
+    from beeverforge.runtime.failure_evidence import scrubbed
+
+    def _fetch() -> tuple[object, list[checks.Check]]:
         try:
             from beeverforge.adapters.forge.registry import build_forge
             from beeverforge.credentials import forge_token_for
@@ -1167,15 +1181,29 @@ async def _pr_checks(project: str, pr_url: str) -> list[dict]:
             # the merge arrives `advisory`, so the panel stops drawing an optional policy as a red
             # gate. The rows only — never `checks.read`, which also fetches the failing log, and
             # this runs every time somebody opens a job.
-            from beeverforge.contracts import checks
-
             rows = forge.pr_checks(pr=pr_url) or []
-            return checks.as_rows([c for c in map(checks.from_row, rows) if c is not None])
+            return forge, [c for c in map(checks.from_row, rows) if c is not None]
         except Exception as exc:  # noqa: BLE001 — the panel degrades to "no checks shown"
             log.info("could not read PR checks for %s (%s)", pr_url, exc)
-            return []
+            return None, []
 
-    return await asyncio.to_thread(_fetch)
+    clock = asyncio.get_running_loop().time
+    began = clock()
+    forge, found = await asyncio.to_thread(_fetch)
+    if not (blank := checks.unexplained(found)):
+        return checks.as_rows(found)
+    told = [c.model_copy() for c in found]      # the late thread writes on these, not on the answer
+    reading = asyncio.ensure_future(
+        asyncio.to_thread(checks.say_why, forge, pr_url, told, scrubbed))
+    _REASONS_BEING_READ.add(reading)
+    reading.add_done_callback(_REASONS_BEING_READ.discard)
+    done, _late = await asyncio.wait(
+        {reading}, timeout=max(0.1, read_deadline() / 2 - (clock() - began)))
+    if done:
+        return checks.as_rows(told)
+    for c in blank:
+        c.no_reason = checks.NOT_YET
+    return checks.as_rows(found)
 
 
 @dataclass
