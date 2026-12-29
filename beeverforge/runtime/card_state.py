@@ -553,7 +553,7 @@ def _held_by_another(project, card: str, stage: str) -> tuple[str, str, str] | N
 
         holder = claims.holder_of(project, card, forge=_forge_for(project))
         me = claims.deployment_id()
-    except Exception as exc:  # noqa: BLE001 — said by name; the card is then not moved
+    except Exception as exc:  # said by name; the card is then not moved
         log.warning("%s %s#%s — its claim could not be read (%s)", UNREAD, name, card,
                     str(exc)[:160])
         return UNREADABLE, "its claim could not be read", ""
