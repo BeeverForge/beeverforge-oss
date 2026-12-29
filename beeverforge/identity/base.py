@@ -59,6 +59,11 @@ class Subject:
     #: or an identity provider's group map resolves to. Not compared, so the shared panel token
     #: still equals `UNKNOWN` and the credential's grants are read by the policy.
     roles: tuple[str, ...] = field(default=(), compare=False)
+    #: The theme and the language this person chose where they sign in, as the provider spells them;
+    #: "" when it does not say. Read by `presentation`, which leaves out what it cannot read, and by
+    #: nothing that decides: a taste is no part of who somebody is, so neither is compared.
+    theme: str = field(default="", compare=False)
+    language: str = field(default="", compare=False)
 
     @property
     def known(self) -> bool:

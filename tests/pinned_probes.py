@@ -202,6 +202,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # No telemetry collector configured — off, the ordinary case (#507).
     "forwarding": lambda: (True, "telemetry forwarding is off", ""),
     "sealing": lambda: (True, "sealing is on; the installation's key is a vault secret", "", ""),
+    # Nothing set of how the panel presents this deployment, so no `presentation` line.
+    "presentation": lambda: ("", ""),
     # An App installation on the one organisation the registry names (#743) — the line reads the
     # account and compares. A test about no App, a spanning registry or another organisation
     # names its own scope.

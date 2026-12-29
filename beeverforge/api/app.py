@@ -50,7 +50,7 @@ from fastapi.responses import (
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.routing import Match, WebSocketRoute, compile_path
 
-from beeverforge import __version__, actions, doors, former_names
+from beeverforge import __version__, actions, doors, former_names, presentation
 from beeverforge.adapters.abilities import FORGE
 from beeverforge.api import event_feed, event_follow, read_models
 from beeverforge.api.events import ENDED
@@ -5992,21 +5992,25 @@ def whoami(request: Request) -> dict:
     row of 403s, which is indistinguishable on screen from a broken deployment.
 
     `scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary
-    panel token. It is not the same as `[]`, and a front end must not read it as "no areas"."""
+    panel token. It is not the same as `[]`, and a front end must not read it as "no areas".
+
+    How this deployment presents itself - what it does not offer, its name, the way back, what
+    signing out ends, the theme and the language this person chose - is there only where it is
+    known. It decides nothing (`beeverforge/presentation.py`)."""
     from beeverforge.policy import authz
 
     subject = _with_the_open_deployments_role(_subject(request))
     scopes = _scopes_of(subject)
     projects = _projects_of(subject)
+    # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a token
+    # deployment: there is nothing to sign out of, and a page must not draw a door.
+    logout = (_sso.LOGOUT_PATH if (_login_provider() is not None or _has_form_login()) else None)
     return {"id": subject.id, "display": subject.display or subject.id or "",
             "known": subject.known,
             "scopes": sorted(scopes) if scopes is not None else None,
             "roles": sorted(authz.roles_of(subject, env=os.environ)),
-            "projects": sorted(projects) if projects is not None else None,
-            # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a
-            # token deployment: there is nothing to sign out of, and a page must not draw a door.
-            "logout": _sso.LOGOUT_PATH
-            if (_login_provider() is not None or _has_form_login()) else None}
+            "projects": sorted(projects) if projects is not None else None, "logout": logout,
+            **presentation.served(subject, logout=logout is not None)}
 
 
 def _has_form_login() -> bool:
@@ -6685,7 +6689,8 @@ def server_words() -> dict:
     from beeverforge.product.corpus import status_words
 
     return {**words.published(), "stream_ended": STREAM_ENDED_EVENT,
-            "requirement_statuses": status_words()}
+            "requirement_statuses": status_words(),
+            "not_offered": presentation.published()}
 
 
 @app.get(VOCABULARY_PATH, **_reads(read_models.VocabularyRead))

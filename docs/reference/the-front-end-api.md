@@ -66,6 +66,41 @@ project answers every row refused. A socket or frame naming a project outside th
 refused as one naming a project that does not exist, and a socket whose project leaves it at a
 re-check closes `not_allowed`.
 
+**How the deployment presents itself.** `GET /api/v1/whoami` may also carry the fields below. Each
+is there only where the operator set it or the core knows it, and left out otherwise, never `null`.
+They change what a front end draws and nothing else: **no field here takes a permission away or
+gives one**, and every route answers as it did. To take something away from people, take the role
+away. The settings are in [the configuration reference](configuration.md#the-environment).
+
+| field | what it says |
+|---|---|
+| `not_offered` | the features not to draw here, a list of keys: `preview`, `register_project`, `engine_link`, `shell_remedy`. `not_offered` of `GET /api/v1/vocabulary` says what goes away with each. Ignore a key you do not know |
+| `shell_remedy` | there when `not_offered` has `shell_remedy`: the sentence to draw in place of a remedy that names a command, because the people here cannot run one |
+| `deployment_name` | what people call this deployment, to tell two open panels apart. `display` is the person's name, and `brand` of the vocabulary the panel's title |
+| `return_to` | the page the panel is opened from: one absolute `http` or `https` address, the operator's. A request never chooses it |
+| `logout_ends` | what `logout` ends: `this_session`, or `everywhere`. There whenever `logout` is not `null` |
+| `theme` | the theme this person chose where they sign in: `system`, `light` or `dark` |
+| `language` | the language they chose there, a BCP 47 tag such as `pt-BR` |
+
+- **What an upgrade changes with nothing set.** A deployment with a sign-in page (`oidc`, or people
+  registered by invitation) gains `logout_ends`, and with `oidc` also `language` where the token
+  carries a `locale` the core can read: the core knows both, so neither waits for a setting. A
+  deployment with no sign-in page and none of the settings answers the same bytes as before.
+- **Which remedies name a command.** `cmd` of the floor read is a command and nothing else. The
+  other sentences (the `detail` of a refusal, of a floor cause or of a health check) hold it in
+  their text, most often between backticks and starting with `docker` or `beeverforge`, and no
+  field marks them: look for it in the sentence before you draw it.
+- **What Sign out ends.** The core's `/auth/logout` ends one session, the one it is asked from, with
+  every identity provider: the person's other sessions go on, and so does the provider's own. So
+  the core answers `this_session`. It answers `everywhere` only where the operator set
+  `BEEVERFORGE_PANEL_LOGOUT_ENDS=everywhere`, and it cannot check that claim: it is true only where
+  something in front of the core answers `/auth/logout` itself and ends the person's session
+  everywhere. Set without that, it tells people they are signed out where they are not.
+- **Where `theme` and `language` come from.** With `oidc`, from the `id_token`: `language` is its
+  standard `locale` claim, and `theme` the claim `BEEVERFORGE_OIDC_THEME_CLAIM` names, because the
+  standard has none. An identity provider somebody installs may set both on its `Subject`. The token
+  rows and the people registered by invitation have neither.
+
 **A card's relations on the board read.** Each card of `GET /api/v1/board/{project}` carries
 `parent`, `children` and `depends_on`: refs only, `owner/name#3` for a card of another repository.
 `depends_on` joins what the card's front matter names with the tracker's own blocking links.
@@ -559,7 +594,8 @@ the action catalogue (`product_accept`, `product_drop`, `product_break_down`). T
 allow-list: offer a requirement's row only the ones its status lists, and none for a status the
 table does not name. An act is listed when it takes effect: `product_accept` on `proposed` and
 `observed`, `product_drop` on every status still in force, `accepted` included, and
-`product_break_down` on `accepted` alone. Everything but `brand` is the same on
+`product_break_down` on `accepted` alone. `not_offered` is every feature a deployment may say it
+does not offer, each with its `meaning` (section 1). Everything but `brand` is the same on
 every deployment of a version, and is committed as [`vocabulary.json`](vocabulary.json), which
 `python -m beeverforge.api.vocabulary` writes and a test holds to the code. A key a front end does
 not know is possible: this read only grows, so show it as it is.
