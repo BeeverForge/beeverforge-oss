@@ -8856,6 +8856,58 @@
         "title": "JournalJobs",
         "description": "The local jobs, the most recently updated first."
       },
+      "KnowledgeArmWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "what": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "KnowledgeArmWord",
+        "description": "One arm the cost dashboard compares tickets by (`knowledge` of a task in `/api/v1/metrics`),\nin words, and its `part` in the comparison. `treatment`: the agent had the map. `control`: it\nran without, and the control of a comparison is the first one of this list that has tickets.\n`baseline`: the tickets with no arm on their record, whose `knowledge` is empty; they are\ncompared with nothing."
+      },
       "LoopsRead": {
         "properties": {
           "project": {
@@ -14119,6 +14171,20 @@
               }
             ],
             "title": "Gate Answers"
+          },
+          "knowledge_arms": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeArmWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Arms"
           },
           "attention": {
             "anyOf": [

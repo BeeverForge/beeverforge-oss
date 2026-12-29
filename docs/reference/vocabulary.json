@@ -418,6 +418,32 @@
       "doing": "Discarding"
     }
   ],
+  "knowledge_arms": [
+    {
+      "key": "injected",
+      "label": "with map",
+      "what": "The agent was given the map of the project's code",
+      "part": "treatment"
+    },
+    {
+      "key": "off",
+      "label": "without map",
+      "what": "The map was left out on purpose: the project turns it off, or the experiment chose this ticket to run without it",
+      "part": "control"
+    },
+    {
+      "key": "unavailable",
+      "label": "map unavailable",
+      "what": "The ticket was due the map and its agent ran without one, usually because none could be made or trusted for its code",
+      "part": "control"
+    },
+    {
+      "key": "pre_okf",
+      "label": "not recorded",
+      "what": "Nothing recorded whether the agent had the map, as on tickets from before this was recorded",
+      "part": "baseline"
+    }
+  ],
   "attention": [
     "awaiting_prod_approval",
     "awaiting_your_merge",

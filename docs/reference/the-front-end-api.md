@@ -550,7 +550,8 @@ for a state that says nothing about where it is), the sentence for what it is do
 it is `past_the_merge` and, for a run that `ended` in it, the word; the `needs`, the kinds of ask,
 with their labels; the `board_stages` that a board's `column_keys` name, each with its `meaning`
 and whether `person_moves` a card there; the `deploys` a job's `deploy` takes; the `gate_answers`
-of a pull request waiting for a person; the `attention` states, the `merge_wait` sentences and
+of a pull request waiting for a person; the `knowledge_arms` the metrics compare tickets by (below);
+the `attention` states, the `merge_wait` sentences and
 `stream_ended`, the event a stream ends with (section 4); and the `requirement_statuses`, one for
 each status a requirement can have, in the order a list is read: the `status`, what it `meaning`
 says about the requirement, what it `allows` in words, and the `acts` it allows by their names in
@@ -562,6 +563,19 @@ table does not name. An act is listed when it takes effect: `product_accept` on 
 every deployment of a version, and is committed as [`vocabulary.json`](vocabulary.json), which
 `python -m beeverforge.api.vocabulary` writes and a test holds to the code. A key a front end does
 not know is possible: this read only grows, so show it as it is.
+
+**The arms of the knowledge map.** `GET /api/v1/metrics` says which arm a ticket ran in, in
+`knowledge` of each of its `tasks`, and compares the arms in `knowledge_ab`. `knowledge_arms` names
+each arm in order: its `key`, a `label`, `what` it says about the ticket, and its `part` in the
+comparison:
+
+- `treatment`: the agent was given the map.
+- `control`: the agent ran without it. A comparison takes the first control of the list that has
+  tickets, so one a front end works out for itself (over a filtered period, say) picks the same one
+  as `knowledge_ab.delta`.
+- `baseline`: the tickets with no arm on their record. Their `knowledge` is `""`, not the arm's
+  `key`. They are in `knowledge_ab.baseline`, never in `knowledge_ab.arms`, and are compared with
+  nothing.
 
 Each job of `/api/v1/temporal/jobs` and of the temporal stream says why it needs a person, in
 `need` (a key of `needs`), and which choices are offered, in `options`, the same two
