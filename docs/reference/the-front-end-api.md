@@ -359,7 +359,12 @@ and neither `text` nor `error`: a document is sent up to 64,000 characters, and 
 to 800,000 bytes, so once the texts fill it the ones that no longer fit are named the same way. A
 project that declares none is answered an empty list, with `revision` `""` when it has no code yet.
 When its repository or its manifest cannot be read, the answer is a 503: which guidelines there are
-is then unknown, not none. A component's own `guidelines` (`components.<name>.guidelines`) are not
+is then unknown, not none. The base branch is the one a job is cut from: the `base_branch` of the
+manifest, `main` when it declares none, that manifest read on the branch the registry names
+(`tracker.options.base_branch`) or, without one, on the forge's default branch. In a local
+repository, where what is checked out may be a job's branch, it is the one branch whose committed
+manifest names that branch itself; when none does, or several do, the answer is a 503 that says how
+to settle it. A component's own `guidelines` (`components.<name>.guidelines`) are not
 in this answer, which could not say which component they bind.
 
 **Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), and the same

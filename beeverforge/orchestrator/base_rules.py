@@ -91,6 +91,23 @@ def as_a_commit_has_them(host: Path, commit: str, named: Iterable[str]) -> Itera
         yield folder
 
 
+def at_each_branch(host: Path, names: Iterable[str]) -> dict[str, bytes]:
+    """What each local branch of `host` has committed at the first of `names` it holds; a branch
+    that holds none is left out. Raises when git cannot answer."""
+    branches = _git(host, ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"]
+                    ).decode("utf-8", "surrogateescape").split()
+    held: dict[str, str] = {}
+    for name in names:
+        asked = "".join(f"refs/heads/{branch}:{name}\n" for branch in branches)
+        said = _git(host, ["cat-file", "--batch-check=%(objecttype) %(objectname)"],
+                    os.fsencode(asked)).decode("utf-8", "surrogateescape").splitlines()
+        for branch, line in zip(branches, said, strict=True):
+            if line.startswith("blob "):
+                held.setdefault(branch, line.removeprefix("blob "))
+    texts = _blobs(host, sorted(set(held.values())))
+    return {branch: texts[sha] for branch, sha in held.items()}
+
+
 def _named(manifest: Manifest, profile: ResolvedProfile | None) -> set[str]:
     """The files the manifest and the profile name by their path, whatever their suffix."""
     named = {g for _, g in declared_guidelines(manifest)}
