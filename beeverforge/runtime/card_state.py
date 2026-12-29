@@ -529,10 +529,16 @@ def of(project, ref: str, *, board=None, rows: list[dict] | None = None,
     if kind in (NOT_STARTED, ENDED, ASKED, AWAITING_REFINEMENT) and _waits_for_acceptance(
             project, card, tracker):
         kind = AWAITING_ACCEPTANCE
-    if kind in (NOT_STARTED, ENDED, AWAITING_REFINEMENT, AWAITING_ACCEPTANCE, ASKED, LEFT):
+    # NO JOB HERE IS NOT NO JOB: whatever this record or the pull request says, the claim is asked.
+    # A pull request open, or merged, is a stage of the holder's own job, and what is left of a
+    # merged card is the holder's to finish. Only a card its tracker has closed is past it.
+    if kind != CLOSED:
         other = _held_by_another(project, card, stage)
         if other is not None:
-            return CardState(ref=card, kind=other[0], column=where, stage=stage, why=other[1],
+            said = other[1]
+            if other[0] == UNREADABLE and kind in (MERGED, UNKNOWN) and why:
+                said = f"{why}; {said}"
+            return CardState(ref=card, kind=other[0], column=where, stage=stage, why=said,
                              held_by=other[2])
     return CardState(ref=card, kind=kind, column=where, stage=stage, ending=ending, why=why)
 

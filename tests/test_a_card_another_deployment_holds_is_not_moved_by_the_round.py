@@ -10,6 +10,8 @@ THE CLAIMS:
   6. whose claim it is, is judged by the id the WORKER claims as, in whichever process asks.
   7. a card this deployment left unanswered, or asked a question about, is held elsewhere too once
      another deployment claims it.
+  8. a card whose pull request is open or merged is held elsewhere too while another deployment
+     claims it: the round neither calls it unheld nor finishes it in that deployment's place.
 """
 # ruff: noqa: F811 — the bed's fixtures are imported by name
 
@@ -168,3 +170,62 @@ def test_what_this_record_last_said_does_not_hide_the_other_deployments_job(
     assert state.kind == card_state.HELD_ELSEWHERE and state.started
     world.state.holder = None
     assert card_state.of(world.project, world.ref, board=world.board).kind == recorded
+
+
+@pytest.fixture
+def finished(world, monkeypatch):
+    """The merged cards the round went on to finish."""
+    from beeverforge.actions import catalog
+
+    refs = []
+
+    async def finish(proj, ref, *, by):
+        refs.append(ref)
+        return {"delivered": False, "started": False, "said": "looked at"}
+
+    monkeypatch.setattr(catalog, "_finish_a_merged_card", finish)
+    return refs
+
+
+def _the_hourly_round():
+    from beeverforge import actions
+
+    by = actions.Actor(id="techlead", display="the Tech Lead", via="techlead", admin=True,
+                       scopes=None)
+    return asyncio.run(actions.perform("settle_stranded", project=ROOM, apply=True,
+                                       only_work=True, finish_merged=True, by=by))
+
+
+@pytest.mark.parametrize("column", ["In progress", "In review"])
+@pytest.mark.parametrize("pull", ["open", "merged"])
+def test_a_card_held_elsewhere_with_its_pull_request_there_is_held_elsewhere(
+        world, finished, monkeypatch, pull, column):
+    monkeypatch.setattr(card_state, "pull_request_of", lambda project, r: (pull, "pr/7"))
+    world.board.set_column(issue=world.ref, issue_url="", name=column)
+    world.state.holder = Holder(deployment=OTHER, run="r1")
+    state = card_state.of(world.project, world.ref, board=world.board)
+    assert (state.kind, state.held_by, state.started) == (card_state.HELD_ELSEWHERE, OTHER, True)
+    out = _the_hourly_round()
+    assert finished == [] and out.data["moved"] == [], out.message
+    assert OTHER in out.message
+
+
+@pytest.mark.parametrize("holder", [None, Holder(deployment=ME, run="old")])
+@pytest.mark.parametrize("pull,kind", [("open", card_state.UNKNOWN),
+                                       ("merged", card_state.MERGED)])
+def test_with_no_other_holder_a_pull_request_reads_as_before(
+        world, finished, monkeypatch, pull, kind, holder):
+    monkeypatch.setattr(card_state, "pull_request_of", lambda project, r: (pull, "pr/7"))
+    world.state.holder = holder
+    assert card_state.of(world.project, world.ref, board=world.board).kind == kind
+    out = _the_hourly_round()
+    assert finished == ([world.ref] if pull == "merged" else []), out.message
+
+
+def test_a_merged_card_whose_claim_could_not_be_read_is_not_finished(
+        world, finished, monkeypatch):
+    monkeypatch.setattr(card_state, "pull_request_of", lambda project, r: ("merged", "pr/7"))
+    world.state.holder = OSError("the forge did not answer")
+    out = _the_hourly_round()
+    assert finished == [] and out.data["moved"] == [], out.message
+    assert "pr/7 is merged" in out.message and "claim could not be read" in out.message
