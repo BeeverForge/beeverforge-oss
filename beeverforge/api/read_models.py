@@ -316,10 +316,18 @@ class EngineJobsRead(ReadModel):
 
 
 class JobDetailRead(ReadModel):
-    """`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why."""
+    """`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why.
+
+    `failure` is the whole text a job that failed past its retries failed with, held or ended, with
+    every credential in it shown as `[credential withheld]`; the note and `why` quote its beginning.
+    `null` where the job has none: its note is then all there is. At most 6,000 characters are kept,
+    the end of a longer text, cut between two lines or two words: `failure_cut` is then `true`, and
+    `failure` begins with `…`. Both are absent when the job did not answer (`unread`)."""
 
     connected: bool | None = None
     error: str | None = None
+    failure: str | None = None
+    failure_cut: bool | None = None
 
 
 # ── the board ───────────────────────────────────────────────────────────────────────────────────

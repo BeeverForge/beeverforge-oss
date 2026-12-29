@@ -1022,9 +1022,10 @@ class RunResult(BaseModel):
     #: because the job's own code raised (`workflow._the_park_of_a_failed_run_job`); bounded to
     #: `FAILURE_MAX`, the END kept and a cut text begun with "…". It rides in the park's payload to
     #: the Tech Lead's rounds (`techlead/watch.py::Parked.failure`) and to the diagnosis of a park
-    #: asked for on demand. RAW, as `agent_account` is: it is read by operators and the diagnosis,
-    #: and it is meant for no one else; whoever reads it first outside the engine scrubs it. ""
-    #: on every other end, and on a result written before it.
+    #: asked for on demand, and the job's detail gives it to who may read the job
+    #: (`view.job_detail`), held or ended: a skip keeps it. RAW, as `agent_account` is: whoever
+    #: reads it first outside the engine scrubs it. "" on every other end, and on a result written
+    #: before it.
     failure: str = ""
     #: THE OUTCOMES THE BOX REACHED ON THE CARD, IN ORDER, AND DID NOT WRITE (ADR-0055 D7, #414):
     #: a pull request opened, a merge, a delivery, a refusal, a park. The worker that receives this

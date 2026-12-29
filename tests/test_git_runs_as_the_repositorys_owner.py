@@ -1332,7 +1332,7 @@ def test_an_unswitched_failure_reads_as_it_did(scene, monkeypatch):
 
     for call, message in (
             (_the_boxs_clone, f"cloning {scene.repo} into the box's workspace failed (128): "
-                              f"{said.strip()[:300]}"),
+                              f"{said.strip()}"),
             (_the_rebase_before_a_merge, f"fetch failed: {said}")):
         with pytest.raises(RuntimeError) as failed:
             call(scene)

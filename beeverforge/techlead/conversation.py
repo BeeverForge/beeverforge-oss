@@ -64,6 +64,7 @@ from beeverforge.adapters.tracker.base import TicketComment
 from beeverforge.runtime.temporal.vocabulary import MERGE_WAIT as _MERGE_WAIT
 from beeverforge.techlead import pack
 from beeverforge.util import scratch
+from beeverforge.util.cut import at_a_word
 
 log = logging.getLogger("beeverforge.techlead")
 
@@ -960,7 +961,7 @@ def waiting_on(job: dict) -> str:
         out += f" ({url})"
     note = str(action.get("note") or "").strip()
     if note:
-        out += f" — {note.splitlines()[0][:160]}"
+        out += f" — {at_a_word(note.splitlines()[0], 160)}"
     # A DECISION IS A QUESTION SOMEBODY WAS ASKED. Saying a job is parked without saying it asked
     # something is how a park reads as a failure.
     decision = action.get("decision") or {}

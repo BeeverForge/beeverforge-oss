@@ -74,7 +74,7 @@ from beeverforge.actions.base import (
 from beeverforge.actions.base import step as _step
 from beeverforge.adapters.abilities import BOARD, TRACKER
 from beeverforge.product import card_text
-from beeverforge.util.cut import line_of
+from beeverforge.util.cut import at_a_word, line_of
 from beeverforge.util.joined import Joined
 
 if TYPE_CHECKING:
@@ -4211,7 +4211,7 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
         return refused(
             FAILED,
             f"the tech-lead could not produce a readable diagnosis of #{ref}. The raw note still "
-            f"stands: {str(act.get('note') or '')[:200]}")
+            f"stands: {at_a_word(str(act.get('note') or ''), 200)}")
     return done(handoff_to_plain(ho), issue=ref, headline=ho.headline, asked_by=by.id)
 
 
