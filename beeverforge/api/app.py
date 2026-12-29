@@ -5709,7 +5709,8 @@ def product_guidelines(project: str) -> dict:
     64,000 characters, and the whole answer up to 800,000 bytes (`product/project_guidelines.py`).
 
     UNKNOWN IS A 503, never an empty list nor an older answer: a repository that cannot be reached,
-    a base branch that is not there or cannot be told, a manifest that cannot be read. A project that declares no guideline is answered an empty list."""
+    a base branch that is not there or cannot be told, a manifest that cannot be read. A project
+    that declares no guideline is answered an empty list."""
     from beeverforge.product import project_guidelines
 
     proj = _project_or_404(project)
