@@ -13,9 +13,15 @@ from __future__ import annotations
 
 import ast
 import functools
+import hashlib
+import importlib.util
+import json
 import logging
 import os
 import re
+import sys
+import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from beeverforge import namespace
@@ -109,9 +115,89 @@ def _key_of(expr: ast.AST, bound: dict[str, str]) -> str | None:
     return _env_shaped(expr)
 
 
+def _source_of_this_module() -> bytes:
+    try:
+        return Path(__file__).read_bytes()
+    except OSError:     # an installation that ships no sources: `reserved` says what that costs
+        return b""
+
+
+#: The rules this process derives names by, as they stood when it loaded them.
+_LOADED_FROM = _source_of_this_module()
+
+
+def _record() -> Path | None:
+    """Where this installation's answer is kept: beside the code the interpreter compiled from the
+    same sources, and only where it keeps that at all (`-B`, `PYTHONDONTWRITEBYTECODE`,
+    `PYTHONPYCACHEPREFIX`).
+
+    THERE BECAUSE THE NAMES ARE A SECURITY BOUNDARY: one missing is a variable an add-on may claim.
+    Whoever can write in that directory can already replace the platform's own compiled code, so
+    the answer gives nobody a reach they did not have, which a cache in a home or a temporary
+    directory would."""
+    try:
+        compiled = importlib.util.cache_from_source(str(Path(__file__).resolve()), optimization="")
+    except NotImplementedError:
+        return None
+    return Path(compiled).with_suffix(".names.json")
+
+
+def _seal(sources: Sequence[tuple[str, bytes]], names: Sequence[str]) -> str:
+    """One digest over every source file and the names derived from them."""
+    seal = hashlib.sha256()
+    for part in (*(p for path, text in sources for p in (path.encode(), text)),
+                 json.dumps(names).encode()):
+        seal.update(b"%d:" % len(part))
+        seal.update(part)
+    return seal.hexdigest()
+
+
+def _kept(record: Path, sources: Sequence[tuple[str, bytes]]) -> frozenset[str] | None:
+    """The names kept in `record`, or None unless they are the answer for exactly `sources`: any
+    doubt is the package read again, which is slow and never short of a name."""
+    try:
+        with record.open("rb") as file:
+            held = os.fstat(file.fileno())
+            if held.st_mode & 0o022 or held.st_uid not in {
+                    0, os.geteuid(), Path(__file__).stat().st_uid}:
+                return None     # written, or open to be written, by somebody who is not the owner
+            said = json.load(file)
+        if said["names"] and said["seal"] == _seal(sources, said["names"]):
+            return frozenset(said["names"])
+    except (OSError, ValueError, KeyError, TypeError):  # not there, or not what `_keep` writes
+        pass
+    return None
+
+
+def _keep(record: Path, sources: Sequence[tuple[str, bytes]], names: frozenset[str]) -> None:
+    """Written whole or not at all. An installation this user cannot write to derives the names in
+    each process, as every one did."""
+    if sys.dont_write_bytecode or not names:
+        return
+    said = json.dumps({"seal": _seal(sources, sorted(names)), "names": sorted(names)})
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        fd, part = tempfile.mkstemp(dir=record.parent, prefix=record.name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as file:
+                file.write(said)
+            os.chmod(part, 0o644)       # an image is built as root and run as anybody
+            os.replace(part, record)
+        except BaseException:
+            os.unlink(part)
+            raise
+    except OSError as exc:
+        log.debug("the names the code reads are not kept (%s), so each process derives them", exc)
+
+
 @functools.cache
 def names_read(root: Path | None = None) -> frozenset[str]:
     """Every environment variable the code under `root` reads BY NAME — derived, once, cached.
+
+    ONCE PER INSTALLED VERSION, for the package itself: deriving parses every source file, 18 s for
+    754 of them, in each process that asked. The answer is kept beside the compiled code (`_record`)
+    and believed only for the very bytes it was derived from (`_kept`), which reading and digesting
+    them all tells in a tenth of a second. A `root` a caller names is derived every time.
 
     THIS IS A DERIVATION AND NOT A TABLE, because the table was measured twice and was wrong
     both times. A table of twelve names in the harness registry sat beside fifty-eight other
@@ -148,7 +234,21 @@ def names_read(root: Path | None = None) -> frozenset[str]:
     also be ONE FILE: a row asking what its own module reads (`plugins.environment`)."""
     base = root if root is not None else Path(__file__).resolve().parent
     paths = [base] if base.is_file() else sorted(base.rglob("*.py"))
-    trees = [ast.parse(path.read_text(encoding="utf-8")) for path in paths]
+    sources = [(path.relative_to(base).as_posix(), path.read_bytes()) for path in paths]
+    # A PROCESS OLDER THAN THE FILES (an upgrade under a running server) neither believes nor keeps
+    # an answer: its rules are not the ones the new version derives by
+    record = _record() if root is None and ("environ.py", _LOADED_FROM) in sources else None
+    if record is not None and (kept := _kept(record, sources)) is not None:
+        return kept
+    names = _names_in([text.decode("utf-8") for _, text in sources])
+    if record is not None:
+        _keep(record, sources, names)
+    return names
+
+
+def _names_in(sources: Sequence[str]) -> frozenset[str]:
+    """The four shapes of `names_read`, over the text of every file at once."""
+    trees = [ast.parse(text) for text in sources]
 
     # pass 1: functions that read whichever name they are handed
     readers: set[str] = set()
