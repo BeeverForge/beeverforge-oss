@@ -863,7 +863,7 @@ class ContainerSandbox(SandboxAdapter):
                 rc, said = 1, "docker is not installed in this environment"
             if rc != 0:
                 raise RuntimeError(f"the pull of the box image {self.image!r} did not finish: "
-                                   f"{said.strip()[-SAID_MAX:]}")
+                                   f"{its_end(said.strip(), SAID_MAX)}")
             return
         from beeverforge.adapters.sandbox.pull import pull
 
