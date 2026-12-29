@@ -7,6 +7,9 @@ THE CLAIMS:
   3. no claim, or this deployment's own claim, and no job: moved to the backlog as ever.
   4. `stranded_among` agrees with the action.
   5. shared_board off: no claim is read.
+  6. whose claim it is, is judged by the id the WORKER claims as, in whichever process asks.
+  7. a card this deployment left unanswered, or asked a question about, is held elsewhere too once
+     another deployment claims it.
 """
 # ruff: noqa: F811 — the bed's fixtures are imported by name
 
@@ -49,7 +52,7 @@ def world(deployment, tracker, board, told, monkeypatch):
     monkeypatch.setattr(card_state, "running_jobs", lambda: [])
     monkeypatch.setattr(card_state, "pull_request_of", lambda project, r: ("none", ""))
     monkeypatch.setattr(claims, "holder_of", holder_of)
-    monkeypatch.setattr(claims, "deployment_id", lambda: ME)
+    monkeypatch.setattr(claims, "the_workers_deployment", lambda: (ME, True))
     monkeypatch.setattr("beeverforge.runtime.temporal.activities._forge_for", lambda p: object())
 
     async def live(project, issue):
@@ -133,3 +136,35 @@ def test_a_card_another_deployment_holds_is_not_sent_back_to_the_queue(world, mo
     assert sent is None and asked == [] and written == []
     assert _where(world.ref)[2] != "backlog"
     assert card_state.of(world.project, world.ref, board=world.board).started
+
+
+def test_in_another_process_the_workers_own_claim_is_its_own(world, monkeypatch):
+    """The panel's and the command line's environment may name another id, or none: a claim this
+    deployment's worker left behind is not another deployment's there."""
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "the-panels-own-name")
+    monkeypatch.delenv("BEEVERFORGE_ROLE", raising=False)
+    world.state.holder = Holder(deployment=ME, run="old")
+    assert card_state.of(world.project, world.ref, board=world.board).stranded
+    out = _the_round()
+    assert [c["ref"] for c in out.data["moved"]] == [world.ref], out.message
+
+
+def test_a_held_claim_with_no_worker_to_say_whose_it_is_leaves_the_card(world, monkeypatch):
+    monkeypatch.setattr(claims, "the_workers_deployment", lambda: None)
+    world.state.holder = Holder(deployment=ME, run="r1")
+    state = card_state.of(world.project, world.ref, board=world.board)
+    assert state.kind == card_state.UNREADABLE and ME in state.why
+    out = _the_round()
+    assert out.data["moved"] == [] and _where(world.ref)[2] != "backlog", out.message
+
+
+@pytest.mark.parametrize("recorded", [card_state.LEFT, card_state.ASKED])
+def test_what_this_record_last_said_does_not_hide_the_other_deployments_job(
+        world, monkeypatch, recorded):
+    monkeypatch.setattr(card_state, "_from_the_record",
+                        lambda *args, **kwargs: (recorded, None, ""))
+    world.state.holder = Holder(deployment=OTHER, run="r1")
+    state = card_state.of(world.project, world.ref, board=world.board)
+    assert state.kind == card_state.HELD_ELSEWHERE and state.started
+    world.state.holder = None
+    assert card_state.of(world.project, world.ref, board=world.board).kind == recorded

@@ -529,7 +529,7 @@ def of(project, ref: str, *, board=None, rows: list[dict] | None = None,
     if kind in (NOT_STARTED, ENDED, ASKED, AWAITING_REFINEMENT) and _waits_for_acceptance(
             project, card, tracker):
         kind = AWAITING_ACCEPTANCE
-    if kind in (NOT_STARTED, ENDED, AWAITING_REFINEMENT):
+    if kind in (NOT_STARTED, ENDED, AWAITING_REFINEMENT, AWAITING_ACCEPTANCE, ASKED, LEFT):
         other = _held_by_another(project, card, stage)
         if other is not None:
             return CardState(ref=card, kind=other[0], column=where, stage=stage, why=other[1],
@@ -539,10 +539,10 @@ def of(project, ref: str, *, board=None, rows: list[dict] | None = None,
 
 def _held_by_another(project, card: str, stage: str) -> tuple[str, str, str] | None:
     """`(kind, why, deployment)` for a card of a shared board's work column whose claim another
-    deployment holds (`HELD_ELSEWHERE`) or whose claim could not be read (`UNREADABLE`: a failed
-    lookup is unknown, never absence); None when this deployment may treat it as unheld — the
-    board is not shared, the card is not in a work column, nobody holds it, or this deployment's
-    own claim does. A project that does not share its board reads nothing."""
+    deployment holds (`HELD_ELSEWHERE`), or whose claim or its holder could not be told
+    (`UNREADABLE`: a failed lookup is unknown, never absence); None when this deployment may treat
+    it as unheld — the board is not shared, the card is not in a work column, nobody holds it, or
+    this deployment's own claim does. A project that does not share its board reads nothing."""
     from beeverforge.adapters.board.columns import WORK_KEYS
     from beeverforge.runtime import claims
 
@@ -553,12 +553,20 @@ def _held_by_another(project, card: str, stage: str) -> tuple[str, str, str] | N
         from beeverforge.runtime.temporal.activities import _forge_for
 
         holder = claims.holder_of(project, card, forge=_forge_for(project))
-        me = claims.deployment_id()
     except Exception as exc:  # said by name; the card is then not moved
         log.warning("%s %s#%s — its claim could not be read (%s)", UNREAD, name, card,
                     str(exc)[:160])
         return UNREADABLE, "its claim could not be read", ""
-    if holder is None or holder.deployment == me:
+    if holder is None:
+        return None
+    # WHOSE CLAIM IT IS, BY THE ID THE WORKER CLAIMS AS, never by this process's environment: the
+    # panel and the command line may name another id, or none, and would read this deployment's
+    # own leftover claim as another's. Asked only of a card that is held.
+    ours = claims.the_workers_deployment()
+    if ours is None:
+        return (UNREADABLE, f"its claim is held by {holder.deployment}, and no worker answered "
+                            f"whether that is this deployment", "")
+    if holder.deployment == ours[0]:
         return None
     return HELD_ELSEWHERE, f"its claim is held by {holder.deployment}", holder.deployment
 
