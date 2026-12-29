@@ -34,6 +34,7 @@ from beeverforge.adapters.credential_store import registry as store
 from beeverforge.adapters.credential_store.base import CredentialRefused
 from beeverforge.adapters.github_cli import LoginRefused
 from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
+from beeverforge.api import contract
 from beeverforge.runtime.temporal import activities as acts
 
 _a_deployment_with_no_credential = rotating._a_deployment_with_no_credential
@@ -214,6 +215,32 @@ def test_past_the_bound_the_push_says_the_store_could_not_be_reached(
         clock.slept.clear()
         assert runner.forge._gh(["pr", "list", "--repo", "acme/widgets"]).returncode != 0
         assert clock.slept == [] and gh_calls == []
+
+
+def test_a_token_read_again_after_a_wait_ran_out_is_waited_for_in_the_next_outage(
+        tmp_path, addon_store, clock, in_a_job, away):
+    held, _ = addon_store
+    held[BOT] = FIRST
+    with in_a_job():
+        runner = rotating._runner(tmp_path)
+        away(70 * 60, 10 * 60)
+        clock.at(70)
+        with pytest.raises(LoginRefused, match="could not be reached"):
+            runner.forge.push_remote()
+        clock.at(90)                    # the store is back, and the token is read again quietly
+        assert rotating._pushed_with(runner) == FIRST
+
+        held[BOT] = SECOND
+        away(160 * 60, A_RESTART)
+        clock.at(160)
+        clock.slept.clear()
+        assert rotating._pushed_with(runner) == SECOND
+        assert sum(clock.slept) >= A_RESTART
+
+
+def test_the_setting_is_not_published_as_a_credential():
+    published, settings = contract.credential_and_environment_names()
+    assert WAIT_VAR in settings and WAIT_VAR not in published
 
 
 def test_past_the_bound_a_first_read_stops_the_job_with_the_same_sentence(
