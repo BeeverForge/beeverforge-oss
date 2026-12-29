@@ -14,6 +14,7 @@ import contextvars
 import dataclasses
 import subprocess
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -213,6 +214,35 @@ def test_a_run_mints_one_token_so_its_checks_ask_with_one_address(monkeypatch):
     resolve()
     resolve()
     assert len(minted) == 4, "outside a run a token is minted at each use, as before"
+
+
+def test_an_adapter_that_signs_in_for_itself_signs_in_with_the_runs_token(monkeypatch):
+    """The board and forge checks hand each adapter a provider of its own, which mints when it is
+    first used; `token_from_env` is the third way to the same mint."""
+    from beeverforge.adapters import github_app
+
+    minted: list[str] = []
+
+    def mint(**_who):
+        minted.append(f"minted-{len(minted)}")
+        return minted[-1], time.time() + 3600
+
+    monkeypatch.setattr(github_app, "mint_installation_token", mint)
+    monkeypatch.delenv("BEEVERFORGE_BOT_TOKEN", raising=False)
+    for name, value in (("ID", "1"), ("KEY_CONTENT", "not a key"), ("INSTALLATION_ID", "2")):
+        monkeypatch.setenv(f"BEEVERFORGE_GH_APP_{name}", value)
+    project = Project(name="shop", repo_path="https://github.com/acme/shop.git")
+
+    def a_checks_adapter() -> str:
+        return factory.bot_token_provider_for(project, "forge")()
+
+    ways = (a_checks_adapter, a_checks_adapter, factory.github_app_token_from_env,
+            github_app.token_from_env)
+    assert _during_a_run(*ways) == ["minted-0"] * 4 and len(minted) == 1
+    assert _during_a_run(a_checks_adapter) == ["minted-1"], "the next run signs in for itself"
+    held = factory.bot_token_provider_for(project, "forge")
+    assert held() == held() == "minted-2", "outside a run a provider keeps its own, as before"
+    assert a_checks_adapter() == "minted-3"
 
 
 def test_the_probe_names_above_are_the_doctors():

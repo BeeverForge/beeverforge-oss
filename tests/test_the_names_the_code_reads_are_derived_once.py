@@ -99,6 +99,30 @@ def test_an_answer_somebody_else_could_have_written_is_not_believed(installed):
     assert installed.ask() == (whole, 4)
 
 
+@pytest.mark.parametrize("owner, believed", [
+    ("os.geteuid() + 1", False), ("0", True), ("os.geteuid()", True), ("PACKAGES", True)])
+def test_only_the_owners_of_the_code_are_believed(installed, owner, believed):
+    """Nobody but its owner may write the record, and its seal is right: who owns it decides. The
+    system is made to say another owner of it, which only root could give it. PACKAGES is a package
+    installed by a user who is neither root nor the one who runs it."""
+    whole, _ = installed.ask()
+    says_the_owner = f"""
+import os, pathlib, types
+from beeverforge import environ
+PACKAGES = os.geteuid() + 2
+real_fstat, real_stat = os.fstat, pathlib.Path.stat
+def owned(held, uid):
+    return types.SimpleNamespace(st_mode=held.st_mode, st_uid=uid)
+environ.os = types.SimpleNamespace(**{{**vars(os), "fstat": lambda fd: owned(real_fstat(fd), {owner})}})
+def stat(path, **kw):
+    held = real_stat(path, **kw)
+    return owned(held, PACKAGES) if path.name == "environ.py" else held
+environ.Path = type("Path", (type(pathlib.Path()),), {{"stat": stat}})
+"""
+    names, parsed = json.loads(installed.run(says_the_owner + ASK))
+    assert (set(names), parsed) == (whole, 0 if believed else 4)
+
+
 def test_an_answer_that_cannot_be_kept_is_derived_each_time(installed):
     """An installation this user cannot write to, and an interpreter told to leave no files."""
     whole, parsed = installed.ask(PYTHONDONTWRITEBYTECODE="1")
