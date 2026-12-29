@@ -699,7 +699,7 @@ class RunResult(BaseModel):
     # WHICH A/B ARM this attempt ran in (ADR-0017's gate). Deliberately records what the agent
     # actually SAW, not what was configured:
     #   ""            — pre-instrumentation run (unknown; excluded from the comparison)
-    #   "off"         — the project has not opted in
+    #   "off"         — left out on purpose: by the project, or by the A/B for this ticket
     #   "injected"    — the module map was in the agent's context
     #   "unavailable" — opted in, but nothing was injected (no bundle, or it was stale/orphaned)
     # The third value is why this isn't a boolean: a flag-on job whose map was stale belongs in

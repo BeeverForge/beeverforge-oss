@@ -1309,6 +1309,19 @@ class GateAnswerWord(ReadModel):
     doing: str | None = None
 
 
+class KnowledgeArmWord(ReadModel):
+    """One arm the cost dashboard compares tickets by (`knowledge` of a task in `/api/v1/metrics`),
+    in words, and its `part` in the comparison. `treatment`: the agent had the map. `control`: it
+    ran without, and the control of a comparison is the first one of this list that has tickets.
+    `baseline`: the tickets with no arm on their record, whose `knowledge` is empty; they are
+    compared with nothing."""
+
+    key: str | None = None
+    label: str | None = None
+    what: str | None = None
+    part: str | None = None
+
+
 class MergeWaitWords(ReadModel):
     auto: str | None = None
     human: str | None = None
@@ -1336,6 +1349,7 @@ class VocabularyRead(ReadModel):
     board_stages: list[BoardStageWord] | None = None
     deploys: list[DeployWord] | None = None
     gate_answers: list[GateAnswerWord] | None = None
+    knowledge_arms: list[KnowledgeArmWord] | None = None
     attention: list[str] | None = None
     merge_wait: MergeWaitWords | None = None
     stream_ended: str | None = None

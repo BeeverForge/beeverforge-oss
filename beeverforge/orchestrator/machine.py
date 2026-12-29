@@ -9882,11 +9882,13 @@ class JobRunner:
         the recorded balance unchanged and the next ticket would be assigned to the control again,
         forever. One treated ticket, then nothing but controls, on a dashboard showing the control
         as "map unavailable" — which reads as a malfunction rather than as an arm."""
+        from beeverforge.knowledge.experiment import INJECTED, OFF, UNAVAILABLE
+
         if not self.manifest.knowledge_map:
-            return "off"
+            return OFF
         if not self._experiment_arm():
-            return "off"  # withheld on purpose by the A/B — a CHOSEN control
-        return "injected" if getattr(self, "_knowledge_map", "") else "unavailable"
+            return OFF  # withheld on purpose by the A/B — a CHOSEN control
+        return INJECTED if getattr(self, "_knowledge_map", "") else UNAVAILABLE
 
     def _the_change_or_a_hold(self, ticket: Ticket, owner: str | None, ws: Workspace, base: str,
                               branch: str, result: RunResult) -> tuple[str, RunResult | None]:
