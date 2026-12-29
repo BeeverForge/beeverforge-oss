@@ -71,6 +71,7 @@ from pathlib import Path
 from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters import gitworktrees
 from beeverforge.locks import Lock, lock_for
+from beeverforge.util import one_run
 from beeverforge.util.joined import Joined
 
 #: WARNINGS, NOT `print`. These two lines are the cache degrading, and they used to go to
@@ -353,7 +354,17 @@ def _the_forges_door(clone_url: str, otherwise: Mapping[str, str] | None = None
 
 
 def _the_remotes_head(clone_url: str, branch: str = "") -> tuple[int, str]:
-    """`ls-remote`'s answer. A refusal is one more trouble here: the clone that follows says it.
+    """`ls-remote`'s answer, asked once in one run of the doctor for each address and branch, by
+    whichever check needs it first (`util/one_run.py`), and at every call anywhere else.
+
+    THE ADDRESS WITH ITS CREDENTIAL is what is remembered: another credential may not read what
+    this one read."""
+    return one_run.once(("the remote's head", clone_url, branch),
+                        lambda: _ask_the_remote(clone_url, branch))
+
+
+def _ask_the_remote(clone_url: str, branch: str) -> tuple[int, str]:
+    """`ls-remote` itself. A refusal is one more trouble here: the clone that follows says it.
 
     A URL carrying the platform's credential reads no user or system git configuration (#400)."""
     try:
@@ -542,8 +553,11 @@ class RepoCache:
 
         `project` is only a cache key, so one project may keep several checkouts under distinct
         keys (its code, its documentation repo) without them colliding."""
-        return _SYNCS.read((str(self.root), project, clone_url, base_branch),
-                           lambda: self._synced(project, clone_url, base_branch))
+        # A RUN OF THE DOCTOR SHARES ITS SYNCS WITH NOBODY OUTSIDE IT: one that begins now may stand
+        # on a head the run was told before a waiting job asked, and that job would work on it
+        syncs = one_run.once("syncs", Joined) if one_run.running() else _SYNCS
+        return syncs.read((str(self.root), project, clone_url, base_branch),
+                          lambda: self._synced(project, clone_url, base_branch))
 
     def _synced(self, project: str, clone_url: str, base_branch: str) -> Path | None:
         try:

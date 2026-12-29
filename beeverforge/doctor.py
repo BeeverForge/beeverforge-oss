@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING
 
 from beeverforge import namespace
 from beeverforge.adapters.abilities import BOARD, Ability
+from beeverforge.util.one_run import one_run
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
@@ -717,6 +718,7 @@ def _guarded(check: str, fn: Callable[[], Finding]) -> Finding:
                        "re-run with the underlying tool by hand to see the raw error")
 
 
+@one_run()
 def diagnose(probes: Probes) -> Report:
     """Every check, every time. Stopping at the first failure turns one session into six.
 
@@ -726,6 +728,9 @@ def diagnose(probes: Probes) -> Report:
     and asks docker for a digest — the poller bounds it at sixty seconds — so asking it a second
     time would double the cost of the diagnostic AND put a second answer beside a question that
     already has one, which is the shape `_box_proof` was written to avoid.
+
+    WHAT THE CHECKS ASK OF A REMOTE IS ASKED ONCE FOR ALL OF THEM (`util/one_run.py`): where a
+    branch is, and the token to ask with. The memory ends with this call.
     """
     if probes.checkout:
         # THE CHECKOUT IS RESOLVED ONCE: two checks read it (the guidelines, and whether it carries
@@ -4656,7 +4661,7 @@ def credential_store_line(project) -> tuple[bool, str, str]:
         # THE ENVIRONMENT REFUSES NOTHING, so only a declared store is walked — and a store that
         # lists what it holds is walked by its listing alone: every refusal of an entry is of an
         # entry it lists, and one of the directory is `unusable` above. Only a store that cannot
-        # list is asked by every name the core reads, which parses the package (seconds).
+        # list is asked by every name the core reads, which an installation derives once.
         listing = store.listed(first)
         refused = store.refusals(listing if listing is not None else sorted(
             n for n in environ.names_read() if environ.holds_a_credential(n)))

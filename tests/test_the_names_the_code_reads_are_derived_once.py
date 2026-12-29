@@ -137,3 +137,4 @@ def test_an_image_is_built_with_the_answer(image, installed, tmp_path):
     subprocess.run(["sh", "-c", step], cwd=installed.root, check=True, capture_output=True,
                    env=kept | {"PATH": f"{tools}:{kept['PATH']}", "PYTHONPATH": str(tmp_path)})
     assert installed.ask()[1] == 0
+    assert installed.record().stat().st_mode & 0o777 == 0o644, "built by root, read by anybody"

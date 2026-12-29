@@ -150,13 +150,20 @@ def test_a_job_that_waits_beside_a_run_is_not_handed_what_the_run_remembered(sho
     def sync() -> str:
         return (cache.sync("shop", url, "main") / "app.py").read_text()
 
-    def a_job_that_asked_before_that_sync() -> str:
-        monkeypatch.setattr(joined, "time", SimpleNamespace(monotonic=lambda: 1.0))
+    asked_at: list[float] = []
+
+    def a_job_asks_and_waits() -> str:
+        _moved(shop, "two\n")
+        asked_at.append(float(next(clock)))
+        return ""
+
+    def its_turn_comes() -> str:
+        monkeypatch.setattr(joined, "time", SimpleNamespace(monotonic=lambda: asked_at[0]))
         return contextvars.Context().run(sync)
 
     sync()
-    assert _during_a_run(sync, lambda: _moved(shop, "two\n") and "", sync,
-                         a_job_that_asked_before_that_sync) == ["one\n", "", "one\n", "two\n"]
+    assert _during_a_run(sync, a_job_asks_and_waits, sync, its_turn_comes) \
+        == ["one\n", "", "one\n", "two\n"]
 
 
 def test_two_branches_and_two_repositories_are_two_questions(shop, asked, git_bed, tmp_path):
