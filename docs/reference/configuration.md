@@ -68,7 +68,9 @@ that name still means the old base, and the base's own new commits read as part 
 ```sh
 # scripts/test-the-change, run by `test: "sh scripts/test-the-change"`
 if [ -n "$BEEVERFORGE_BASE_COMMIT" ]; then
-  changed=$(git diff --name-only "$BEEVERFORGE_BASE_COMMIT") || exit 1
+  # both names of a moved file, and the new files nobody added yet
+  changed=$(git diff --name-only --no-renames "$BEEVERFORGE_BASE_COMMIT" &&
+            git ls-files --others --exclude-standard) || exit 1
   echo "$changed" | grep -qv '^docs/' || exit 0   # only documents changed
 fi
 exec pytest -q
