@@ -158,4 +158,4 @@ def short(text: str) -> str:
     found = next((line for line in lines[1:] if line.startswith(LABEL)), "")
     if not found:
         return at_a_word(text or "", 200)
-    return "\n".join(head + [found])[:400]
+    return at_a_word("\n".join(head + [found]), 400)

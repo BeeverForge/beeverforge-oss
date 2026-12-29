@@ -89,6 +89,12 @@ def test_the_note_is_cut_at_a_word_where_it_is_quoted_shorter():
     for said in (ci_park.short(note), waiting_on({"action": {"kind": "impediment", "note": note}})):
         assert said.endswith("…") and note[note.index(said[-20:-1]) + 19] == " ", said
 
+    # With a failing check it has more room, and the end of that line is the link: half of one opens nothing.
+    link = "https://ci.example/acme/web/actions/runs/1234567890/job/9876543210"
+    check = f"{ci_park.LABEL} 'unit' — step '{'run the tests of this part ' * 10}' ({link})"
+    said = ci_park.short(f"the checks failed on the pull request\n{check}\nits log")
+    assert said.endswith("…") and "https:" not in said and len(said) <= 400, said
+
 
 # ── 2. the box's own words ─────────────────────────────────────────────────────────────────────
 
