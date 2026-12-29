@@ -119,6 +119,33 @@ def may_be_a_test(name: str) -> bool:
     return bool(inner) or is_a_test_path(path)
 
 
+#: Jest's own words for a block of tests: `describe`, `it`, `test`, with a modifier or two
+#: (`test.only`, `describe.skip`). Each line that opens one is read for its title and its indent.
+_JEST_CHAIN = r"""
+BEGIN { name = ENVIRON["BVF_NAME"] }
+match($0, /^[ \t]*(describe|context|it|test)(\.[A-Za-z]+)*[ \t]*\([ \t]*['"`]/) {
+  head = substr($0, 1, RLENGTH); quote = substr(head, RLENGTH, 1)
+  rest = substr($0, RLENGTH + 1); end = index(rest, quote)
+  if (end == 0) next
+  title = substr(rest, 1, end - 1)
+  indent = match(head, /[^ \t]/) - 1
+  word = head; sub(/^[ \t]+/, "", word); sub(/[^A-Za-z].*$/, "", word)
+  while (n > 0 && at[n] >= indent) n--
+  n++; at[n] = indent; titles[n] = title
+  if (word == "it" || word == "test") {
+    full = titles[1]; for (i = 2; i <= n; i++) full = full " " titles[i]
+    if (full == name) { found = 1; exit }
+  }
+}
+END { exit(found ? 0 : 1) }
+"""
+
+
+def _as_a_joined_title(inner: str) -> bool:
+    """Whether `inner` may be Jest's full name of a test: titles joined by spaces."""
+    return bool(re.search(r"\s", inner)) and not re.search(r"\s[>›]\s", inner)
+
+
 def look(names: Sequence[str]) -> str:
     """ONE command that asks git, at the head of the change, for each of `names`: whether its file
     is there, and whether the test it names is written in it. It writes nothing, and every name is
@@ -129,6 +156,10 @@ def look(names: Sequence[str]) -> str:
         at = shlex.quote(f"HEAD:{path}")
         wanted = " ".join(f"-e {shlex.quote(x)}" for x in inner)
         there = (f"git show {at} 2>/dev/null | grep -qF {wanted}" if inner else "true")
+        if inner and _as_a_joined_title(inner[0]):
+            chain = (f"git show {at} 2>/dev/null | BVF_NAME={shlex.quote(inner[0])} "
+                     f"awk {shlex.quote(_JEST_CHAIN)}")
+            there = f"{{ {there} || {chain}; }}"
         asks.append(f'[ "$(git cat-file -t {at} 2>/dev/null)" = blob ] && {there} '
                     f"&& echo '{LOOKED} {i}'")
     return "; ".join([*asks, f"echo '{LOOKED} end'"])
