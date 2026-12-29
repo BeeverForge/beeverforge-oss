@@ -96,6 +96,39 @@ def test_a_comment_the_cut_leaves_open_does_not_hide_the_checks():
     _keeps_what_only_it_says(body)
 
 
+@pytest.mark.parametrize("block", [
+    "<details><summary>More</summary>\n\n" + MANY + "</details>",
+    "<details>\n<DETAILS open>\n\n" + MANY + "</DETAILS>\n</details>",
+], ids=["a folded block", "one inside another"])
+def test_a_folded_block_the_cut_leaves_open_is_closed_above_the_checks(block):
+    body = _body("What it is for.\n\n" + block)
+    above = body[:body.index("## Validations")].lower()
+    assert above.count("<details") == above.count("</details>") > 0
+    _keeps_what_only_it_says(body)
+
+
+def test_a_fold_written_inside_a_code_block_closes_nothing():
+    body = _body("What it is for.\n\n```\n<details>\n" + MANY + "</details>\n```")
+    assert "</details>" not in body[:body.index("## Validations")]
+
+
+def test_a_tag_the_cut_leaves_half_written_is_dropped():
+    body = _body("What it is for. <details " + "data-x " * 900 + ">\ninside\n</details>")
+    assert "<details" not in body[:body.index("## Validations")]
+    _keeps_what_only_it_says(body)
+
+
+def test_the_objective_gives_way_before_any_pass_line():
+    passes = [PassAccount(kind="adjust", head=f"{n}" * 40, words=f"It did thing number {n}.")
+              for n in range(1, 5)]
+    body = bring_up_to_date(_body(LONG), review=None, diff=None, passes=passes,
+                            ceiling=description_ceiling(AZURE))
+    assert body.count(_OBJECTIVE_CUT) == 1
+    for one in passes:
+        assert one.words in body
+    _keeps_what_only_it_says(body)
+
+
 def test_a_long_command_is_shown_by_its_beginning():
     row = next(r for r in _body("It is short.", command="scan " + "x" * 900).splitlines()
                if "`test`" in r)

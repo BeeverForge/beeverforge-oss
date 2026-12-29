@@ -1994,31 +1994,42 @@ def _the_objective(before: list[str]) -> tuple[int, int] | None:
     return None if start is None else (start, end)
 
 
-def _the_fence_left_open(text: str) -> str:
-    """The code fence `text` opens and never closes, or "". As CommonMark reads it: a block ends
-    only on a row of its own character, at least as long, with nothing after it, so a shorter
-    fence inside a longer one is text of the block and closes nothing."""
-    opened = ""
+#: A folded block's opening or closing tag, where a forge renders HTML in a description.
+_A_FOLD = re.compile(r"<(/?)details\b[^<>]*>", re.IGNORECASE)
+
+
+def _read_for_code(text: str) -> tuple[str, list[str]]:
+    """The code fence `text` opens and never closes, or "", and its rows that are in no block. As
+    CommonMark reads it: a block ends only on a row of its own character, at least as long, with
+    nothing after it, so a shorter fence inside a longer one is text of the block and closes
+    nothing."""
+    opened, plain = "", []
     for row in text.split("\n"):
         if not opened:
             fence = _A_FENCE.match(row)
             opened = fence[1] if fence else ""
+            plain += [] if fence else [row]
         elif re.fullmatch(rf" {{0,3}}{re.escape(opened[0])}{{{len(opened)},}}[ \t]*", row):
             opened = ""
-    return opened
+    return opened, plain
 
 
 def _objective_rows(text: str, room: int, *, was_cut: bool) -> list[str]:
     """`text` in `OBJECTIVE_KEPT` characters and `room` more, cut between words, with the line that
-    says so. A code fence or a comment the cut left open would swallow the checks below it."""
+    says so. What the cut left open would take the checks below with it: a comment and a tag half
+    written are dropped, a code fence is closed, and so is a folded block, which would fold them
+    away."""
     most = OBJECTIVE_KEPT + room
     if len(text) > most:
         text, was_cut = re.sub(r"\s\S*\Z", "", text[:most]).rstrip(), True
         if text.rfind("<!--") > text.rfind("-->"):
             text = text[:text.rfind("<!--")].rstrip()
-        opened = _the_fence_left_open(text)
+        text = re.sub(r"<[^<>\n]*\Z", "", text).rstrip()
+        opened, plain = _read_for_code(text)
         if opened:
             text += "\n" + opened
+        folds = [tag[1] for tag in _A_FOLD.finditer("\n".join(plain))]
+        text += "\n\n</details>" * max(0, folds.count("") - folds.count("/"))
     return [*text.split("\n"), *(["", _OBJECTIVE_CUT] if was_cut else []), ""]
 
 
