@@ -548,6 +548,10 @@ docs:
 | **guidelines** | house rules, small | inlined in the prompt, and the first thing the budget keeps; one that does not fit is named by path | "reads go through the cache layer", "100% coverage" |
 | **architecture** | large design docs | an index; read in full on demand | "docs/architecture/realtime-events.md — the WS push topology" |
 
+A client outside the core reads the `docs.guidelines` documents with
+`GET /api/v1/product/{project}/guidelines` ([the front-end API](reference/the-front-end-api.md)), so
+a tool that writes the project's cards can follow them too.
+
 **The `constraints` glob names files, read the same by every reader.** `docs/adr/**` — or the
 folder itself, `docs/adr` — names every file under `docs/adr/`, nested folders included;
 `docs/adr/*.md` names the folder's own `.md` files. The builder, the review, the Documents area,

@@ -3731,6 +3731,66 @@
         }
       }
     },
+    "/api/v1/product/{project}/guidelines": {
+      "get": {
+        "summary": "Product Guidelines",
+        "description": "The project's OWN GUIDELINES: the documents its manifest names in `docs.guidelines`, in the\norder it names them, each with its text, and the commit they were read at — the head of the\nproject's base branch, never a job's branch nor a working tree. What the executor and the\nreviewer are held to, for a client that writes the project's cards.\n\nA DOCUMENT THAT COULD NOT BE READ COSTS ITSELF: it is listed with `error`, and the others are\nanswered. A path that leads out of the repository is refused that way, and never read. One too\nlong to send is listed with its `size` and neither `text` nor `error`: a document is sent up to\n64,000 characters, and the whole answer up to 800,000 bytes (`product/project_guidelines.py`).\n\nUNKNOWN IS A 503, never an empty list: a repository that cannot be reached, a manifest that\ncannot be read. A project that declares no guideline is answered an empty list.",
+        "operationId": "product_guidelines_api_v1_product__project__guidelines_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuidelinesRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no project of that name in this deployment — one with no product role is answered alike",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "which guidelines the project declares could not be read — unknown, not none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/product/{project}/search": {
       "get": {
         "summary": "Product Search",
@@ -8083,6 +8143,39 @@
         "title": "GateAnswerWord",
         "description": "One answer a merge gate takes: the action's name, its button, and what to say while it is\nbeing sent."
       },
+      "GuidelinesRead": {
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "guidelines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProjectGuideline"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidelines"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "GuidelinesRead",
+        "description": "`/api/v1/product/{project}/guidelines` — `product.project_guidelines.read`: the project's own\nguidelines at `revision`, the commit at the head of its base branch (`\"\"` for a project that has\nno code yet)."
+      },
       "HTTPRefusal": {
         "properties": {
           "detail": {
@@ -10422,6 +10515,58 @@
         "type": "object",
         "title": "ProductSearchRead",
         "description": "`/api/product/{project}/search` — one product's published knowledge (its requirements, the\ndecisions recorded in its documents, the documents and its board's cards), searched with `q`\nand a `limit`, in the product owner's own ranking. `degraded` says why the semantic stage did\nnot run or ran on part of the index — or that the deployment turned the search off and nothing\nwas searched — and is `\"\"` when it ran whole; never silence. A blank `q` finds nothing. A line\nof a conversation and a conversation's distillate are never returned."
+      },
+      "ProjectGuideline": {
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "ProjectGuideline",
+        "description": "One document `docs.guidelines` names. `size` is in characters. Not read: `error` says why.\nToo long to send: `size` alone, with `text` and `error` both null."
       },
       "ProjectRow": {
         "properties": {

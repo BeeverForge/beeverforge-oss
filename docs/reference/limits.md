@@ -329,6 +329,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `api/app.py::_PREVIEW_UPSTREAM_TIMEOUT_S` | `180.0` | the wait for a preview | the page says it did not answer | `said` | — |
 | `api/attention.py::TRACKER_TIMEOUT_S` | `8.0` | one project's tracker read | the project is said as unread | `said` | — |
 | `api/attention.py::PR_STATUS_TIMEOUT_S` | `5.0` | one pull request's state | it is unknown | `said` | — |
+| `product/project_guidelines.py::DOC_CHARS` | `64_000` | one guideline the API answers | it is named with its size, without its text | `said` | — |
+| `product/project_guidelines.py::ANSWER_BYTES` | `800_000` | that whole answer | the texts that no longer fit are named with their size; more names than fit are refused | `said` | — |
 | `floor/delivered.py::DELIVERED_SHOWN_AT_MOST` | `30` | delivered cards shown | the read says there are more | `said` | — |
 | `floor/delivered.py::CLOSED_READ_AT_MOST` | `2000` | closed cards read to find them | older delivered cards are not reachable | `logged` | — |
 | `floor/ladder.py::ALSO_CAP` | `3` | causes shown under a headline | the rest are not shown: the headline is what to act on, and the next shows once it clears | `harmless` | — |

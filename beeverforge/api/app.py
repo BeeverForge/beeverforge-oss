@@ -831,6 +831,7 @@ def _route_classes() -> dict[tuple[str, str], str]:
              ("GET", "/api/v1/cards/{project}/{ref}/comments"),
              ("GET", "/api/v1/tasks/{project}"),
              ("GET", "/api/v1/tasks/{project}/{ref}"),
+             ("GET", _v1("/api/product/{project}/guidelines")),
              ("GET", _v1("/api/may")))
     for path in ("/api/projects", "/api/product/projects", "/api/jobs", "/api/attention",
                  "/api/inbox", "/api/decisions", "/api/coordinator/messages",
@@ -1509,11 +1510,15 @@ def _reads(model: type[BaseModel]) -> dict:
 API_V1 = "/api/v1"
 
 
-def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None = None):
+def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None = None,
+          alias: bool = True):
     """Serve a typed read at `/api/v1/…` and at `path`, its unversioned alias, marked deprecated in
     the API's description. ONE HANDLER, ONE MODEL, both addresses: a client still
     on the alias is answered the body the versioned read answers. The alias period and what ends it
     are in `docs/reference/the-front-end-api.md`.
+
+    A READ ADDED SINCE THE ALIASES HAS NONE: `alias=False` serves it at `/api/v1/…` alone, in the
+    area its unversioned address would be in.
 
     `refusals` are the statuses the read itself refuses with, each with when — described on both
     addresses in the core's one refusal shape (`read_models.Refusal`), so a client of the
@@ -1524,7 +1529,8 @@ def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None 
 
     def register(handler):
         app.get(API_V1 + path.removeprefix("/api"), **_reads(model), **extra)(handler)
-        app.get(path, deprecated=True, **_reads(model), **extra)(handler)
+        if alias:
+            app.get(path, deprecated=True, **_reads(model), **extra)(handler)
         _VERSIONED_READS.append(compile_path(API_V1 + path.removeprefix("/api"))[0])
         return handler
     return register
@@ -5685,6 +5691,36 @@ def product_documents(project: str, request: Request) -> dict:
         raise HTTPException(status_code=503, detail="the document records could not be read — "
                                                     "which documents are unreadable is unknown, "
                                                     "not none. Try again in a moment.") from exc
+
+
+@_read("/api/product/{project}/guidelines", read_models.GuidelinesRead, alias=False, refusals={
+    404: "no project of that name in this deployment — one with no product role is answered "
+         "alike",
+    503: "which guidelines the project declares could not be read — unknown, not none"})
+def product_guidelines(project: str) -> dict:
+    """The project's OWN GUIDELINES: the documents its manifest names in `docs.guidelines`, in the
+    order it names them, each with its text, and the commit they were read at — the head of the
+    project's base branch, never a job's branch nor a working tree. What the executor and the
+    reviewer are held to, for a client that writes the project's cards.
+
+    A DOCUMENT THAT COULD NOT BE READ COSTS ITSELF: it is listed with `error`, and the others are
+    answered. A path that leads out of the repository is refused that way, and never read. One too
+    long to send is listed with its `size` and neither `text` nor `error`: a document is sent up to
+    64,000 characters, and the whole answer up to 800,000 bytes (`product/project_guidelines.py`).
+
+    UNKNOWN IS A 503, never an empty list: a repository that cannot be reached, a manifest that
+    cannot be read. A project that declares no guideline is answered an empty list."""
+    from beeverforge.product import project_guidelines
+
+    proj = _project_or_404(project)
+    if not _has_product_role(proj):
+        raise _no_such_project(project)
+    try:
+        return project_guidelines.read(proj)
+    except project_guidelines.NotRead as exc:
+        raise HTTPException(status_code=503, detail=f"the guidelines of {proj.name!r} could not be "
+                                                    f"read: {exc}. Which it declares is unknown, "
+                                                    f"not none.") from exc
 
 
 #: WHAT THE DESCRIPTION SAYS OF A SEARCH'S `q` AND `limit` (#988, review): the index's own bounds —

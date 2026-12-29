@@ -4271,6 +4271,7 @@
     "/api/v1/product/projects",
     "/api/v1/product/{project}/attachments",
     "/api/v1/product/{project}/documents",
+    "/api/v1/product/{project}/guidelines",
     "/api/v1/product/{project}/search",
     "/api/v1/product/{project}/system",
     "/api/v1/projects",

@@ -692,6 +692,25 @@ class DocumentsRead(ReadModel):
     documents_internal: list[ProductDocument] | None = None
 
 
+class ProjectGuideline(ReadModel):
+    """One document `docs.guidelines` names. `size` is in characters. Not read: `error` says why.
+    Too long to send: `size` alone, with `text` and `error` both null."""
+
+    path: str | None = None
+    size: int | None = None
+    text: str | None = None
+    error: str | None = None
+
+
+class GuidelinesRead(ReadModel):
+    """`/api/v1/product/{project}/guidelines` — `product.project_guidelines.read`: the project's own
+    guidelines at `revision`, the commit at the head of its base branch (`""` for a project that has
+    no code yet)."""
+
+    revision: str | None = None
+    guidelines: list[ProjectGuideline] | None = None
+
+
 class ProductSearchHit(ReadModel):
     """One item a search of the product's published knowledge found. `kind` is `requirement`,
     `decision`, `document` or `card`; `source` is where it is — a document's path or a card's ref;

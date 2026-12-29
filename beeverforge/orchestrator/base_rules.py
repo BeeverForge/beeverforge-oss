@@ -79,6 +79,18 @@ def as_the_base_has_them(ws: Workspace | None, manifest: Manifest,
         yield folder
 
 
+@contextmanager
+def as_a_commit_has_them(host: Path, commit: str, named: Iterable[str]) -> Iterator[Path]:
+    """A folder holding the files of `named`, and no other, at the paths they have in the repository
+    `host`, as `commit` has them, for a reader that has no job; it is removed on the way out. A
+    link that leads out of the repository is written as it is and refused by `resolve_inside`.
+    Raises when git cannot answer: nothing else is read in its place."""
+    with tempfile.TemporaryDirectory(prefix="beeverforge-rules-") as made:
+        folder = Path(made).resolve()
+        _write_the_rules(host, commit, named, folder, every_document=False)
+        yield folder
+
+
 def _named(manifest: Manifest, profile: ResolvedProfile | None) -> set[str]:
     """The files the manifest and the profile name by their path, whatever their suffix."""
     named = {g for _, g in declared_guidelines(manifest)}
@@ -107,19 +119,22 @@ def _base_of(ws: Workspace, host: Path) -> str:
     return commit
 
 
-def _write_the_rules(host: Path, commit: str, named: Iterable[str], folder: Path) -> None:
+def _write_the_rules(host: Path, commit: str, named: Iterable[str], folder: Path, *,
+                     every_document: bool = True) -> None:
     """Every `.md` of `commit`, its links, and each file of `named`, through the links that lead to
-    it. The links are written as links, so the rule that keeps a path inside the repository
-    (`resolve_inside`) refuses here what it refuses in a checkout."""
+    it; without `every_document`, the links and the files of `named` alone. The links are written as
+    links, so the rule that keeps a path inside the repository (`resolve_inside`) refuses here what
+    it refuses in a checkout."""
     files, links = _tree(host, commit)
-    documents = [path for path in files if path.endswith(".md")]
+    documents = [path for path in files if every_document and path.endswith(".md")]
     texts = _blobs(host, [*(files[p] for p in documents), *links.values()])
     for path in documents:
         _place(folder, path).write_bytes(texts[files[path]])
     for path, sha in links.items():
         _place(folder, path).symlink_to(os.fsdecode(texts[sha]))
-    leads_to = {_through_links(folder, name) for name in [*named, *links]}
-    rest = [path for path in leads_to if path in files and not path.endswith(".md")]
+    leads_to = {_through_links(folder, name) for name in
+                [*named, *(links if every_document else ())]}
+    rest = [path for path in leads_to.difference(documents) if path in files]
     texts = _blobs(host, [files[path] for path in rest])
     for path in rest:
         _place(folder, path).write_bytes(texts[files[path]])
@@ -139,7 +154,7 @@ def _through_links(folder: Path, name: str) -> str:
     """The path in the repository `name` leads to, its links followed, or "" outside it."""
     try:
         at = (folder / posixpath.normpath(name)).resolve()
-    except (OSError, RuntimeError):  # a link that leads to itself
+    except (OSError, RuntimeError, ValueError):  # a link that leads to itself, or a NUL byte
         return ""
     return at.relative_to(folder).as_posix() if at.is_relative_to(folder) else ""
 

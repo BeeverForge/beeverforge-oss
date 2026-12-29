@@ -290,6 +290,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/product/projects` | product | the projects that have a product role |
 | GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent; for a conversation the query names (`room`, `session`), also the `files` sent in it, each `{id, name, type, size, filed}`, where `filed` is the path a person filed it to in the context repository and `""` when nobody did |
 | GET | `/api/v1/product/{project}/documents` | product | the product's documents as their ingestion found them |
+| GET | `/api/v1/product/{project}/guidelines` | product | the project's own guidelines: the documents its manifest names in `docs.guidelines`, each with its text, and the commit they were read at (below) |
 | GET | `/api/v1/product/{project}/search` | product | one product's published knowledge, searched with `q` and `limit`, in the product owner's ranking — a blank `q` finds nothing, a `q` past its declared length is a 400, and a project with no product role is the same 404 an unknown project is |
 | GET | `/api/v1/product/{project}/system` | product | one product's system layer as its context repository publishes it — components, links, interfaces and their operations, databases, queues, infrastructure, decision records and what could not be derived, every entry cited, names and never a value; `state` says `published`, `not-published` or `unreadable` with `why`, and the map's fields are null unless it was read; a project with no product role is the same 404 an unknown project is |
 | GET | `/api/v1/projects` | floor | the projects this deployment runs |
@@ -340,6 +341,26 @@ used (its `id`, `version`, `hash` and `source`, and in `levels` the level it gav
 the rubric, 0 to 4, `null` when it did not score every one). An attempt that recorded none says so,
 and the configuration in force now is never shown in its place. `acceptance` is `null`: the result
 per acceptance criterion of the card is on the pull request, not in these records.
+
+**The project's guidelines.** `GET /api/v1/product/{project}/guidelines` answers the documents the
+project's manifest names in `docs.guidelines`, in its order, as the head of the project's base
+branch has them; `revision` is that commit:
+
+```json
+{"revision": "9f2c…", "guidelines": [
+  {"path": "docs/style.md", "size": 1840, "text": "# Style\n…", "error": null},
+  {"path": "docs/gone.md", "size": null, "text": null, "error": "no file at this path in the repository"},
+  {"path": "docs/manual.md", "size": 91200, "text": null, "error": null}]}
+```
+
+`size` is in characters. A document that could not be read, or whose path leads out of the
+repository, has its `error`, and the others are still answered. One too long to send has its `size`
+and neither `text` nor `error`: a document is sent up to 64,000 characters, and the whole answer up
+to 800,000 bytes, so once the texts fill it the ones that no longer fit are named the same way. A
+project that declares none is answered an empty list, with `revision` `""` when it has no code yet.
+When its repository or its manifest cannot be read, the answer is a 503: which guidelines there are
+is then unknown, not none. A component's own `guidelines` (`components.<name>.guidelines`) are not
+in this answer, which could not say which component they bind.
 
 **Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), and the same
 description is committed with the code as [`openapi.json`](openapi.json), its `info.version` the package's version. Every read under
