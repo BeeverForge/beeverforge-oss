@@ -424,7 +424,8 @@ async def _back_to_the_queue(project: str, issue: str, *, by: Actor,
 
     if state.live or state.kind in (card_state.UNREADABLE, card_state.MERGED, card_state.ASKED,
                                     card_state.UNKNOWN, card_state.CLOSED,
-                                    card_state.AWAITING_ACCEPTANCE):
+                                    card_state.AWAITING_ACCEPTANCE,
+                                    card_state.HELD_ELSEWHERE):
         return None
     # A WORK COLUMN IS INCLUDED ONLY FOR A CARD NO JOB HOLDS (`state.stranded`, from the engine's
     # word, never the column's): one a job builds was returned above, as live
