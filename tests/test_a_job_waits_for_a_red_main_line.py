@@ -173,6 +173,9 @@ async def test_a_merge_somebody_orders_meanwhile_stands_and_the_old_red_is_not_r
     async with after._worker(env, MOCKS):
         h = await gate._start(env.client)
         await _waits(h)
+        # The card is visible before the first look at main resets auto_merge. Order the
+        # merge during the wait, after that reset, as the scenario requires.
+        await after._the_clock_runs(env, lambda: _LOOKED)
         await answer_merge_gate(h, "merge", "", "ana")
         await after._the_clock_runs(env, lambda: after._ASKED)
         await _waits(h)
