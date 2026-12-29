@@ -1994,6 +1994,20 @@ def _the_objective(before: list[str]) -> tuple[int, int] | None:
     return None if start is None else (start, end)
 
 
+def _the_fence_left_open(text: str) -> str:
+    """The code fence `text` opens and never closes, or "". As CommonMark reads it: a block ends
+    only on a row of its own character, at least as long, with nothing after it, so a shorter
+    fence inside a longer one is text of the block and closes nothing."""
+    opened = ""
+    for row in text.split("\n"):
+        if not opened:
+            fence = _A_FENCE.match(row)
+            opened = fence[1] if fence else ""
+        elif re.fullmatch(rf" {{0,3}}{re.escape(opened[0])}{{{len(opened)},}}[ \t]*", row):
+            opened = ""
+    return opened
+
+
 def _objective_rows(text: str, room: int, *, was_cut: bool) -> list[str]:
     """`text` in `OBJECTIVE_KEPT` characters and `room` more, cut between words, with the line that
     says so. A code fence or a comment the cut left open would swallow the checks below it."""
@@ -2002,9 +2016,9 @@ def _objective_rows(text: str, room: int, *, was_cut: bool) -> list[str]:
         text, was_cut = re.sub(r"\s\S*\Z", "", text[:most]).rstrip(), True
         if text.rfind("<!--") > text.rfind("-->"):
             text = text[:text.rfind("<!--")].rstrip()
-        fences = [m.group(1) for m in map(_A_FENCE.match, text.split("\n")) if m]
-        if len(fences) % 2:
-            text += "\n" + fences[-1]
+        opened = _the_fence_left_open(text)
+        if opened:
+            text += "\n" + opened
     return [*text.split("\n"), *(["", _OBJECTIVE_CUT] if was_cut else []), ""]
 
 

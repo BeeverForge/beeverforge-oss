@@ -1248,10 +1248,11 @@ def description_ceiling(forge: object) -> tuple[int, Callable[[str], int]] | Non
     A FORGE THAT LIMITS A DESCRIPTION DECLARES THE LIMIT AND ITS UNIT (#627): `description_limit`,
     an int, and `description_length`, the function that counts in the vendor's unit (Azure Repos:
     UTF-16 code units, #433; `len` when only the limit is declared). THE COMPOSER FITS TO IT: the
-    machine writes the body and knows which of its rows matter, so it gives up the oldest pass
-    lines first and keeps the `Cost:` line, the review and the newest pass — a cut from the end
-    knows none of that. AND THE ADAPTER'S OWN CUT STAYS THE BACKSTOP, the vendor's guarantee
-    against a refusal, which a fitted body passes through untouched.
+    machine writes the body and knows which of its rows matter, so it gives up the objective
+    first, which the card holds whole, then the oldest pass lines, and keeps the checks, the
+    `Cost:` line, the review and the newest pass — a cut from the end knows none of that. AND
+    THE ADAPTER'S OWN CUT STAYS THE BACKSTOP, the vendor's guarantee against a refusal, which a
+    fitted body passes through untouched.
 
     Read through `FORGE`, like `closing_keyword`: a row that declares nothing has no limit, and a
     test double or a non-int is not a declaration."""

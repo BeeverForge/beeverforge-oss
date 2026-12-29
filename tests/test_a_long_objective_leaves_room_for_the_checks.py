@@ -73,13 +73,27 @@ def test_a_later_pass_keeps_it_within_the_limit_and_says_it_once():
     assert body.count(_OBJECTIVE_CUT) == 1
 
 
-@pytest.mark.parametrize("opened, closed", [("```\n", "```"), ("<!-- ", "-->")],
-                         ids=["a code block", "a comment"])
-def test_what_the_cut_leaves_open_does_not_take_the_checks_with_it(opened, closed):
-    body = _body("What it is for.\n\n" + opened + "a line of it\n" * 600 + closed)
-    above = body[:body.index("## Validations")]
+MANY = "a line of it\n" * 600
+
+
+@pytest.mark.parametrize("block, closes_it", [
+    ("```\n" + MANY + "```", "```"),
+    ("~~~\n" + MANY + "~~~", "~~~"),
+    ("````\n```\n" + MANY + "```\n````", "````"),
+    ("````\n```\ninside\n```\n" + MANY + "````", "````"),
+], ids=["a code block", "one of tildes", "cut inside a block within a block",
+        "cut after the inner block closed"])
+def test_a_code_block_the_cut_leaves_open_is_closed_above_the_checks(block, closes_it):
+    body = _body("What it is for.\n\n" + block)
+    above = [row for row in body[:body.index(_OBJECTIVE_CUT)].splitlines() if row]
+    assert above[-1] == closes_it
     _keeps_what_only_it_says(body)
-    assert above.count(opened.strip()) == above.count(closed) or above.count("```") == 2
+
+
+def test_a_comment_the_cut_leaves_open_does_not_hide_the_checks():
+    body = _body("What it is for.\n\n<!-- " + MANY + "-->")
+    assert "<!--" not in body[:body.index("## Validations")]
+    _keeps_what_only_it_says(body)
 
 
 def test_a_long_command_is_shown_by_its_beginning():
