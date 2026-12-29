@@ -289,8 +289,9 @@ is not described here.
     deployment's map confines anyone.
     A person's id is their `email` claim (`BEEVERFORGE_OIDC_ID_CLAIM` names another;
     `BEEVERFORGE_OIDC_GROUPS_CLAIM` names the groups claim, default `groups`;
-    `BEEVERFORGE_OIDC_SCOPES` the scopes asked for, default `openid profile email`). Spell it the
-    same way in `admins` and `product.admins`. **An `email` id must be one the provider marked
+    `BEEVERFORGE_OIDC_SCOPES` the scopes asked for, default `openid profile email`;
+    `BEEVERFORGE_OIDC_THEME_CLAIM` the claim with the theme the person chose, read only when set).
+    Spell the id the same way in `admins` and `product.admins`. **An `email` id must be one the provider marked
     verified** (`email_verified`): assigning the application gates who may *enter*, not which
     address an admitted person claims, and on a directory that admits self-asserted addresses —
     guest identities on Entra, self-registration on Keycloak, a database connection on Auth0 —

@@ -499,5 +499,23 @@
       "allows": "nothing",
       "acts": []
     }
+  ],
+  "not_offered": [
+    {
+      "key": "preview",
+      "meaning": "Previews of a change are not offered here: no control starts one and no link opens one."
+    },
+    {
+      "key": "register_project",
+      "meaning": "Projects are not registered from the panel here: no control adds a production line."
+    },
+    {
+      "key": "engine_link",
+      "meaning": "The engine's own pages cannot be opened from here: no link leads to them."
+    },
+    {
+      "key": "shell_remedy",
+      "meaning": "The people here cannot run commands on the server: a remedy that names a command gives way to the sentence `whoami` answers in `shell_remedy`."
+    }
   ]
 }

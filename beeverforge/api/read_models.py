@@ -1080,7 +1080,16 @@ class SystemRead(ReadModel):
 
 class WhoamiRead(ReadModel):
     """`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.
-    `projects: None` is unconfined — not `[]`, which reaches no project."""
+    `projects: None` is unconfined — not `[]`, which reaches no project.
+
+    The fields after `logout` say how the deployment presents itself, and each is LEFT OUT where
+    nobody said it, never null. They decide nothing: what a caller may do is `roles` and
+    `/api/v1/may`. `not_offered` lists the features not to draw, keys of the vocabulary's list of
+    the same name; `shell_remedy`, there when that list has it, is the sentence to draw in place of
+    a command. `deployment_name` is the deployment's name (`display` is the person's), `return_to`
+    the absolute http(s) address the panel was opened from. `logout_ends` is what `logout` ends,
+    `this_session` or `everywhere`. `theme` (`system`, `light`, `dark`) and `language` (a BCP 47
+    tag) are what this person chose where they sign in."""
 
     id: str | None = None
     display: str | None = None
@@ -1089,6 +1098,13 @@ class WhoamiRead(ReadModel):
     roles: list[str] | None = None
     projects: list[str] | None = None
     logout: str | None = None
+    not_offered: list[str] | None = None
+    shell_remedy: str | None = None
+    deployment_name: str | None = None
+    return_to: str | None = None
+    logout_ends: str | None = None
+    theme: str | None = None
+    language: str | None = None
 
 
 class ActionRow(ReadModel):
@@ -1334,13 +1350,21 @@ class RequirementStatusWord(ReadModel):
     acts: list[str] | None = None
 
 
+class NotOfferedWord(ReadModel):
+    """One feature a deployment may say it does not offer, and what goes away with it."""
+
+    key: str | None = None
+    meaning: str | None = None
+
+
 class VocabularyRead(ReadModel):
     """`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is
     the name this deployment gives its panel; the rest is the same on every deployment of a
     version, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states
     that need a person, and `stream_ended` the name of the event a stream ends with.
     `requirement_statuses` says, for each status of a requirement in the order a list is read, what
-    it means, what it allows in words and the acts it allows by their catalogue names."""
+    it means, what it allows in words and the acts it allows by their catalogue names.
+    `not_offered` is every feature `/api/v1/whoami` may list under that name."""
 
     brand: str | None = None
     stations: list[StationWord] | None = None
@@ -1354,3 +1378,4 @@ class VocabularyRead(ReadModel):
     merge_wait: MergeWaitWords | None = None
     stream_ended: str | None = None
     requirement_statuses: list[RequirementStatusWord] | None = None
+    not_offered: list[NotOfferedWord] | None = None

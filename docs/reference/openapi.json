@@ -4046,7 +4046,7 @@
     "/api/v1/whoami": {
       "get": {
         "summary": "Whoami",
-        "description": "Who this credential is, and which areas it may act in.\n\nTHE ONE READ EVERY CREDENTIAL MAY MAKE, and the reason it exists: a single-page app served\nfrom a static file cannot know at load time whether the person holding the token is an\noperator or a business analyst — the credential lives in the browser, not in the HTML. Without\nthis the page would have to render the operator's dashboard and discover its own scope from a\nrow of 403s, which is indistinguishable on screen from a broken deployment.\n\n`scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary\npanel token. It is not the same as `[]`, and a front end must not read it as \"no areas\".",
+        "description": "Who this credential is, and which areas it may act in.\n\nTHE ONE READ EVERY CREDENTIAL MAY MAKE, and the reason it exists: a single-page app served\nfrom a static file cannot know at load time whether the person holding the token is an\noperator or a business analyst — the credential lives in the browser, not in the HTML. Without\nthis the page would have to render the operator's dashboard and discover its own scope from a\nrow of 403s, which is indistinguishable on screen from a broken deployment.\n\n`scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary\npanel token. It is not the same as `[]`, and a front end must not read it as \"no areas\".\n\nHow this deployment presents itself - what it does not offer, its name, the way back, what\nsigning out ends, the theme and the language this person chose - is there only where it is\nknown. It decides nothing (`beeverforge/presentation.py`).",
         "operationId": "whoami_api_v1_whoami_get",
         "responses": {
           "200": {
@@ -4065,7 +4065,7 @@
     "/api/whoami": {
       "get": {
         "summary": "Whoami",
-        "description": "Who this credential is, and which areas it may act in.\n\nTHE ONE READ EVERY CREDENTIAL MAY MAKE, and the reason it exists: a single-page app served\nfrom a static file cannot know at load time whether the person holding the token is an\noperator or a business analyst — the credential lives in the browser, not in the HTML. Without\nthis the page would have to render the operator's dashboard and discover its own scope from a\nrow of 403s, which is indistinguishable on screen from a broken deployment.\n\n`scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary\npanel token. It is not the same as `[]`, and a front end must not read it as \"no areas\".",
+        "description": "Who this credential is, and which areas it may act in.\n\nTHE ONE READ EVERY CREDENTIAL MAY MAKE, and the reason it exists: a single-page app served\nfrom a static file cannot know at load time whether the person holding the token is an\noperator or a business analyst — the credential lives in the browser, not in the HTML. Without\nthis the page would have to render the operator's dashboard and discover its own scope from a\nrow of 403s, which is indistinguishable on screen from a broken deployment.\n\n`scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary\npanel token. It is not the same as `[]`, and a front end must not read it as \"no areas\".\n\nHow this deployment presents itself - what it does not offer, its name, the way back, what\nsigning out ends, the theme and the language this person chose - is there only where it is\nknown. It decides nothing (`beeverforge/presentation.py`).",
         "operationId": "whoami_api_whoami_get",
         "responses": {
           "200": {
@@ -9616,6 +9616,36 @@
         "title": "NoSuchProjectRead",
         "description": "The 404 of `GET /api/v1/may` for a project this caller may not see."
       },
+      "NotOfferedWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "meaning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meaning"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "NotOfferedWord",
+        "description": "One feature a deployment may say it does not offer, and what goes away with it."
+      },
       "Option": {
         "properties": {
           "key": {
@@ -14234,12 +14264,26 @@
               }
             ],
             "title": "Requirement Statuses"
+          },
+          "not_offered": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NotOfferedWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Offered"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "VocabularyRead",
-        "description": "`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is\nthe name this deployment gives its panel; the rest is the same on every deployment of a\nversion, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states\nthat need a person, and `stream_ended` the name of the event a stream ends with.\n`requirement_statuses` says, for each status of a requirement in the order a list is read, what\nit means, what it allows in words and the acts it allows by their catalogue names."
+        "description": "`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is\nthe name this deployment gives its panel; the rest is the same on every deployment of a\nversion, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states\nthat need a person, and `stream_ended` the name of the event a stream ends with.\n`requirement_statuses` says, for each status of a requirement in the order a list is read, what\nit means, what it allows in words and the acts it allows by their catalogue names.\n`not_offered` is every feature `/api/v1/whoami` may list under that name."
       },
       "WaitingLoop": {
         "properties": {
@@ -14424,12 +14468,92 @@
               }
             ],
             "title": "Logout"
+          },
+          "not_offered": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Offered"
+          },
+          "shell_remedy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shell Remedy"
+          },
+          "deployment_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Name"
+          },
+          "return_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return To"
+          },
+          "logout_ends": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logout Ends"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "WhoamiRead",
-        "description": "`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.\n`projects: None` is unconfined — not `[]`, which reaches no project."
+        "description": "`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.\n`projects: None` is unconfined — not `[]`, which reaches no project.\n\nThe fields after `logout` say how the deployment presents itself, and each is LEFT OUT where\nnobody said it, never null. They decide nothing: what a caller may do is `roles` and\n`/api/v1/may`. `not_offered` lists the features not to draw, keys of the vocabulary's list of\nthe same name; `shell_remedy`, there when that list has it, is the sentence to draw in place of\na command. `deployment_name` is the deployment's name (`display` is the person's), `return_to`\nthe absolute http(s) address the panel was opened from. `logout_ends` is what `logout` ends,\n`this_session` or `everywhere`. `theme` (`system`, `light`, `dark`) and `language` (a BCP 47\ntag) are what this person chose where they sign in."
       }
     }
   }

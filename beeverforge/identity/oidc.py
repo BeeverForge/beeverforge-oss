@@ -123,6 +123,10 @@ GROUPS_CLAIM_ENV = "BEEVERFORGE_OIDC_GROUPS_CLAIM"
 #: the platform's word for it — `product` scopes its holder to the product surface (#98) — and a
 #: group NOT named here passes through unchanged, so a project's allowlist may name it directly.
 GROUPS_ENV = "BEEVERFORGE_OIDC_GROUPS"
+#: Which claim carries the theme the person chose (`system`, `light` or `dark`). UNSET READS NONE:
+#: OpenID Connect has no claim for a theme, so only the deployment knows what its provider calls it.
+#: The language needs no setting: `locale` is a standard claim (OIDC Core 5.1).
+THEME_CLAIM_ENV = "BEEVERFORGE_OIDC_THEME_CLAIM"
 #: `1` to accept an `email` identity the provider did NOT mark verified. The default refuses:
 #: `email` is the string the allowlists spell, and an address nobody verified is not an identity.
 #: This is the escape hatch for a provider that emits no `email_verified` claim at all — a
@@ -184,6 +188,7 @@ class Settings:
     groups_claim: str = DEFAULT_GROUPS_CLAIM
     group_map: dict[str, tuple[str, ...]] = field(default_factory=dict)
     trust_unverified_email: bool = False
+    theme_claim: str = ""
 
     @classmethod
     def from_env(cls, env: dict[str, str]) -> Settings:
@@ -203,6 +208,7 @@ class Settings:
             groups_claim=get(GROUPS_CLAIM_ENV, DEFAULT_GROUPS_CLAIM),
             group_map=_group_map(get(GROUPS_ENV)),
             trust_unverified_email=get(TRUST_UNVERIFIED_EMAIL_ENV).lower() in _YES_WORDS,
+            theme_claim=get(THEME_CLAIM_ENV),
         )
 
     def misconfiguration(self) -> str:
@@ -357,6 +363,11 @@ def _claimed_verified(value) -> bool:
     if value is True:
         return True
     return isinstance(value, str) and value.strip().lower() == "true"
+
+
+def _text(value: object) -> str:
+    """A claim that is text, or "" for one that is absent or anything else."""
+    return value if isinstance(value, str) else ""
 
 
 class OidcIdentity:
@@ -644,7 +655,9 @@ class OidcIdentity:
         if not roles:
             roles = (ADMIN,)
         return Subject(id=ident, display=display or ident, via=KIND, groups=groups,
-                       roles=tuple(dict.fromkeys(roles)))
+                       roles=tuple(dict.fromkeys(roles)),
+                       theme=_text(claims.get(self.settings.theme_claim)),
+                       language=_text(claims.get("locale")))
 
     def _names(self, claims: dict) -> list[str]:
         """The group names the provider asserted, as it spells them."""

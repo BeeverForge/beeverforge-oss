@@ -54,7 +54,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from beeverforge import namespace
+from beeverforge import namespace, presentation
 from beeverforge.adapters.abilities import BOARD, Ability
 from beeverforge.util.one_run import one_run
 
@@ -670,6 +670,9 @@ class Probes:
     #: `(ok, message, remedy)`: telemetry forwarding, off or on, whether the collector answers and
     #: how many rows wait or were lost, never the credential (#507). None = an older Probes.
     forwarding: Callable[[], tuple[bool, str, str]] | None = None
+    #: `(what the panel is told of how this deployment presents itself, what is wrong with it)`,
+    #: both "" when nothing is set (`presentation.doctor_line`). None = an older Probes.
+    presentation: Callable[[], tuple[str, str]] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -851,6 +854,10 @@ def diagnose(probes: Probes) -> Report:
     if probes.forwarding:
         findings.append(_guarded("forwarding",
                                  lambda: Finding("forwarding", *probes.forwarding())))
+    face = (_guarded("presentation", lambda: _presentation(probes)) if probes.presentation
+            else None)
+    if face is not None and face.message:
+        findings.append(face)
     name, said = probes.before_its_code
     if said:
         # ONE LINE FOR THE STATE, NOT ONE RED LINE PER READER OF THE CODE (#992): a product that
@@ -860,6 +867,13 @@ def diagnose(probes: Probes) -> Report:
         findings.insert(0, Finding("code", False, said,
                                    f"beeverforge product first-source {name} <repository>"))
     return Report(findings)
+
+
+def _presentation(p: Probes) -> Finding:
+    """How the panel presents this deployment. ALWAYS A PASS: it is how a page looks, so a wrong
+    value is said, here and in the closing verdict, and holds no ticket."""
+    said, wrong = p.presentation() if p.presentation else ("", "")
+    return Finding("presentation", True, said, note=wrong)
 
 
 def _sealing(p: Probes) -> Finding:
@@ -4489,6 +4503,7 @@ def probes_for(project) -> Probes:
         repo_path=lambda: repo_path_line(project),
         forwarding=_forwarding_probe,
         sealing=_sealing_probe,
+        presentation=presentation.doctor_line,
     )
 
 
