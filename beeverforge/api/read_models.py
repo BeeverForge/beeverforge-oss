@@ -591,9 +591,16 @@ class ChannelMessage(ReadModel):
 
 
 class PendingQuestion(ReadModel):
+    """One question that waits for a person. `action` is the catalogue row its answer is admitted
+    as, the same for every option: `ask` when it stages nothing, else the staged proposal's row.
+    `issue` is the card that row's decision depends on, to ask `GET /api/v1/may` with, and `""`
+    when it depends on none or on several."""
+
     token: str | None = None
     text: str | None = None
     ts: str | None = None
+    action: str | None = None
+    issue: str | None = None
     options: list[Option] | None = None
     answer: HowToAnswer | None = None
 

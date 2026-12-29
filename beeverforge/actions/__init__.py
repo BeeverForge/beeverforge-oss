@@ -100,9 +100,9 @@ log = logging.getLogger("beeverforge.actions")
 __all__ = [
     "CATALOG", "CODES", "CONFLICT", "DENIED", "FAILED", "FLOOR", "INVALID", "NOT_FOUND", "OK",
     "PRODUCT", "REASONS", "SCOPES", "STEP_ALREADY", "STEP_DONE", "STEP_FAILED", "STEP_SKIPPED",
-    "STEP_STATES", "SYSTEM", "UNAVAILABLE", "UNIMPLEMENTED", "ActionSpec", "Actor", "Outcome",
-    "admit", "audit", "done", "names", "not_moved_yet", "perform", "proposable", "reasons",
-    "refused", "row_for_staged", "run_staged",
+    "STEP_STATES", "SYSTEM", "UNAVAILABLE", "UNIMPLEMENTED", "ActionSpec", "Actor", "AnswerRow",
+    "Outcome", "admit", "audit", "done", "names", "not_moved_yet", "perform", "proposable",
+    "reasons", "refused", "row_for_answer", "row_for_staged", "run_staged",
     "spec", "step",
 ]
 
@@ -572,6 +572,67 @@ def row_for_staged(entry: dict | None) -> str:
         return row_for_staged(parts[0]) if parts and isinstance(parts[0], dict) \
             else "product_answer"
     return _STAGED_ROWS.get(kind, "product_say")
+
+
+@dataclass(frozen=True)
+class AnswerRow:
+    """What the answer to one waiting question is admitted as (`row_for_answer`)."""
+
+    action: str
+    #: The one card that row's decision depends on, "" when it depends on none or on several.
+    issue: str = ""
+    #: Who the proposal was staged for, as `admit` takes it; None when nothing readable is staged.
+    #: For the admission alone: it is a person's id, and no read serves it. NOT WHO ASKED FOR THE
+    #: CARD, which is what `GET /api/v1/may` decides by when it is asked with `issue`.
+    on: dict[str, str] | None = None
+
+
+def row_for_answer(token: str, payload: str = "") -> AnswerRow:
+    """What the answer to a waiting question is admitted as: `ask` for one that stages nothing (a
+    plain question, a notice), the staged proposal's own row for the others.
+
+    ONE READING FOR THE QUESTION AND ITS ANSWER: `GET /api/v1/messages/{project}` names this row on
+    each question that waits, and `POST /api/messages/{project}/answer` is admitted as it, so a page
+    that asks `GET /api/v1/may` about the row it was told asks about the one that will decide.
+
+    THE SAME FOR EVERY OPTION: a yes and a no are admitted as one row, which is why it is said of
+    the question and not of each of its options. A proposal that cannot be read is `product_answer`,
+    and the gate behind it refuses it."""
+    if "|" not in token:
+        return AnswerRow("ask")
+    entry = None
+    if payload:
+        try:
+            from beeverforge.product.staging import _thaw
+
+            entry = _thaw(payload)
+        except Exception as exc:  # noqa: BLE001 — the gate refuses the unreadable proposal
+            log.info("a staged proposal could not be read for admission (%s)", type(exc).__name__)
+    row = row_for_staged(entry)
+    if not entry:
+        return AnswerRow(row)
+    return AnswerRow(row, issue=_card_decided_on(row, entry),
+                     on={"requester": str(entry.get("requester") or entry.get("asked_by") or "")})
+
+
+def _card_decided_on(row: str, entry: dict) -> str:
+    """The one card `row`'s decision depends on in what is staged, or "". WHICH ROWS DEPEND ON ONE
+    IS THE CATALOGUE'S TO SAY (`ActionSpec.per_card`), never a list kept here."""
+    found = spec(row)
+    if found is None or not found.per_card:
+        return ""
+    from beeverforge.contracts.refs import canonical_ref
+
+    kind = str(entry.get("kind") or "")
+    if kind in ("batch", "together"):
+        # SEVERAL DECISIONS UNDER ONE ANSWER: a card is named only when every one is about it
+        inside = entry.get("items" if kind == "batch" else "parts")
+        cards = {_card_decided_on(row, one) for one in (inside if isinstance(inside, list) else [])
+                 if isinstance(one, dict)}
+        return cards.pop() if len(cards) == 1 else ""
+    # A CARD A PERSON VERIFIES IS IN `card`: its `number` is the requirement's when a breakdown
+    # asked (`confirm.asked_after_a_breakdown`). Elsewhere `card` is a card's text, or absent.
+    return canonical_ref(entry.get("card" if kind == "manual_verify" else "number"))
 
 
 #: The rows `read_unrecorded` runs: reads alone, each named here.

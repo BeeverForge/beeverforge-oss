@@ -1586,6 +1586,7 @@
     },
     "PendingQuestion": {
       "additionalProperties": true,
+      "description": "One question that waits for a person. `action` is the catalogue row its answer is admitted\nas, the same for every option: `ask` when it stages nothing, else the staged proposal's row.\n`issue` is the card that row's decision depends on, to ask `GET /api/v1/may` with, and `\"\"`\nwhen it depends on none or on several.",
       "properties": {
         "token": {
           "anyOf": [
@@ -1622,6 +1623,30 @@
           ],
           "default": null,
           "title": "Ts"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Action"
+        },
+        "issue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Issue"
         },
         "options": {
           "anyOf": [

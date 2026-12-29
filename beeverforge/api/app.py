@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import functools
 import json
 import logging
 import os
@@ -3527,14 +3528,7 @@ def channel_messages(project: str) -> dict:
             # and the panel needs them to render a conversation rather than a monologue (#123).
             for m in history
         ],
-        "pending": [
-            {"token": q.token, "text": q.text, "ts": q.ts,
-             "options": [{"key": "approve", "label": q.approve},
-                         {"key": "reject", "label": q.reject}],
-             "answer": {"method": "POST", "url": f"/api/messages/{project}/answer",
-                        "body": {"token": q.token, "answer": "approve | reject"}}}
-            for q in channel.pending(project)
-        ],
+        "pending": [_waiting_question(project, q) for q in channel.pending(project)],
         # THE STAGED SUGGESTION, SERVED RATHER THAN REMEMBERED BY THE TAB (#123). It used to live
         # only in the browser array that produced it, so a refresh at the moment the platform was
         # waiting on a decision discarded that decision silently.
@@ -3545,6 +3539,32 @@ def channel_messages(project: str) -> dict:
         # for. `reason` is non-empty for one that must be shown and NOT offered: a suggestion that
         # quietly stops working teaches the same lesson as one that vanishes.
         "suggestion": _staged_suggestion(project, channel),
+    }
+
+
+@functools.lru_cache(maxsize=256)
+def _row_named(token: str, payload: str) -> actions.AnswerRow:
+    """`actions.row_for_answer`, read once for each stored proposal. The panel's socket reads the
+    questions every `_STREAM_TICK`, and a proposal that cannot be read logs its warning each time it
+    is tried. The answer's own route does not come through here: it reads what is stored then."""
+    return actions.row_for_answer(token, payload)
+
+
+def _waiting_question(project: str, question) -> dict:
+    """One question that waits, as a page is served it.
+
+    `action` AND `issue` ARE WHAT ITS ANSWER IS ADMITTED AS, read by the function the answer's own
+    route asks (`actions.row_for_answer`), so a page can ask `GET /api/v1/may` before it offers the
+    buttons. Whose proposal it is stays out: the admission reads it, and a person reading the floor
+    is not told it here."""
+    admitted = _row_named(question.token, question.payload)
+    return {
+        "token": question.token, "text": question.text, "ts": question.ts,
+        "action": admitted.action, "issue": admitted.issue,
+        "options": [{"key": "approve", "label": question.approve},
+                    {"key": "reject", "label": question.reject}],
+        "answer": {"method": "POST", "url": f"/api/messages/{project}/answer",
+                   "body": {"token": question.token, "answer": "approve | reject"}},
     }
 
 
@@ -3648,33 +3668,20 @@ def answer_channel_message(project: str, body: dict, request: Request) -> dict:
         with _readable_store("check that question"):
             questions = channel.pending(project)
     except HTTPException as exc:
-        actions.audit("product_answer" if "|" in token else "ask", by=actor, project=project,
+        actions.audit(actions.row_for_answer(token).action, by=actor, project=project,
                       outcome=actions.refused(actions.UNAVAILABLE, str(exc.detail)))
         raise
     open_now = [q.token for q in questions]
     # WHICH ROW'S DECISION THIS ANSWER TAKES (#1173): the staged product proposal's own row, or
-    # `ask` for a plain question that stages nothing. The policy is asked before anything is
-    # recorded or run, and one audit line in `perform`'s format leaves for either outcome.
-    row, staged_entry = "ask", None
-    if "|" in token:
-        row = "product_answer"
-        question = next((q for q in questions if q.token == token), None)
-        if question is not None and getattr(question, "payload", ""):
-            try:
-                from beeverforge.product.staging import _thaw
-
-                staged_entry = _thaw(question.payload)
-            except Exception as exc:  # noqa: BLE001 — the gate refuses the unreadable proposal
-                log.info("a staged proposal could not be read for admission (%s)",
-                         type(exc).__name__)
-                staged_entry = None
-        row = actions.row_for_staged(staged_entry)
+    # `ask` for a plain question that stages nothing — read by the function that names it on the
+    # question (`_waiting_question`), so what a page was told is what decides here. The policy is
+    # asked before anything is recorded or run, and one audit line in `perform`'s format leaves for
+    # either outcome.
+    question = next((q for q in questions if q.token == token), None)
+    admitted = actions.row_for_answer(token, getattr(question, "payload", ""))
+    row = admitted.action
     spec = actions.CATALOG.get(row) or actions.CATALOG["product_answer"]
-    on = None
-    if staged_entry:
-        on = {"requester": str(staged_entry.get("requester")
-                               or staged_entry.get("asked_by") or "")}
-    got = actions.admit(spec, by=actor, project=project, on=on)
+    got = actions.admit(spec, by=actor, project=project, on=admitted.on)
     if not got.allowed:
         out = actions.refused(got.code, got.why, reason=got.reason,
                               **({"role": got.role} if got.reason == actions.NOT_ROLE else {}))

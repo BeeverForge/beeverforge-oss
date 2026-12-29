@@ -470,7 +470,7 @@ names, so a front end knows which entry of `GET /api/v1/may` governs each contro
 |---|---|---|
 | POST | `/api/act/{name}` | `{name}` — the catalogued action |
 | POST | `/api/jobs` | `start` |
-| POST | `/api/messages/{project}/answer` | the staged proposal's row (`row_for_staged`), or `ask` when the question stages nothing |
+| POST | `/api/messages/{project}/answer` | the question's row (`action` of that `pending` entry of `GET /api/v1/messages/{project}`): the staged proposal's, or `ask` when the question stages nothing |
 | POST | `/api/messages/{project}/suggestion` | the staged suggestion's row (`action` of `GET /api/v1/messages/{project}`) |
 | POST | `/api/preview/{project}/{unit}/own_shape` | `preview_own_shape` |
 | POST | `/api/preview/{project}/{unit}/rebuild` | `preview_rebuild` |
@@ -489,6 +489,33 @@ names, so a front end knows which entry of `GET /api/v1/may` governs each contro
 | POST | `/api/temporal/approve/{project}/{issue}` | `approve_prod` |
 | POST | `/api/temporal/jobs` | `start` |
 <!-- writes:end -->
+
+**What the answer to a waiting question takes.** Each entry of `pending` in
+`GET /api/v1/messages/{project}`, and in the `chat` the floor's socket pushes, names the row its
+answer is admitted as, so a page can ask `GET /api/v1/may` before it offers the buttons:
+
+| the question | `action` | `issue` |
+|---|---|---|
+| stages nothing: a plain question, a notice to the operators | `ask` | `""` |
+| stages a proposal whose row does not depend on a card | the proposal's row, such as `product_accept` | `""` |
+| stages a proposal whose row is `per_card` | the proposal's row, such as `product_adjust` | the card, such as `"12"` |
+| the same, over several cards | the proposal's row | `""`: no one card decides it |
+| stages a proposal that cannot be read | `product_answer` | `""` |
+
+`action` is never empty, and it is the same for every entry of `options`: a yes and a no are
+admitted as one row. With an `issue`, ask `GET /api/v1/may?project=<p>&card=<issue>`; without one,
+leave `card` out. The read and the answer take the row from one function, so the row named is always
+the one the answer is admitted as. Two things it does not settle, so a page still handles a 403 and
+shows its `detail`:
+
+- **Whose card, and whose proposal.** With `card`, `GET /api/v1/may` decides by who asked for the
+  card; the answer is admitted by who the proposal was staged for. They are usually one person. When
+  they are not, the one who asked for the card reads `allowed: true` and is refused the answer, and a
+  requester the proposal was staged for reads `allowed: false` and is admitted.
+- **What is behind the admission.** A staged proposal is confirmed by the person it was staged for,
+  or by a product admin where the product lets one answer for somebody else.
+
+An older core sends neither field: keep what the page did before.
 
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
