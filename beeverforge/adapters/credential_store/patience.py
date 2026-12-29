@@ -137,6 +137,14 @@ def waits_for(reference: str) -> bool:
     return patience is not None and reference not in patience.given_up
 
 
+def it_answered(reference: str) -> None:
+    """The store of `reference` has answered a read made elsewhere (a held token read again), so
+    the job waits its whole bound for it again."""
+    patience = _PATIENCE.get()
+    if patience is not None:
+        patience.given_up.discard(reference)
+
+
 def until_it_answers(reference: str, ask: Callable[[bool], Answer]) -> Answer:
     """What `ask` answers for `reference`, asked again inside a job while the store fails; `ask` is
     handed whether this is the first time. Raises `StoreUnreachable` when the bound runs out;

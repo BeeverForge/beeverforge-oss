@@ -53,10 +53,12 @@ _SECRET_NOUNS = frozenset({
 })
 
 #: …and a name ending in one of these holds something ABOUT a secret rather than the secret: which
-#: source a token pool comes from, which key an id names. A locator (`…_TOKEN_FILE`,
-#: `…_CREDENTIALS_URI`) is deliberately NOT here — a path to a credential is reach to it.
+#: source a token pool comes from, which key an id names, how long a store is waited for. A locator
+#: (`…_TOKEN_FILE`, `…_CREDENTIALS_URI`) is deliberately NOT here — a path to a credential is reach
+#: to it.
 _NOT_THE_SECRET = frozenset({
     "SOURCE", "MODE", "KIND", "NAME", "ENABLED", "ID", "COUNT", "TTL", "PROVIDER", "STORE",
+    "WAIT",
 })
 
 

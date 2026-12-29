@@ -901,6 +901,7 @@ def stored_token_provider(project, axis: str, found=None):
     def provider() -> str | None:
         token = held()
         if token:
+            patience.it_answered(reference)
             return token
         from beeverforge.adapters.github_cli import LoginRefused, LoginUnreachable
 
