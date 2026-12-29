@@ -46,6 +46,8 @@ def a_docker_that_runs_here(scratch: Path, host_clone: Path) -> Iterator[Path]:
         f"  {BOX_NAME}) shift; break ;;\n"
         "  *) echo \"unexpected docker exec word: $1\" >&2; exit 125 ;;\n"
         "esac; done\n"
+        # what `prepare` writes in the box's home, which is nobody's here
+        '[ "$1 $2" = "git config" ] && exit 0\n'
         '[ "$1 $2 $4" = "sh -c --" ] || { echo "not a box command: $*" >&2; exit 125; }\n'
         f"cd {shlex.quote(str(host_clone))} || exit 126\n"
         f"exec env -i PATH={shlex.quote(before)} HOME={shlex.quote(str(home))} "
