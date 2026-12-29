@@ -32,6 +32,7 @@ from beeverforge.orchestrator import (
     merge_conflict,
 )
 from beeverforge.orchestrator.machine import _Brief
+from tests import test_onboarding_firstrun as onboarding
 from tests import test_walking_skeleton as skeleton
 from tests import the_git_bed
 from tests.a_box_without_a_daemon import BOX_NAME, a_docker_that_runs_here
@@ -304,17 +305,17 @@ def test_todays_base_taken_in_to_read_a_red_build_is_told(world, tmp_path):
 
 
 def test_the_first_rounds_checks_are_told_as_a_jobs_are(world):
-    manifest = Manifest(validate={"test": world.check()})
-    a_round = firstrun._Runner(
-        SimpleNamespace(measured_on=lambda: "", manifest=lambda: manifest),
-        firstrun.Consent(gates_may_run=True), None, None)
-    a_round.box, a_round.workspace = world.box, world.prepare()
-    a_round.ticket = skeleton._sizing_ticket_id("#41")
-    _commit(a_round.workspace.host_path, {"shared.py": "ALPHA = 10\n"}, "the round's")
+    """The whole round, which names no forge to its box and takes the clone's remotes away. It runs
+    in a box that clones; the worktree box is refused before anything is prepared in it."""
+    clones = not isinstance(world.box, WorktreeSandbox)
+    probes, _ = onboarding._probes(box=world.box, agent=Builder(), kind="container" if clones
+                                   else "worktree", manifest=Manifest(validate={
+                                       "test": world.check()}))
+    probes.repo_path = lambda: world.repo
 
-    a_round.gates_stage()
+    done = firstrun.rehearse(probes, consent=onboarding.APPROVED)
 
-    assert world.told() == [(world.first, ["shared.py"])]
+    assert world.told() == ([(world.first, ["shared.py"])] if clones else []), done.stages
 
 
 # ── who is not told, and when nothing is said ───────────────────────────────────────────────────
@@ -416,16 +417,16 @@ def _a_new_file_not_added(repo: Path) -> None:
     (_only_documents, False, True),
 ])
 def test_the_documented_example_skips_the_tests_for_documents_alone(
-        tmp_path, change, base_known, tests_run):
+        tmp_path, git_bed, change, base_known, tests_run):
     page = (Path(__file__).parents[1] / "docs/reference/configuration.md").read_text()
     (example,) = [block.split("```")[0] for block in page.split("```sh\n")[1:]
                   if block.startswith("# scripts/test-the-change")]
-    repo, tools = tmp_path / "repo", tmp_path / "tools"
-    for directory in (repo / "src", repo / "docs", tools):
-        directory.mkdir(parents=True)
-    _git(repo, "init", "-q")
-    base = _commit(repo, {"src/a.py": FIRST, "docs/guide.md": "# guide\n"}, "the base")
+    repo = the_git_bed.a_repository_with_files(
+        git_bed, tmp_path / "repo", {"src/a.py": FIRST, "docs/guide.md": "# guide\n"})
+    base = _git(repo, "rev-parse", "HEAD")
     change(repo)
+    tools = tmp_path / "tools"
+    tools.mkdir()
     (tools / "pytest").write_text("#!/bin/sh\necho the tests ran\n")
     (tools / "pytest").chmod(0o755)
     env = {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path),

@@ -994,7 +994,8 @@ class ContainerSandbox(SandboxAdapter):
 
             if not remote_url or _is_this_repo(remote_url, repo_path):
                 rules_commit = rules_at_fork(host_clone, base_branch, branch)
-        # with no forge named, the clone's own base may be older than the one the branch stands on
+        # A FRESH BRANCH ALWAYS HAS ITS `base_commit`, forge named or not. One brought back with no
+        # forge named has none: the clone's own base may be older than the one it stands on.
         stands = base_commit or (rules_commit if remote_url else None)
 
         cname = _container_name(self.project, safe)
