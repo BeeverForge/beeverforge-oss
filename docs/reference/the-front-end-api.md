@@ -49,8 +49,9 @@ credential), and holds roles out of `viewer`, `requester`, `product-owner`, `ope
 `admin` and `producer` (a machine handing a product over, refused every path but
 [the handoff's](handoff.md#handing-a-handoff-over-the-api) and `whoami`). `GET /api/whoami` answers its areas and its `roles`, and each row of
 `GET /api/v1/actions` carries the `role` it needs; a screen decides what to draw from those. The product area is every path under `/api/product/` and every catalogue row
-named `product_*`; every other path under `/api/` is the floor, with one read the product area
-makes too: `GET /api/board/{project}` for a project with a product role, never with `?pr=` (#562).
+named `product_*`; every other path under `/api/` is the floor, but for the reads section 3 marks
+*every credential*, and with one read the product area makes too: `GET /api/board/{project}` for a
+project with a product role, never with `?pr=` (#562).
 
 **Confinement to projects.** A deployment may confine a credential to named projects (ADR-0057 D3):
 `GET /api/whoami` answers `projects` sorted, or `null` when unconfined. Its acts stay on its
@@ -296,7 +297,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/tasks/{project}` | floor | a project's tasks that went badly between `since` and `until` (the last 30 days when not named), each with why: a repair pass, a park, resumption or adjustment, a review that judged nothing, or a cost at or above `min_cost`; filtered by `reason` and `min_repairs`, paged by `cursor` and `limit` (below) |
 | GET | `/api/v1/tasks/{project}/{ref}` | floor | one task's records: attempts, parks, reviews with the criteria each recorded, gate results and pull request (below) |
 | GET | `/api/v1/temporal/jobs` | floor | the jobs, live, from the durable engine |
-| GET | `/api/v1/version` | floor | which version this deployment runs, and every add-on installed into it (below) |
+| GET | `/api/v1/version` | every credential | which version this deployment runs and the typed reads it serves; for a credential that reaches the floor, the image and every add-on installed into it too (below) |
 | GET | `/api/v1/vocabulary` | every credential | the words the server owns, and the name this deployment gives its panel (below) |
 | GET | `/api/v1/whoami` | every credential | who this credential is, and which areas it may act in |
 | GET | `/api/whoami` | every credential | deprecated alias of `/api/v1/whoami` |
@@ -439,11 +440,16 @@ without the card. `per_param` names a parameter whose value changes the answer: 
 for what it resolves to with no parameter. `step_up: true` marks a row allowed only after the
 identity provider steps the person up.
 
-Without `project`, the read answers only the rows of the catalogue that name no project, from the
-deployment-wide grants; every other row is absent. An unknown project is 404 `{"detail": …,
-"code": "no_such_project"}`, in the routes' own sentence and naming nothing else; a project the
-caller may not see answers exactly the same way. A grant source the policy cannot read refuses
-the whole read with 503 `unavailable` — never a partial answer or "allowed".
+Without `project`, the read answers, from the deployment-wide grants, the rows of the catalogue that
+name no project and the rows that register the project they name: `project_add`, `project_init` and
+`product_start`. For those three it is the answer for a name nobody has registered yet, so a button
+that adds a project asks there; for a name already registered, ask with `project`. Every other row
+is absent, and a core older than this answer leaves those three out too.
+
+An unknown project is 404 `{"detail": …, "code": "no_such_project"}`, in the routes' own sentence and
+naming nothing else; a project the caller may not see answers exactly the same way. A grant source
+the policy cannot read refuses the whole read with 503 `unavailable` — never a partial answer or
+"allowed".
 
 `GET /api/v1/version` lists `reads` — the typed reads this core serves for the caller, including
 `"may"` and `"may_card"`. A front end reads `reads` once: it asks `GET /api/v1/may` only when
@@ -539,8 +545,9 @@ a new version, served beside the old one, and the old one then follows the same 
 aliases: marked `deprecated: true` in the description, announced in the release notes, and
 answered for at least one more minor release.
 
-**The version.** `GET /api/v1/version` answers which version the deployment runs, for a credential
-like any read of the floor — which add-ons a deployment carries is a fact about the deployment:
+**The version.** `GET /api/v1/version` answers every credential which version the deployment runs and
+which typed reads it serves. The rest of the answer is for a credential that reaches the floor —
+which add-ons a deployment carries is a fact about the deployment:
 
 ```json
 {"version": "0.7.0", "image": {"digest": "sha256:…", "code": "3f9a1c0e2b7d", "built_at": "2026-10-19T08:00:00Z"},
@@ -548,6 +555,15 @@ like any read of the floor — which add-ons a deployment carries is a fact abou
  "addons": [{"distribution": "beeverforge-acme", "version": "1.2.0", "axis": "forge", "kind": "acme"}],
  "reads": ["may", "may_card"]}
 ```
+
+A credential for the product area alone is answered `version` and `reads`, and the other three keys
+are left out, never `null`:
+
+```json
+{"version": "0.7.0", "reads": ["may", "may_card"]}
+```
+
+A core older than this answer refuses that credential the address, with the 403 of the floor.
 
 `reads` lists the typed reads this core serves for the caller. A front end asks a read such as
 `GET /api/v1/may` only when it is listed; a core whose version read has no `reads` is an older core,

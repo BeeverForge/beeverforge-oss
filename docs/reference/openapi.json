@@ -3905,7 +3905,7 @@
     "/api/v1/may": {
       "get": {
         "summary": "What A Caller May Do",
-        "description": "`GET /api/v1/may?project=<p>[&card=<ref>]` — what this caller may do, from the one admission\nfunction `perform` asks (#1172, #1174).\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, only the rows that name no project answer, from the deployment-wide grants. A grant\nsource the policy cannot read refuses the whole read with 503, never a partial answer.",
+        "description": "`GET /api/v1/may?project=<p>[&card=<ref>]` — what this caller may do, from the one admission\nfunction `perform` asks (#1172, #1174).\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, two kinds of row answer, from the deployment-wide grants: those that name no\nproject, and those that register the one they name, as `project_add` does. A grant source the\npolicy cannot read refuses the whole read with 503, never a partial answer.",
         "operationId": "what_a_caller_may_do_api_v1_may_get",
         "parameters": [
           {
@@ -5329,7 +5329,7 @@
     "/api/v1/version": {
       "get": {
         "summary": "Deployment Version",
-        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.\n`reads` lists the typed reads this core serves, so a front end asks a new read only when it is\nlisted.",
+        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.\n`reads` lists the typed reads this core serves, so a front end asks a new read only when it is\nlisted. A credential for the product area alone is answered `version` and `reads`, without the\nother keys.",
         "operationId": "deployment_version_api_v1_version_get",
         "responses": {
           "200": {
@@ -13853,7 +13853,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "VersionRead",
-        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client.\n`reads` lists the typed reads this core serves — an older client ignores it, and a client\nagainst a core without it keeps its own behaviour."
+        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client.\n`reads` lists the typed reads this core serves — an older client ignores it, and a client\nagainst a core without it keeps its own behaviour. A credential for the product area alone is\nanswered `version` and `reads`; the other keys are then left out, never null."
       },
       "VocabularyRead": {
         "properties": {

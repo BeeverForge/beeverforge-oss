@@ -1149,7 +1149,8 @@ class VersionRead(ReadModel):
     """`/api/v1/version` — which version this deployment runs, and what is installed into it.
     `image` is null outside an image; `address_kind` is null on an install with no engine client.
     `reads` lists the typed reads this core serves — an older client ignores it, and a client
-    against a core without it keeps its own behaviour."""
+    against a core without it keeps its own behaviour. A credential for the product area alone is
+    answered `version` and `reads`; the other keys are then left out, never null."""
 
     version: str | None = None
     image: ImageRead | None = None
