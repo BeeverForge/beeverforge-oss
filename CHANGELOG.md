@@ -7,6 +7,68 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.4.3 (2026-12-29)
+
+### New behaviour
+
+- **Correcting what a card asks for keeps its acceptance criteria.** When only the description of a request or a defect is corrected, its criteria, how each is proven and its other sections stay as they were, and the reply and the note on the card say so. Until now they were removed with the old text, even when the person had agreed them (#1706).
+
+  - A correction that brings its own criteria replaces them, and one that is still there word for word keeps its proof.
+- **A change asked for at the merge goes in by itself when its new review approves it.** With `merge_policy: auto`, when a person or the Tech Lead's session asks in words for one more change on a card that waits at its merge, the factory makes it and a new automatic review reads the whole change again, told what was asked. If it approves it, that commit goes in and nobody is asked. Before, the merge stayed a person's whatever the review said (#1710).
+  - Still a person's: what the new review leaves to a person, a change that was asked for and not made, a change made from the comments left on the pull request (asked for that way, or handed to the pass beside the words because somebody left them open there), and a Merge a person gave.
+  - Not changed where the forge merges what the branch holds instead of the commit that was read (a base that requires no build, a merge queue): there the merge after any pass stays a person's, as before.
+  - A card that was already waiting at its merge after a change asked for, when this version is installed, goes on as it was: a person merges it.
+- **Each run of a project's check leaves its evidence.** On the pull request, each line under `## Validations` now ends with how long the check took, the time it had and the tests its output counted, for example `took 12 min 04 s of its 60 min · 122 tests: 120 passed, 0 failed, 2 skipped`. The same figures are in the job's journal, on each `validation` event (`gate`, `passed`, `advisory`, `seconds`, `limit_seconds`, `tests`), and in the metrics store as `gate_run` rows: one row per run, repairs included ([reference/metrics.md](docs/reference/metrics.md)) (#1716).
+  - The counts are read from the summary that pytest, `dotnet test`, jest and vitest print. A check whose output holds no such summary says `no test counts in its output`; nothing is guessed, and a figure the tool did not give is left out.
+  - A pytest run that leaves tests out by a selection (`-k`, `-m`) is counted by the tests it was to run, and the line says how many were deselected.
+  - A check that could not run keeps its line as it was and leaves no row.
+  - The rows are written when an attempt ends and when the job ends, so the checks of a later repair or of a change asked for are there too. They need a store that can write a row only if its key is absent (`sqlite`): with `otel` or `null` there are none, and the journal still holds every run.
+  - `gate_run` rows stay in the deployment's own store: they are not forwarded to a collector.
+  - What a reviewer and a builder are told about a check does not change.
+- **A front end signed in for the product area can learn what this core answers, and who may add a project is told before there is one.** `GET /api/v1/version` answers a credential for the product area alone with `version` and `reads`, where it refused it before; the image, the engine's address and the add-ons are still told only to a credential that reaches the floor. `GET /api/v1/may` with no project now also answers `project_add`, `project_init` and `product_start` (#1717).
+- **A waiting question says which action its answer takes.** Each entry of `pending` in `GET /api/v1/messages/{project}` carries `action` and, when the decision depends on one card, `issue`, so a front end can ask `GET /api/v1/may` before it offers the buttons. What an answer is allowed to do has not changed (#1718).
+- **A project's checks are told the commit their branch is based on.** Every `validate:` command of a job, and the coding agent, now has `BEEVERFORGE_BASE_COMMIT`: the commit the branch was cut from, and the base's new commit after the job was rebased or the base was merged in. A test command that picks its tests from the change can measure it with `git diff "$BEEVERFORGE_BASE_COMMIT"`. Measured from `origin/<base>`, the change included the base's own new commits whenever the base advanced while the job ran, so such a command ran far more tests than the change needed and could reach its time limit (#1722).
+  - The variable is not set in `box prove`, in a check run on the base for comparison, in `setup:` and `test_inventory:`, or when the base is not known. A command that reads it should run everything then ([reference/configuration.md](docs/reference/configuration.md)).
+  - Nothing changes for a command that does not read it.
+
+### Fixes
+
+- **A check that only ran out of time no longer costs a repair.** When every check that did not pass was stopped by its time limit and none named a failure, the card stops after the first run and says how long the check had and which setting gives it more. Until now the builder was asked for a repair first, and all the checks ran again (#1707).
+- **The Tech Lead can remove and rename a file on its bench.** When it takes a change to mend it by hand, it could write and edit files and had no way to take one away or to give it another name. A mend that needed one file gone (a record written twice under the same number, a file that only one side of a conflict keeps) could not be finished by it, and the card waited for a builder's pass or for a person. Two tools do it now, `remove_from_bench` and `move_on_bench`: one file at a time, and only inside the bench of the card it took (#1720).
+  - Refused, with nothing touched: a path outside the bench or through a symbolic link, a folder, git's own files, a pipeline definition, the project's own file for the factory and a policy file; and a move onto a path that exists or that git ignores.
+  - `hand_in` does not change. It carries the removal like any other edit, the review reads what was pushed, and a test taken away is written on the card as a test the Tech Lead's own hand changed.
+  - The two cost no try and write nothing on the card. The Tech Lead's instructions page is as it was.
+- **A job waits for a credential store that cannot be reached instead of ending.** When the store of a forge, tracker, agent or other credential raised while it restarted, the job took that for a refusal and stopped, losing its last step after hours of work. It now asks again for up to five minutes (`BEEVERFORGE_CREDENTIAL_STORE_WAIT`, in seconds) and goes on when the store answers; past that it stops with a sentence that says the store could not be reached. Nothing else is used in the credential's place meanwhile, a token still inside its lifetime is used without waiting, and a store that refuses the credential still ends the read at once (#1721).
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.2
+
+- #1707 A gate that only ran out of time still costs a repair pass and a second full run (pull request #1708)
+- #1706 Correcting a card's description removes its acceptance criteria and their proofs (pull request #1709)
+
+### Merged since v0.4.2
+
+- #1708 #1707: A check that only ran out of time costs no repair, issue #1707
+- #1709 #1706: Correcting what a card asks for keeps its acceptance criteria, issue #1706
+- #1716 Each run of a project's check leaves its time, its limit and its test counts
+- #1710 A change asked for at the merge is read again whole, and that review decides
+- #1720 The Tech Lead can remove and rename a file on its bench
+- #1717 Who may add a project is answered before there is one, and a product credential learns which reads there are
+- #1718 A waiting question names the action its answer takes, and the card it depends on
+- #1721 A job waits for a credential store that cannot be reached
+- #1722 A job's checks are told the commit their branch is based on
+
 ## 0.4.2 (2026-12-28)
 
 ### New behaviour
