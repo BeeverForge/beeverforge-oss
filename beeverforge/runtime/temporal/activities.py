@@ -620,6 +620,18 @@ def _hearing_the_stop(runner):
     return runner
 
 
+def _waits_for_its_store(fn):
+    """`fn`, a job's work, waiting for a credential store that is away (`patience`). Entered in the
+    work's OWN thread: set beside `_THE_STOP` it would hold in the heartbeat loop too."""
+    from beeverforge.adapters.credential_store.patience import a_job_waits
+
+    def work():
+        with a_job_waits(lambda s: _sleeps_hearing_the_stop(s, "read a credential")):
+            return fn()
+
+    return work
+
+
 def _the_attempt_was_cancelled() -> bool:
     """Whether the engine has cancelled this activity, even before the heartbeat loop's
     `CancelledError` handler has requested the stop: temporalio sets the activity's cancelled
@@ -633,9 +645,10 @@ def _the_attempt_was_cancelled() -> bool:
 
 def _unless_stopped(step: str) -> None:
     """`JobRunner._unless_stopped`, for a step an activity takes on the forge or on a remote box
-    itself, outside any runner (#452)."""
+    itself, outside any runner (#452). As there, a timed-out attempt that is keeping its work
+    goes on (`Stop.still_keeping`)."""
     stop = _THE_STOP.get()
-    if stop is None:
+    if stop is None or stop.still_keeping():
         return
     if stop.confirm():
         _log.warning("BEEVERFORGE_JOB_STOPPED before %s — %s; nothing more is published", step,
@@ -797,6 +810,8 @@ async def _heartbeat_while(fn, detail: str, *, tick=None, stop=None, box=None) -
     correlation = getattr(box, "correlation_id", "") if box is not None else ""
     if correlation:
         fn = _with_correlation(correlation, fn)
+    if stop is not None:  # a job's pass, and not a read or a judgment beside it
+        fn = _waits_for_its_store(fn)
     held = None
     if stop is not None and box is not None:
         await _the_earlier_attempt_ends(box, detail)
@@ -5264,14 +5279,15 @@ def _run_promotion(
 _STOP_LISTENED_FOR_EVERY = 15.0
 
 
-def _sleeps_hearing_the_stop(seconds: float) -> None:
-    """`time.sleep` for the promotion's wait for a pending deploy, ended by a stop (#1438). A
+def _sleeps_hearing_the_stop(seconds: float, step: str = "wait for the stage") -> None:
+    """`time.sleep` for a wait a job makes before `step`, ended by a stop: for its credential store
+    (`_waits_for_its_store`), and the promotion's for a pending deploy (#1438). A
     remote box's task is ended by its launcher; here the wait is a thread of this worker, which a
     stop cannot kill, and it would hold the job's lane up to twenty minutes after the person who
     stopped it had been told it was over. Raises `JobStopped`, as every other step does."""
     until = time.monotonic() + max(0.0, seconds)
     while (left := until - time.monotonic()) > 0:
-        _unless_stopped("wait for the stage")
+        _unless_stopped(step)
         time.sleep(min(left, _STOP_LISTENED_FOR_EVERY))
 
 

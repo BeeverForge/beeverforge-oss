@@ -217,10 +217,11 @@ def _refused_credentials() -> dict[str, str]:
     asked, but the boxes withhold a refused name whatever put a value under it, and
     `_apply_token` puts the pool's token under `CLAUDE_CODE_OAUTH_TOKEN`: a stale refused file of
     that name starved every job of the token the pool chose, under a green agent line. So any
-    refusal among the harness's own names stops the harness, by name, until it is fixed."""
+    refusal among the harness's own names stops the harness, by name, until it is fixed. A job
+    waits for a store that is away (`waits`), which has refused nothing."""
     from beeverforge.adapters.credential_store.registry import refusals
 
-    return refusals(CREDENTIALS)
+    return refusals(CREDENTIALS, waits=True)
 
 
 def _load_agent_token_pool() -> list[dict]:

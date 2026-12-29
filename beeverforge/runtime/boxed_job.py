@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from beeverforge import former_names, gitcredential, gitowner, gitpin
+from beeverforge.adapters.credential_store.patience import a_job_waits
 from beeverforge.adapters.sandbox.stopping import Stop
 
 if TYPE_CHECKING:
@@ -702,6 +703,7 @@ def _what_stopped_it(exc: Exception):
 
 
 @_entered_with_its_correlation
+@a_job_waits()  # a store that is away when the box reads a credential is waited for
 def main() -> int:
     from beeverforge.contracts import JobState, RunResult
 
