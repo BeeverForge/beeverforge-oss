@@ -4,6 +4,17 @@ from __future__ import annotations
 
 from beeverforge.contracts.run import ValidationResult
 
+#: How much of a check's command its line shows. The whole one is in the project's manifest, or in
+#: the platform for its own scan, whose pattern alone took a fifth of what Azure Repos accepts.
+COMMAND_SHOWN = 160
+
+
+def command(result: ValidationResult) -> str:
+    """The command as its line shows it: whole, or its beginning and an ellipsis."""
+    if len(result.command) <= COMMAND_SHOWN:
+        return result.command
+    return result.command[:COMMAND_SHOWN].rstrip() + "…"
+
 
 def said(result: ValidationResult) -> str:
     """The time it took, the limit it had and the tests it counted, to append to the gate's line.

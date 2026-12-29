@@ -1,0 +1,89 @@
+"""A pull request's description on a forge that limits it keeps the checks and the review.
+
+Seen on a deployment on Azure Repos, which accepts 4,000 characters: a card with a long objective
+opened a pull request whose description was cut in the middle of its checks. What the last ones
+took and counted was not there, and neither was the review. The objective stands whole on the card.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from beeverforge.adapters.forge.azure_devops import AzureReposForge
+from beeverforge.adapters.forge.base import DESCRIPTION_CUT_NOTE, description_ceiling
+from beeverforge.contracts import JobState, ReviewResult, RunResult
+from beeverforge.contracts.manifest import Manifest
+from beeverforge.contracts.run import CountedTests, PassAccount, ValidationResult
+from beeverforge.orchestrator.description import bring_up_to_date
+from beeverforge.orchestrator.machine import _OBJECTIVE_CUT, JobRunner
+from tests.test_a_failing_setup_is_not_silent import _ticket
+
+AZURE = SimpleNamespace(description_limit=AzureReposForge.description_limit,
+                        description_length=AzureReposForge.description_length)
+CHECKS = ("test", "lint", "types", "web")
+LONG = "The first sentence says what it is for. " + "One more thing the change does. " * 200
+
+
+def _body(objective: str, forge: object = AZURE, *, command: str = "") -> str:
+    ran = [ValidationResult(name=n, command=command or f"run-{n}", exit_code=0, passed=True,
+                            seconds=60.0 + i, limit_seconds=1800,
+                            tests=CountedTests(passed=100 + i, failed=0, tool="pytest"))
+           for i, n in enumerate(CHECKS)]
+    host = SimpleNamespace(_say=lambda key, **kw: key, manifest=Manifest(), forge=forge)
+    return JobRunner._pr_body(host, _ticket().model_copy(update={"objective": objective}), RunResult(
+        ticket_id="#1", state=JobState.PR_OPEN, validations=ran, total_cost_usd=1.5,
+        review=ReviewResult(decision="approved", score=90, summary="It does what was asked."),
+        agent_account="> it is done", agent_account_chars=12))
+
+
+def _keeps_what_only_it_says(body: str) -> None:
+    rows = body.splitlines()
+    for i, name in enumerate(CHECKS):
+        assert any(f"`{name}`" in r and f"1 min {i:02d} s" in r and f"{100 + i} passed" in r
+                   for r in rows), name
+    assert any(r.startswith("## Review") for r in rows)
+    assert "Cost: $1.5" in body
+    assert DESCRIPTION_CUT_NOTE not in AzureReposForge._fit_description(body)
+
+
+def test_a_long_objective_gives_way_and_says_where_the_rest_is():
+    body = _body(LONG)
+    _keeps_what_only_it_says(body)
+    assert "The first sentence says what it is for." in body
+    assert body.count(_OBJECTIVE_CUT) == 1
+
+
+@pytest.mark.parametrize("objective, forge", [("It is short.", AZURE), (LONG, object())],
+                         ids=["one that fits", "a forge with no limit"])
+def test_an_objective_is_whole_where_there_is_room(objective, forge):
+    body = _body(objective, forge)
+    assert objective.strip() in body and _OBJECTIVE_CUT not in body
+
+
+def test_a_later_pass_keeps_it_within_the_limit_and_says_it_once():
+    passes = [PassAccount(kind="adjust", head=f"{n}" * 40, words="It did one more thing. " * 8)
+              for n in range(6)]
+    body = _body(LONG)
+    for one in passes:
+        body = bring_up_to_date(body, review=None, diff=None, passes=[one],
+                                ceiling=description_ceiling(AZURE))
+    _keeps_what_only_it_says(body)
+    assert body.count(_OBJECTIVE_CUT) == 1
+
+
+@pytest.mark.parametrize("opened, closed", [("```\n", "```"), ("<!-- ", "-->")],
+                         ids=["a code block", "a comment"])
+def test_what_the_cut_leaves_open_does_not_take_the_checks_with_it(opened, closed):
+    body = _body("What it is for.\n\n" + opened + "a line of it\n" * 600 + closed)
+    above = body[:body.index("## Validations")]
+    _keeps_what_only_it_says(body)
+    assert above.count(opened.strip()) == above.count(closed) or above.count("```") == 2
+
+
+def test_a_long_command_is_shown_by_its_beginning():
+    row = next(r for r in _body("It is short.", command="scan " + "x" * 900).splitlines()
+               if "`test`" in r)
+    assert "`scan xxx" in row and "…`" in row and "100 passed" in row
+    assert len(row) < 300
