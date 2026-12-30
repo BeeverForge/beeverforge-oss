@@ -24,7 +24,9 @@ WHAT COUNTS, each said as one sentence that names the file and exactly what move
     maximum raised (`max-complexity`, `line-length`), a strict switch turned off, a lenient one on;
   * a check tool's version moves back, or the tool leaves every dependency file the change edits;
   * a CI step that runs a check is removed, or a step is made non-blocking (`continue-on-error`,
-    `continueOnError`, `allow_failure`, `|| true`).
+    `continueOnError`, `allow_failure`, `|| true`). A command the file already told to fail softly,
+    on a line the change rewrites or moves, is not one the change makes soft; nor is one whose very
+    next command is a failing exit (`docker logs app || true; exit 1`), which fails the step anyway.
 
 WHATEVER THE MERGE POLICY, a change that loosens goes to a person who is told exactly this
 (`merge_policy.should_auto_merge`, `HOLDS_THE_MERGE["checks_loosened"]`, the pull request's body).
@@ -35,6 +37,7 @@ PURE: a unified diff in, sentences out. What it cannot read it does not claim.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 #: How many sentences a change's account carries; the rest are counted.
@@ -111,6 +114,14 @@ _OFF = re.compile(r"""^["']?([@\w./-]+)["']?\s*[:=]\s*\[?\s*["']?(off|none|silen
 #: A step told to fail softly, wherever it is written.
 _SOFT = re.compile(r"(?:continue-on-error|continueOnError|allow_failure)\s*:\s*true\b|"
                    r"\|\|\s*(?:true|exit 0|:)(?:\s|$|;)|(?:^|\s)set \+e\b", re.IGNORECASE)
+#: …a COMMAND told so in a shell line (`<command> || true`): the one softness that belongs to a
+#: command and not to the step, so it can be read for which command it is and what follows it.
+_SOFT_COMMAND = re.compile(r"\|\|\s*(?:true|exit 0|:)(?=\s|$|;)", re.IGNORECASE)
+#: Where the command before it begins: after another command, a keyword, or what YAML puts first.
+_COMMAND_STARTS = re.compile(r";|&&|\|\||\b(?:then|do|else)\b|[({]|^\s*(?:-\s+)?(?:[\w-]+:\s+)?")
+#: A failing exit as the very next command of the same list. Not a `return`: that ends a function,
+#: and what its caller does with it the line does not say.
+_THEN_FAILS = re.compile(r"\s*;\s*exit\s+[1-9]\d*\b")
 #: Options that leave tests out of a run, on a command line or in the options a config gives it.
 _LEFT_OUT = re.compile(r"(--ignore(?:-glob)?[= ]\S+|--deselect[= ]\S+|-k\s+[\"']?not\b[^\"'\n]*)")
 #: A test told not to run, in the frameworks a project's tests are written with.
@@ -323,12 +334,51 @@ def _tools(files: list[_File]) -> list[Loosened]:
     return out
 
 
+def _softened(text: str) -> list[tuple[str, bool]]:
+    """The commands a shell line tells to fail softly — `(command, fails_anyway)`.
+
+    `fails_anyway`: the very next command of the same list is a failing exit, so the softness only
+    keeps that command (a log printed on the way out) from hiding the failure. Not said of a
+    command inside a parenthesis opened on the line: there the exit ends the subshell only."""
+    out: list[tuple[str, bool]] = []
+    for found in _SOFT_COMMAND.finditer(text):
+        before = text[:found.start()]
+        start = max((m.end() for m in _COMMAND_STARTS.finditer(before)), default=0)
+        fails = (before.count("(") <= before.count(")")
+                 and _THEN_FAILS.match(text, found.end()) is not None)
+        out.append((" ".join(before[start:].split()), fails))
+    return out
+
+
+def _made_soft(f: _File) -> list[str]:
+    """The added lines of a pipeline that make a step non-blocking.
+
+    WHAT THE FILE ALREADY SAID IS NOT WHAT THE CHANGE ADDS. A softened command is counted once for
+    each time the change has it MORE than the lines it removes had, the same command: a line
+    rewritten or moved around `docker logs app || true` softens nothing new. A step's own switch
+    (`continueOnError: true`, `set +e`) is always counted: a diff does not say whose step it is."""
+    had = Counter(command for text in f.lines("-") if not _comment(text)
+                  for command, _fails in _softened(text))
+    out: list[str] = []
+    for text in f.lines("+"):
+        if _comment(text) or not _SOFT.search(text):
+            continue
+        new = False
+        for command, fails_anyway in _softened(text):
+            if had[command] > 0:
+                had[command] -= 1
+            elif not fails_anyway:
+                new = True
+        if new or _SOFT.search(_SOFT_COMMAND.sub(" ", text)):
+            out.append(text)
+    return out
+
+
 def _pipeline(f: _File) -> list[Loosened]:
     """A CI step that runs a check removed, or a step made non-blocking."""
     out: list[Loosened] = []
-    for text in f.lines("+"):
-        if not _comment(text) and _SOFT.search(text):
-            out.append(Loosened(f.path, f"a step was made non-blocking (`{text.strip()[:80]}`)"))
+    for text in _made_soft(f):
+        out.append(Loosened(f.path, f"a step was made non-blocking (`{text.strip()[:80]}`)"))
     still = {m.group(1) for text in f.lines("+") if not _comment(text)
              for m in _A_CHECK_RUN.finditer(text)}
     gone = dict.fromkeys(m.group(1) for text in f.lines("-") if not _comment(text)
