@@ -383,8 +383,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/role.py::NOTICES_PER_REPLY` | `2` | notices one reply carries | the rest are left to the log | `logged` | — |
 | `product/from_chat.py::INGEST_SECONDS` | `90` | the reading of a file just filed | it is read by a later pass | `said` | — |
 | `product/engine.py::DICTATED_LIMIT` | `4000` | the reason given with a card's correction | it is refused, with the bound | `refused` | — |
-| `product/page.py::COMMENTS` | `4` | comments of a card the role is handed | older ones are not | `silent` | — |
-| `product/page.py::COMMENT_CHARS` | `600` | one such comment | its end is cut | `silent` | — |
+| `product/page.py::COMMENTS` | `4` | comments of a card the role is handed | a line says how many older ones were left out and where to read them | `said` | — |
+| `product/page.py::COMMENT_CHARS` | `3000` | one such comment | its end is cut, with a mark that says how many characters and where to read it whole | `said` | — |
 | `product/board.py::PEOPLE_SAID` | `5` | comments of people on a card's view | older ones are not | `silent` | — |
 | `product/attachments.py::MAX_PER_MESSAGE` | `10` | files of one message | it is refused, with the bound | `refused` | — |
 | `product/attachments.py::MAX_TEXT` | `400000` | what is read of one file | cut, with a mark | `said` | — |
