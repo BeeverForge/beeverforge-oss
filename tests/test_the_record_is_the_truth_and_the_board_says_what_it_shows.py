@@ -107,6 +107,141 @@ def test_show_all_pages_through_every_delivered_card(deployment):
     assert seen == set(refs)
 
 
+def _delivered_before_the_tracker_changed(n: int) -> None:
+    """`n` cards the record holds as delivered that the current tracker has never held."""
+    from beeverforge.lifecycle import record
+
+    sink = record.keyed_sink()
+    for i in range(n):
+        record.write(sink, ROOM, _row(str(9000 + i), 1, "delivered", after="delivered"))
+
+
+def test_show_all_counts_the_cards_the_tracker_cannot_list_and_says_why(deployment):
+    from beeverforge.api.app import board_view
+
+    _delivered(deployment, 7)
+    _delivered_before_the_tracker_changed(31)
+
+    window = board_view(ROOM, done="all")["windows"]["done"]
+    assert window["shown"] == 7 and window["total"] == 38 and window["more"] is False
+    assert window["unlisted"] == 31
+    assert "31" in window["said"] and "before the project's tracker changed" in window["said"]
+
+
+@pytest.mark.parametrize("offset", [0, 3, 7, 30, 5000])
+def test_every_last_page_accounts_for_every_card_in_all(deployment, offset):
+    """An offset past the end is a page after the last card listed, not a page of cards that were
+    never there: 7 listed and 38 in all leave 31, whatever offset was asked for."""
+    from beeverforge.api.app import board_view
+
+    _delivered(deployment, 7)
+    _delivered_before_the_tracker_changed(31)
+
+    window = board_view(ROOM, done="all", done_offset=offset)["windows"]["done"]
+    assert window["more"] is False and window["unlisted"] == 31 and window["total"] == 38
+    assert window["offset"] == min(offset, 7) and window["shown"] == 7 - min(offset, 7)
+    assert "; 31 more not listed" in window["said"]
+
+
+def test_pages_of_cards_both_hold_say_nothing_of_unlisted_ones(deployment):
+    from beeverforge.api.app import board_view
+
+    _delivered(deployment, 75)
+    pages = [board_view(ROOM, done="all", done_offset=o)["windows"]["done"] for o in (0, 30, 60)]
+    assert [w["shown"] for w in pages] == [30, 30, 15]
+    assert [w["more"] for w in pages] == [True, True, False]
+    assert all(w["unlisted"] == 0 and "tracker changed" not in w["said"] for w in pages)
+
+
+def test_a_card_the_tracker_holds_is_never_counted_as_unlisted(deployment):
+    """WHICH CARDS, NOT HOW MANY: one card reopened and one withdrawn on the tracker's own screen
+    are still delivered in the record, and one delivered card was never recorded. The tracker
+    holds all three, so none is a card it cannot list."""
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.api.app import board_view
+
+    refs = _delivered(deployment, 5)
+    tracker = build_tracker(deployment)
+    tracker.reopen_ticket(refs[0])
+    tracker.close_ticket(refs[1], "withdrawn", delivered=False)
+    window = board_view(ROOM, done="all")["windows"]["done"]
+    assert window["shown"] == 3 and window["unlisted"] == 0 and window["total"] == 3
+    assert "not listed" not in window["said"]
+
+    unrecorded = tracker.create_ticket(title="Never recorded", body="x").lstrip("#")
+    tracker.close_ticket(unrecorded, "delivered", delivered=True)
+    _delivered_before_the_tracker_changed(4)
+    window = board_view(ROOM, done="all")["windows"]["done"]
+    assert window["shown"] == 4 and window["unlisted"] == 4 and window["total"] == 8
+
+
+@pytest.mark.parametrize("cut", ["at the bound", "in part"])
+def test_a_closed_read_that_was_cut_claims_nothing_of_unlisted_cards(deployment, monkeypatch, cut):
+    """The tracker still holds closed cards nobody read, so what the page does not list may well
+    be there: no count, and no word of a tracker that changed."""
+    from beeverforge.adapters.tracker.local import LocalTracker
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.api.app import board_view
+    from beeverforge.contracts.in_part import ListInPart
+    from beeverforge.floor import delivered
+
+    _delivered(deployment, 5, old=5)
+    tracker = build_tracker(deployment)
+    for i in range(31):
+        ref = tracker.create_ticket(title=f"Withdrawn {i}", body="x").lstrip("#")
+        tracker.close_ticket(ref, "withdrawn", delivered=False)
+    if cut == "at the bound":
+        monkeypatch.setattr(delivered, "CLOSED_READ_AT_MOST", 31)
+    else:
+        real = LocalTracker.list_tickets
+        monkeypatch.setattr(LocalTracker, "list_tickets", lambda self, **kw: (
+            ListInPart(real(self, **kw)[:20], why="the first 20 cards were read and there are more")
+            if kw.get("state") == "closed" else real(self, **kw)))
+
+    window = board_view(ROOM, done="all")["windows"]["done"]
+    assert window["shown"] == 0 and window["more"] is False and window["total"] == 5
+    assert window["unlisted"] is None, window
+    assert "not listed" not in window["said"] and "tracker changed" not in window["said"]
+
+
+def _the_board_places(monkeypatch, refs) -> None:
+    """The board keeps `refs` in Done though they are closed, as a hosted project does."""
+    from beeverforge.adapters.board.local import LocalBoard
+
+    real = LocalBoard.columns
+    monkeypatch.setattr(LocalBoard, "columns",
+                        lambda self: {**(real(self) or {}), **dict.fromkeys(refs, "Done")})
+
+
+def test_a_delivered_card_on_the_board_that_the_closed_read_leaves_out_is_not_unlisted(
+        deployment, monkeypatch):
+    """A board can hold cards of a repository its tracker's list does not read: they are on the
+    current board, so nothing is said of a tracker that changed."""
+    from beeverforge.api.app import board_view
+    from beeverforge.lifecycle import record
+
+    _delivered(deployment, 3)
+    record.write(record.keyed_sink(), ROOM, _row("acme/web#3", 1, "delivered", after="delivered"))
+    _the_board_places(monkeypatch, ["acme/web#3"])
+
+    window = board_view(ROOM, done="all")["windows"]["done"]
+    assert window["shown"] == 3 and window["total"] == 4 and window["unlisted"] is None
+    assert "tracker changed" not in window["said"]
+
+
+def test_an_unreadable_tracker_gives_no_count_of_unlisted_cards(deployment, monkeypatch):
+    from beeverforge.adapters.tracker.local import LocalTracker
+    from beeverforge.api.app import board_view
+
+    _delivered(deployment, 3)
+    _delivered_before_the_tracker_changed(4)
+    real = LocalTracker.list_tickets
+    monkeypatch.setattr(LocalTracker, "list_tickets",
+                        lambda self, **kw: None if kw.get("state") == "closed" else real(self, **kw))
+    read = board_view(ROOM, done="all")
+    assert read["cards"] == [] and read["windows"] == {}
+
+
 def test_a_deployment_that_keeps_no_record_says_it_could_not_count(deployment, monkeypatch):
     from beeverforge.api.app import board_view
 
@@ -152,6 +287,35 @@ def test_show_all_on_the_product_read_pages_the_floors_list(deployment):
     assert first["windows"]["done"]["more"] is True and rest["windows"]["done"]["more"] is False
     seen = {c["ref"] for c in first["columns"]["done"] + rest["columns"]["done"]}
     assert seen == set(refs)
+
+
+def test_the_product_read_counts_the_delivered_cards_its_board_still_places_in_done(
+        deployment, monkeypatch):
+    """A hosted board keeps its closed cards in Done. The product read left them out of the window
+    and then counted all twenty as cards the tracker could not list."""
+    from beeverforge.api.app import board_view
+
+    refs = _delivered(deployment, 20)
+    _the_board_places(monkeypatch, refs)
+
+    read = _product_read(deployment, show_all=True)
+    window = read["windows"]["done"]
+    assert window["shown"] == 20 and window["total"] == 20 and window["unlisted"] == 0, window
+    assert "not listed" not in window["said"] and "tracker changed" not in window["said"]
+    assert window == board_view(ROOM, done="all")["windows"]["done"]
+    assert sorted(c["ref"] for c in read["columns"]["done"]) == sorted(refs), "each card once"
+    assert read["counts"]["done"] == 20
+
+
+def test_the_product_read_counts_each_placed_card_once_past_what_its_column_draws(
+        deployment, monkeypatch):
+    refs = _delivered(deployment, 35)
+    _the_board_places(monkeypatch, refs)
+
+    for offset in (0, 30):
+        read = _product_read(deployment, show_all=True, done_offset=offset)
+        drawn = [c["ref"] for c in read["columns"]["done"]]
+        assert len(drawn) == len(set(drawn)) and read["counts"]["done"] == 35
 
 
 def test_a_done_list_that_could_not_be_read_sends_no_window_never_a_zero(deployment,
