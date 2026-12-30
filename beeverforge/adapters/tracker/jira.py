@@ -71,6 +71,7 @@ import urllib.request
 from datetime import UTC, datetime
 
 from beeverforge.adapters.credential.registry import SHIPPED_ENV
+from beeverforge.adapters.tracker.base import NotOfThisTracker
 from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
 from beeverforge.contracts import JobState, Ticket, platform_mark
 from beeverforge.contracts.in_part import WHOLE_BOARD_MAX, list_of, stopped_at
@@ -101,7 +102,7 @@ class JiraRefused(RuntimeError):
 _AN_ISSUE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*-[0-9]+")
 
 
-class NotAnIssueKey(RuntimeError, LookupError):
+class NotAnIssueKey(NotOfThisTracker, RuntimeError):
     """A reference that is not an issue key, so it names no card of any Jira project.
 
     ALSO A `LookupError`: whoever asks whether a read failed because there is no such card is told

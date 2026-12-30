@@ -1087,14 +1087,27 @@ def summary_of(tracker, ref: str) -> TicketSummary | None:
     return found if isinstance(found, TicketSummary) else None
 
 
-class ClosedRead(set):
-    """The refs found closed, and `unread`: the refs asked about that got no answer (the bound ran
-    out before them, or their own read failed). A `set`, so a caller that only wants the closed
-    ones reads it as one; `unread` is what a caller that must say why an entry stays reads."""
+class NotOfThisTracker(LookupError):
+    """A reference that cannot name a card of THIS tracker, whatever the tracker holds: a number
+    asked of Jira, which has keys. Not "could not be read": nothing will ever answer it, so a
+    caller drops it rather than asking again. A row's own refusal subclasses it."""
 
-    def __init__(self, closed=(), *, unread=()):
+
+#: The `(tracker type, ref)` pairs already said foreign in this process: one log line each.
+_SAID_FOREIGN: set[tuple[str, str]] = set()
+
+
+class ClosedRead(set):
+    """The refs found closed, `unread`: the refs asked about that got no answer (the bound ran
+    out before them, or their own read failed), and `foreign`: the refs that cannot be of this
+    tracker at all (kept from before the project moved tracker). A `set`, so a caller that only
+    wants the closed ones reads it as one; `unread` is what a caller that must say why an entry
+    stays reads."""
+
+    def __init__(self, closed=(), *, unread=(), foreign=()):
         super().__init__(closed)
         self.unread = set(unread)
+        self.foreign = set(foreign)
 
 
 def closed_among(tracker, refs: list[str], timeout: float, *, clock=None) -> set[str] | None:
@@ -1129,19 +1142,28 @@ def closed_among(tracker, refs: list[str], timeout: float, *, clock=None) -> set
     started = now()
     closed: set[str] = set()
     unread: set[str] = set()
+    foreign: set[str] = set()
     for ref in dict.fromkeys(str(r) for r in refs):
         if now() - started >= timeout:
             unread.add(ref)
             continue
         try:
             state = getattr(get(ref), "state", None)
+        except NotOfThisTracker as exc:
+            foreign.add(ref)
+            key = (type(tracker).__name__, ref)
+            if key not in _SAID_FOREIGN:
+                _SAID_FOREIGN.add(key)
+                log.info("%s cannot be a ticket of this tracker, so it is not asked of it: %s",
+                         ref, exc)
+            continue
         except Exception:  # noqa: BLE001 — an unreadable ticket is unread, never closed
             log.info("the tracker raised reading %s — it stays listed", ref, exc_info=True)
             unread.add(ref)
             continue
         if state == "closed":
             closed.add(ref)
-    return ClosedRead(closed, unread=unread)
+    return ClosedRead(closed, unread=unread, foreign=foreign)
 
 
 def remove_ticket(tracker, ref: str, reason: str, *, by: str, note: str) -> bool:
