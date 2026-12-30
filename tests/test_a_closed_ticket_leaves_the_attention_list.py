@@ -380,3 +380,58 @@ def test_route_helper_with_a_non_github_tracker_drops_closed_and_keeps_open(monk
     tracker = PlainTracker({"1": "closed", "2": "open"})
     got, _built = _closed_refs(monkeypatch, tracker)
     assert got == {"1"} and tracker.asked == ["1", "2"]
+
+
+# ── a project that moved tracker: its old refs are not tickets of the present one ───────────────
+
+def test_a_ref_that_cannot_be_of_this_tracker_is_foreign_not_unread(caplog):
+    from beeverforge.adapters.tracker import base
+    from beeverforge.adapters.tracker.jira import issue_key
+
+    class Moved:
+        def get_ticket(self, ref):
+            issue_key(ref)  # raises NotAnIssueKey for "2155"
+            from types import SimpleNamespace
+            return SimpleNamespace(state="closed")
+
+    base._SAID_FOREIGN.clear()
+    with caplog.at_level("INFO", logger="beeverforge.tracker"):
+        got = base.closed_among(Moved(), ["2155", "PROJ-1"], 7.0, clock=Clock())
+        base.closed_among(Moved(), ["2155", "PROJ-1"], 7.0, clock=Clock())
+    assert got == {"PROJ-1"} and got.unread == set() and got.foreign == {"2155"}
+    said = [r for r in caplog.records if "2155" in r.getMessage()]
+    assert len(said) == 1 and said[0].exc_info is None
+
+
+def test_settle_drops_an_entry_of_the_tracker_the_project_had_before():
+    from beeverforge.adapters.tracker.base import ClosedRead
+
+    jobs = [{"project": "acme", "issue": "2155", "state": "on_hold"},
+            {"project": "acme", "issue": "PROJ-2", "state": "on_hold"}]
+
+    def read(_project, _refs, _timeout):
+        return ClosedRead(set(), foreign={"2155"})
+
+    out = settle(jobs, running=set(), closed_refs=read, bounded=_direct)
+    assert [j["issue"] for j in out] == ["PROJ-2"]
+
+
+def test_a_project_moved_from_github_to_jira_lists_only_what_jira_can_hold(monkeypatch):
+    from types import SimpleNamespace
+
+    from beeverforge.adapters.tracker import base
+    from beeverforge.adapters.tracker.jira import issue_key
+
+    class Jira:
+        def get_ticket(self, ref):
+            issue_key(ref)
+            return SimpleNamespace(state="open")
+
+    base._SAID_FOREIGN.clear()
+    jobs = [{"project": "acme", "issue": i, "state": "on_hold"} for i in ("2155", "1818", "PROJ-7")]
+
+    def read(_project, refs, timeout):
+        return base.closed_among(Jira(), refs, timeout, clock=Clock())
+
+    out = settle(jobs, running=set(), closed_refs=read, bounded=_direct)
+    assert [j["issue"] for j in out] == ["PROJ-7"]
