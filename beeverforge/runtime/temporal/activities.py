@@ -12228,6 +12228,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         rounds.at("checking what is described against the code")
         renewal = renew_concepts(project, dest, Path(repo_path), commit=commit, generated_at=now)
         activity.logger.info("concept renewal for %s: %s", inp.project, renewal.summary())
+        _tell_what_could_not_be_renewed(project, repo, renewal)
         # WHAT THE PRODUCT ROLE ASKED TO HAVE DESCRIBED (ADR-0052 D22, `knowledge/requests.py`):
         # code it read to answer somebody and no concept covered. Taken HERE, at the pipeline's own
         # entry, and written by the pipeline — the role never writes a bundle — as `no-concept`
@@ -12308,6 +12309,24 @@ def _what_is_live_is_not_served(context_url: str, subpath: Path, checkout: Path,
         return why_not_served(live.path, checkout, over=over)
     finally:
         discard_fetched_bundle(live.path)
+
+
+def _tell_what_could_not_be_renewed(project, source: str, renewal) -> None:
+    """The operators told, with the reason, when a round could renew nothing because a file it
+    must read first could not be read — said whether or not the round publishes anything, since
+    that is exactly the round that publishes nothing. Once per worker
+    (`ready.tell_the_operators`)."""
+    from beeverforge.onboarding import renew
+    from beeverforge.runtime import ready
+
+    if getattr(renewal, "mode", "") in (renew.MANIFEST_UNREADABLE, renew.CORRECTIONS_UNREADABLE):
+        reason = getattr(renewal, "reason", "") or renewal.mode
+        # the key holds the reason WITHOUT the path it names: the same fault in a checkout at
+        # another directory is the same notice
+        matter = _re_module.sub(r"`[^`]*`", "`…`", " ".join(str(reason).split()))
+        ready.tell_the_operators(
+            project, "", ready.descriptions_not_renewed_said(project, source=source, reason=reason),
+            once=f"descriptions_not_renewed {source} {renewal.mode} {matter}")
 
 
 def _tell_what_is_behind(project, source: str, renewal) -> None:

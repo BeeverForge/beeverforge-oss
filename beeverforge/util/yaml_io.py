@@ -75,6 +75,9 @@ MAX_NODES = 200_000
 #: 2026-10-21). Ten documents' worth is room for any fragment a compose file reuses.
 MAX_EXPANDED_BYTES = 10 * MAX_BYTES
 
+#: What `MendingLoader` reads to: a file a writer left over `MAX_BYTES` and a person has not seen.
+MENDABLE_BYTES = 8 * MAX_BYTES
+
 
 class YamlRefused(yaml.MarkedYAMLError):
     """A YAML document refused before anything was built from it. `problem` is the sentence: what
@@ -94,11 +97,11 @@ def _line(mark: yaml.Mark | None) -> str:
     return f"line {mark.line + 1}" if mark is not None else "the start"
 
 
-def _size_of(stream: Any) -> int:
+def _size_of(stream: Any, ceiling: int = MAX_BYTES) -> int:
     """The document's size in bytes, measured without encoding more than the ceiling allows."""
     if isinstance(stream, bytes):
         return len(stream)
-    if len(stream) > MAX_BYTES:  # a character is at least one byte, so this is already over
+    if len(stream) > ceiling:  # a character is at least one byte, so this is already over
         return len(stream)
     return len(stream.encode("utf-8", "surrogatepass"))
 
@@ -119,13 +122,15 @@ class Loader(yaml.SafeLoader):
     #: whether an anchor and its aliases are read (each alias counted at its full size and depth)
     #: rather than refused; `CountingLoader` says yes
     READS_ALIASES = False
+    #: the bytes a document may be before it is refused
+    CEILING = MAX_BYTES
 
     def __init__(self, stream: Any) -> None:
         if not isinstance(stream, (str, bytes)):
-            stream = stream.read(MAX_BYTES + 1)
-        size = _size_of(stream)
-        if size > MAX_BYTES:
-            raise _refuse(f"{size:,} bytes, over the {MAX_BYTES:,}-byte ceiling a YAML file is "
+            stream = stream.read(self.CEILING + 1)
+        size = _size_of(stream, self.CEILING)
+        if size > self.CEILING:
+            raise _refuse(f"{size:,} bytes, over the {self.CEILING:,}-byte ceiling a YAML file is "
                           f"read to — split it or leave it out")
         super().__init__(stream)
         self._depth = 0            # the depth of the value being composed (the root is 1)
@@ -329,6 +334,15 @@ class CountingLoader(Loader):
     READS_ALIASES = True
 
 
+class MendingLoader(Loader):
+    """`Loader` that still reads a file a writer of this platform once left over `MAX_BYTES`, so
+    that the writer can read it, take it apart and write it back within the ceiling
+    (`knowledge/okf.py`). Every other bound — depth, nodes, expanded bytes, no aliases — holds, and
+    the ceiling is a bound too: a file past `MENDABLE_BYTES` is refused as before."""
+
+    CEILING = MENDABLE_BYTES
+
+
 def load(text: str | bytes, *, loader: type[Loader] = Loader) -> Any:
     """One YAML document, read by `loader` — `Loader` unless the file is in a format whose
     specification has anchors. None for a document of nothing; `YamlRefused` (a `yaml.YAMLError`)
@@ -364,5 +378,5 @@ def dump(data: Any, stream: Any = None, **options: Any) -> Any:
     return yaml.dump(data, stream, Dumper=_NoAliases, **options)
 
 
-__all__ = ["MAX_BYTES", "MAX_DEPTH", "MAX_EXPANDED_BYTES", "MAX_NODES", "CountingLoader", "Loader",
-           "YamlRefused", "dump", "load", "tokens"]
+__all__ = ["MAX_BYTES", "MAX_DEPTH", "MAX_EXPANDED_BYTES", "MAX_NODES", "MENDABLE_BYTES",
+           "CountingLoader", "Loader", "MendingLoader", "YamlRefused", "dump", "load", "tokens"]
