@@ -879,8 +879,8 @@ class ContainerSandbox(SandboxAdapter):
         if not pulled:
             raise RuntimeError(
                 f"the pull of the box image {self.image!r}{whose} did not finish, so no work "
-                f"began: {its_end(_redact(said), SAID_MAX)} — check that the image exists and that "
-                "this login may read it, then resume.")
+                f"began: {its_end(_redact(said), SAID_MAX)} — check that the daemon answers, that "
+                "the image exists and that this login may read it, then resume.")
 
     def _passthrough(self) -> dict[str, str]:
         """`{name: value}` of what crosses into the box right now: the harness defaults plus this

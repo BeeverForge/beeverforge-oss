@@ -124,11 +124,23 @@ def test_a_refused_pull_quotes_the_daemon_and_says_what_to_do(monkeypatch, crede
     assert "FIRST: a layer was refused" in message and "LAST: denied" in message
     assert IMAGE in message and "did not finish" in message and "then resume" in message
     assert ("file:registry" in message) == (credential is not None)
-    assert "fictitious-secret" not in message
+    assert "check that the daemon answers" in message
 
     _a_docker_that_says(monkeypatch, "\n".join(["a layer"] * 5000 + ["LAST: denied"]))
     message = str(_refused(credential))
     assert "LAST: denied" in message and len(message) < container.SAID_MAX + 1000
+
+
+@pytest.mark.parametrize("credential", [None, CREDENTIAL])
+def test_a_refused_pull_quotes_no_credential_the_client_printed(monkeypatch, credential):
+    said = "denied by https://ci-bot:hunter2@proxy.example/v2/"
+    if credential is not None:
+        said += "\nlogin fictitious-secret was refused"
+    _a_docker_that_says(monkeypatch, said)
+    message = str(_refused(credential))
+    assert "denied by https://***@proxy.example/v2/" in message
+    assert "hunter2" not in message and "fictitious-secret" not in message
+    assert ("login *** was refused" in message) == (credential is not None)
 
 
 @pytest.mark.parametrize("credential", [None, CREDENTIAL])
