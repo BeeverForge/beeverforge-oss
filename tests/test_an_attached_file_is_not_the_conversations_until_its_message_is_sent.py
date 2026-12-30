@@ -1,4 +1,4 @@
-"""A file attached and not yet sent is its person's draft, and nobody else's (BOSS-124).
+"""A file attached and not yet sent is its person's draft, and nobody else's.
 
 The page hands a file to the server the moment it is attached. Bound to the conversation there and
 then, it was listed, handed to the turn being answered and filed by the role while its person was
@@ -51,9 +51,9 @@ def _on_disk() -> list[bytes]:
     return [one.read_bytes() for one in root.rglob("*") if one.is_file()]
 
 
-async def _say(actor=ANA_ACTOR, *, message="olha", attachments=(), **more):
+async def _say(actor=ANA_ACTOR, *, message="olha", attachments=(), wait="false", **more):
     return await actions.perform("product_say", by=actor, project="lark", thread=ROOM,
-                                 message=message, attachments=list(attachments), wait="false",
+                                 message=message, attachments=list(attachments), wait=wait,
                                  **more)
 
 
@@ -136,7 +136,8 @@ async def test_a_message_refused_before_the_door_sends_nothing(dispatched):
 
 
 @pytest.mark.asyncio
-async def test_a_message_the_door_refuses_gives_the_draft_back(dispatched, monkeypatch):
+@pytest.mark.parametrize("wait", ["false", "true"], ids=["sent and left", "sent and waited for"])
+async def test_a_message_the_door_refuses_gives_the_draft_back(dispatched, monkeypatch, wait):
     from beeverforge.actions import catalog
 
     class _Down:
@@ -151,7 +152,7 @@ async def test_a_message_the_door_refuses_gives_the_draft_back(dispatched, monke
     again = _attach(name="antes.pdf", data=b"%PDF sent before")
     kept = _attach()
 
-    out = await _say(attachments=[kept.id, again.id])
+    out = await _say(attachments=[kept.id, again.id], wait=wait)
 
     assert not out.ok and "not answering" in out.message, out.message
     assert _listed() == [before.id], "a refused message sent a file, or took a sent one out"

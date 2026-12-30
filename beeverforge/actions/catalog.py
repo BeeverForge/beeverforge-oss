@@ -6494,8 +6494,8 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
     # conversation's here, and stays a draft if it could not be filed
     owner = files.draft_owner(by)
     try:
-        claimed = files.claim_drafts(key, conversation=conversation, owner=owner,
-                                     idents=[attachment])
+        claimed = await asyncio.to_thread(files.claim_drafts, key, conversation=conversation,
+                                          owner=owner, idents=[attachment])
     except files.Refused as why_not:
         return refused(INVALID, str(why_not))
     found = files.find(key, conversation=conversation, ident=attachment)
@@ -6505,10 +6505,16 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
     from beeverforge.product import from_chat
 
     # THE ONE FUNCTION a requirement's first yes files its cited attachments with too (S3)
-    filing = await asyncio.to_thread(from_chat.file_attachment, module, proj, key=key,
-                                     conversation=conversation, found=found, data=data,
-                                     by=by.id, budget_seconds=PRODUCT_INGEST_SECONDS,
-                                     filer=module.file_document)
+    try:
+        filing = await asyncio.to_thread(from_chat.file_attachment, module, proj, key=key,
+                                         conversation=conversation, found=found, data=data,
+                                         by=by.id, budget_seconds=PRODUCT_INGEST_SECONDS,
+                                         filer=module.file_document)
+    except BaseException:
+        # NOTHING WAS FILED: what they attached goes back to being their draft
+        files.settle_drafts(key, conversation=conversation, owner=owner, claimed=claimed,
+                            sent=False)
+        raise
     files.settle_drafts(key, conversation=conversation, owner=owner, claimed=claimed,
                         sent=filing.ok)
     if filing.already:
@@ -6606,18 +6612,24 @@ async def _product_document_upload(*, project: str, attachment: str, by: Actor,
     # conversation's here, and stays a draft if it could not be filed
     owner = files.draft_owner(by)
     try:
-        claimed = files.claim_drafts(key, conversation=conversation, owner=owner,
-                                     idents=[attachment])
+        claimed = await asyncio.to_thread(files.claim_drafts, key, conversation=conversation,
+                                          owner=owner, idents=[attachment])
     except files.Refused as why_not:
         return refused(INVALID, str(why_not))
     found = files.find(key, conversation=conversation, ident=attachment)
     data = files.data_of(key, found) if found else None
     if found is None or data is None:
         return refused(NOT_FOUND, "that file is not one sent in this conversation.")
-    filed = await asyncio.to_thread(from_chat.file_attachment, module, proj, key=key,
-                                   conversation=conversation, found=found, data=data,
-                                   by=by.id, budget_seconds=PRODUCT_INGEST_SECONDS,
-                                   filer=module.file_document, source="uploaded")
+    try:
+        filed = await asyncio.to_thread(from_chat.file_attachment, module, proj, key=key,
+                                       conversation=conversation, found=found, data=data,
+                                       by=by.id, budget_seconds=PRODUCT_INGEST_SECONDS,
+                                       filer=module.file_document, source="uploaded")
+    except BaseException:
+        # NOTHING WAS FILED: what they attached goes back to being their draft
+        files.settle_drafts(key, conversation=conversation, owner=owner, claimed=claimed,
+                            sent=False)
+        raise
     files.settle_drafts(key, conversation=conversation, owner=owner, claimed=claimed,
                         sent=filed.ok)
     if not filed.ok:
@@ -7310,22 +7322,35 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
                       attachments=tuple(files))
     # SENT NOW, AND NOT BEFORE: their drafts become the conversation's once nothing above can refuse
     # the message, and before the door, because the turn may start as soon as it is enqueued. A
-    # message the door refuses gives them back (`_sent`)
+    # message the door refuses gives them back, and so does a door that never answered (`_sent`).
+    # Off the event loop: a message may carry ten files of the largest size.
     claimed: list[tuple[str, bool]] = []
     if named_files:
+        import asyncio
+
         try:
-            claimed = kept.claim_drafts(product_key(proj), conversation=key, owner=sender,
-                                        idents=named_files)
+            claimed = await asyncio.to_thread(
+                kept.claim_drafts, product_key(proj), conversation=key, owner=sender,
+                idents=named_files)
         except kept.Refused as why_not:
             return refused(INVALID, str(why_not))
+    settled = False
 
     def _sent(accepted: bool) -> None:
-        if claimed:
+        # ONCE, by the door's first word: what comes after an accepted message, a wait that is
+        # cancelled or times out, takes nothing back from the turn that is reading the files
+        nonlocal settled
+        if claimed and not settled:
+            settled = True
             kept.settle_drafts(product_key(proj), conversation=key, owner=sender,
                                claimed=claimed, sent=accepted)
 
     if not _waits(wait):
-        ack = await door.receive(said_it, project=proj, client=client)
+        try:
+            ack = await door.receive(said_it, project=proj, client=client)
+        except BaseException:
+            _sent(False)
+            raise
         _sent(ack.accepted)
         if not ack.accepted:
             log.error("the door refused a message for %s: %s", proj.name, ack.reason)
@@ -7334,7 +7359,12 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
                     id=ack.id, state=ack.state, ahead=ack.ahead, duplicate=ack.duplicate,
                     replies=[], acknowledged=ack.text, pending=True, asks=False, token="",
                     approve="", reject="", language=ack.language)
-    ack, replies = await door.converse(said_it, project=proj, client=client)
+    try:
+        ack, replies = await door.converse(said_it, project=proj, client=client,
+                                           acknowledged=lambda taken: _sent(taken.accepted))
+    except BaseException:
+        _sent(False)
+        raise
     _sent(ack.accepted)
     if not ack.accepted:
         log.error("the door refused a message for %s: %s", proj.name, ack.reason)
