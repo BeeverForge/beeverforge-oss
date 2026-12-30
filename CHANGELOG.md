@@ -7,6 +7,81 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.4.4 (2026-12-30)
+
+### New behaviour
+
+- **The API answers a project's own guidelines.** `GET /api/v1/product/{project}/guidelines` returns the documents the project's manifest names in `docs.guidelines`, each with its text, and the commit of the base branch they were read at, so a tool that writes the project's cards can follow the rules its builder and its reviewer follow (#1724).
+
+  - A document that is missing, unreadable or outside the repository is listed with the reason, and the others are still returned.
+  - A document longer than 64,000 characters, or one that would take the answer past 800,000 bytes, is listed with its size and without its text.
+  - When the base branch cannot be told, the answer is a 503 that says how to settle it: declare `base_branch` in the manifest on that branch, or name the branch in `tracker.options.base_branch`.
+- **A front end reads the arms of the knowledge map's comparison from the core.** `GET /api/v1/vocabulary` carries `knowledge_arms`: each arm a ticket's cost is compared by, in order, with its label, what it says about the ticket, and its part in the comparison (`treatment`, `control` or `baseline`) (#1732).
+
+  - `off` is explained by both of its reasons: the project turns the map off, or the experiment chose the ticket to run without it.
+  - The control of a comparison is the first control of the list that has tickets, as `knowledge_ab` in `GET /api/v1/metrics` picks it. The numbers there do not change.
+- **A deployment can say how its panel presents itself.** `GET /api/v1/whoami` may now carry the features this deployment does not offer (`not_offered`, and `shell_remedy`, the sentence that takes the place of a command), its name (`deployment_name`), the page to go back to (`return_to`), what signing out ends (`logout_ends`), and the `theme` and `language` the person chose where they sign in. Each is left out where nobody said it, and none changes what anybody may do (#1735).
+
+  - The operator sets them with `BEEVERFORGE_PANEL_NOT_OFFERED`, `BEEVERFORGE_PANEL_SHELL_REMEDY`, `BEEVERFORGE_PANEL_DEPLOYMENT_NAME`, `BEEVERFORGE_PANEL_RETURN_TO`, `BEEVERFORGE_PANEL_LOGOUT_ENDS` and `BEEVERFORGE_OIDC_THEME_CLAIM`. `beeverforge doctor` names a value it cannot use, which is never served.
+  - **A deployment with a sign-in page gains fields on upgrade, with nothing set**: `logout_ends`, which is `this_session` because that is all the core's sign-out ends, and, with `oidc`, `language` where the provider's token carries a `locale` the core can read.
+  - A deployment with no sign-in page and none of these settings answers the same bytes as before.
+  - What the panel draws from these fields comes with a later release of the panel.
+- **A job that failed says its whole reason.** The note of a job held after its retries quotes the first 150 characters of the error, which often ended inside the name of the image or the command that was the answer. The job's detail, `GET /api/v1/jobs/{project}/{issue}/detail`, now gives the whole text as `failure`, for a held job and for one that ended, with credentials withheld; `failure_cut` says when only the end of a very long one was kept (#1737).
+
+  - A note that has to be cut ends between two words.
+  - What Docker or git said of a box that could not start is kept up to 4,000 characters, its end first. It was cut at 300 before anything kept it.
+  - A job that ended before this version, by a skip, kept no whole reason: its `failure` is `null`.
+
+### Fixes
+
+- **The doctor answers sooner on a project registered by its address.** `beeverforge doctor` asked the remote where the project's branch is about a dozen times in one run, and a deployment signed in as a GitHub App minted another token before each. One run now asks once for each repository and branch and signs in once. The next run asks again, so an answer is never older than its run, and jobs read as they did (#1727).
+
+  **The variables the platform reads are worked out once per installed version.** A deployment whose credential store cannot list what it holds waited more than ten seconds in each process for that list, which the doctor needs and which decides the variables an add-on may not claim. It is now kept beside the installed package's compiled code, built into the images, and used only while every source file is exactly the one it was derived from. An installation that can write nothing there works it out in each process, as before.
+- **A pull request keeps its checks and its review on a forge that limits the description.** On Azure Repos, which accepts 4,000 characters, a card with a long objective opened a pull request cut in the middle of its checks: what the last ones took and counted was missing, and so was the review. The objective now gives way first, with a line saying that the card has all of it (#1729).
+
+  **A check's long command is shown by its beginning in the pull request.** The whole command is in the project's manifest. The platform's own credential scan alone took a fifth of what Azure Repos accepts.
+- **A cut objective leaves nothing open above the checks.** On a forge that limits the description, an objective cut inside a folded `<details>` block, or in the middle of a tag, could fold the checks and the review away or take them into the tag. The block is now closed and the half-written tag dropped (#1730).
+- **The hourly round leaves a card another deployment holds where it is.** On a project that shares its board, a card in a work column with no job in this deployment's engine was moved back to the backlog even when another deployment held its claim and was building it. The round now reads the claim: a card held elsewhere stays and the answer names the holder, also once its pull request is open or merged, when the round no longer finishes the card in the holder's place; and a claim that cannot be read leaves the card too. A card with no claim, or only this deployment's own, is moved as before; a project that does not share its board reads no claim. Sending such a card back to the queue moves nothing here either (#1733).
+- **A failed check says why it failed.** The merge gate said that a check "is failing" and left the reason on the forge. Its sentence now quotes what the forge says of the check, and so does the question a person is asked when a required check has no log a repair could act on. The panel's read of a job carries the same reason for each failed check, in `ci_checks` (#1734).
+
+  - A check that never started, because the account is locked, no runner took it or a newer run replaced it, is said to be that and is no longer called failing.
+  - The reason is one line, with credentials and markup taken out. When there is none, the panel's read says whether the forge gives none, could not be read, or cannot be asked.
+  - GitHub is asked once, and only when a check failed. On Azure DevOps the reason is not read, and `beeverforge doctor` says so.
+- **The first job after an update pulls the new sandbox image in a step of its own.** A project with no pull credential left the pull to `docker run`, whose 120-second limit cancelled it and left the image absent for the next try. An absent image is now pulled first, under the same limit as a pull with a credential, and a pull that fails or runs out of time stops the job naming the image and what to do next, rather than sending the person to `docker info` (#1738).
+- **A JavaScript test named by Jest's full name is found where it is written.** A name made of the describe titles and the test title joined by spaces was looked for as one line of the file, where the titles are on different lines, so the test was read as missing and a card proven by such tests was never merged by the auto policy. The look now also reads the file's nested `describe`/`it`/`test` blocks and finds the name when the chain of titles makes it; a title that is not written, or is written under other describes, is still missing. The names with ` > `, ` › `, `::` and dots are read as before. Two layouts are still read as missing: the tests of a table (`test.each`), and a block written whole on one line inside another (#1740).
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.3
+
+No pull request merged since v0.4.3 closes an issue of this repository.
+
+### Merged since v0.4.3
+
+- #1724 The API answers a project's own guidelines
+- #1727 One doctor run asks a remote once, and the names the code reads are derived once per version
+- #1729 A long objective leaves room for the checks and the review
+- #1730 A cut objective leaves nothing open above the checks
+- #1732 The arms of the knowledge map's comparison are in the vocabulary
+- #1734 A failed check says why it failed, and one that never started is not called failing
+- #1735 A deployment says how its panel presents itself, and whoami carries it
+- #1736 The project's own test gate has 120 minutes
+- #1737 A job that failed says its whole reason, and a cut reason ends at a word
+- #1733 The hourly round leaves a card another deployment is building where it is
+- #1739 The project's own test gate runs its unit tests with four workers
+- #1738 The first job after an update pulls the new sandbox image in a step of its own
+- #1740 A JavaScript test named by Jest's full name is read as missing, so its card never merges by itself
+
 ## 0.4.3 (2026-12-29)
 
 ### New behaviour
