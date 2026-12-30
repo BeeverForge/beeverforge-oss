@@ -2626,7 +2626,8 @@ def _the_forge_to_read_the_base_from(project, repo_path: Path | None) -> str | N
 
         token = forge_token_for(project) or deployment_forge_token(project)
         return build_forge(project, token=token).push_remote() or raw
-    except Exception as exc:  # noqa: BLE001 — without a forge the proof reads the clone, as before
+    except (ValueError, RuntimeError, OSError) as exc:
+        # No forge to build or mint for: the proof reads the clone, as before.
         log.info("no forge to read the proof's base from (%s)", type(exc).__name__)
         return None
 

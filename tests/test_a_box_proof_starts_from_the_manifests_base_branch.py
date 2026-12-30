@@ -68,7 +68,7 @@ def _started_from(monkeypatch, tmp_path, **kw):
     def watching(self, **args):
         try:
             ws = real(self, **args)
-        except Exception as exc:  # noqa: BLE001 — the refusal is what the test reads
+        except RuntimeError as exc:
             started["error"] = str(exc)
             raise
         started["head"] = _git(ws.path, "rev-parse", "HEAD")
