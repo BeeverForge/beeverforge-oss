@@ -70,6 +70,14 @@ SCOPE_LIMIT = (
     "resolves to a line that existed at the commit above. That makes it checkable, not "
     "authoritative — it is a reading of what the system DOES, never a specification of what it "
     "SHOULD do, and it authorises no change on its own.")
+#: THE CEILING THE WRITER KEEPS, set under the one its own reader holds (`yaml_io.MAX_BYTES`). The
+#: manifest grew from 983,741 to 1,009,826 bytes in three rounds, and the next round could not read
+#: what the last had written: no description was renewed for five days (BOSS-74). A manifest whose
+#: gaps do not fit is SPLIT, never cut: the rest goes to `okf.gaps-<n>.yaml` beside it, each file
+#: within this, and the readers here put them back together.
+MANIFEST_BUDGET = yaml_io.MAX_BYTES * 9 // 10
+OKF_GAPS_FILE = "okf.gaps-{n}.yaml"
+_GAPS_FILE = re.compile(r"\Aokf\.gaps-(\d+)\.yaml\Z")
 OKF_INDEX_FILE = "index.md"
 CORRECTED_HEADING = "Corrected by a person"
 
@@ -309,15 +317,67 @@ def render_manifest(manifest: OkfManifest) -> str:
     return _dump(data)
 
 
-def parse_manifest(text: str) -> OkfManifest | None:
-    """Read the bundle's account of itself back. `None` when it is not YAML or not a mapping."""
+def _size(data: object) -> int:
+    return len(_dump(data).encode("utf-8"))
+
+
+def split_manifest(manifest: OkfManifest) -> list[str]:
+    """The manifest as the files it is written in, each within `MANIFEST_BUDGET`: `okf.yaml` first,
+    then the shards of gaps (`okf.gaps-<n>.yaml`) the first could not hold. One element — exactly
+    `render_manifest` — when it fits. Gaps keep their order and none is dropped: the answered ones
+    lead, so they stay in the main file."""
+    whole = render_manifest(manifest)
+    if len(whole.encode("utf-8")) <= MANIFEST_BUDGET:
+        return [whole]
+    gaps = [gap.model_dump(exclude_defaults=False) for gap in manifest.gaps]
+    bare = render_manifest(manifest.model_copy(update={"gaps": []}))
+    room = MANIFEST_BUDGET - len(bare.encode("utf-8"))
+    files: list[list[dict]] = [[]]
+    for gap in gaps:
+        size = _size([gap])
+        if files[-1] and room < size:
+            files.append([])
+            room = MANIFEST_BUDGET - len("gaps:\n")
+        files[-1].append(gap)
+        room -= size
+    out = [render_manifest(manifest.model_copy(update={"gaps": [Gap(**g) for g in files[0]]}))]
+    out += [_dump({"gaps": chunk}) for chunk in files[1:]]
+    if len(out[0].encode("utf-8")) > MANIFEST_BUDGET:
+        log.warning("BEEVERFORGE_OKF_MANIFEST_OVER the manifest is %d bytes without a gap in it, "
+                    "over the %d it is kept to — what else it holds cannot be split",
+                    len(out[0].encode("utf-8")), MANIFEST_BUDGET)
+    return out
+
+
+def _shards(bundle_dir: Path) -> list[Path]:
+    """The shard files of gaps beside `okf.yaml`, in the order they were written."""
+    found = [(int(m.group(1)), p) for p in Path(bundle_dir).glob("okf.gaps-*.yaml")
+             if (m := _GAPS_FILE.match(p.name))]
+    return [p for _, p in sorted(found)]
+
+
+def _shard_gaps(path: Path, text: str) -> list:
+    """The gaps one shard holds; raises `ManifestUnreadable` when it is not a shard."""
     try:
-        data = yaml_io.load(text)
+        data = yaml_io.load(text, loader=yaml_io.MendingLoader)
+    except yaml.YAMLError as exc:
+        raise ManifestUnreadable(path, f"it is not YAML: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("gaps"), list):
+        raise ManifestUnreadable(path, "it is not a list of gaps")
+    return data["gaps"]
+
+
+def parse_manifest(text: str, *, more_gaps: Iterable[object] = ()) -> OkfManifest | None:
+    """Read the bundle's account of itself back. `None` when it is not YAML or not a mapping.
+    `more_gaps` are the gaps of the shards, after the file's own."""
+    try:
+        data = yaml_io.load(text, loader=yaml_io.MendingLoader)
     except yaml.YAMLError:
         return None
     if not isinstance(data, dict) or not data:
         return None  # empty is "no manifest", not a default one — the caller makes a fresh one
     try:
+        data["gaps"] = [*(data.get("gaps") or []), *more_gaps]
         return OkfManifest(**data)
     except (TypeError, ValueError):
         return None
@@ -330,7 +390,13 @@ def read_manifest(bundle_dir: Path) -> OkfManifest | None:
     THE FIRST READER OF THIS FILE. Until the refresh learned to renew concepts, the manifest was
     written by the backfill and read by nothing — which is how it could share a filename with the
     module map's manifest for two days without anybody noticing (see `OKF_MANIFEST_FILE`)."""
-    return parse_manifest(_manifest_text(Path(bundle_dir) / OKF_MANIFEST_FILE))
+    more: list[object] = []
+    for shard in _shards(Path(bundle_dir)):
+        try:
+            more += _shard_gaps(shard, _manifest_text(shard))
+        except ManifestUnreadable as exc:
+            log.warning("BEEVERFORGE_OKF_GAPS_UNREADABLE %s", exc)
+    return parse_manifest(_manifest_text(Path(bundle_dir) / OKF_MANIFEST_FILE), more_gaps=more)
 
 
 class ManifestUnreadable(ValueError):
@@ -364,12 +430,23 @@ def load_manifest(bundle_dir: Path) -> OkfManifest | None:
     text, unread = utf8.decode(raw, str(path))
     if text is None:
         raise ManifestUnreadable(path, unread)
-    return _strict_manifest(path, text)
+    more: list[object] = []
+    for shard in _shards(Path(bundle_dir)):
+        try:
+            said, why = utf8.decode(shard.read_bytes(), str(shard))
+        except OSError as exc:
+            raise ManifestUnreadable(shard, str(exc)) from exc
+        if said is None:
+            raise ManifestUnreadable(shard, why)
+        more += _shard_gaps(shard, said)
+    return _strict_manifest(path, text, more)
 
 
-def _strict_manifest(path: Path, text: str) -> OkfManifest | None:
+def _strict_manifest(path: Path, text: str, more: list[object] | None = None) -> OkfManifest | None:
+    """READ TO THE MENDING CEILING, NOT THE READERS': a manifest an earlier writer left over
+    `yaml_io.MAX_BYTES` is read whole here, so the round that finds it writes it back split."""
     try:
-        data = yaml_io.load(text)
+        data = yaml_io.load(text, loader=yaml_io.MendingLoader)
     except yaml.YAMLError as exc:
         raise ManifestUnreadable(path, f"it is not YAML: {exc}") from exc
     if data is None or data == {}:
@@ -377,6 +454,7 @@ def _strict_manifest(path: Path, text: str) -> OkfManifest | None:
     if not isinstance(data, dict):
         raise ManifestUnreadable(path, f"it is not a mapping but a YAML {type(data).__name__}")
     try:
+        data["gaps"] = [*(data.get("gaps") or []), *(more or [])]
         return OkfManifest(**data)
     except (TypeError, ValueError) as exc:
         raise ManifestUnreadable(path, f"it is not a valid manifest: {exc}") from exc
@@ -423,7 +501,15 @@ def write_okf(bundle_dir: Path, *, manifest: OkfManifest, concepts: list[Concept
     removing = _removable(okf, replaced)
     kept = [rel for rel in _concept_files(okf) if rel not in removing]
     written = [okf / OKF_MANIFEST_FILE]
-    (okf / OKF_MANIFEST_FILE).write_text(render_manifest(manifest), encoding="utf-8")
+    files = split_manifest(manifest)
+    (okf / OKF_MANIFEST_FILE).write_text(files[0], encoding="utf-8")
+    for n, text in enumerate(files[1:], start=1):
+        shard = okf / OKF_GAPS_FILE.format(n=n)
+        shard.write_text(text, encoding="utf-8")
+        written.append(shard)
+    for old in _shards(okf):
+        if old not in written:
+            old.unlink(missing_ok=True)
     landed: set[str] = set()
     for concept, relative in assign_paths(concepts, taken=kept):
         path = okf / relative
@@ -567,7 +653,9 @@ __all__ = [
     "read_concepts",
     "render_concept",
     "render_index",
+    "MANIFEST_BUDGET",
     "render_manifest",
     "slug",
+    "split_manifest",
     "write_okf",
 ]

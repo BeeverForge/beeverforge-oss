@@ -1200,6 +1200,10 @@ _SAID_TABLE = {
                                "matches the code did not go down, and {count} are left. {reasons}. "
                                "Readers are sent to the code of these areas instead; this is not "
                                "said again until every area is described.",
+        "descriptions_not_renewed": "The descriptions of the code of {source} were not renewed "
+                                    "this refresh: {reason}. Until it is fixed no description "
+                                    "is renewed and the map falls behind the code; this is not "
+                                    "said again by this worker.",
         "behind_refused": "the agent's pass failed",
         "behind_unreadable": "the agent's answer could not be read",
         "behind_unowned": "no module of the map owns the files it cites",
@@ -1254,6 +1258,10 @@ _SAID_TABLE = {
                                "corresponda ao código não diminuíram, e restam {count}. {reasons}. "
                                "Quem lê é mandado ao código dessas áreas; isto não é dito de novo "
                                "até que todas estejam descritas.",
+        "descriptions_not_renewed": "As descrições do código de {source} não foram renovadas "
+                                    "nesta atualização: {reason}. Até que isso seja corrigido "
+                                    "nenhuma descrição é renovada e o mapa fica para trás do "
+                                    "código; este worker não diz isto de novo.",
         "behind_refused": "a passagem do agente falhou",
         "behind_unreadable": "a resposta do agente não pôde ser lida",
         "behind_unowned": "nenhum módulo do mapa é dono dos arquivos que ela cita",
@@ -1316,6 +1324,14 @@ def descriptions_behind_said(project, *, source: str, memory) -> str:
     return words["descriptions_behind"].format(
         source=source, rounds=memory.not_shrinking, count=len(memory.modules),
         reasons=reasons[:1].upper() + reasons[1:])
+
+
+def descriptions_not_renewed_said(project, *, source: str, reason: str) -> str:
+    """What the operators read when a refresh could not renew the descriptions at all — the
+    manifest or the corrections it must read first could not be: the reason, as the round put it."""
+    words = _words(getattr(project, "language", None))
+    return words["descriptions_not_renewed"].format(
+        source=source, reason=" ".join(str(reason or "").split()).rstrip(".") or "no reason given")
 
 
 def _shown(ref) -> str:
