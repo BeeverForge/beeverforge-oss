@@ -781,6 +781,7 @@ class FakeGh:
         self.head = head
         self.required = set(required)
         self.checks: list[dict] = []
+        self.titles: dict[str, str] = {}
         self.comments: list[dict] = []
         self.calls: list[list[str]] = []
         self.unreadable = ""  # a sentence: every read then fails with it
@@ -792,7 +793,9 @@ class FakeGh:
         self.on_read: Callable[[], None] | None = None
 
     def set_check(self, name: str, bucket: str, *, workflow: str = "",
-                  description: str = "") -> None:
+                  description: str = "", title: str = "") -> None:
+        """`description` is a commit status's own; `title` is a check run's, which `gh pr checks`
+        leaves out (its description is then empty) and the GraphQL rollup answers."""
         run = zlib.crc32(name.encode()) % 10**6
         state = {"pass": "SUCCESS", "fail": "FAILURE", "pending": "PENDING"}.get(bucket,
                                                                                bucket.upper())
@@ -802,6 +805,7 @@ class FakeGh:
                "link": f"https://github.com/testbed/app/actions/runs/{run}",
                "workflow": workflow, "startedAt": "2026-12-17T10:00:00Z",
                "completedAt": "2026-12-17T10:05:00Z"}
+        self.titles[name] = title
         self.checks = [c for c in self.checks if c["name"] != name] + [row]
 
     def comment(self, body: str, *, login: str = "github-actions") -> None:
@@ -829,6 +833,13 @@ class FakeGh:
             self.dispatched.append(list(args))
             if self.refuses_dispatch:
                 done.returncode, done.stderr = 1, self.refuses_dispatch
+            return done
+        if args[:2] == ["api", "graphql"] and "statusCheckRollup" in " ".join(args):
+            nodes = [{"name": c["name"], "detailsUrl": c["link"], "title": self.titles[c["name"]],
+                      "completedAt": c["completedAt"]} for c in self.checks]
+            rollup = {"commit": {"statusCheckRollup": {"contexts": {"nodes": nodes}}}}
+            done.stdout = json.dumps(
+                {"data": {"repository": {"pullRequest": {"commits": {"nodes": [rollup]}}}}})
             return done
         fields = _asked(args)
         known = GH_CHECK_FIELDS if args[:2] == ["pr", "checks"] else GH_VIEW_FIELDS

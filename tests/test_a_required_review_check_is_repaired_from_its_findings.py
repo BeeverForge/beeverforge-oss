@@ -26,6 +26,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
+from beeverforge.adapters.forge import github
 from beeverforge.adapters.forge.github import GitHubForge
 from beeverforge.contracts import AgentRunResult, JobState, Manifest, RunResult, checks
 from beeverforge.contracts.checks import ASK, FINDINGS_HEADING, REPAIR, CiDecision, decide
@@ -702,9 +703,9 @@ def _bvl_review(sha: str, text: str = "1. a test that starts pytest is still ref
             f"Commit `{sha[:12]}` · 2 findings\n\n{text}\n")
 
 
-def _bvl_forge(*comments, login=BVL_AUTHOR):
+def _bvl_forge(*comments, login=BVL_AUTHOR, title="Semantic review: changes requested"):
     gh = FakeGh(head=HEAD, required=(BVL_NAME,))
-    gh.set_check(BVL_NAME, "fail")
+    gh.set_check(BVL_NAME, "fail", title=title)
     for body in comments:
         gh.comment(body, login=login)
     f = GitHubForge("acme/x")
@@ -753,3 +754,79 @@ def test_a_failed_bvl_review_with_its_comment_starts_a_repair_with_the_findings(
     d = decide(checks.read(f, PR))
     assert d.action == REPAIR and d.checks == [BVL_NAME]
     assert "still refused" in d.evidence
+
+
+def _declared_by_the_project():
+    return Manifest.model_validate(yaml.safe_load(
+        (Path(__file__).resolve().parent.parent / ".beeverforge" / "project.yaml").read_text())
+    ).checks
+
+
+@pytest.mark.parametrize("title", ["Semantic review: inconclusive",
+                                   "Semantic review: could not be finished"])
+def test_a_check_run_whose_title_says_no_verdict_is_not_repaired(title):
+    """A CHECK RUN HAS NO DESCRIPTION: `gh pr checks` answers "" for it, and what the review said is
+    its title, a second read. Its comment names the head too, so only the title stands between a
+    review that reached no verdict and a paid repair of nothing."""
+    github._REASONS.clear()
+    f, gh = _bvl_forge(_bvl_review(HEAD, "The review could not reach a verdict."), title=title)
+    f.declared_checks = _declared_by_the_project()
+    row = f.pr_checks(pr=PR)[0]
+    assert row["inconclusive"] is True
+    d = decide(checks.read(f, PR))
+    assert d.action == ASK and d.why == checks.INCONCLUSIVE and d.evidence == ""
+
+
+def test_a_check_run_whose_title_asks_for_changes_has_a_verdict():
+    github._REASONS.clear()
+    f, _ = _bvl_forge(_bvl_review(HEAD))
+    f.declared_checks = _declared_by_the_project()
+    assert f.pr_checks(pr=PR)[0]["inconclusive"] is False
+
+
+def test_the_title_is_read_only_for_a_failed_declared_check_with_no_description():
+    github._REASONS.clear()
+    f, gh = _bvl_forge()
+    f.declared_checks = _declared_by_the_project()
+    for bucket, said in (("pass", ""), ("pending", ""), ("fail", "Inconclusive")):
+        gh.calls.clear()
+        gh.set_check(BVL_NAME, bucket, description=said)
+        f.pr_checks(pr=PR)
+        assert not any(c[:2] == ["api", "graphql"] for c in gh.calls), (bucket, said)
+
+
+def test_a_title_that_cannot_be_read_is_not_a_verdict():
+    """The checks are then unreadable, as for any other read GitHub refuses: no repair is started
+    on a guess, and the watch reads again."""
+    github._REASONS.clear()
+    f, gh = _bvl_forge(_bvl_review(HEAD))
+    f.declared_checks = _declared_by_the_project()
+    real = vars(f)["_gh"]
+
+    def refused(args, timeout=120):
+        if args[:2] == ["api", "graphql"]:
+            return subprocess.CompletedProcess(args, 1, "", "HTTP 502")
+        return real(args, timeout)
+
+    vars(f)["_gh"] = refused
+    with pytest.raises(RuntimeError):
+        f.pr_checks(pr=PR)
+
+
+@pytest.mark.parametrize("line", ["Reviewed commit: `{sha}`", "- Commit: {sha}", "Commit:\n`{sha}`"])
+def test_a_commit_named_with_a_colon_is_read_anywhere_in_a_line_as_before(line):
+    from beeverforge.adapters.forge.base import Published, findings_for_the_head
+
+    got, why = findings_for_the_head(
+        [Published(BVL_AUTHOR, f"{BVL_MARKER}\n{line.format(sha=HEAD[:12])}\nfindings")],
+        marker=BVL_MARKER, author=BVL_AUTHOR, head=HEAD, theirs=lambda c: True)
+    assert "findings" in got and why == ""
+
+
+def test_the_word_commit_in_a_sentence_names_no_commit():
+    from beeverforge.adapters.forge.base import Published, findings_for_the_head
+
+    got, why = findings_for_the_head(
+        [Published(BVL_AUTHOR, f"{BVL_MARKER}\nSince commit {HEAD[:12]} this fails.")],
+        marker=BVL_MARKER, author=BVL_AUTHOR, head=HEAD, theirs=lambda c: True)
+    assert got == "" and why
