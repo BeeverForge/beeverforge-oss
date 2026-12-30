@@ -248,12 +248,16 @@ def names_read(root: Path | None = None) -> frozenset[str]:
 
 def _names_in(sources: Sequence[str]) -> frozenset[str]:
     """The four shapes of `names_read`, over the text of every file at once."""
-    trees = [ast.parse(text) for text in sources]
-
-    # pass 1: functions that read whichever name they are handed
+    # A call may precede its reader in another module. Keep the possible keys by
+    # callee until all readers are known, so the image build holds only one module's
+    # syntax tree at a time instead of the whole package's.
     readers: set[str] = set()
-    for tree in trees:
-        for fn in ast.walk(tree):
+    candidates: dict[str, set[str]] = {}
+    names: set[str] = set()
+    for text in sources:
+        tree = ast.parse(text)
+        nodes = tuple(ast.walk(tree))
+        for fn in nodes:
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             params = {a.arg for a in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs)}
@@ -263,16 +267,13 @@ def _names_in(sources: Sequence[str]) -> frozenset[str]:
                                                  if isinstance(n, ast.Name)}:
                     readers.add(fn.name)
 
-    # pass 2: the names
-    names: set[str] = set()
-    for tree in trees:
-        exports = {id(node.value) for node in ast.walk(tree)
+        exports = {id(node.value) for node in nodes
                    if isinstance(node, ast.Assign)
                    and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)}
         bound = {node.targets[0].id: _env_shaped(node.value) for node in tree.body
                  if isinstance(node, ast.Assign) and len(node.targets) == 1
                  and isinstance(node.targets[0], ast.Name) and _env_shaped(node.value)}
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
                     and node.func.attr in _READ_METHODS and node.args:
                 names.add(_key_of(node.args[0], bound))                            # shapes 1, 4
@@ -287,8 +288,12 @@ def _names_in(sources: Sequence[str]) -> frozenset[str]:
                 found = [_env_shaped(v) for v in node.values]
                 if all(found):
                     names.update(found)                                            # shape 2
-            if isinstance(node, ast.Call) and _callee(node) in readers:
-                names.update(_key_of(a, bound) for a in node.args)                 # shape 3
+            if isinstance(node, ast.Call) and (callee := _callee(node)) is not None:
+                for arg in node.args:
+                    if (name := _key_of(arg, bound)) is not None:
+                        candidates.setdefault(callee, set()).add(name)
+    for reader in readers:
+        names.update(candidates.get(reader, ()))                                   # shape 3
     names.discard(None)
     return frozenset(names)
 

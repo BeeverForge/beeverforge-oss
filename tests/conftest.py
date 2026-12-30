@@ -185,9 +185,20 @@ SUITE_LOCALE = "C.UTF-8"
 _OPERATOR_LOCALE: dict[str, str | None] = {}
 
 
+#: What the platform itself sets in a box, not the operator: the test guard's limits and marks.
+#: Stripped, they would send a pytest the suite starts back to a guard that knows nothing of its run.
+_BOX_SET_PREFIX = "BEEVERFORGE_TEST_"
+_BOX_SET_NAMES = ("BEEVERFORGE_COMMAND_MARK", "BEEVERFORGE_JOB_MARK")
+
+
+def _is_set_by_the_box(name: str) -> bool:
+    return name.startswith(_BOX_SET_PREFIX) or name in _BOX_SET_NAMES
+
+
 def _isolate_the_operator(suite_home: Path, workerinput: dict | None = None) -> None:
     """Capture the operator's home and ambient `BEEVERFORGE_*`/`TEMPORAL_*`, then take both away:
-    point `HOME` at a directory of the suite's own and delete every one of those variables. Pin
+    point `HOME` at a directory of the suite's own and delete every one of those variables, except the names the platform sets in a
+    box (`BEEVERFORGE_TEST_*`, `BEEVERFORGE_COMMAND_MARK`, `BEEVERFORGE_JOB_MARK`). Pin
     the locale too (`SUITE_LOCALE`), so a tool's sentence reads the same on every machine.
 
     Called from `pytest_configure`, BEFORE collection — the same window the registry hook below
@@ -204,8 +215,10 @@ def _isolate_the_operator(suite_home: Path, workerinput: dict | None = None) -> 
     else:
         _OPERATOR_HOME = Path(os.environ.get("HOME") or Path.home()).resolve()
         _OPERATOR_ENV.update({name: _digest(value) for name, value in os.environ.items()
-                              if name.startswith(OPERATOR_PREFIXES)})
-    for name in [n for n in os.environ if n.startswith(OPERATOR_PREFIXES)]:
+                              if name.startswith(OPERATOR_PREFIXES)
+                              and not _is_set_by_the_box(name)})
+    for name in [n for n in os.environ if n.startswith(OPERATOR_PREFIXES)
+                 and not _is_set_by_the_box(n)]:
         os.environ.pop(name, None)
     suite_home.mkdir(parents=True, exist_ok=True)
     _carry_dockers_plugins(suite_home)

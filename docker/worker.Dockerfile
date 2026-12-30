@@ -538,6 +538,9 @@ RUN set -eu; \
     cd "$dir" && printf '%s  %s\n' $pins | sha256sum -c -
 ENV BEEVERFORGE_EMBED_MODEL=/opt/beeverforge-models/${EMBED_MODEL}
 
+# Upgrade the inherited installer before it handles project dependencies (GHSA-qwm4-qh6w-59xr).
+RUN python -m pip install --no-cache-dir pip==26.2
+
 WORKDIR /opt/beeverforge
 COPY pyproject.toml README.md LICENSE NOTICE ./
 # THE LONG DESCRIPTION pyproject.toml DECLARES, AT THE PATH IT DECLARES IT (#368). Without it

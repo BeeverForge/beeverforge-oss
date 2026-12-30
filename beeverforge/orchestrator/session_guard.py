@@ -24,6 +24,7 @@ file (`scoped_tests.py`, copied beside this one).
 from __future__ import annotations
 
 import os
+import signal
 import sys
 import threading
 
@@ -49,6 +50,10 @@ _RUNS_NOTHING = ("help", "version", "markers", "showfixtures", "show_fixtures_pe
                  "cacheshow", "collectonly")
 
 _said: list[str] = []
+#: The mark of the run this process holds, while it holds one.
+_holding: list[str] = []
+#: The lock a fork must let go of: one entry, set once the fork hook is registered.
+_forks: list = []
 
 
 def _most_workers(config) -> int:
@@ -144,15 +149,49 @@ def _selects(config) -> bool:
                 or any("::" in a or os.path.isfile(a) for a in config.option.file_or_dir))
 
 
+def _descendants() -> list[int]:
+    """Every process this one started and still has, from the process table: a test's own pytest
+    is one, and ending only this process would leave it running past the cap."""
+    children: dict[int, list[int]] = {}
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/stat") as stat:
+                    parent = int(stat.read().rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                continue  # gone while read, or not readable: not ours to end
+            children.setdefault(parent, []).append(int(entry))
+    except OSError:
+        return []  # no process table here: the process ends alone, as it did
+    found, queue = [], [os.getpid()]
+    while queue:
+        for child in children.get(queue.pop(), []):
+            found.append(child)
+            queue.append(child)
+    return found
+
+
 def _end(held, seconds: float, stderr: int) -> None:
     """This run has had its time. By the process on itself: the main thread may be inside a test
     that never returns, so nothing can be asked of it. Its workers end by themselves when it is
     gone. The lock is let go first: a process a test left behind would go on holding it."""
-    os.write(stderr, (f"\nbeeverforge: this test run was ended at its cap of {seconds:g} seconds. "
-                      f"Run fewer tests at a time: name the test files your change touches.\n"
-                      ).encode())
-    _let_go(held)
-    os._exit(ENDED)
+    try:
+        _let_go(held)
+        try:
+            os.write(stderr, (f"\nbeeverforge: this test run was ended at its cap of {seconds:g} "
+                              f"seconds. Run fewer tests at a time: name the test files your "
+                              f"change touches.\n").encode())
+        except OSError:
+            pass  # nobody reads the terminal any more: the run is ended all the same
+        for pid in _descendants():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass  # ended already
+    finally:
+        os._exit(ENDED)
 
 
 def _the_cap(held):
@@ -177,13 +216,42 @@ def _the_only_run():
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         held.close()
+        if os.environ.get("PYTEST_XDIST_WORKER"):
+            raise pytest.UsageError(
+                "beeverforge: this is a worker of the run that holds the lock, and was refused "
+                "it as a run of its own. Run the tests again.") from None
         raise pytest.UsageError(
             "beeverforge: another test run of this session has not ended, and the box has room for "
             "one at a time. Wait for it, or stop it, then run this one.") from None
     except OSError:
         held.close()
         return None
+    _let_a_fork_go_of(held)
     return held
+
+
+def _let_a_fork_go_of(held) -> None:
+    """A lock belongs to the open file, so a child forked without exec holds it too, and would
+    keep it after this run is killed. In the child the descriptor is pointed at /dev/null:
+    closing it there never unlocks the parent's."""
+    if _forks:
+        _forks[0] = held
+        return
+    _forks.append(held)
+
+    def in_the_child() -> None:
+        mine = _forks[0]
+        try:
+            if mine is not None and not mine.closed:
+                null = os.open(os.devnull, os.O_RDONLY)
+                try:
+                    os.dup2(null, mine.fileno())
+                finally:
+                    os.close(null)
+        except OSError:
+            pass  # the child goes on with the copy it has: no worse than before
+
+    os.register_at_fork(after_in_child=in_the_child)
 
 
 def _let_go(held) -> None:
@@ -199,7 +267,18 @@ def _let_go(held) -> None:
 def pytest_cmdline_main(config):
     if config.option.tests_for:
         _choose_the_tests(config)  # in a worker too, which is handed the command line as it was
-    if os.environ.get(RUNNING) or any(getattr(config.option, o, None) for o in _RUNS_NOTHING):
+    if hasattr(config, "workerinput") and os.environ.get(RUNNING):
+        # a worker remembers the mark it was started with: its project's conftest may delete it in
+        # `pytest_configure`, and a test of the worker that starts pytest must still find it
+        _holding[:] = [os.environ[RUNNING]]
+        try:
+            yield
+        finally:
+            os.environ.pop(RUNNING, None)
+            _holding.clear()
+        return
+    if (os.environ.get(RUNNING) or hasattr(config, "workerinput")
+            or any(getattr(config.option, o, None) for o in _RUNS_NOTHING)):
         yield
         return
     if not _selects(config):
@@ -211,6 +290,7 @@ def pytest_cmdline_main(config):
     held = _the_only_run()
     _bound_the_workers(config)
     os.environ[RUNNING] = str(os.getpid())
+    _holding[:] = [os.environ[RUNNING]]
     timer = _the_cap(held)
     try:
         yield
@@ -218,7 +298,16 @@ def pytest_cmdline_main(config):
         if timer is not None:
             timer.cancel()
         os.environ.pop(RUNNING, None)
+        _holding.clear()
         _let_go(held)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionstart(session):
+    """A `pytest_configure` of the project may have deleted the mark, and xdist starts its workers
+    here: they are told of the run by it (a test that starts pytest of its own is too)."""
+    if _holding and not os.environ.get(RUNNING):
+        os.environ[RUNNING] = _holding[0]
 
 
 def pytest_report_header():

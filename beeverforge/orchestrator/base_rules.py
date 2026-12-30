@@ -22,7 +22,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-import posixpath
 import subprocess
 import tempfile
 from collections.abc import Iterable, Iterator
@@ -170,7 +169,9 @@ def _place(folder: Path, path: str) -> Path:
 def _through_links(folder: Path, name: str) -> str:
     """The path in the repository `name` leads to, its links followed, or "" outside it."""
     try:
-        at = (folder / posixpath.normpath(name)).resolve()
+        # Follow a directory link before applying a subsequent `..`, just as resolve_inside
+        # does when it reads the file. Collapsing the two first can select a different blob.
+        at = (folder / name).resolve()
     except (OSError, RuntimeError, ValueError):  # a link that leads to itself, or a NUL byte
         return ""
     return at.relative_to(folder).as_posix() if at.is_relative_to(folder) else ""

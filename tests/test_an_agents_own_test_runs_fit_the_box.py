@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import fcntl
 import inspect
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -357,3 +359,141 @@ def test_a_components_own_test_gate_counts():
 
     assert session_tests.how_to_test(manifest).commands == ["test: cd api && pytest -n 2"]
     assert session_tests.how_to_test(manifest).workers == "2"
+
+
+# ═══ a project whose conftest clears BEEVERFORGE_* ══════════════════════════════════════════════
+
+#: A project that isolates its tests from the operator's environment, as this repository does: every
+#: BEEVERFORGE_* variable is gone once pytest has configured, the run's own mark among them.
+CLEARS_THE_VARIABLES = '''
+import os, pathlib
+def pytest_configure(config):
+    for name in [n for n in os.environ if n.startswith("BEEVERFORGE_")]:
+        del os.environ[name]
+    name = getattr(config, "workerinput", {}).get("workerid", "main")
+    pathlib.Path(os.environ["SEEN"], name).write_text("seen")
+'''
+
+
+def _commit(project, what: str) -> None:
+    _git(["add", "-A"], project)
+    _git(["commit", "-m", what], project)
+    _git(["push", "origin", "main"], project)
+
+
+def test_workers_of_a_project_whose_conftest_clears_the_variables_are_not_refused(
+        project, tmp_path):
+    (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
+    _commit(project, "a conftest that clears the variables")
+
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 2",
+                                      gate=f"{PYTEST} -q -n 2")
+
+    assert agent.rc == 0 and agent.workers == ["gw0", "gw1"], agent.out
+    assert "has not ended" not in agent.out, agent.out
+
+
+def test_a_test_that_runs_pytest_itself_is_not_refused_when_the_conftest_clears_the_variables(
+        project, tmp_path):
+    """The inner run starts from an environment the conftest has emptied: it is still inside the
+    run that holds the lock, and it is still bounded by the cap."""
+    (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
+    (project / "test_0.py").write_text(
+        "import os, subprocess, sys\n"
+        "def test_it():\n"
+        "    done = subprocess.run([sys.executable, '-m', 'pytest', '-q', 'test_1.py'],\n"
+        "                          capture_output=True, text=True)\n"
+        "    assert done.returncode == 0, done.stdout + done.stderr\n"
+        "    assert 'has not ended' not in done.stderr\n")
+    _commit(project, "a test that runs pytest")
+
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} test_0.py")
+
+    assert agent.rc == 0 and "1 passed" in agent.out, agent.out
+
+
+def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(project, tmp_path):
+    """A test starts a pytest that never ends, in a project whose conftest cleared the variables.
+    The run's cap (8 seconds here) ends the run, and the inner pytest ends with it."""
+    (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
+    (project / "test_hang.py").write_text(
+        "import os, time\n"
+        "def test_hang():\n"
+        "    if not os.environ.get('HANG'):  # the gate's run, after the agent's: nothing to wait for\n"
+        "        return\n"
+        f"    open({str(tmp_path / 'inner-pid')!r}, 'w').write(str(os.getpid()))\n"
+        "    time.sleep(60)\n")
+    (project / "test_0.py").write_text(
+        "import subprocess, sys\n"
+        "def test_it():\n"
+        "    inner = subprocess.Popen([sys.executable, '-m', 'pytest', '-q', 'test_hang.py'],\n"
+        "                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "    inner.wait(timeout=100)\n")
+    _commit(project, "a test that runs a pytest that does not end")
+
+    agent = job_where_the_agent_types(
+        project, tmp_path, f"HANG=1 BEEVERFORGE_TEST_SECONDS=8 {FOCUSED} -n 1 test_0.py")
+
+    assert "ended at its cap of 8 seconds" in agent.out, agent.out
+    assert "has not ended" not in agent.out, agent.out
+    pid = int((tmp_path / "inner-pid").read_text())
+    for _ in range(100):
+        try:  # a process the kernel keeps only for its parent to collect (state Z) has ended
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except OSError:
+            break
+        if state == "Z":
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        pytest.fail("the inner run outlived the run the cap ended")
+
+
+def test_a_test_in_a_worker_that_runs_pytest_is_not_refused_when_the_conftest_clears_them(
+        project, tmp_path):
+    (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
+    (project / "test_0.py").write_text(
+        "import os, subprocess, sys\n"
+        "def test_it():\n"
+        "    done = subprocess.run([sys.executable, '-m', 'pytest', '-q', 'test_1.py'],\n"
+        "                          capture_output=True, text=True)\n"
+        "    assert done.returncode == 0, done.stdout + done.stderr\n"
+        "    assert 'has not ended' not in done.stderr\n")
+    _commit(project, "a test that runs pytest, in a worker")
+
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 2 test_0.py")
+
+    assert agent.rc == 0 and "1 passed" in agent.out, agent.out
+    assert "has not ended" not in agent.out, agent.out
+
+
+def test_a_worker_yields_without_taking_the_lock(tmp_path, monkeypatch):
+    """The test holds the lock itself, so a lock attempt would show as a refusal."""
+    from types import SimpleNamespace
+
+    from beeverforge.orchestrator import session_guard
+
+    for name in [n for n in os.environ if n.startswith("BEEVERFORGE_")]:
+        monkeypatch.delenv(name)
+    config = SimpleNamespace(workerinput={"workerid": "gw0"}, option=SimpleNamespace(
+        tests_for=[], file_or_dir=[], keyword=""))
+    with open(session_guard.__file__) as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        run = session_guard.pytest_cmdline_main(config)
+        next(run)  # yields at once: no refusal, no whole-suite complaint
+        with pytest.raises(StopIteration):
+            next(run)
+
+
+def test_a_worker_that_is_refused_says_it_is_a_worker_of_the_run_that_holds_the_lock(monkeypatch):
+    from beeverforge.orchestrator import session_guard
+
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    with open(session_guard.__file__) as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(pytest.UsageError) as seen:
+            session_guard._the_only_run()
+
+    assert "worker of the run that holds the lock" in str(seen.value)
+    assert "another test run" not in str(seen.value)

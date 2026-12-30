@@ -5183,16 +5183,6 @@ def _a_resume_is_due(ref: str, *, about: str, ts: str, by: str):
     return asks.resume_is_due(ref, about=about, ts=ts, by=by)
 
 
-def _write_the_answer_on_the_card(tracker, ref: str, *, question: str, answer: str, who: str,
-                                  lang: str) -> bool:
-    """What the requester answered, as a quoted line on the card's own body (S4) —
-    `asks.write_the_answer_on_the_card`; the failure is said in the log there."""
-    from beeverforge.runtime.temporal import asks
-
-    return asks.write_the_answer_on_the_card(tracker, ref, question=question, answer=answer,
-                                             who=who, lang=lang)
-
-
 async def _of_a_project_not_held(project_name: str) -> bool:
     """Asked first by each of a project's four scheduled rounds: is it running for a project that
     was removed? Then its schedules were just deleted, and there is nothing to do (#695)."""

@@ -81,13 +81,8 @@ class SharedRepository:
         self.calls.append(list(args))
         fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("repos/"))
         if "graphql" in args:
-            # a claim released (#750): `updateRefs`, deleting the ref only while it is `before`
-            with self.lock:
-                if self.refs.get(fields["name"]) != fields["before"]:
-                    return _cp(json.dumps({"errors": [{"message": "cannot be updated"}]}), 1,
-                               "gh: Reference cannot be updated\n")
-                del self.refs[fields["name"]]
-            return _cp(json.dumps({"data": {"updateRefs": {"clientMutationId": None}}}))
+            assert "updateRefs" in fields["query"]
+            return _cp("", 1, "gh: Invalid object type tag, expected commit")
         path = next(a for a in args if a.startswith("repos/"))
         with self.lock:
             if path == "repos/acme/app":
@@ -119,9 +114,18 @@ class SharedRepository:
                                        if r.startswith(prefix)]))
         pytest.fail(f"an unrouted gh call: gh {' '.join(args)}")
 
+    def release_tag(self, target, ref, before):
+        assert target == "acme/app"
+        with self.lock:
+            if self.refs.get(ref) != before:
+                return _cp("", 1, "stale info")
+            del self.refs[ref]
+        return _cp()
+
     def forge(self, project) -> GitHubForge:
         forge = GitHubForge("acme/app", token="t")
         forge._gh = self.gh  # type: ignore[method-assign]
+        forge._release_tag = self.release_tag  # type: ignore[method-assign]
         return forge
 
 

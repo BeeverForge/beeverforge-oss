@@ -6,8 +6,8 @@ a job that ended stays unpickable for every deployment that shares the board. Th
 forge's REAL row against the fakes of `test_a_card_is_claimed_once_on_every_forge.py`, with the
 routes a release and a listing take added:
 
-- GitHub: the GraphQL `updateRefs` mutation with `beforeOid` the claim's own tag object and
-  `afterOid` zeroes — a compare-and-delete, which GitHub refuses when the ref moved — and
+- GitHub: GraphQL `updateRefs` refuses tag objects, so Git deletes the ref only while
+  it still points at the tag read by the caller. Listing uses
   `GET git/matching-refs/beeverforge/claims/`;
 - Azure DevOps: `POST git/repositories/<repo>/refs` with `oldObjectId` the claim's own commit and
   `newObjectId` zeroes, which the server refuses when the ref moved;
@@ -17,6 +17,7 @@ routes a release and a listing take added:
 from __future__ import annotations
 
 import json
+import subprocess
 
 import pytest
 
@@ -33,6 +34,7 @@ from beeverforge.adapters.forge.base import (
     claims_held,
     release_card,
 )
+from tests import the_git_bed
 from tests.test_a_card_is_claimed_once_on_every_forge import (
     AzureRepos,
     GitHubRepos,
@@ -40,6 +42,8 @@ from tests.test_a_card_is_claimed_once_on_every_forge import (
     _cp,
     _local,
 )
+
+git_bed = the_git_bed.git_bed
 
 A = Holder(deployment="deploy-a", run="run-a1")
 A_LATER = Holder(deployment="deploy-a", run="run-a2")  # the same deployment, a later job
@@ -51,13 +55,24 @@ REPO_ID = "R_kgDOacmeapp"
 
 
 class GitHubReleasing(GitHubRepos):
-    """`GitHubRepos`, answering the repository's node id, the GraphQL `updateRefs` that deletes a
-    claim — refused, as GitHub refuses it, when the ref no longer points at `beforeOid` — and the
-    listing of the claim refs."""
+    """Simulate the GitHub tag refusal, conditional Git deletion and claim listing."""
 
     def __init__(self) -> None:
         super().__init__()
         self.refuse_delete = ""
+
+    def github(self):
+        forge = super().github()
+        forge._release_tag = self.release_tag
+        return forge
+
+    def release_tag(self, target, ref, before):
+        assert target == "acme/app"
+        with self.lock:
+            if self.refs.get(ref) != before:
+                return _cp(returncode=1, stderr="stale info")
+            del self.refs[ref]
+        return _cp()
 
     def gh(self, args, timeout=120, *, stdin=None):
         if "graphql" in args:
@@ -67,6 +82,8 @@ class GitHubReleasing(GitHubRepos):
                 return _cp(returncode=1, stderr=self.refuse_delete)
             assert "updateRefs" in fields["query"] and "0" * 40 in fields["query"], fields
             assert fields["repo"] == REPO_ID, fields
+            if fields["before"] in self.tags:
+                return _cp(returncode=1, stderr="gh: Invalid object type tag, expected commit")
             with self.lock:
                 conditional = "beforeOid: $before" in fields["query"]
                 if fields["name"] not in self.refs or (
@@ -198,7 +215,7 @@ def test_a_claim_key_reads_back_as_its_card():
 # ── each row's own words ──────────────────────────────────────────────────────────────────────
 
 def test_a_github_release_is_a_compare_and_delete_of_the_claims_own_object():
-    """`updateRefs` with `beforeOid` the tag object the claim was read at: GitHub deletes the ref
+    """Both updateRefs and the Git lease use the original tag object. Delete the ref
     only while it still points there. No REST delete, which would delete whatever is there."""
     repo = GitHubReleasing()
     claim_card(repo.github(), "12", A)
@@ -267,8 +284,12 @@ def test_a_github_release_refused_is_an_error_naming_the_cause(refusal):
     claim_card(repo.github(), "12", A)
     repo.refuse_delete = refusal
 
-    with pytest.raises(ClaimFailed, match="12"):
+    with pytest.raises(ClaimFailed, match="12") as failure:
         release_card(repo.github(), "12", A)
+    if "502" in refusal:
+        assert "contents: write" not in str(failure.value)
+    else:
+        assert "contents: write" in str(failure.value)
     assert "refs/beeverforge/claims/12" in repo.refs, "a refused release leaves the claim"
 
 
@@ -348,3 +369,62 @@ def test_a_row_that_cannot_release_says_so_by_name():
         release_card(NoAtomicCreate(), "1", A)
     with pytest.raises(ClaimFailed, match="Gitea reports claims: unsupported"):
         claims_held(NoAtomicCreate())
+
+
+@pytest.mark.parametrize("retaken", [False, True])
+def test_github_releases_an_annotated_tag_only_at_the_oid_it_read(git_bed, tmp_path, retaken):
+    """Exercise the actual Git lease against a local stand-in for GitHub's receive-pack."""
+    remote = the_git_bed.a_card_repository(git_bed, tmp_path / "remote")
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(remote), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    ref = "refs/beeverforge/claims/12"
+    for name in ("first", "next"):
+        git("tag", "-a", name, "-m", name)
+    before = git("rev-parse", "refs/tags/first")
+    successor = git("rev-parse", "refs/tags/next")
+    git("update-ref", ref, successor if retaken else before)
+    forge = GitHubRepos().github()
+    forge.clone_url = lambda repo, *, token: str(remote)
+    result = forge._release_tag("acme/app", ref, before)
+    assert (result.returncode == 0) is (not retaken), result.stderr
+    assert git("for-each-ref", "--format=%(objectname)", ref) == (successor if retaken else "")
+
+
+@pytest.mark.parametrize("git_ca", [None, "/worker/git.pem"])
+def test_the_claim_push_keeps_network_settings_and_signs_only_in_the_environment(monkeypatch,
+                                                                                git_ca):
+    from beeverforge import gitcredential
+    from beeverforge.adapters.forge.github import GitHubForge
+
+    forge = GitHubForge("acme/app", token="synthetic-claim-token")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    monkeypatch.setenv("SSL_CERT_FILE", "/worker/ca.pem")
+    monkeypatch.setenv("SSL_CERT_DIR", "/worker/certs")
+    monkeypatch.delenv("GIT_SSL_CAPATH", raising=False)
+    monkeypatch.delenv("GIT_SSL_CAINFO", raising=False)
+    if git_ca:
+        monkeypatch.setenv("GIT_SSL_CAINFO", git_ca)
+    monkeypatch.setenv("GIT_SSL_NO_VERIFY", "1")
+    monkeypatch.setenv("UNRELATED_SECRET", "must not pass")
+    calls = []
+
+    def run(command, *, env, **kwargs):
+        calls.append((command, env))
+        return _cp()
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert forge._release_tag("acme/app", "refs/beeverforge/claims/12", "a" * 40).returncode == 0
+    command, env = calls[-1]
+    assert "push" in command
+    assert forge.token not in " ".join(command)
+    assert env[gitcredential.WORD_VARIABLE] == forge.token
+    assert env["HTTPS_PROXY"] == "http://proxy.invalid"
+    assert env["NO_PROXY"] == "localhost"
+    assert env["GIT_SSL_CAINFO"] == (git_ca or "/worker/ca.pem")
+    assert env["GIT_SSL_CAPATH"] == "/worker/certs"
+    assert "GIT_SSL_NO_VERIFY" not in env
+    assert "UNRELATED_SECRET" not in env

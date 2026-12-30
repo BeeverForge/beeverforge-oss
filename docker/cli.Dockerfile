@@ -98,6 +98,9 @@ RUN set -eu; \
 COPY --from=docker-client /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=compose-plugin /docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
 
+# Upgrade the inherited installer before it handles project dependencies (GHSA-qwm4-qh6w-59xr).
+RUN python -m pip install --no-cache-dir pip==26.2
+
 WORKDIR /opt/beeverforge
 COPY pyproject.toml README.md LICENSE NOTICE ./
 # THE LONG DESCRIPTION pyproject.toml DECLARES, AT THE PATH IT DECLARES IT (#368). Without it

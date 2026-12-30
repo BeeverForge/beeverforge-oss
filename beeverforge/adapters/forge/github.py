@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import os
 import re
 import subprocess
+import tempfile
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
@@ -2811,6 +2813,43 @@ class GitHubForge(ForgeAdapter):
                               f"{claim_ref(card)} by hand once no deployment works the card")
         return found
 
+    def _release_tag(self, target: str, ref: str, before: str) -> subprocess.CompletedProcess[str]:
+        """GitHub rejects a tag as updateRefs.beforeOid (#1673). Git can lease the tag itself.
+
+        Use an empty repository so neither the checkout's configuration nor its hooks participate.
+        The expected object is the tag, never its commit: two holders may tag the same commit.
+        """
+        from beeverforge import gitcredential, gitowner, gitpin
+
+        try:
+            token = self.token or discover_token()
+            if not token:
+                return refused(["git", "push"], "no GitHub login available for the claim release")
+            with tempfile.TemporaryDirectory() as scratch:
+                env = gitowner._environment(scratch)
+                init = subprocess.run(gitpin.argv(["init", "--bare", "--template="]), cwd=scratch,
+                                      env=env, capture_output=True, text=True, timeout=15)
+                if init.returncode:
+                    return init
+                # Keep the worker's network route and trust roots, never arbitrary Git options.
+                for key in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+                    for name in (key, key.upper()):
+                        if name in os.environ:
+                            env[name] = os.environ[name]
+                for source, option in (("SSL_CERT_FILE", "GIT_SSL_CAINFO"),
+                                       ("SSL_CERT_DIR", "GIT_SSL_CAPATH")):
+                    value = os.environ.get(option) or os.environ.get(source)
+                    if value:
+                        env[option] = value
+                url = self.clone_url(target, token=token)
+                command, signed_env = gitcredential.signed(gitpin.argv([
+                    "push", f"--force-with-lease={ref}:{before}", "--", url, f":{ref}",
+                ]), env)
+                return subprocess.run(command, cwd=scratch, env=signed_env, capture_output=True,
+                                      text=True, timeout=120)
+        except (LoginRefused, OSError, subprocess.SubprocessError) as exc:
+            return refused(["git", "push"], redact(str(exc)))
+
     def unclaim(self, card: str, holder: Holder, *, repo: str = "") -> bool:
         """Delete the card's claim ref in `repo` if it still names `holder` (#750). See
         `base.ReleasingForge`.
@@ -2823,7 +2862,8 @@ class GitHubForge(ForgeAdapter):
         claimed the card — was deleted, and an operator's audit named the wrong previous holder.
         The one GraphQL call of a claim's life: a release per job, never per poll (#728).
 
-        A refused `updateRefs` is read again: the ref gone is released (a job's own release and
+        If GitHub rejects the tag object type, Git tries the same conditional deletion with
+        the original lease. On refusal, read again: a missing ref is released (the job and
         its worker's boot may race for it); the ref at another object is a claim taken meanwhile,
         left as it is (`False`); the ref still at the object read is GitHub refusing the delete,
         which raises naming the cause."""
@@ -2846,15 +2886,21 @@ class GitHubForge(ForgeAdapter):
         if p.returncode == 0 and '"errors"' not in (p.stdout or ""):
             return True
         self._raise_if_limited(p)
+        if "Invalid object type tag, expected commit" in (p.stderr or "") + (p.stdout or ""):
+            p = self._release_tag(target, claim_ref(card), read_at)
+            if p.returncode == 0:
+                return True
         after = self._claim_read(card, repo=repo)
         if after is None:
             return True
         if after[1] != read_at:
             return False
+        detail = redact(p.stderr or p.stdout or "")
+        hint = ("check the token has contents: write — "
+                if "Resource not accessible by integration" in detail else "")
         raise ClaimFailed(f"GitHub refused to release the claim of {card} in {target} "
-                          f"({redact(p.stderr or p.stdout or '')[-200:]}) — the forge credential "
-                          f"needs contents: write on {target}; the claim stays until it is "
-                          f"released")
+                          f"({detail[-200:]}) — {hint}the claim stays until "
+                          f"it is released")
 
     def claims_held(self, *, repo: str = "") -> list[tuple[str, Holder]]:
         """Every claim ref in `repo` and the holder each names, `(claim key, holder)` (#750): one
