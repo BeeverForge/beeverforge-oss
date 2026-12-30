@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.the_checkout_stays_clean import the_guard_for
 from tests.the_runners_trust import CHECKOUT_ROOT, the_runners_trust_in_the_checkout
 from tests.the_tree_read_once import forget as forget_the_trees
 
@@ -184,9 +185,20 @@ SUITE_LOCALE = "C.UTF-8"
 _OPERATOR_LOCALE: dict[str, str | None] = {}
 
 
+#: What the platform itself sets in a box, not the operator: the test guard's limits and marks.
+#: Stripped, they would send a pytest the suite starts back to a guard that knows nothing of its run.
+_BOX_SET_PREFIX = "BEEVERFORGE_TEST_"
+_BOX_SET_NAMES = ("BEEVERFORGE_COMMAND_MARK", "BEEVERFORGE_JOB_MARK")
+
+
+def _is_set_by_the_box(name: str) -> bool:
+    return name.startswith(_BOX_SET_PREFIX) or name in _BOX_SET_NAMES
+
+
 def _isolate_the_operator(suite_home: Path, workerinput: dict | None = None) -> None:
     """Capture the operator's home and ambient `BEEVERFORGE_*`/`TEMPORAL_*`, then take both away:
-    point `HOME` at a directory of the suite's own and delete every one of those variables. Pin
+    point `HOME` at a directory of the suite's own and delete every one of those variables, except the names the platform sets in a
+    box (`BEEVERFORGE_TEST_*`, `BEEVERFORGE_COMMAND_MARK`, `BEEVERFORGE_JOB_MARK`). Pin
     the locale too (`SUITE_LOCALE`), so a tool's sentence reads the same on every machine.
 
     Called from `pytest_configure`, BEFORE collection — the same window the registry hook below
@@ -203,8 +215,10 @@ def _isolate_the_operator(suite_home: Path, workerinput: dict | None = None) -> 
     else:
         _OPERATOR_HOME = Path(os.environ.get("HOME") or Path.home()).resolve()
         _OPERATOR_ENV.update({name: _digest(value) for name, value in os.environ.items()
-                              if name.startswith(OPERATOR_PREFIXES)})
-    for name in [n for n in os.environ if n.startswith(OPERATOR_PREFIXES)]:
+                              if name.startswith(OPERATOR_PREFIXES)
+                              and not _is_set_by_the_box(name)})
+    for name in [n for n in os.environ if n.startswith(OPERATOR_PREFIXES)
+                 and not _is_set_by_the_box(n)]:
         os.environ.pop(name, None)
     suite_home.mkdir(parents=True, exist_ok=True)
     _carry_dockers_plugins(suite_home)
@@ -271,6 +285,9 @@ def operators_ambient_environment() -> dict[str, str]:
 def ambient_digest(value: str) -> str:
     """The digest `operators_ambient_environment` holds for `value`, to compare against."""
     return _digest(value)
+
+
+_a_test_leaves_no_metrics_store_in_the_checkout = the_guard_for(CHECKOUT_ROOT)
 
 
 @pytest.fixture(autouse=True)
@@ -343,10 +360,12 @@ def _a_place_given_is_counted_where_its_test_is(monkeypatch, request, tmp_path_f
 def _the_boards_process_state_starts_empty() -> None:
     """The board metadata cache and the GraphQL hold live for the process (#728): a test that
     filled one must not hand the next its columns, or its spent budget."""
+    from beeverforge.adapters.forge import github as github_forge
     from beeverforge.adapters.tracker import github_project, parse
     from beeverforge.product import criterion_kinds
     from beeverforge.runtime import ready
 
+    github_forge._REASONS.clear()       # why a check failed, by an address the tests share
     # …nor a card the door turned away: it is remembered by project and number, which the tests
     # share, and the next test's pickup put its own card of that number last
     ready._TURNED_AWAY.clear()
@@ -788,6 +807,18 @@ def _a_job_list_does_not_outlive_its_test() -> None:
     forget_jobs = getattr(_view, "forget_jobs", None)
     if forget_jobs is not None:
         forget_jobs()
+
+
+@pytest.fixture(autouse=True)
+def _a_note_told_does_not_outlive_its_test() -> None:
+    """Clear what `beeverforge/runtime/told_note.py` told of each note: it is kept by its text, and
+    the secrets it was cleaned of are the environment of the test that asked first. A tree without
+    the module (a red-first run) has nothing to clear."""
+    try:
+        from beeverforge.runtime import told_note as _told_note
+    except ImportError:
+        return
+    _told_note._told.clear()
 
 
 @pytest.fixture(autouse=True)

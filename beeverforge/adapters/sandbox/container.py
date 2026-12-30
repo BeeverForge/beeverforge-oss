@@ -82,6 +82,7 @@ from beeverforge.adapters.sandbox.stopping import (
     own_group,
 )
 from beeverforge.observability import logs
+from beeverforge.util.causes import START_CUT, its_end
 
 log = logging.getLogger("beeverforge.sandbox.container")
 
@@ -146,6 +147,20 @@ def _container_name(project: str | None, safe_branch: str) -> str:
 
 #: How long a host command may take before `_host` gives up on it (`subprocess.TimeoutExpired`).
 _HOST_TIMEOUT = 120
+#: The most characters of docker's or git's own words an error of this box quotes, the END kept: the
+#: reason comes last, after every layer that was pulled. They were cut at 300, inside a word, before
+#: anything kept them, so the "whole" reason of a job that failed ended there too. Under
+#: `contracts/run.py::FAILURE_MAX`, which leaves room for the sentence around them.
+SAID_MAX = 4000
+
+#: How long the pull of an absent image may take, with a credential or without one.
+_PULL_TIMEOUT = 900
+
+
+def _in_its_words(said: str) -> str:
+    """What docker or git said, as an error of the box quotes it: `SAID_MAX` characters, the end
+    kept, and the start that was dropped marked where it was."""
+    return its_end(said, SAID_MAX, mark=f"{START_CUT} ")
 
 
 def _host(cmd: list[str], timeout: int = _HOST_TIMEOUT,
@@ -197,7 +212,7 @@ def _unread(out: str, served: Sequence[str], what: str) -> RuntimeError:
         return gitowner.Refused(what, "git said nothing more")
     if served:
         return gitowner.Refused(words, detail=what)
-    return RuntimeError(f"{what}: {words[:300]}")
+    return RuntimeError(f"{what}: {_in_its_words(words)}")
 
 
 def _served_by_its_owner(remote_url: str | None,
@@ -834,22 +849,44 @@ class ContainerSandbox(SandboxAdapter):
         return target
 
     def _pull_if_absent(self) -> None:
-        """Pull the image with the project's pull credential when the daemon does not hold it.
+        """Pull the image, in a step of its own, when the daemon does not hold it.
 
-        ONLY WHEN IT IS ABSENT, which is exactly when `docker run` would have pulled it — so a
-        project that declares a credential runs the same image it ran before, and the tag a proof
-        was taken against does not move under it (ADR-0037 D5). RAISES naming the registry
-        reference, never the secret, before anything else is created."""
-        if self.pull_credential is None:
-            return
-        if _host(["docker", "image", "inspect", self.image])[0] == 0:
-            return
-        from beeverforge.adapters.sandbox.pull import pull
+        ONLY WHEN IT IS ABSENT, which is exactly when `docker run` would have pulled it — so the
+        tag a proof was taken against does not move under a project (ADR-0037 D5). WITH THE
+        PROJECT'S PULL CREDENTIAL when it declares one; WITHOUT ONE, by the docker client as it
+        stands (its own login, as `docker run` uses). Either way under `_PULL_TIMEOUT`, never
+        `docker run`'s `_HOST_TIMEOUT`: a new image is a gigabyte, and a limit that cancels the pull
+        leaves it absent for the next try. RAISES naming the image, that the pull did not finish and
+        what to do, never the secret, before anything else is created: `DaemonTimedOut` when it ran
+        out of time, which holds the job instead of pulling again for as long."""
+        try:
+            if _host(["docker", "image", "inspect", self.image])[0] == 0:
+                return
+            if self.pull_credential is None:
+                rc, said = _host(["docker", "pull", "--quiet", self.image], timeout=_PULL_TIMEOUT)
+                pulled, whose = rc == 0, ""
+            else:
+                from beeverforge.adapters.sandbox.pull import pull
 
-        pulled, said = pull(self.image, self.pull_credential)
+                pulled, said = pull(self.image, self.pull_credential, timeout=_PULL_TIMEOUT)
+                whose = (" with the project's pull credential "
+                         f"`{self.pull_credential.reference}`")
+        except FileNotFoundError:
+            raise RuntimeError(f"the box image {self.image!r} could not be looked for: docker is "
+                               "not installed in this environment; install its client, then "
+                               "resume.") from None
+        except subprocess.TimeoutExpired as exc:
+            if "pull" not in exc.cmd:
+                raise
+            raise DaemonTimedOut(
+                f"the pull of the box image {self.image!r} did not finish within {_PULL_TIMEOUT} "
+                f"s, so no work began; pull it where the worker's daemon runs (`docker pull "
+                f"{self.image}`), then resume.", name=self.image) from None
         if not pulled:
-            raise RuntimeError(f"could not pull the box image {self.image!r} with the project's "
-                               f"pull credential `{self.pull_credential.reference}`: {said}")
+            raise RuntimeError(
+                f"the pull of the box image {self.image!r}{whose} did not finish, so no work "
+                f"began: {_in_its_words(_redact(said))} — check that the daemon answers, that "
+                "the image exists and that this login may read it, then resume.")
 
     def _passthrough(self) -> dict[str, str]:
         """`{name: value}` of what crosses into the box right now: the harness defaults plus this
@@ -994,6 +1031,9 @@ class ContainerSandbox(SandboxAdapter):
 
             if not remote_url or _is_this_repo(remote_url, repo_path):
                 rules_commit = rules_at_fork(host_clone, base_branch, branch)
+        # A FRESH BRANCH ALWAYS HAS ITS `base_commit`, forge named or not. One brought back with no
+        # forge named has none: the clone's own base may be older than the one it stands on.
+        stands = base_commit or (rules_commit if remote_url else None)
 
         cname = _container_name(self.project, safe)
         # A LEFTOVER WEARING OUR NAME IS DEBRIS, NOT A NEIGHBOUR (#165). The worker dying under an
@@ -1058,7 +1098,8 @@ class ContainerSandbox(SandboxAdapter):
             # produced a Workspace that looked fine while every later `docker exec` landed in
             # SOMEBODY ELSE'S container: another client's checkout, cache and network.
             raise RuntimeError(
-                f"could not start the box {cname!r} (docker run exited {rc}): {out.strip()[:300]}"
+                f"could not start the box {cname!r} (docker run exited {rc}): "
+                f"{_in_its_words(out)}"
                 + _NO_INIT_BINARY * any(w in out for w in ("init binary", "catatonit")))
         # A PROJECT THAT CHOSE THE MACHINE'S IDENTITY IS HANDED A TOKEN AND NOT THE IDENTITY
         # (#1236): the box is cut off from the metadata endpoint before anything runs in it, and
@@ -1089,7 +1130,7 @@ class ContainerSandbox(SandboxAdapter):
         # orchestrator sees it (the bind-mounted clone) — what host-side readers must use.
         return Workspace(path=Path(_WORKDIR), host_path=host_clone,
                          branch=branch, base_branch=base_branch, base_commit=base_commit,
-                         rules_commit=rules_commit,
+                         rules_commit=rules_commit, bases=(stands,) if stands else (),
                          lease=_lease_of(host_clone, branch, checkout_existing))
 
     #: What git says when the global config it was asked to write cannot be written - the only
@@ -1601,12 +1642,12 @@ class ContainerSandbox(SandboxAdapter):
         with said_of_the_rebase():
             target, ambient_env = self._push_door(remote_url)
             with self._frozen(workspace.branch) as git_dir:
-                status, commit = rebase_in_the_hosts_own_repository(
+                status, commit, onto = rebase_in_the_hosts_own_repository(
                     git_dir=git_dir, branch=workspace.branch, base=base, target=target, run=_host,
                     redact=_redact, ambient_env=ambient_env)
             if status == "rebased":
-                bring_the_workspace_to(commit, sandbox=self, workspace=workspace, git_dir=git_dir,
-                                       redact=_redact)
+                bring_the_workspace_to(commit, sandbox=self, workspace=workspace, onto=onto,
+                                       git_dir=git_dir, redact=_redact)
         return status
 
     def cleanup(self, *, workspace: Workspace) -> None:

@@ -289,8 +289,9 @@ is not described here.
     deployment's map confines anyone.
     A person's id is their `email` claim (`BEEVERFORGE_OIDC_ID_CLAIM` names another;
     `BEEVERFORGE_OIDC_GROUPS_CLAIM` names the groups claim, default `groups`;
-    `BEEVERFORGE_OIDC_SCOPES` the scopes asked for, default `openid profile email`). Spell it the
-    same way in `admins` and `product.admins`. **An `email` id must be one the provider marked
+    `BEEVERFORGE_OIDC_SCOPES` the scopes asked for, default `openid profile email`;
+    `BEEVERFORGE_OIDC_THEME_CLAIM` the claim with the theme the person chose, read only when set).
+    Spell the id the same way in `admins` and `product.admins`. **An `email` id must be one the provider marked
     verified** (`email_verified`): assigning the application gates who may *enter*, not which
     address an admitted person claims, and on a directory that admits self-asserted addresses —
     guest identities on Entra, self-registration on Keycloak, a database connection on Auth0 —
@@ -398,7 +399,9 @@ environments: {}          # map of name → target; e.g. {staging: {...}, prod: 
 
 # Bounded gate repair (ADR-0001 D-12). When one of YOUR gates fails, the executor gets this many
 # fix attempts before the card is handed to a human. Default 5; 0 disables. The cost ceiling and
-# the effort budget end the repairs earlier.
+# the effort budget end the repairs earlier. A gate that only reached its time names no failure to
+# fix, so when every red gate did, the card stops at once and says which setting gives it more
+# (`timeouts.gate_minutes`, or the gate's own `timeout_minutes`).
 repair_max_attempts: 5
 
 # Bounded review-repair (ADR-0006). A criterion the review reads as not met earns this many
@@ -545,6 +548,10 @@ docs:
 | **constraints** | inviolable rules | each record inlined up to 8,000 characters, the deployment's prompt budget (`BEEVERFORGE_PROMPT_BUDGET`, default 160,000 bytes) filled newest first; every record not inlined, or cut, is named by path in the prompt | "money is Decimal", "writes emit an event" |
 | **guidelines** | house rules, small | inlined in the prompt, and the first thing the budget keeps; one that does not fit is named by path | "reads go through the cache layer", "100% coverage" |
 | **architecture** | large design docs | an index; read in full on demand | "docs/architecture/realtime-events.md — the WS push topology" |
+
+A client outside the core reads the `docs.guidelines` documents with
+`GET /api/v1/product/{project}/guidelines` ([the front-end API](reference/the-front-end-api.md)), so
+a tool that writes the project's cards can follow them too.
 
 **The `constraints` glob names files, read the same by every reader.** `docs/adr/**` — or the
 folder itself, `docs/adr` — names every file under `docs/adr/`, nested folders included;

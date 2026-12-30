@@ -16,6 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml
 
 from beeverforge.product.evaluation.run import SPEAKERS
 from beeverforge.roles import session
@@ -26,6 +27,7 @@ ADAPTER = ROOT / ".bvl" / "product-role.py"
 WORKFLOWS = ROOT / ".github" / "workflows"
 BASELINE = ROOT / "tests/fixtures/evaluation/results/2026-12-25T141929Z-tidewater.json"
 CONTEXT = {"fixture": "tests/fixtures/evaluation/tidewater"}
+SALTMARSH = {"fixture": "tests/fixtures/evaluation/saltmarsh"}
 QUESTION = "How long does a customer have to pay an invoice?"
 PROPOSAL = {"title": "Pay later", "why": "they asked", "must_be_true": ["an invoice waits"]}
 _CLAUDE = """#!{python}
@@ -116,6 +118,25 @@ def test_the_answer_is_the_roles_own_and_every_call_is_told_in_order(adapter, cl
     assert saw["message"].endswith(f"{SPEAKERS[audience]} writes.]\n{QUESTION}")
 
 
+def test_the_product_that_is_asked_about_is_the_one_the_suite_names(adapter, claude):
+    """Saltmarsh is a product right after an import, and its case prepares nothing."""
+    seen = claude("Thirty days.", ("look", {"do": "requirement", "number": 3}),
+                  ("requirement", {"do": "agree", "requirement_number": 3}))
+
+    got = adapter.ask(QUESTION, {"audience": "client"}, [], SALTMARSH)
+
+    assert got["answer"] == "Thirty days." and got["warnings"] == []
+    assert [(c["tool"], c["status"], c["simulated"]) for c in got["calls"]] == [
+        ("look", "ok", False), ("requirement agree", "refused", True)]
+    saw = seen()
+    assert "The product is saltmarsh." in saw["message"]
+    read, written = (result["content"][0]["text"] for result in saw["told"])
+    assert "Allergen labels" in read and written == "Nothing was done."
+    said, other = (adapter.describe(c)["settings"] for c in (SALTMARSH, CONTEXT))
+    assert said["fixture"] == SALTMARSH["fixture"]
+    assert said["fixture_sha256"] != other["fixture_sha256"]
+
+
 def test_a_tool_that_writes_gives_what_was_prepared_and_never_runs(adapter, claude, monkeypatch):
     def ran(*_a, **_k):
         raise AssertionError("a tool that writes ran")
@@ -203,15 +224,18 @@ def test_another_harness_is_not_described_as_if_its_tools_were_known(adapter, mo
         adapter.describe(CONTEXT)
 
 
-@pytest.mark.parametrize("tool, values, status, holds", [
-    ("find", {"do": "documents", "text": "invoice numbers"}, "ok", "REQ-0009"),
-    ("find", {"do": "documents", "text": "zzqx"}, "empty", "Nothing found"),
-    ("look", {"do": "overview"}, "ok", "REQ-0001"),
-    ("look", {"do": "requirement", "number": 9}, "ok", "REQ-0009"),
-    ("card", {"do": "queue", "cards": ["#1"]}, "refused", "Nothing was done."),
+@pytest.mark.parametrize("context, tool, values, status, holds", [
+    (CONTEXT, "find", {"do": "documents", "text": "invoice numbers"}, "ok", "REQ-0009"),
+    (CONTEXT, "find", {"do": "documents", "text": "zzqx"}, "empty", "Nothing found"),
+    (CONTEXT, "look", {"do": "overview"}, "ok", "REQ-0001"),
+    (CONTEXT, "look", {"do": "requirement", "number": 9}, "ok", "REQ-0009"),
+    (CONTEXT, "card", {"do": "queue", "cards": ["#1"]}, "refused", "Nothing was done."),
+    (SALTMARSH, "find", {"do": "documents", "text": "allergen"}, "ok", "REQ-0003"),
+    (SALTMARSH, "look", {"do": "overview"}, "ok", "Requirements: 3 in all"),
+    (SALTMARSH, "look", {"do": "requirement", "number": 3}, "ok", "imported from"),
 ])
-def test_one_tool_is_called_with_no_model(adapter, tool, values, status, holds):
-    got = adapter.call(tool, values, CONTEXT)
+def test_one_tool_is_called_with_no_model(adapter, context, tool, values, status, holds):
+    got = adapter.call(tool, values, context)
 
     assert got["status"] == status and holds in got["text"]
 
@@ -248,3 +272,31 @@ def test_the_pipeline_asks_the_model_of_the_recorded_baseline(adapter, monkeypat
     said, recorded = adapter.describe(CONTEXT), json.loads(BASELINE.read_text())["role"]
 
     assert (said["client"], said["model"]) == (recorded["harness"], recorded["model"])
+
+
+def test_the_pipeline_of_saltmarsh_is_tidewaters_and_a_push_asks_no_model():
+    """What is held above, and in the tests of the delivery reviewer, of the installation, the
+    model and the credential of one is held of the other. A push only shows the lab the role."""
+    def read(suite: str) -> tuple[dict, dict, dict]:
+        whole = yaml.safe_load((WORKFLOWS / f"bvl-product-role-{suite}.yml").read_text())
+        job = whole["jobs"]["evaluate"]
+        return whole, job, {step.get("name"): step for step in job.pop("steps")}
+
+    (whole, job, steps), (other, other_job, others) = read("saltmarsh"), read("tidewater")
+
+    # YAML reads the key `on` as a yes
+    paths = [".bvl/product-role.py", ".github/workflows/bvl-product-role-saltmarsh.yml"]
+    assert whole.pop(True) == {"workflow_dispatch": None, "push": {"paths": paths}}
+    assert all((ROOT / path).is_file() for path in paths)
+    assert job.pop("if") == ("github.event_name != 'push' || "
+                             "github.ref_name == github.event.repository.default_branch")
+    the_round = steps["Run the round"]
+    only_shows = "${{ github.event_name == 'push' && '--check' || '' }}"
+    assert the_round["run"].rstrip().endswith(f" {only_shows}")
+    the_round["run"] = the_round["run"].replace(f" {only_shows}", "").replace(
+        "Saltmarsh", "Tidewater")
+    del other[True], whole["name"], other["name"]
+    # the lab's own program, which each pipeline takes by its digest
+    fetched = [each.pop("Fetch the runner of the lab")["run"] for each in (steps, others)]
+    assert all("| sha256sum --check" in run for run in fetched)
+    assert (whole, job, steps) == (other, other_job, others)

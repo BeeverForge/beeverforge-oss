@@ -7,6 +7,251 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.4.5 (2026-12-30)
+
+### Fixes
+
+- A job kept from before a project moved tracker, whose reference cannot name a ticket of the present one (a number asked of Jira), is told apart from a ticket that could not be read: it is logged once per process and reference, without a traceback, and it leaves the attention list instead of staying as open work (#1741).
+- A listing of a shared board's card claims on GitHub reads each claim's tag once, from the tag object the listing already names, and reads up to eight together, so the doctor's claims line no longer grows one claim after another (#1746).
+- A box proof of a project registered by a clone URL starts from the manifest's base branch read from the forge, as a job does, instead of failing when that branch is not the repository's default branch (#1747).
+- A test no longer leaves `beeverforge-metrics.db` in the checkout: the onboarding cost test keeps its store in its own temporary directory, a guard fails any test that leaves one, and `.gitignore` covers the default name (#1748).
+- The board's Done window, read as every delivered card, says how many delivered cards the project's current tracker does not hold, and that they were delivered before its tracker changed, instead of counting them with no way to reach them. A read that could not see every closed card says no such number, and a card the tracker still holds is never counted in it, on the floor's board and on the product area's (#1749).
+- The product role is handed a card's comments up to 3,000 characters each, and when a comment is longer, or older comments are left out, a line says how many characters or comments and where to read them on the card, instead of cutting a person's words with no mark (#1751).
+- A knowledge map's manifest is kept within the size its reader accepts (the gaps that do not fit go to `okf.gaps-<n>.yaml` beside it, none dropped), a manifest already over that size is read and written back split, and the operators are told, once with the reason, when a refresh cannot renew the descriptions (#1752).
+- A pytest run an agent starts with workers is no longer refused in the box when the project's own conftest deletes every BEEVERFORGE_ variable: a worker is part of the run that started it, the run's mark is set again before the workers start, and a test's own pytest is bounded as before. The core's test isolation keeps the names the platform sets in a box (#1753).
+- **A file the product role files while it answers is no longer read out in the chat.** The reading the platform makes of the file (its summary and decisions, as raw text) appeared in the chat as the role's own words. It is kept with the document as before, and only the role's own answer is shown as it is written (#1756).
+- **A file attached to a message reaches the product role only when the message is sent.** Until then it is its person's alone: it is not listed with the conversation's files, no turn is handed it and the role cannot file it, and removing it erases it. A file attached and never sent is erased after 24 hours, or the time set in `BEEVERFORGE_ATTACHMENT_DRAFT_HOURS` (#1757).
+
+### Security
+
+- **A job's note no longer shows a credential.** A job that fails is held with a note that quotes the start of the error, and a tool that fails can print its own command line, with a token or the password of an address in it. Only the job's own page withheld it (#1754).
+
+  - The note was shown as it was written in the job list, the inbox, the attention list and the live streams, to whoever may read the project's jobs. It was also written on the card, in the card's record and in the job's journal, and sent to the project's channel.
+  - It now reads `[credential withheld]` in all of them, also where the note was cut in the middle of a credential.
+  - The same holds for the details a stop carries beside its note, such as the question it asks: in those reads, in the card's record and in what the Tech Lead's model is asked.
+  - **What to do:** what was already written stays as it is. Read what the factory wrote on the cards whose job failed past its retries or whose pull request could not be opened, and in the channel. If a credential is there, replace it at whoever issued it, and then delete the message.
+  - A job's detail also says `failure_cut: true` when the start of what docker or git said was dropped, and `failure: null` for a job that was cancelled or that the engine ended.
+- **The core's log no longer holds a credential that a request carried in its address.** The core wrote the address of every request and socket whole, so a credential sent as `?token=` was in its log in the clear. The panel opened its live stream that way, so on a deployment with sign-in the log of an earlier version can hold the credential of everybody who opened the panel. It is now written `token=***`, in both log formats, with the rest of the line as it was. What an invitation's link, a sign-in on its way back and a preview's link carry is left out the same way, and so are the `Cookie` and `Authorization` headers that `BEEVERFORGE_LOG_LEVEL=DEBUG` writes (#1758).
+
+  The upgrade does not clean lines already written, and a credential in one is good until it ends. After upgrading:
+  - Look at who can read the core's log, and at every place it is sent to or copied (a log store, a backup, a support bundle). Delete what was kept, or limit who reads it.
+  - Replace every credential set in `BEEVERFORGE_PANEL_TOKEN(S)`, `BEEVERFORGE_PRODUCT_TOKEN(S)`, `BEEVERFORGE_BOARD_TOKEN(S)` and `BEEVERFORGE_PRODUCER_TOKENS`, and start the core and the worker again.
+  - End the sessions of people registered by invitation, which last 30 days: `beeverforge people list` names them, `beeverforge people revoke <id>` ends every session a person holds and takes their registration off, and `beeverforge people invite <id>`, with the same options as before, lets them back in. Signing out ends that browser's session alone. The last person registered is not revoked while none of the variables above is set.
+  - With `BEEVERFORGE_IDENTITY=oidc` there is no session in the core to end: a credential is the identity provider's token and is good until it expires, which the provider's settings decide.
+  - If a proxy of your own stands in front of the panel or the core, have its log leave the query out too.
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.4
+
+No pull request merged since v0.4.4 closes an issue of this repository.
+
+### Merged since v0.4.4
+
+- #1744 After a project moves from GitHub issues to Jira, its old jobs are asked of Jira by number every minute and stay listed for ever
+- #1746 The doctor reads a shared board's card claims together, each tag once
+- #1747 A box proof fails when the manifest's base branch is not the repository's default branch
+- #1750 A test leaves beeverforge-metrics.db in the checkout, and a card built after it commits the file
+- #1749 The board's Done window counts the cards a project delivered under its earlier tracker but cannot list them
+- #1751 People's words reach the roles cut with no mark: a card's comments at 600 characters, the conversation behind a requirement at its last 3,500, and three more (a) [auto-split of #BOSS-95]
+- #1752 A knowledge map stops being renewed once its own manifest passes the size the reader accepts, and nobody is told
+- #1754 The note of a held or ended job carries no credential, wherever it is read
+- #1756 The reading of a file the product role files while it answers is shown in the chat as the role's own words
+- #1757 A file attached in the chat reaches the product role before the person sends the message
+- #1758 The core's log names no credential that a request carried in its address
+- #1753 An agent's own test run with workers is refused in the box when the project's conftest clears BEEVERFORGE_ variables
+
+## 0.4.4 (2026-12-30)
+
+### New behaviour
+
+- **The API answers a project's own guidelines.** `GET /api/v1/product/{project}/guidelines` returns the documents the project's manifest names in `docs.guidelines`, each with its text, and the commit of the base branch they were read at, so a tool that writes the project's cards can follow the rules its builder and its reviewer follow (#1724).
+
+  - A document that is missing, unreadable or outside the repository is listed with the reason, and the others are still returned.
+  - A document longer than 64,000 characters, or one that would take the answer past 800,000 bytes, is listed with its size and without its text.
+  - When the base branch cannot be told, the answer is a 503 that says how to settle it: declare `base_branch` in the manifest on that branch, or name the branch in `tracker.options.base_branch`.
+- **A front end reads the arms of the knowledge map's comparison from the core.** `GET /api/v1/vocabulary` carries `knowledge_arms`: each arm a ticket's cost is compared by, in order, with its label, what it says about the ticket, and its part in the comparison (`treatment`, `control` or `baseline`) (#1732).
+
+  - `off` is explained by both of its reasons: the project turns the map off, or the experiment chose the ticket to run without it.
+  - The control of a comparison is the first control of the list that has tickets, as `knowledge_ab` in `GET /api/v1/metrics` picks it. The numbers there do not change.
+- **A deployment can say how its panel presents itself.** `GET /api/v1/whoami` may now carry the features this deployment does not offer (`not_offered`, and `shell_remedy`, the sentence that takes the place of a command), its name (`deployment_name`), the page to go back to (`return_to`), what signing out ends (`logout_ends`), and the `theme` and `language` the person chose where they sign in. Each is left out where nobody said it, and none changes what anybody may do (#1735).
+
+  - The operator sets them with `BEEVERFORGE_PANEL_NOT_OFFERED`, `BEEVERFORGE_PANEL_SHELL_REMEDY`, `BEEVERFORGE_PANEL_DEPLOYMENT_NAME`, `BEEVERFORGE_PANEL_RETURN_TO`, `BEEVERFORGE_PANEL_LOGOUT_ENDS` and `BEEVERFORGE_OIDC_THEME_CLAIM`. `beeverforge doctor` names a value it cannot use, which is never served.
+  - **A deployment with a sign-in page gains fields on upgrade, with nothing set**: `logout_ends`, which is `this_session` because that is all the core's sign-out ends, and, with `oidc`, `language` where the provider's token carries a `locale` the core can read.
+  - A deployment with no sign-in page and none of these settings answers the same bytes as before.
+  - What the panel draws from these fields comes with a later release of the panel.
+- **A job that failed says its whole reason.** The note of a job held after its retries quotes the first 150 characters of the error, which often ended inside the name of the image or the command that was the answer. The job's detail, `GET /api/v1/jobs/{project}/{issue}/detail`, now gives the whole text as `failure`, for a held job and for one that ended, with credentials withheld; `failure_cut` says when only the end of a very long one was kept (#1737).
+
+  - A note that has to be cut ends between two words.
+  - What Docker or git said of a box that could not start is kept up to 4,000 characters, its end first. It was cut at 300 before anything kept it.
+  - A job that ended before this version, by a skip, kept no whole reason: its `failure` is `null`.
+
+### Fixes
+
+- **The doctor answers sooner on a project registered by its address.** `beeverforge doctor` asked the remote where the project's branch is about a dozen times in one run, and a deployment signed in as a GitHub App minted another token before each. One run now asks once for each repository and branch and signs in once. The next run asks again, so an answer is never older than its run, and jobs read as they did (#1727).
+
+  **The variables the platform reads are worked out once per installed version.** A deployment whose credential store cannot list what it holds waited more than ten seconds in each process for that list, which the doctor needs and which decides the variables an add-on may not claim. It is now kept beside the installed package's compiled code, built into the images, and used only while every source file is exactly the one it was derived from. An installation that can write nothing there works it out in each process, as before.
+- **A pull request keeps its checks and its review on a forge that limits the description.** On Azure Repos, which accepts 4,000 characters, a card with a long objective opened a pull request cut in the middle of its checks: what the last ones took and counted was missing, and so was the review. The objective now gives way first, with a line saying that the card has all of it (#1729).
+
+  **A check's long command is shown by its beginning in the pull request.** The whole command is in the project's manifest. The platform's own credential scan alone took a fifth of what Azure Repos accepts.
+- **A cut objective leaves nothing open above the checks.** On a forge that limits the description, an objective cut inside a folded `<details>` block, or in the middle of a tag, could fold the checks and the review away or take them into the tag. The block is now closed and the half-written tag dropped (#1730).
+- **The hourly round leaves a card another deployment holds where it is.** On a project that shares its board, a card in a work column with no job in this deployment's engine was moved back to the backlog even when another deployment held its claim and was building it. The round now reads the claim: a card held elsewhere stays and the answer names the holder, also once its pull request is open or merged, when the round no longer finishes the card in the holder's place; and a claim that cannot be read leaves the card too. A card with no claim, or only this deployment's own, is moved as before; a project that does not share its board reads no claim. Sending such a card back to the queue moves nothing here either (#1733).
+- **A failed check says why it failed.** The merge gate said that a check "is failing" and left the reason on the forge. Its sentence now quotes what the forge says of the check, and so does the question a person is asked when a required check has no log a repair could act on. The panel's read of a job carries the same reason for each failed check, in `ci_checks` (#1734).
+
+  - A check that never started, because the account is locked, no runner took it or a newer run replaced it, is said to be that and is no longer called failing.
+  - The reason is one line, with credentials and markup taken out. When there is none, the panel's read says whether the forge gives none, could not be read, or cannot be asked.
+  - GitHub is asked once, and only when a check failed. On Azure DevOps the reason is not read, and `beeverforge doctor` says so.
+- **The first job after an update pulls the new sandbox image in a step of its own.** A project with no pull credential left the pull to `docker run`, whose 120-second limit cancelled it and left the image absent for the next try. An absent image is now pulled first, under the same limit as a pull with a credential, and a pull that fails or runs out of time stops the job naming the image and what to do next, rather than sending the person to `docker info` (#1738).
+- **A JavaScript test named by Jest's full name is found where it is written.** A name made of the describe titles and the test title joined by spaces was looked for as one line of the file, where the titles are on different lines, so the test was read as missing and a card proven by such tests was never merged by the auto policy. The look now also reads the file's nested `describe`/`it`/`test` blocks and finds the name when the chain of titles makes it; a title that is not written, or is written under other describes, is still missing. The names with ` > `, ` › `, `::` and dots are read as before. Two layouts are still read as missing: the tests of a table (`test.each`), and a block written whole on one line inside another (#1740).
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.3
+
+No pull request merged since v0.4.3 closes an issue of this repository.
+
+### Merged since v0.4.3
+
+- #1724 The API answers a project's own guidelines
+- #1727 One doctor run asks a remote once, and the names the code reads are derived once per version
+- #1729 A long objective leaves room for the checks and the review
+- #1730 A cut objective leaves nothing open above the checks
+- #1732 The arms of the knowledge map's comparison are in the vocabulary
+- #1734 A failed check says why it failed, and one that never started is not called failing
+- #1735 A deployment says how its panel presents itself, and whoami carries it
+- #1736 The project's own test gate has 120 minutes
+- #1737 A job that failed says its whole reason, and a cut reason ends at a word
+- #1733 The hourly round leaves a card another deployment is building where it is
+- #1739 The project's own test gate runs its unit tests with four workers
+- #1738 The first job after an update pulls the new sandbox image in a step of its own
+- #1740 A JavaScript test named by Jest's full name is read as missing, so its card never merges by itself
+
+## 0.4.3 (2026-12-29)
+
+### New behaviour
+
+- **Correcting what a card asks for keeps its acceptance criteria.** When only the description of a request or a defect is corrected, its criteria, how each is proven and its other sections stay as they were, and the reply and the note on the card say so. Until now they were removed with the old text, even when the person had agreed them (#1706).
+
+  - A correction that brings its own criteria replaces them, and one that is still there word for word keeps its proof.
+- **A change asked for at the merge goes in by itself when its new review approves it.** With `merge_policy: auto`, when a person or the Tech Lead's session asks in words for one more change on a card that waits at its merge, the factory makes it and a new automatic review reads the whole change again, told what was asked. If it approves it, that commit goes in and nobody is asked. Before, the merge stayed a person's whatever the review said (#1710).
+  - Still a person's: what the new review leaves to a person, a change that was asked for and not made, a change made from the comments left on the pull request (asked for that way, or handed to the pass beside the words because somebody left them open there), and a Merge a person gave.
+  - Not changed where the forge merges what the branch holds instead of the commit that was read (a base that requires no build, a merge queue): there the merge after any pass stays a person's, as before.
+  - A card that was already waiting at its merge after a change asked for, when this version is installed, goes on as it was: a person merges it.
+- **Each run of a project's check leaves its evidence.** On the pull request, each line under `## Validations` now ends with how long the check took, the time it had and the tests its output counted, for example `took 12 min 04 s of its 60 min · 122 tests: 120 passed, 0 failed, 2 skipped`. The same figures are in the job's journal, on each `validation` event (`gate`, `passed`, `advisory`, `seconds`, `limit_seconds`, `tests`), and in the metrics store as `gate_run` rows: one row per run, repairs included ([reference/metrics.md](docs/reference/metrics.md)) (#1716).
+  - The counts are read from the summary that pytest, `dotnet test`, jest and vitest print. A check whose output holds no such summary says `no test counts in its output`; nothing is guessed, and a figure the tool did not give is left out.
+  - A pytest run that leaves tests out by a selection (`-k`, `-m`) is counted by the tests it was to run, and the line says how many were deselected.
+  - A check that could not run keeps its line as it was and leaves no row.
+  - The rows are written when an attempt ends and when the job ends, so the checks of a later repair or of a change asked for are there too. They need a store that can write a row only if its key is absent (`sqlite`): with `otel` or `null` there are none, and the journal still holds every run.
+  - `gate_run` rows stay in the deployment's own store: they are not forwarded to a collector.
+  - What a reviewer and a builder are told about a check does not change.
+- **A front end signed in for the product area can learn what this core answers, and who may add a project is told before there is one.** `GET /api/v1/version` answers a credential for the product area alone with `version` and `reads`, where it refused it before; the image, the engine's address and the add-ons are still told only to a credential that reaches the floor. `GET /api/v1/may` with no project now also answers `project_add`, `project_init` and `product_start` (#1717).
+- **A waiting question says which action its answer takes.** Each entry of `pending` in `GET /api/v1/messages/{project}` carries `action` and, when the decision depends on one card, `issue`, so a front end can ask `GET /api/v1/may` before it offers the buttons. What an answer is allowed to do has not changed (#1718).
+- **A project's checks are told the commit their branch is based on.** Every `validate:` command of a job, and the coding agent, now has `BEEVERFORGE_BASE_COMMIT`: the commit the branch was cut from, and the base's new commit after the job was rebased or the base was merged in. A test command that picks its tests from the change can measure it with `git diff "$BEEVERFORGE_BASE_COMMIT"`. Measured from `origin/<base>`, the change included the base's own new commits whenever the base advanced while the job ran, so such a command ran far more tests than the change needed and could reach its time limit (#1722).
+  - The variable is not set in `box prove`, in a check run on the base for comparison, in `setup:` and `test_inventory:`, or when the base is not known. A command that reads it should run everything then ([reference/configuration.md](docs/reference/configuration.md)).
+  - Nothing changes for a command that does not read it.
+
+### Fixes
+
+- **A check that only ran out of time no longer costs a repair.** When every check that did not pass was stopped by its time limit and none named a failure, the card stops after the first run and says how long the check had and which setting gives it more. Until now the builder was asked for a repair first, and all the checks ran again (#1707).
+- **The Tech Lead can remove and rename a file on its bench.** When it takes a change to mend it by hand, it could write and edit files and had no way to take one away or to give it another name. A mend that needed one file gone (a record written twice under the same number, a file that only one side of a conflict keeps) could not be finished by it, and the card waited for a builder's pass or for a person. Two tools do it now, `remove_from_bench` and `move_on_bench`: one file at a time, and only inside the bench of the card it took (#1720).
+  - Refused, with nothing touched: a path outside the bench or through a symbolic link, a folder, git's own files, a pipeline definition, the project's own file for the factory and a policy file; and a move onto a path that exists or that git ignores.
+  - `hand_in` does not change. It carries the removal like any other edit, the review reads what was pushed, and a test taken away is written on the card as a test the Tech Lead's own hand changed.
+  - The two cost no try and write nothing on the card. The Tech Lead's instructions page is as it was.
+- **A job waits for a credential store that cannot be reached instead of ending.** When the store of a forge, tracker, agent or other credential raised while it restarted, the job took that for a refusal and stopped, losing its last step after hours of work. It now asks again for up to five minutes (`BEEVERFORGE_CREDENTIAL_STORE_WAIT`, in seconds) and goes on when the store answers; past that it stops with a sentence that says the store could not be reached. Nothing else is used in the credential's place meanwhile, a token still inside its lifetime is used without waiting, and a store that refuses the credential still ends the read at once (#1721).
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.2
+
+- #1707 A gate that only ran out of time still costs a repair pass and a second full run (pull request #1708)
+- #1706 Correcting a card's description removes its acceptance criteria and their proofs (pull request #1709)
+
+### Merged since v0.4.2
+
+- #1708 #1707: A check that only ran out of time costs no repair, issue #1707
+- #1709 #1706: Correcting what a card asks for keeps its acceptance criteria, issue #1706
+- #1716 Each run of a project's check leaves its time, its limit and its test counts
+- #1710 A change asked for at the merge is read again whole, and that review decides
+- #1720 The Tech Lead can remove and rename a file on its bench
+- #1717 Who may add a project is answered before there is one, and a product credential learns which reads there are
+- #1718 A waiting question names the action its answer takes, and the card it depends on
+- #1721 A job waits for a credential store that cannot be reached
+- #1722 A job's checks are told the commit their branch is based on
+
+## 0.4.2 (2026-12-28)
+
+### New behaviour
+
+- **The integration contract attached to a release is written one entry a line.** `integration-contract.json` holds the same keys and values as before and is larger, so a script that compares the file byte by byte sees a difference once (#1699).
+
+### Fixes
+
+- **Jira cards remain readable when a heading has malformed attributes.** BeeverForge keeps the heading text and reads the sections that follow (#1672).
+- **Delivery updates look up their cards in one read of the board.** BeeverForge now finds the card titles and the split cards together, reducing the time it takes to prepare an update on a large board (#1681).
+
+### Security
+
+- **Rebuilt sandboxes include uv 0.13.4 and pnpm 10.34.5.** uv removes the emSign ECC Root CA - G3 certificate from its bundled trust store after the compromise of intermediate keys. pnpm fixes how it handles package paths during installation (#1678).
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.1
+
+- #1694 An evaluation kept outside this repository can ask the product role, in a pipeline that a person starts (pull request #1695)
+- #1704 The product role is evaluated over the product that was just imported, in a pipeline that a person starts (pull request #1705)
+
+### Merged since v0.4.1
+
+- #1695 #1694: An evaluation kept outside this repository can ask the product role, issue #1694
+- #1672 Keep Jira cards readable when heading attributes are malformed
+- #1641 Fix the checkout and pip setup order in contributor onboarding
+- #1678 Update sandbox uv and pnpm to patched releases
+- #1681 Read the board once when preparing delivery news
+- #1699 The integration contract is written one entry a line
+- #1696 The nightly release waits for the BVL's review
+- #1701 CI checks the lists that end a release's notes
+- #1705 #1704: The product role is evaluated over the product that was just imported, issue #1704
+
 ## 0.4.1 (2026-12-27)
 
 ### Fixes

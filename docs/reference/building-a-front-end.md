@@ -34,8 +34,8 @@ One credential, sent in one of three ways ([section 1](the-front-end-api.md#1-cr
 | how | use it for |
 |---|---|
 | `Authorization: Bearer <credential>` | `fetch` and programs |
-| the `beeverforge_token` cookie | a page served on the core's own address |
-| `?token=<credential>` | an `EventSource` or a WebSocket, which cannot set a header |
+| the `beeverforge_token` cookie | a page served on the core's own address: its streams and sockets carry it too |
+| `?token=<credential>` | an `EventSource` or a WebSocket on another address, which cannot set a header. The core's log leaves it out; a proxy's may not |
 
 A credential may be scoped to the **floor** or the **product** area, or confined to some projects;
 outside them the answer is a 403. A deployment with no credential configured answers everybody,

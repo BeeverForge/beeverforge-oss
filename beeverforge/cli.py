@@ -28,6 +28,7 @@ from dotenv import load_dotenv
 # GitLab URL by name and wrote every axis — two doors into one registry, disagreeing about what
 # the same address means.
 from beeverforge import doors, former_names, namespace
+from beeverforge.adapters.credential_store.patience import a_job_waits
 from beeverforge.cli_refusals import speaks_plainly
 from beeverforge.contracts import JobState
 from beeverforge.deprecations import removed_in
@@ -4801,6 +4802,7 @@ def _apart(project, issue: str, key: str) -> dict[str, str]:
             **({"branch_id": named} if named else {})}
 
 
+@a_job_waits()  # a store that is away when the job reads a credential is waited for
 def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = True,
                repo_key: str = "", branch_id: str = "",
                correlation_id: str = "",
@@ -4830,6 +4832,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
         BY_THE_ATTENDED_DRIVER,
         record_conflicts,
         record_ending,
+        record_gate_runs,
         record_job,
         record_job_ending,
     )
@@ -4899,6 +4902,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
                spent_turns=getattr(result, "spent_turns", None),
                effort_budget_turns=getattr(result, "effort_budget_turns", None),
                queue_position=queue_position)
+    record_gate_runs(project=view, issue=str(issue))
     record_conflicts(project=view.name, issue=str(issue), conflicts=result.conflicts,
                      event_id=datetime.now(UTC).isoformat())
     # AND ITS ENDING ROW IN THE METRICS (#609), the one the workflow's `record_outcome` writes too

@@ -66,10 +66,11 @@ _MOVE_TIMEOUT = 300
 def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str, target: str,
                                        run: Runner, redact: Callable[[str], str],
                                        ambient_env: Mapping[str, str] | None = None
-                                       ) -> tuple[str, str]:
+                                       ) -> tuple[str, str, str]:
     """Replay `branch` of the job's repository (`git_dir`, the common git directory) onto `base`
-    as `target` holds it now. Answers `("up_to_date", "")`, `("conflict", "")`, or `("rebased",
-    <commit>)` with the commit's objects in the job's repository and no ref of it moved.
+    as `target` holds it now. Answers `("up_to_date", "", "")`, `("conflict", "", "")`, or
+    `("rebased", <commit>, <the base's commit>)` with the objects of both in the job's repository
+    and no ref of it moved.
 
     `target` and `ambient_env` are the push's door (`host_push`): the fetch reaches the remote as
     the push does. The replay reaches nothing, so it reads the host's own configuration alone
@@ -88,7 +89,7 @@ def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str,
 
         rc, _ = git(own, "merge-base", "--is-ancestor", _BASE, commit)
         if rc == 0:
-            return "up_to_date", ""
+            return "up_to_date", "", ""
         tree = scratch / "tree"
         rc, out = git(own, "worktree", "add", "-q", "--detach", str(tree), commit)
         if rc != 0:
@@ -102,12 +103,17 @@ def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str,
             # checkout goes with the scratch directory, and the job's own tree was never touched.
             unmerged_rc, unmerged = git(tree, "diff", "--name-only", "--diff-filter=U")
             if unmerged_rc == 0 and unmerged.strip():
-                return "conflict", ""
+                return "conflict", "", ""
             raise RuntimeError(f"rebase failed: {redact(out)}")
         rc, out = git(tree, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
         replayed = out.strip()
         if rc != 0 or not _OBJECT_NAME.fullmatch(replayed):
             raise RuntimeError(f"rebase failed: could not read the replayed commit: "
+                               f"{redact(out).strip()[:300]}")
+        rc, out = git(own, "rev-parse", "--verify", "--quiet", f"{_BASE}^{{commit}}")
+        onto = out.strip()
+        if rc != 0 or not _OBJECT_NAME.fullmatch(onto):
+            raise RuntimeError(f"rebase failed: could not read the commit of {base!r}: "
                                f"{redact(out).strip()[:300]}")
         # INTO THE JOB'S OBJECTS, AND NOTHING ELSE OF ITS REPOSITORY. The bundle is unpacked by
         # the host's repository with the job's `objects` as the directory it writes to, so the
@@ -124,7 +130,7 @@ def rebase_in_the_hosts_own_repository(*, git_dir: Path, branch: str, base: str,
                 f"rebase failed: could not write the replayed commits into the job's repository "
                 f"{git_dir}: {redact(out).strip()[:300]} — check that the host can write there "
                 "and the disk has space")
-        return "rebased", replayed
+        return "rebased", replayed, onto
 
 
 def bring_a_branch_in(branch: str, *, git_dir: Path, have: Iterable[str], target: str, run: Runner,
@@ -178,11 +184,12 @@ def bring_a_branch_in(branch: str, *, git_dir: Path, have: Iterable[str], target
 
 
 def bring_the_workspace_to(commit: str, *, sandbox: SandboxAdapter, workspace: Workspace,
-                           git_dir: Path, redact: Callable[[str], str]) -> None:
+                           onto: str, git_dir: Path, redact: Callable[[str], str]) -> None:
     """Move the job's branch, index and files to `commit`, by a command the box runs as the job,
     and read the branch back. Refused, with the workspace as it was, when it is not on the job's
     branch, holds a change that is not committed (as `git rebase` refuses it) or git cannot move
-    it. The box asks first and the host reads after: what a box says is no proof.
+    it. The box asks first and the host reads after: what a box says is no proof. `onto`, the
+    base's commit the branch then stands on, is added to `Workspace.bases`.
 
     `--keep` is the reset that refuses to overwrite a file rather than lose it. It judges a file by
     the times the index recorded, and the `diff` before it refreshes those, so a file a gate only
@@ -207,6 +214,7 @@ def bring_the_workspace_to(commit: str, *, sandbox: SandboxAdapter, workspace: W
         raise RuntimeError(
             f"rebase failed: {workspace.branch!r} is at {at[:12]} and not at the commit it was "
             f"rebased to, {commit[:12]} — {_off_its_branch(workspace.branch)}")
+    workspace.bases = (*workspace.known_bases, onto)
 
 
 def _off_its_branch(branch: str) -> str:

@@ -291,6 +291,16 @@ def test_githubs_search_stops_at_a_thousand_and_the_answer_says_so():
     assert why_in_part(_github(MANY).list_tickets(limit=20)) == "", "twenty were asked for"
 
 
+def test_a_limit_past_githubs_search_is_answered_in_part():
+    """GitHub's own ceiling arrived before the limit asked for: a list shorter than its limit
+    would otherwise read as every card there is."""
+    found = _github(MANY).list_tickets(limit=2_000)
+
+    assert len(found) == 1_000 and why_in_part(found)
+    assert why_in_part(_github(MANY).list_tickets(limit=1_000)) == "", "a thousand were asked for"
+    assert why_in_part(_github(400).list_tickets(limit=2_000)) == "", "there were only 400"
+
+
 def test_a_jira_search_that_names_no_way_on_is_a_part():
     found = _jira(_JiraSite(MANY, stuck=True)).list_tickets()
 

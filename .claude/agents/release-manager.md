@@ -75,8 +75,9 @@ its commit or name, and the checks that are green. Never take that step yourself
   - before the version pull request, `python3 scripts/release_notes.py preview x.y.z`, and its
     output goes into the tracking issue as it is;
   - in the final's version pull request,
-    `python3 scripts/release_notes.py assemble x.y.z --date <the release date>`, whose output is
-    that pull request's body;
+    `python3 scripts/release_notes.py assemble x.y.z --date <the release date> --merged <file>`,
+    whose output is that pull request's body. docs/RELEASING.md, "The version pull request", has
+    the command that writes the file, and the check `release-lists` refuses notes made without it;
   - after a final tagged on a release branch, the pull request that brings the notes back to
     `main`, with the commands docs/RELEASING.md gives.
 

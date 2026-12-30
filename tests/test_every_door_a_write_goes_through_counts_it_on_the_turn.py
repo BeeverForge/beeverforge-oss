@@ -420,6 +420,8 @@ NOT_A_TURNS = {
     ("observability/job_record.py", "record_job_ending"): "a job's ending, sealed by its run",
     ("observability/job_record.py", "record_conflicts"):
         "a conflict with the base, recorded by the driver that ran the job",
+    ("observability/job_record.py", "record_gate_runs"):
+        "the runs of a job's checks, recorded by the driver that ran the job",
     ("runtime/unanswered.py", "_documents_on_a_branch"):
         "what a job had written when it ended with nobody's answer, put on a branch by its own run "
         "or by the hourly round",

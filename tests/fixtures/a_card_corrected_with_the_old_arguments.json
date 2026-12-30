@@ -22,14 +22,14 @@
  },
  "refined, then its text": {
   "title": "Export: add VAT",
-  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Type:** requested task — opened as described, with no requirement behind it\n**Requested by:** ana\n\n## What was asked\n\nAnother text.\n\n## Before starting\n\nThis card came from a direct request, not from an accepted requirement. Whoever picks it up should confirm what done means with the person who asked — the requirements record lives in `acme/docs`.\n",
+  "body": "---\nrequester: \"ana\"\nrequester_forge: \"ana\"\n---\n**Type:** requested task — opened as described, with no requirement behind it\n**Requested by:** ana\n\n## What was asked\n\nAnother text.\n\n## Before starting\n\nThis card came from a direct request, not from an accepted requirement. Whoever picks it up should confirm what done means with the person who asked — the requirements record lives in `acme/docs`.\n\n## Acceptance criteria\n\n- one\n- two\n",
   "notes": [
    "**Nina (product):** I corrected the acceptance criteria of this card at the request of ana.\n\nIt had no acceptance criteria before.",
-   "**Nina (product):** I corrected the request of this card at the request of ana.\n\nIt said before:\n> Finance needs VAT.\n\nThe acceptance criteria written from the previous text were removed."
+   "**Nina (product):** I corrected the request of this card at the request of ana.\n\nIt said before:\n> Finance needs VAT.\n\nThe acceptance criteria stay as they were. It is worth checking that they still fit the new text."
   ],
   "ok": true,
   "existed": false,
-  "detail": "2 criteria"
+  "detail": ""
  },
  "request both, pt": {
   "title": "Exportação: a taxa",

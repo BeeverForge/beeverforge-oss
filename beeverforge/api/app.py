@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import functools
 import json
 import logging
 import os
@@ -49,7 +50,7 @@ from fastapi.responses import (
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.routing import Match, WebSocketRoute, compile_path
 
-from beeverforge import __version__, actions, doors, former_names
+from beeverforge import __version__, actions, doors, former_names, presentation
 from beeverforge.adapters.abilities import FORGE
 from beeverforge.api import event_feed, event_follow, read_models
 from beeverforge.api.events import ENDED
@@ -830,6 +831,7 @@ def _route_classes() -> dict[tuple[str, str], str]:
              ("GET", "/api/v1/cards/{project}/{ref}/comments"),
              ("GET", "/api/v1/tasks/{project}"),
              ("GET", "/api/v1/tasks/{project}/{ref}"),
+             ("GET", _v1("/api/product/{project}/guidelines")),
              ("GET", _v1("/api/may")))
     for path in ("/api/projects", "/api/product/projects", "/api/jobs", "/api/attention",
                  "/api/inbox", "/api/decisions", "/api/coordinator/messages",
@@ -1182,8 +1184,11 @@ VOCABULARY_PATH = "/api/v1/vocabulary"
 #: a browser discovers which surface to render for itself, and a page that cannot ask that would
 #: have to guess — which for a scoped credential means rendering the dashboard it may not read and
 #: filling it with 403s. The vocabulary is the words either surface renders with (#783): the same
-#: on every deployment of a version, but for the panel's name.
-_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH, "/api/v1/may")
+#: on every deployment of a version, but for the panel's name. The version read says, in `reads`,
+#: which typed reads this core serves, `may` among them: a credential that may make a read has to be
+#: able to learn that it is served (BeeverForge/beeverforge-panel#332). WHAT ELSE THAT READ SAYS IS
+#: STILL THE FLOOR'S, and it is the route that keeps it there (`deployment_version`).
+_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH, "/api/v1/may", health.VERSION_PATH)
 
 #: Path prefixes that belong to the product area. Everything else under `/api/` is the FLOOR, by
 #: default and on purpose: a route added later is out of a scoped credential's reach until
@@ -1505,11 +1510,15 @@ def _reads(model: type[BaseModel]) -> dict:
 API_V1 = "/api/v1"
 
 
-def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None = None):
+def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None = None,
+          alias: bool = True):
     """Serve a typed read at `/api/v1/…` and at `path`, its unversioned alias, marked deprecated in
     the API's description. ONE HANDLER, ONE MODEL, both addresses: a client still
     on the alias is answered the body the versioned read answers. The alias period and what ends it
     are in `docs/reference/the-front-end-api.md`.
+
+    A READ ADDED SINCE THE ALIASES HAS NONE: `alias=False` serves it at `/api/v1/…` alone, in the
+    area its unversioned address would be in.
 
     `refusals` are the statuses the read itself refuses with, each with when — described on both
     addresses in the core's one refusal shape (`read_models.Refusal`), so a client of the
@@ -1520,7 +1529,8 @@ def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None 
 
     def register(handler):
         app.get(API_V1 + path.removeprefix("/api"), **_reads(model), **extra)(handler)
-        app.get(path, deprecated=True, **_reads(model), **extra)(handler)
+        if alias:
+            app.get(path, deprecated=True, **_reads(model), **extra)(handler)
         _VERSIONED_READS.append(compile_path(API_V1 + path.removeprefix("/api"))[0])
         return handler
     return register
@@ -2988,7 +2998,7 @@ from beeverforge.floor.delivered import (  # noqa: E402, F401 — re-exported wh
     DELIVERED_SHOWN_AT_MOST,
     DELIVERED_SHOWN_DAYS,
     closed_beside,
-    delivered_in_all,
+    delivered_in_record,
     done_of,
     done_window,
 )
@@ -3524,14 +3534,7 @@ def channel_messages(project: str) -> dict:
             # and the panel needs them to render a conversation rather than a monologue (#123).
             for m in history
         ],
-        "pending": [
-            {"token": q.token, "text": q.text, "ts": q.ts,
-             "options": [{"key": "approve", "label": q.approve},
-                         {"key": "reject", "label": q.reject}],
-             "answer": {"method": "POST", "url": f"/api/messages/{project}/answer",
-                        "body": {"token": q.token, "answer": "approve | reject"}}}
-            for q in channel.pending(project)
-        ],
+        "pending": [_waiting_question(project, q) for q in channel.pending(project)],
         # THE STAGED SUGGESTION, SERVED RATHER THAN REMEMBERED BY THE TAB (#123). It used to live
         # only in the browser array that produced it, so a refresh at the moment the platform was
         # waiting on a decision discarded that decision silently.
@@ -3542,6 +3545,32 @@ def channel_messages(project: str) -> dict:
         # for. `reason` is non-empty for one that must be shown and NOT offered: a suggestion that
         # quietly stops working teaches the same lesson as one that vanishes.
         "suggestion": _staged_suggestion(project, channel),
+    }
+
+
+@functools.lru_cache(maxsize=256)
+def _row_named(token: str, payload: str) -> actions.AnswerRow:
+    """`actions.row_for_answer`, read once for each stored proposal. The panel's socket reads the
+    questions every `_STREAM_TICK`, and a proposal that cannot be read logs its warning each time it
+    is tried. The answer's own route does not come through here: it reads what is stored then."""
+    return actions.row_for_answer(token, payload)
+
+
+def _waiting_question(project: str, question) -> dict:
+    """One question that waits, as a page is served it.
+
+    `action` AND `issue` ARE WHAT ITS ANSWER IS ADMITTED AS, read by the function the answer's own
+    route asks (`actions.row_for_answer`), so a page can ask `GET /api/v1/may` before it offers the
+    buttons. Whose proposal it is stays out: the admission reads it, and a person reading the floor
+    is not told it here."""
+    admitted = _row_named(question.token, question.payload)
+    return {
+        "token": question.token, "text": question.text, "ts": question.ts,
+        "action": admitted.action, "issue": admitted.issue,
+        "options": [{"key": "approve", "label": question.approve},
+                    {"key": "reject", "label": question.reject}],
+        "answer": {"method": "POST", "url": f"/api/messages/{project}/answer",
+                   "body": {"token": question.token, "answer": "approve | reject"}},
     }
 
 
@@ -3645,33 +3674,20 @@ def answer_channel_message(project: str, body: dict, request: Request) -> dict:
         with _readable_store("check that question"):
             questions = channel.pending(project)
     except HTTPException as exc:
-        actions.audit("product_answer" if "|" in token else "ask", by=actor, project=project,
+        actions.audit(actions.row_for_answer(token).action, by=actor, project=project,
                       outcome=actions.refused(actions.UNAVAILABLE, str(exc.detail)))
         raise
     open_now = [q.token for q in questions]
     # WHICH ROW'S DECISION THIS ANSWER TAKES (#1173): the staged product proposal's own row, or
-    # `ask` for a plain question that stages nothing. The policy is asked before anything is
-    # recorded or run, and one audit line in `perform`'s format leaves for either outcome.
-    row, staged_entry = "ask", None
-    if "|" in token:
-        row = "product_answer"
-        question = next((q for q in questions if q.token == token), None)
-        if question is not None and getattr(question, "payload", ""):
-            try:
-                from beeverforge.product.staging import _thaw
-
-                staged_entry = _thaw(question.payload)
-            except Exception as exc:  # noqa: BLE001 — the gate refuses the unreadable proposal
-                log.info("a staged proposal could not be read for admission (%s)",
-                         type(exc).__name__)
-                staged_entry = None
-        row = actions.row_for_staged(staged_entry)
+    # `ask` for a plain question that stages nothing — read by the function that names it on the
+    # question (`_waiting_question`), so what a page was told is what decides here. The policy is
+    # asked before anything is recorded or run, and one audit line in `perform`'s format leaves for
+    # either outcome.
+    question = next((q for q in questions if q.token == token), None)
+    admitted = actions.row_for_answer(token, getattr(question, "payload", ""))
+    row = admitted.action
     spec = actions.CATALOG.get(row) or actions.CATALOG["product_answer"]
-    on = None
-    if staged_entry:
-        on = {"requester": str(staged_entry.get("requester")
-                               or staged_entry.get("asked_by") or "")}
-    got = actions.admit(spec, by=actor, project=project, on=on)
+    got = actions.admit(spec, by=actor, project=project, on=admitted.on)
     if not got.allowed:
         out = actions.refused(got.code, got.why, reason=got.reason,
                               **({"role": got.role} if got.reason == actions.NOT_ROLE else {}))
@@ -5398,7 +5414,8 @@ def product_attachment_limits(project: str, request: Request) -> dict:
 @app.post("/api/product/{project}/attachments")
 async def product_attachment_upload(project: str, request: Request) -> JSONResponse:
     """Keep one file for a message in a conversation of this person's — `{ok, id, name, type,
-    size}`, or `{ok: false, message}` with the sentence the person is shown."""
+    size}`, or `{ok: false, message}` with the sentence the person is shown. It is their draft
+    until a message they send carries it."""
     from urllib.parse import unquote
 
     from beeverforge.product import attachments as files
@@ -5444,8 +5461,9 @@ async def product_attachment_upload(project: str, request: Request) -> JSONRespo
                           outcome=actions.refused(actions.INVALID, said))
             return JSONResponse({"ok": False, "message": said}, status_code=413)
     try:
-        kept = await asyncio.to_thread(files.store, product_key(proj), conversation=key,
-                                       name=name, data=bytes(body))
+        kept = await asyncio.to_thread(files.keep_draft, product_key(proj), conversation=key,
+                                       owner=files.draft_owner(actor), name=name,
+                                       data=bytes(body))
     except files.Refused as refused:
         await asyncio.to_thread(
             actions.audit, "product_say", by=actor, project=proj.name,
@@ -5517,8 +5535,8 @@ async def product_handoff_submit(project: str, request: Request) -> JSONResponse
 
 @app.get("/api/product/{project}/attachments/{ident}")
 def product_attachment(project: str, ident: str, request: Request) -> Response:
-    """A file sent in one of this person's conversations, back to them — an image shown, anything
-    else downloaded; nothing is ever rendered as a page on the panel's origin."""
+    """A file sent in one of this person's conversations, or one they attached there and have not
+    sent, back to them — an image shown, anything else downloaded; nothing is ever rendered as a page on the panel's origin."""
     from urllib.parse import quote
 
     from beeverforge.product import attachments as files
@@ -5527,6 +5545,9 @@ def product_attachment(project: str, ident: str, request: Request) -> Response:
     proj = _project_or_404(project)
     key, _why = _attachment_conversation(request, proj)
     found = files.find(product_key(proj), conversation=key, ident=ident) if key else None
+    if found is None and key:
+        found = files.draft(product_key(proj), conversation=key, ident=ident,
+                            owner=files.draft_owner(_actor(request)))
     data = files.data_of(product_key(proj), found) if found else None
     if found is None or data is None:
         raise HTTPException(404, "no such file in this conversation")
@@ -5675,6 +5696,37 @@ def product_documents(project: str, request: Request) -> dict:
         raise HTTPException(status_code=503, detail="the document records could not be read — "
                                                     "which documents are unreadable is unknown, "
                                                     "not none. Try again in a moment.") from exc
+
+
+@_read("/api/product/{project}/guidelines", read_models.GuidelinesRead, alias=False, refusals={
+    404: "no project of that name in this deployment — one with no product role is answered "
+         "alike",
+    503: "which guidelines the project declares could not be read — unknown, not none"})
+def product_guidelines(project: str) -> dict:
+    """The project's OWN GUIDELINES: the documents its manifest names in `docs.guidelines`, in the
+    order it names them, each with its text, and the commit they were read at — the head of the
+    project's base branch, never a job's branch nor a working tree. What the executor and the
+    reviewer are held to, for a client that writes the project's cards.
+
+    A DOCUMENT THAT COULD NOT BE READ COSTS ITSELF: it is listed with `error`, and the others are
+    answered. A path that leads out of the repository is refused that way, and never read. One too
+    long to send is listed with its `size` and neither `text` nor `error`: a document is sent up to
+    64,000 characters, and the whole answer up to 800,000 bytes (`product/project_guidelines.py`).
+
+    UNKNOWN IS A 503, never an empty list nor an older answer: a repository that cannot be reached,
+    a base branch that is not there or cannot be told, a manifest that cannot be read. A project
+    that declares no guideline is answered an empty list."""
+    from beeverforge.product import project_guidelines
+
+    proj = _project_or_404(project)
+    if not _has_product_role(proj):
+        raise _no_such_project(project)
+    try:
+        return project_guidelines.read(proj)
+    except project_guidelines.NotRead as exc:
+        raise HTTPException(status_code=503, detail=f"the guidelines of {proj.name!r} could not be "
+                                                    f"read: {exc}. Which it declares is unknown, "
+                                                    f"not none.") from exc
 
 
 #: WHAT THE DESCRIPTION SAYS OF A SEARCH'S `q` AND `limit` (#988, review): the index's own bounds —
@@ -5852,8 +5904,9 @@ async def what_a_caller_may_do(request: Request, project: str = "", card: str = 
 
     `roles` names every role the caller holds on that project, from every grant source; `actions`
     maps every catalogued row to its decision, the reason and the policy's own sentence. Without
-    `project`, only the rows that name no project answer, from the deployment-wide grants. A grant
-    source the policy cannot read refuses the whole read with 503, never a partial answer.
+    `project`, two kinds of row answer, from the deployment-wide grants: those that name no
+    project, and those that register the one they name, as `project_add` does. A grant source the
+    policy cannot read refuses the whole read with 503, never a partial answer.
     """
     from beeverforge.policy import authz
 
@@ -5911,7 +5964,7 @@ async def what_a_caller_may_do(request: Request, project: str = "", card: str = 
         card_out = ref
     out_actions: dict[str, dict[str, object]] = {}
     for row_name, spec in actions.CATALOG.items():
-        if proj is None and "project" in spec.parameters:
+        if proj is None and not spec.answers_without_a_project:
             continue
         got = actions.admit(spec, by=actor, project=proj.name if proj is not None else "",
                             project_grants=proj, on=on)
@@ -5944,21 +5997,25 @@ def whoami(request: Request) -> dict:
     row of 403s, which is indistinguishable on screen from a broken deployment.
 
     `scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary
-    panel token. It is not the same as `[]`, and a front end must not read it as "no areas"."""
+    panel token. It is not the same as `[]`, and a front end must not read it as "no areas".
+
+    How this deployment presents itself - what it does not offer, its name, the way back, what
+    signing out ends, the theme and the language this person chose - is there only where it is
+    known. It decides nothing (`beeverforge/presentation.py`)."""
     from beeverforge.policy import authz
 
     subject = _with_the_open_deployments_role(_subject(request))
     scopes = _scopes_of(subject)
     projects = _projects_of(subject)
+    # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a token
+    # deployment: there is nothing to sign out of, and a page must not draw a door.
+    logout = (_sso.LOGOUT_PATH if (_login_provider() is not None or _has_form_login()) else None)
     return {"id": subject.id, "display": subject.display or subject.id or "",
             "known": subject.known,
             "scopes": sorted(scopes) if scopes is not None else None,
             "roles": sorted(authz.roles_of(subject, env=os.environ)),
-            "projects": sorted(projects) if projects is not None else None,
-            # WHERE TO END THIS SESSION, when the deployment has a login to end (#33). Null on a
-            # token deployment: there is nothing to sign out of, and a page must not draw a door.
-            "logout": _sso.LOGOUT_PATH
-            if (_login_provider() is not None or _has_form_login()) else None}
+            "projects": sorted(projects) if projects is not None else None, "logout": logout,
+            **presentation.served(subject, logout=logout is not None)}
 
 
 def _has_form_login() -> bool:
@@ -6598,12 +6655,21 @@ async def readyz() -> JSONResponse:
 
 
 @app.get(health.VERSION_PATH, **_reads(read_models.VersionRead))
-def deployment_version() -> dict:
+def deployment_version(request: Request) -> dict:
     """Which version this deployment runs: the package, the image, the kind of address the engine
     is reached at, and every add-on installed, with its distribution, version, axis and kind.
     `reads` lists the typed reads this core serves, so a front end asks a new read only when it is
-    listed."""
-    return {**health.version(), "reads": ["may", "may_card"]}
+    listed. A credential for the product area alone is answered `version` and `reads`, without the
+    other keys."""
+    # WHAT IS INSTALLED IS THE FLOOR'S TO READ. The caller is the one the gate admitted, and the
+    # question is the one the gate asks of a floor path, so a credential the floor refuses is told
+    # no more than this. The version is no secret of the floor's: `/openapi.json` says it to
+    # anybody. LEFT OUT, NEVER NULL: `image: null` says this process runs outside an image
+    subject = request.state.subject  # None on an open deployment, which scopes nobody
+    scopes = _scopes_of(subject) if subject is not None else None
+    said = (health.version() if scopes is None or actions.FLOOR in scopes
+            else {"version": __version__})
+    return {**said, "reads": ["may", "may_card"]}
 
 
 @app.get(factory_health.PATH, **_reads(read_models.HealthRead))
@@ -6628,7 +6694,8 @@ def server_words() -> dict:
     from beeverforge.product.corpus import status_words
 
     return {**words.published(), "stream_ended": STREAM_ENDED_EVENT,
-            "requirement_statuses": status_words()}
+            "requirement_statuses": status_words(),
+            "not_offered": presentation.published()}
 
 
 @app.get(VOCABULARY_PATH, **_reads(read_models.VocabularyRead))

@@ -1,6 +1,6 @@
 # ADR 0003 — Autonomous merge on the current base
 
-- **Status:** Accepted; amended 2026-12-19 (#1303), and by ADR-0064 for more than one lane (#1324)
+- **Status:** Accepted; amended 2026-12-19 (#1303) and 2026-12-28 (a change asked for at the merge), and by ADR-0064 for more than one lane (#1324)
 - **Date:** 2026-07-16
 - **Relates to:** ADR-0001 [D-5] (generic worker), [D-12] (merge posture / bounded repair),
   ADR-0002 (execution budget)
@@ -194,6 +194,52 @@ job in flight replays what it did before as it ran, and is under the rule from i
 5. A project that requires no checks to go in does not allow this guarantee. It stays as it was, and
    `doctor` says what is missing.
 
+## Amendment, 2026-12-28 — a change asked for at the merge is read again whole, and that review decides
+
+Decided by the product owner on 2026-12-28. It narrows the list "What makes the merge a person's for
+good" of the amendment of 2026-12-19, below, in one entry: a change they asked for.
+
+**What was decided.** When somebody asks, in words, for a change at the merge of a card, the factory makes
+it. What it leaves is read again whole by a new automatic review, from the commit the change was first read
+at, exactly as after a correction of the factory's own. If that review approves it and the project merges by
+itself, that commit goes in with nobody. It is the same whether a person asked or the Tech Lead's session
+did.
+
+**Why.** With `merge_policy: auto` the project's owner has said that a change the review approves goes in
+by itself. A change that somebody asked one more thing of then waited for a person's merge whatever the
+new review said, and the review that was made of it was the light one, which decides nothing. A change
+whose checks had passed stood at its merge for days, with the cards behind it, for a click that added
+nothing to what a review can read. A pass the Tech Lead's session asked for was counted as a person's,
+so the factory's own correction did the same.
+
+**The review that decides is the whole one.** Nothing of the first build of this rule, withdrawn on
+2026-12-18, comes back: the reading that decides sets the project up, runs its gates, counts its tests and
+reads the files, the risk and the protected paths off the commit it names. It is told what was asked for,
+so what was asked is read as part of the card.
+
+**Still a person's**, each said on the card with its reason:
+
+- everything the new review leaves to a person after a correction (the amendment of 2026-12-19): high
+  risk, a protected file, a test or a check loosened, a criterion somebody verifies by hand, a review that
+  does not approve it, what it could not look at;
+- a change that was asked for and not made: the pass changed nothing, pushed nothing, or cannot say. They
+  still wait for it, so no review of a later correction decides for them. The next change they ask for,
+  once made, is read whole and decides again;
+- a change made from the comments left on the pull request: the answer that takes its words from the
+  forge, and a change asked for in words whose pass was also handed comments that somebody left open on the
+  pull request. Those comments are whoever's wrote them, a bot's included, and the review that would decide
+  is not told them, so it cannot say whether they were answered or were where an edit came from. It stays
+  as it was: read for a person, and theirs to merge;
+- a Merge they gave, a review they asked for, an order or an answer they took back;
+- a push by somebody else, and a pull request the job found already open.
+
+**A job already at its merge keeps the rule it began under.** A change asked for before this rule was told
+to its people as theirs to merge, and stays theirs to that job's end, whatever is asked of it later.
+
+**Not changed.** After a person answers at the gate, the Tech Lead's own passes stop: what is done next is
+what that person asked for. A project that merges what the branch holds (no required build, a merge queue)
+leaves the merge after any pass to a person, as before.
+
 ## Amendment, 2026-12-19 — a change the factory corrected is read again, and that review decides (#1303)
 
 **What was decided.** When the factory itself corrects a change that had been reviewed (it repairs a
@@ -225,6 +271,9 @@ also delivers, a commit it could not name.
 **What makes the merge a person's for good:** anything they did at the gate (a change they asked for, a
 Merge they gave), a push by somebody else, a pull request the job found already open, and a pass that
 began before this rule.
+
+*Narrowed on 2026-12-28, above: a change they asked for, once the factory has made it, is read again whole
+and that review decides.*
 
 **One exception, 2026-12-20: a correction a restart cut.** When a restart cuts a correction the factory
 was making, and the job finds that pull request already open when it goes on, the correction is read again

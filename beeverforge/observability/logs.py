@@ -64,6 +64,15 @@ traceback bypassed the formatter). So:
     nobody caught, in the main thread or in any other, and one Python could not raise (`__del__`)
     — `configure` hands each of its hooks to the log when the lines are JSON, and leaves Python's
     own otherwise.
+
+NO LINE NAMES A CREDENTIAL AN ADDRESS CARRIED (`without_credentials`). The gate reads `?token=`
+because an `EventSource` cannot set a header, and uvicorn writes the address of every request and
+socket whole: the panel's own socket put a session's credential in this log each time somebody
+opened it. IT IS TAKEN OUT WHERE A LINE BECOMES TEXT, in the two formats below, and not by a filter
+on `uvicorn.access`: uvicorn writes a socket's address on `uvicorn.error`, the socket's library
+writes it again there with the handshake's headers when the level is DEBUG, and an exception that
+quotes an address comes from any logger. Everything this process logs passes the one handler
+`configure` sets, so nothing goes round it, and the rest of the line stays as it was.
 """
 
 from __future__ import annotations
@@ -73,6 +82,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -116,11 +126,83 @@ def _utc(record: logging.LogRecord) -> str:
             + f".{int(record.msecs):03d}Z")
 
 
+# ── what a line leaves out ──────────────────────────────────────────────────────────────────────
+
+#: What stands in a line where a credential was. No space in it: an access line is split on them.
+WITHHELD = "***"
+
+#: The query parameter the gate reads a credential from (`api/app.py::_credential_of`), withheld in
+#: any address: a request may carry it to any path.
+_GATES = ("token",)
+
+#: The other doors a person walks through with something in the address, and the parameters that
+#: open them: an invitation (a week, `identity/people.py`), a login on its way back from the
+#: identity provider, and a preview's key (minutes, `preview/__init__.py`). WITHHELD AT THEIR OWN
+#: PATH ALONE: `code`, `state` and `t` are ordinary words in every other address, and a line that
+#: loses `?state=open` says less for nothing. Written here and not imported, because every process
+#: imports this module; `tests/test_the_log_names_no_credential.py` holds them to their owners.
+DOORS = {
+    "/auth/register": ("invite",),
+    "/auth/callback": ("code", "state"),
+    "/__beeverforge_preview/enter": ("t",),
+}
+
+
+def _parameter(names: tuple[str, ...]) -> re.Pattern[str]:
+    """One of `names` in an address's query, with its value. An empty value stays: it says that
+    nothing was presented.
+
+    HOWEVER IT IS WRITTEN: the core decodes a parameter's name before it compares it, so `%74oken`
+    opens the gate as `token` does, and each letter is read here in either spelling. An address
+    inside another one (`?next=%2Fp%3Ftoken%3D…`) is encoded once more, which `%25` before the
+    digits is, so its separators are read encoded too.
+
+    THE VALUE RUNS TO THE NEXT `&` OR TO THE END OF THE ADDRESS, whatever punctuation is in it: a
+    credential somebody chose may hold any. A quote ends it only where one closes a text, and a
+    backslash before a quote is that quote's: an event's envelope is JSON inside a line, and has to
+    stay JSON. `b'` starts a query as the server holds it, which is how a scope is printed.
+
+    LINEAR, whatever a stranger sends: a run is taken once and never given back (`++`)."""
+    def spelled(name: str) -> str:
+        return "".join(f"(?:{c}|%(?:25)*(?:{ord(c.lower()):02x}|{ord(c.upper()):02x}))"
+                       for c in name)
+
+    after = "|".join(f"(?<=%{'25' * deep}{sign})" for deep in range(3) for sign in ("3f", "26"))
+    one = r"(?:[^\s&\"\\]|\\++(?![\"\\])|\"(?![\s,:;.)\]}>\\]|\Z))"
+    return re.compile(
+        r"((?:(?<=[?&;])|(?<=\bb['\"])|" + after + ")(?:" + "|".join(map(spelled, names)) + "))"
+        r"(?:(=)" + one + r"++|(%(?:25)*3d)(?:(?!%(?:25)*26)" + one + ")++)", re.IGNORECASE)
+
+
+_CREDENTIAL = _parameter(_GATES)
+_AT_A_DOOR = [(re.compile(re.escape(path) + r"\?[^\s]*+"), _parameter(names))
+              for path, names in DOORS.items()]
+#: A handshake's header that holds a credential, as the socket's library writes one at DEBUG
+#: (`< cookie: …`): its whole value, for a cookie header holds every cookie at once.
+_HEADER = re.compile(r"(?<!\S)([<>] (?:set-cookie|cookie|authorization|proxy-authorization): ).*",
+                     re.IGNORECASE)
+
+
+def without_credentials(text: str) -> str:
+    """`text`, with `***` where an address or a handshake's header held a credential."""
+    def withheld(found: re.Match[str]) -> str:
+        return f"{found[1]}{found[2] or found[3]}{WITHHELD}"
+
+    text = _CREDENTIAL.sub(withheld, text)
+    for door, opens in _AT_A_DOOR:
+        text = door.sub(lambda at, opens=opens: opens.sub(withheld, at[0]), text)
+    return _HEADER.sub(rf"\g<1>{WITHHELD}", text)
+
+
 class _UTC(logging.Formatter):
     """The readable line, its time in UTC to the millisecond."""
 
     def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:  # noqa: N802
         return _utc(record)
+
+    def format(self, record: logging.LogRecord) -> str:
+        # the whole of it, the traceback included: an exception quotes the address it met
+        return without_credentials(super().format(record))
 
 
 #: The characters `json.dumps` leaves as they are and a reader may still split a line on: Python's
@@ -149,6 +231,8 @@ class _JSON(logging.Formatter):
         if self._deployment:
             line["deployment"] = self._deployment
         line.update(_concerns(record))
+        # before the JSON is written, whose escapes would cut a value short
+        line = {key: without_credentials(value) for key, value in line.items()}
         return json.dumps(line, ensure_ascii=False, default=str).translate(_STILL_LINE_BREAKS)
 
 

@@ -1,0 +1,44 @@
+"""A card's comments reach the product role whole, or with a line saying what was left out."""
+from types import SimpleNamespace as NS
+
+from beeverforge.product import page
+
+
+class _Tracker:
+    def __init__(self, thread):
+        self._thread = thread
+
+    def get_ticket(self, ref):
+        return NS(title="T", state="open", labels=[])
+
+    def comments(self, ref):
+        return self._thread
+
+
+def _card(monkeypatch, thread):
+    import beeverforge.adapters.tracker.registry as reg
+    import beeverforge.credentials as cr
+    monkeypatch.setattr(reg, "build_tracker", lambda project, token=None: _Tracker(thread))
+    monkeypatch.setattr(cr, "tracker_token_for", lambda p: "x")
+    return page._the_card(NS(name="p"), "7")
+
+
+def test_a_3000_character_comment_is_whole(monkeypatch):
+    out = _card(monkeypatch, [NS(author="a", body="x" * 3000)])
+    assert "x" * 3000 in out and "left out" not in out
+
+
+def test_a_longer_comment_says_how_much_and_where(monkeypatch):
+    out = _card(monkeypatch, [NS(author="a", body="y" * 3500)])
+    assert "500 more characters left out" in out and "card #7" in out
+
+
+def test_a_fifth_and_older_comment_is_counted(monkeypatch):
+    out = _card(monkeypatch, [NS(author="a", body=f"c{i}") for i in range(6)])
+    assert "2 older comments left out" in out and "card #7" in out
+    assert "c0" not in out and "c5" in out
+
+
+def test_the_total_stays_inside_the_prompt_budget(monkeypatch):
+    out = _card(monkeypatch, [NS(author="a", body="z" * 9000) for _ in range(9)])
+    assert len(out.encode()) < 160000 // 10

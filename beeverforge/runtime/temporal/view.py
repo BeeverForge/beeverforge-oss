@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from datetime import UTC
 
 from temporalio.api.enums.v1 import PendingActivityState
-from temporalio.client import Client, WorkflowExecutionStatus
+from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 
 from beeverforge.contracts.state import JobState
 from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
@@ -61,6 +61,7 @@ from beeverforge.runtime.temporal.vocabulary import (
     the_lead_has_it,
 )
 from beeverforge.runtime.temporal.workflow import JobWorkflow
+from beeverforge.runtime.told_note import park_told, told
 from beeverforge.util.bounded import BoundedDict
 from beeverforge.util.single_flight import _Flight, _OneAtATime
 
@@ -850,7 +851,29 @@ def _without_the_failure(park: dict | None) -> dict | None:
     return {name: value for name, value in park.items() if name != "failure"}
 
 
-async def _domain_state(client: Client, wf) -> tuple[str, dict | None, bool]:
+async def _as_told(answered: dict | None) -> dict | None:
+    """What a job that waits answers, with every credential in its words withheld
+    (`told_note.park_told`): the workflow wrote them and cannot scrub, and a tool that failed quotes
+    its own command line.
+
+    HERE, WHERE THE ANSWER IS READ, so the list, the inbox, the decisions, the streams and the Tech
+    Lead's snapshot have it from one place."""
+    return await park_told(answered) if isinstance(answered, dict) else answered
+
+
+def _the_reason(failure: str) -> dict:
+    """`{failure, failure_cut}` as a job's detail gives them: the whole text the job failed with
+    (`RunResult.failure`, already told), `None` for a job that has none, and whether some of it was
+    dropped: its start, to fit `contracts/run.py::FAILURE_MAX`, or the start of what docker or git
+    said inside it (`causes.START_CUT`). A "…" the tool itself wrote is no cut."""
+    from beeverforge.util.causes import START_CUT
+
+    return {"failure": failure or None,
+            "failure_cut": failure.startswith("…") or START_CUT in failure}
+
+
+async def _domain_state(client: Client, wf, *,
+                        with_failure: bool = False) -> tuple[str, dict | None, bool]:
     """The job's domain state, any operator ACTION it's parked on, and whether the workflow is
     genuinely LIVE. Running: a single-line park (impediment/rate-limit) surfaces its real state
     ('on_hold'/'needs_refinement'/'paused') plus the action payload {kind,state,note} so the
@@ -858,18 +881,21 @@ async def _domain_state(client: Client, wf) -> tuple[str, dict | None, bool]:
     RunResult's state (cached), or 'failed'. A visibility-lagged 'running' that describe()
     reveals as closed/gone is corrected here (live=False) — never the stale 'in production'
     ghost. live distinguishes a truly-running park from a COMPLETED-with-that-result run (both
-    read e.g. 'on_hold'), so the caller can trust it for the live-card decision."""
+    read e.g. 'on_hold'), so the caller can trust it for the live-card decision.
+    `with_failure` leaves the whole text of a park's failure in the action. No credential is in it
+    or in the note (`_as_told`)."""
     true = await _true_status(client, wf)
     if true == WorkflowExecutionStatus.RUNNING:
         try:
             handle = client.get_workflow_handle(wf.id, run_id=wf.run_id)
-            # parked (impediment/pause)? Without the whole text of a failure: a person is shown the
-            # note, and what a failing tool printed can quote a credential. Whoever diagnoses from
-            # it asks the job itself and scrubs it (`RunResult.failure`)
-            act = _without_the_failure(await handle.query(JobWorkflow.awaiting_action))
+            # parked (impediment/pause)? Without the whole text of a failure: a list gives the
+            # note, and the job's detail gives the text. Whoever diagnoses asks the job itself
+            act = await _as_told(await handle.query(JobWorkflow.awaiting_action))
+            act = act if with_failure else _without_the_failure(act)
             if act:
                 return (act.get("state") or "on_hold"), act, True
-            mw = await handle.query(JobWorkflow.awaiting_merge)  # PR open, in the merge watch?
+            # PR open, in the merge watch? Its note can quote what the forge refused
+            mw = await _as_told(await handle.query(JobWorkflow.awaiting_merge))
             if mw:
                 # A PASS IS RUNNING ON IT (#151) — the operator already answered and the machine
                 # is acting on that answer, so nobody is being asked anything. Reading this as a
@@ -1004,6 +1030,22 @@ def _why(state: str, result: dict) -> str:
     return note or state
 
 
+async def _what_it_failed_on(handle) -> dict:
+    """`_the_reason` of a job whose workflow failed: it has no result, and the engine holds the
+    error it ended with. Nothing where the engine does not say it."""
+    from beeverforge.contracts.run import FAILURE_MAX
+    from beeverforge.runtime.told_note import told
+    from beeverforge.util.causes import describe_whole
+
+    try:
+        await handle.result()
+    except WorkflowFailureError as exc:
+        return _the_reason((await told("", describe_whole(exc, limit=FAILURE_MAX)))[1])
+    except Exception as exc:  # noqa: BLE001 — the card says that it failed, and not on what
+        log.info("could not read what %s failed on (%s)", handle.id, str(exc)[:120])
+    return {}
+
+
 @_bounded_read("the job's detail")
 async def job_detail(client: Client, project: str, issue: str, namespace: str) -> dict:
     """The card-click briefing: runtime, cost, PR, WHY it's in this state, the review verdict
@@ -1039,14 +1081,15 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         # and `verdict` was published for exactly this (#149: a rejected pull request must not
         # look like an approved one). This is the same one-question-two-answers class as the floor
         # and the inbox (#164), and the poorer answer was on the deciding surface.
-        state, action, _live = await _domain_state(client, desc)
+        state, action, _live = await _domain_state(client, desc, with_failure=True)
         # A JOB THAT DID NOT ANSWER IS NOT ASKED THE REST (#145): each question would wait again
         out["unread"] = bool(client.silent)
         if out["unread"]:
             return {**out, "state": state, "action": None, "review": None, "why": DID_NOT_ANSWER}
         state, action = await _once_merged(project, issue, state, action)
         out["state"] = state
-        out["action"] = action
+        out.update(_the_reason((action or {}).get("failure") or ""))
+        action = out["action"] = _without_the_failure(action)
         out["refused"] = (await _gate_refusal(client, wf_id)
                           if state == "awaiting_prod_approval" else "")
         if action and action.get("pr_url"):
@@ -1068,15 +1111,19 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
     if desc.status != WorkflowExecutionStatus.COMPLETED:
         out["state"] = "failed"
         out["why"] = "The workflow itself failed."
+        # one the engine ended, or somebody cancelled, failed on nothing: `null`, as the job says
+        out.update(await _what_it_failed_on(handle)
+                   if desc.status == WorkflowExecutionStatus.FAILED else _the_reason(""))
         return out
     try:
         r = await handle.result()
     except Exception as exc:  # noqa: BLE001
         log.info("could not read the result of %s (%s) — reporting it as failed", handle.id, exc)
         return {**out, "state": "failed", "why": "The workflow failed before producing a result."}
-    r = r if isinstance(r, dict) else {}
+    r = await _as_told(r if isinstance(r, dict) else {}) or {}
     state = r.get("state") or "done"
     out.update({
+        **_the_reason(r.get("failure") or ""),
         "state": state,
         "cost_usd": r.get("total_cost_usd"),
         "pr_url": r.get("pr_url"),
@@ -1143,12 +1190,26 @@ def _ci_provider(project: str) -> str:
         return ""
 
 
+#: The reads of why a check failed that outlived the page that asked: the loop keeps no reference
+#: of its own to a task, and one collected half way would read nothing.
+_REASONS_BEING_READ: set[asyncio.Future] = set()
+
+
 async def _pr_checks(project: str, pr_url: str) -> list[dict]:
     """The PR's CI checks (e2e / vitest / pg_integration / …) — the other half of the picture the
-    sandbox gates don't show. Best-effort: [] on any error (no creds, gh missing)."""
+    sandbox gates don't show. Best-effort: [] on any error (no creds, gh missing).
+
+    …AND WHY EACH FAILED ONE FAILED, IN THE TIME THAT IS LEFT. The whole detail has
+    `read_deadline()`, past it the page has nothing and the engine is taken for silent, and the
+    forge may need longer than that to say why. So the checks and their reasons share half of it: a
+    reason that is late is `not-yet` in this answer, goes on being read, and is in the next one,
+    because the forge's row remembers it."""
     import asyncio
 
-    def _fetch() -> list[dict]:
+    from beeverforge.contracts import checks
+    from beeverforge.runtime.failure_evidence import scrubbed
+
+    def _fetch() -> tuple[object, list[checks.Check]]:
         try:
             from beeverforge.adapters.forge.registry import build_forge
             from beeverforge.credentials import forge_token_for
@@ -1167,15 +1228,29 @@ async def _pr_checks(project: str, pr_url: str) -> list[dict]:
             # the merge arrives `advisory`, so the panel stops drawing an optional policy as a red
             # gate. The rows only — never `checks.read`, which also fetches the failing log, and
             # this runs every time somebody opens a job.
-            from beeverforge.contracts import checks
-
             rows = forge.pr_checks(pr=pr_url) or []
-            return checks.as_rows([c for c in map(checks.from_row, rows) if c is not None])
+            return forge, [c for c in map(checks.from_row, rows) if c is not None]
         except Exception as exc:  # noqa: BLE001 — the panel degrades to "no checks shown"
             log.info("could not read PR checks for %s (%s)", pr_url, exc)
-            return []
+            return None, []
 
-    return await asyncio.to_thread(_fetch)
+    clock = asyncio.get_running_loop().time
+    began = clock()
+    forge, found = await asyncio.to_thread(_fetch)
+    if not (blank := checks.unexplained(found)):
+        return checks.as_rows(found)
+    told = [c.model_copy() for c in found]      # the late thread writes on these, not on the answer
+    reading = asyncio.ensure_future(
+        asyncio.to_thread(checks.say_why, forge, pr_url, told, scrubbed))
+    _REASONS_BEING_READ.add(reading)
+    reading.add_done_callback(_REASONS_BEING_READ.discard)
+    done, _late = await asyncio.wait(
+        {reading}, timeout=max(0.1, read_deadline() / 2 - (clock() - began)))
+    if done:
+        return checks.as_rows(told)
+    for c in blank:
+        c.no_reason = checks.NOT_YET
+    return checks.as_rows(found)
 
 
 @dataclass
@@ -1990,7 +2065,10 @@ async def _listed(client: Client, namespace: str, limit: int, query: str | None,
 async def coordinator_messages(client: Client) -> list[dict]:
     """The recent updates the project tech-lead coordinators have NARRATED (pickup / merge /
     deploy), across projects — the panel toasts what's new; a Slack/PO bot reads the same feed.
-    Each: {project, id, text, kind}. Best-effort per coordinator (a query miss is skipped)."""
+    Each: {project, id, text, kind}. Best-effort per coordinator (a query miss is skipped).
+
+    CLEANED HERE TOO (`told_note`): a coordinator goes on giving what it was told before
+    `notify_coordinator_say` withheld a credential."""
     client = _AskingJobs(client)
     out: list[dict] = []
     try:
@@ -2014,7 +2092,7 @@ async def coordinator_messages(client: Client) -> list[dict]:
                      wf.id, exc)
             continue
         for m in (msgs or []):
-            out.append({"project": project, **m})
+            out.append({"project": project, **m, "text": (await told(m.get("text")))[0]})
     out.sort(key=lambda m: (m.get("project", ""), m.get("id", 0)))
     return out
 

@@ -44,7 +44,7 @@ def _contract() -> dict:
 
 def _as_rendered(document: dict) -> str:
     """`document` in the bytes the generator writes, so only what was changed in it differs."""
-    return json.dumps(document, separators=(",", ":"), ensure_ascii=False) + "\n"
+    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
 def test_has_action_without_a_file_answers_from_the_installed_code_outside_a_checkout(
@@ -100,6 +100,21 @@ def test_the_contract_carries_its_schema_and_release():
     contract = _contract()
     assert contract["schema"] == SCHEMA
     assert contract["release"] == beeverforge.__version__
+
+
+def test_a_new_version_changes_one_short_line_of_the_contract(monkeypatch):
+    """GitHub's API leaves out a change that is too large. While the contract was one line, a
+    release's pull request showed nothing of what it changed there, and its review could not
+    end."""
+    from beeverforge.api import contract
+
+    before = contract.render().splitlines()
+    monkeypatch.setattr(contract, "__version__", "99.0.0")
+    after = contract.render().splitlines()
+
+    assert len(after) == len(before)
+    assert [new for old, new in zip(before, after, strict=True) if new != old] == [
+        '  "release": "99.0.0",']
 
 
 def test_the_check_refuses_a_changed_action_parameter_and_names_the_command(tmp_path, capsys):

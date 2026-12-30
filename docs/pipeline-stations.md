@@ -210,7 +210,8 @@ so. Each later pass that
 pushes (a recovery, a gate, suppression or review repair, an adjust, a CI repair) adds one line
 beneath it: its kind, the commit it pushed, and its own words cut at 200 characters; the latest
 ten are listed and the rest counted. On a forge that limits a description's length (Azure Repos),
-the oldest of those lines give way first, so the cost, the review and the newest pass remain.
+the objective gives way first, with a line saying that the card has all of it, and then the oldest
+of those lines, so the checks, the cost, the review and the newest pass remain.
 
 ---
 

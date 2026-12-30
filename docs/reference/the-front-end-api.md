@@ -38,6 +38,12 @@ guide for a screen of one's own.
 | the `beeverforge_token` cookie (`__Host-beeverforge_token` when the panel is served over TLS) | a browser on the API's own origin |
 | `?token=<credential>` | an `EventSource`, which cannot set a header |
 
+**Put a credential in an address only where neither of the others can be sent.** An address is kept
+where a header is not: by a proxy's log, a browser's history, a page's `Referer`. The core's own log
+writes `token=***` in its place, and the same for what an invitation's link, a sign-in on its way
+back and a preview's link carry; what stands in front of the core writes what it likes. On the API's
+own origin the browser sends the cookie with an `EventSource` and a WebSocket by itself.
+
 **Nothing configured means open.** With no credential configured on the deployment
 (`BEEVERFORGE_PANEL_TOKEN(S)`, `BEEVERFORGE_PRODUCT_TOKEN(S)`, `BEEVERFORGE_BOARD_TOKEN(S)`, an
 identity provider) every route
@@ -49,8 +55,9 @@ credential), and holds roles out of `viewer`, `requester`, `product-owner`, `ope
 `admin` and `producer` (a machine handing a product over, refused every path but
 [the handoff's](handoff.md#handing-a-handoff-over-the-api) and `whoami`). `GET /api/whoami` answers its areas and its `roles`, and each row of
 `GET /api/v1/actions` carries the `role` it needs; a screen decides what to draw from those. The product area is every path under `/api/product/` and every catalogue row
-named `product_*`; every other path under `/api/` is the floor, with one read the product area
-makes too: `GET /api/board/{project}` for a project with a product role, never with `?pr=` (#562).
+named `product_*`; every other path under `/api/` is the floor, but for the reads section 3 marks
+*every credential*, and with one read the product area makes too: `GET /api/board/{project}` for a
+project with a product role, never with `?pr=` (#562).
 
 **Confinement to projects.** A deployment may confine a credential to named projects (ADR-0057 D3):
 `GET /api/whoami` answers `projects` sorted, or `null` when unconfined. Its acts stay on its
@@ -64,6 +71,41 @@ note. The health read and `/api/v1/events` answer 403 `confined`, and `GET /api/
 project answers every row refused. A socket or frame naming a project outside the confinement is
 refused as one naming a project that does not exist, and a socket whose project leaves it at a
 re-check closes `not_allowed`.
+
+**How the deployment presents itself.** `GET /api/v1/whoami` may also carry the fields below. Each
+is there only where the operator set it or the core knows it, and left out otherwise, never `null`.
+They change what a front end draws and nothing else: **no field here takes a permission away or
+gives one**, and every route answers as it did. To take something away from people, take the role
+away. The settings are in [the configuration reference](configuration.md#the-environment).
+
+| field | what it says |
+|---|---|
+| `not_offered` | the features not to draw here, a list of keys: `preview`, `register_project`, `engine_link`, `shell_remedy`. `not_offered` of `GET /api/v1/vocabulary` says what goes away with each. Ignore a key you do not know |
+| `shell_remedy` | there when `not_offered` has `shell_remedy`: the sentence to draw in place of a remedy that names a command, because the people here cannot run one |
+| `deployment_name` | what people call this deployment, to tell two open panels apart. `display` is the person's name, and `brand` of the vocabulary the panel's title |
+| `return_to` | the page the panel is opened from: one absolute `http` or `https` address, the operator's. A request never chooses it |
+| `logout_ends` | what `logout` ends: `this_session`, or `everywhere`. There whenever `logout` is not `null` |
+| `theme` | the theme this person chose where they sign in: `system`, `light` or `dark` |
+| `language` | the language they chose there, a BCP 47 tag such as `pt-BR` |
+
+- **What an upgrade changes with nothing set.** A deployment with a sign-in page (`oidc`, or people
+  registered by invitation) gains `logout_ends`, and with `oidc` also `language` where the token
+  carries a `locale` the core can read: the core knows both, so neither waits for a setting. A
+  deployment with no sign-in page and none of the settings answers the same bytes as before.
+- **Which remedies name a command.** `cmd` of the floor read is a command and nothing else. The
+  other sentences (the `detail` of a refusal, of a floor cause or of a health check) hold it in
+  their text, most often between backticks and starting with `docker` or `beeverforge`, and no
+  field marks them: look for it in the sentence before you draw it.
+- **What Sign out ends.** The core's `/auth/logout` ends one session, the one it is asked from, with
+  every identity provider: the person's other sessions go on, and so does the provider's own. So
+  the core answers `this_session`. It answers `everywhere` only where the operator set
+  `BEEVERFORGE_PANEL_LOGOUT_ENDS=everywhere`, and it cannot check that claim: it is true only where
+  something in front of the core answers `/auth/logout` itself and ends the person's session
+  everywhere. Set without that, it tells people they are signed out where they are not.
+- **Where `theme` and `language` come from.** With `oidc`, from the `id_token`: `language` is its
+  standard `locale` claim, and `theme` the claim `BEEVERFORGE_OIDC_THEME_CLAIM` names, because the
+  standard has none. An identity provider somebody installs may set both on its `Subject`. The token
+  rows and the people registered by invitation have neither.
 
 **A card's relations on the board read.** Each card of `GET /api/v1/board/{project}` carries
 `parent`, `children` and `depends_on`: refs only, `owner/name#3` for a card of another repository.
@@ -240,10 +282,10 @@ means any credential the deployment issued.
 | GET | `/api/product/projects` | product | deprecated alias of `/api/v1/product/projects` |
 | WS | `/api/product/stream` | product | the conversation with the product role (stream, section 4) |
 | GET | `/api/product/{project}/attachments` | product | deprecated alias of `/api/v1/product/{project}/attachments` |
-| POST | `/api/product/{project}/attachments` | product | keep one file for a message |
+| POST | `/api/product/{project}/attachments` | product | keep one file for a message, as the person's draft until a message they send carries it |
 | POST | `/api/product/{project}/handoff` | product, the `producer` role | a handoff `.zip` as the body, into the product's import inbox; answers its reference ([handoff](handoff.md)) |
 | POST | `/api/product/handoff/check` | product, the `producer` role | a handoff `.zip` as the body; the verdict and findings, nothing kept |
-| GET | `/api/product/{project}/attachments/{ident}` | product | a file sent in one of the person's conversations |
+| GET | `/api/product/{project}/attachments/{ident}` | product | a file sent in one of the person's conversations, or one they attached there and have not sent |
 | GET | `/api/product/{project}/documents` | product | deprecated alias of `/api/v1/product/{project}/documents` |
 | GET | `/api/product/{project}/documents/file/{path:path}` | product | one of the product's documents, as it is |
 | GET | `/api/product/{project}/search` | product | deprecated alias of `/api/v1/product/{project}/search` |
@@ -281,7 +323,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/health` | floor | the factory's state for a monitor: the overall status, the factory's checks and the same checks for every project, each `ok`, `warn`, `fail` or `unknown` with its value, threshold and since when — every check in [`health.md`](health.md) |
 | GET | `/api/v1/inbox` | floor | what needs a person right now, in one shape for every channel |
 | GET | `/api/v1/jobs` | floor | the local jobs |
-| GET | `/api/v1/jobs/{project}/{issue}/detail` | floor | one job's briefing: runtime, cost, pull request, why it is where it is |
+| GET | `/api/v1/jobs/{project}/{issue}/detail` | floor | one job's briefing: runtime, cost, pull request, why it is where it is, and the whole reason of one that failed (below) |
 | GET | `/api/v1/loops/{project}` | floor | everything the agents are still waiting on |
 | GET | `/api/v1/messages/{project}` | floor | what the factory has said to a project, and what it waits to hear |
 | GET | `/api/v1/may` | every credential | what this caller may do on a project, or on one card of it, from the one admission function `perform` asks |
@@ -289,6 +331,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/product/projects` | product | the projects that have a product role |
 | GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent; for a conversation the query names (`room`, `session`), also the `files` sent in it, each `{id, name, type, size, filed}`, where `filed` is the path a person filed it to in the context repository and `""` when nobody did |
 | GET | `/api/v1/product/{project}/documents` | product | the product's documents as their ingestion found them |
+| GET | `/api/v1/product/{project}/guidelines` | product | the project's own guidelines: the documents its manifest names in `docs.guidelines`, each with its text, and the commit they were read at (below) |
 | GET | `/api/v1/product/{project}/search` | product | one product's published knowledge, searched with `q` and `limit`, in the product owner's ranking — a blank `q` finds nothing, a `q` past its declared length is a 400, and a project with no product role is the same 404 an unknown project is |
 | GET | `/api/v1/product/{project}/system` | product | one product's system layer as its context repository publishes it — components, links, interfaces and their operations, databases, queues, infrastructure, decision records and what could not be derived, every entry cited, names and never a value; `state` says `published`, `not-published` or `unreadable` with `why`, and the map's fields are null unless it was read; a project with no product role is the same 404 an unknown project is |
 | GET | `/api/v1/projects` | floor | the projects this deployment runs |
@@ -296,7 +339,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/tasks/{project}` | floor | a project's tasks that went badly between `since` and `until` (the last 30 days when not named), each with why: a repair pass, a park, resumption or adjustment, a review that judged nothing, or a cost at or above `min_cost`; filtered by `reason` and `min_repairs`, paged by `cursor` and `limit` (below) |
 | GET | `/api/v1/tasks/{project}/{ref}` | floor | one task's records: attempts, parks, reviews with the criteria each recorded, gate results and pull request (below) |
 | GET | `/api/v1/temporal/jobs` | floor | the jobs, live, from the durable engine |
-| GET | `/api/v1/version` | floor | which version this deployment runs, and every add-on installed into it (below) |
+| GET | `/api/v1/version` | every credential | which version this deployment runs and the typed reads it serves; for a credential that reaches the floor, the image and every add-on installed into it too (below) |
 | GET | `/api/v1/vocabulary` | every credential | the words the server owns, and the name this deployment gives its panel (below) |
 | GET | `/api/v1/whoami` | every credential | who this credential is, and which areas it may act in |
 | GET | `/api/whoami` | every credential | deprecated alias of `/api/v1/whoami` |
@@ -339,6 +382,59 @@ used (its `id`, `version`, `hash` and `source`, and in `levels` the level it gav
 the rubric, 0 to 4, `null` when it did not score every one). An attempt that recorded none says so,
 and the configuration in force now is never shown in its place. `acceptance` is `null`: the result
 per acceptance criterion of the card is on the pull request, not in these records.
+
+**Why a job failed, whole.** A job that failed past its retries is held with a note that quotes the
+first 150 characters of the error, cut between two words and ended with `…`. That note is what the
+job list, the inbox, the attention list and the event streams carry.
+`GET /api/v1/jobs/{project}/{issue}/detail` gives the rest, in two fields at the top of the body,
+the same for a job that is held and for one that ended:
+
+- `failure`: the whole text, with its line breaks, or `null` for a job that did not fail this way,
+  whose note is all there is. A job that was cancelled or terminated, or that the engine ended at
+  its time limit, is one of those.
+- `failure_cut`: `true` when some of the text was dropped. Its end is kept, where a tool puts its
+  reason. A text past 6,000 characters begins with `…`; what docker or git said past 4,000 has
+  `…[its start was dropped]` where its start was. A `…` that the tool wrote itself is not a cut. An
+  output that was shortened before it became the error, such as a setup command's, is not counted.
+
+Both are absent where nothing could be read to say it: the job did not answer (`unread: true`), the
+engine did not give what a closed job ended on, or the body is an `error`. An older deployment sends
+neither.
+
+Every credential the platform recognises is shown as `[credential withheld]`, in `failure`, in the
+note, in the question a job asks and in every value of its stop's `data`, wherever they are given:
+in these reads, in `GET /api/v1/decisions` and `GET /api/v1/coordinator/messages`, in what the
+factory writes of the stop on the card, in its record, in the job's journal and in the channel, and
+in what it asks the Tech Lead's model about it. That covers the secrets this deployment holds and
+text shaped like one (a token by its prefix, a password in an address, an `Authorization` header, a
+value under a name like `password`); a secret of somebody else's with no such shape is not
+recognised. A word that a cut ended is withheld when it may be the front of a credential, so what is
+written on the card can also lose the host of an address that was cut before its path.
+
+**The project's guidelines.** `GET /api/v1/product/{project}/guidelines` answers the documents the
+project's manifest names in `docs.guidelines`, in its order, as the head of the project's base
+branch has them; `revision` is that commit:
+
+```json
+{"revision": "9f2c…", "guidelines": [
+  {"path": "docs/style.md", "size": 1840, "text": "# Style\n…", "error": null},
+  {"path": "docs/gone.md", "size": null, "text": null, "error": "no file at this path in the repository"},
+  {"path": "docs/manual.md", "size": 91200, "text": null, "error": null}]}
+```
+
+`size` is in characters. A document that could not be read, or whose path leads out of the
+repository, has its `error`, and the others are still answered. One too long to send has its `size`
+and neither `text` nor `error`: a document is sent up to 64,000 characters, and the whole answer up
+to 800,000 bytes, so once the texts fill it the ones that no longer fit are named the same way. A
+project that declares none is answered an empty list, with `revision` `""` when it has no code yet.
+When its repository or its manifest cannot be read, the answer is a 503: which guidelines there are
+is then unknown, not none. The base branch is the one a job is cut from: the `base_branch` of the
+manifest, `main` when it declares none, that manifest read on the branch the registry names
+(`tracker.options.base_branch`) or, without one, on the forge's default branch. In a local
+repository, where what is checked out may be a job's branch, it is the one branch whose committed
+manifest names that branch itself; when none does, or several do, the answer is a 503 that says how
+to settle it. A component's own `guidelines` (`components.<name>.guidelines`) are not
+in this answer, which could not say which component they bind.
 
 **Payloads.** The API describes its own HTTP routes at `/openapi.json` (and `/docs`), and the same
 description is committed with the code as [`openapi.json`](openapi.json), its `info.version` the package's version. Every read under
@@ -402,6 +498,23 @@ says the core did not open it, or opened it before the record existed. That is n
 nobody having asked. The read is the floor's, needs no admin, and a record that cannot be read
 answers 503 instead of looking like an empty one.
 
+**Why a check failed.** Each entry of `ci_checks` in `GET /api/v1/jobs/{project}/{issue}/detail`
+carries, beside its `name`, `bucket`, `blocking` and `url`, three fields about a failed check:
+
+- `reason`: why it failed, in the forge's own words, one line of at most 160 characters with the
+  credentials and the markup taken out. It is still text somebody else wrote: draw it as text.
+- `never_started`: `true` for a check the forge ended before its first step (a locked account, no
+  runner, a newer run in its place). Nothing about the change was looked at, so do not call it a
+  failed one. `false` also when the forge does not say.
+- `no_reason`: why `reason` is empty on a failed check. `not-given`: the forge was asked and gives
+  none. `not-supported`: the platform cannot ask this forge (Azure DevOps today). `unread`: it was
+  asked and could not be read. `not-yet`: its answer was slower than this read could wait; it goes
+  on being read, and the next read of the detail has it.
+
+All three are empty (`""`, `false`, `""`) on a check that is not failed. On GitHub the reason costs
+one more request, made only when a check failed, and it is remembered: a job of GitHub Actions is
+not asked about again once it said why.
+
 **The requirement each card carries out.** Each card of `GET /api/v1/board/{project}`, the cards
 in Done that were closed as delivered included, and of the board published through the sink
 carries `requirement`: the number of the requirement its own `## Source` section cites (or, for a
@@ -439,11 +552,16 @@ without the card. `per_param` names a parameter whose value changes the answer: 
 for what it resolves to with no parameter. `step_up: true` marks a row allowed only after the
 identity provider steps the person up.
 
-Without `project`, the read answers only the rows of the catalogue that name no project, from the
-deployment-wide grants; every other row is absent. An unknown project is 404 `{"detail": …,
-"code": "no_such_project"}`, in the routes' own sentence and naming nothing else; a project the
-caller may not see answers exactly the same way. A grant source the policy cannot read refuses
-the whole read with 503 `unavailable` — never a partial answer or "allowed".
+Without `project`, the read answers, from the deployment-wide grants, the rows of the catalogue that
+name no project and the rows that register the project they name: `project_add`, `project_init` and
+`product_start`. For those three it is the answer for a name nobody has registered yet, so a button
+that adds a project asks there; for a name already registered, ask with `project`. Every other row
+is absent, and a core older than this answer leaves those three out too.
+
+An unknown project is 404 `{"detail": …, "code": "no_such_project"}`, in the routes' own sentence and
+naming nothing else; a project the caller may not see answers exactly the same way. A grant source
+the policy cannot read refuses the whole read with 503 `unavailable` — never a partial answer or
+"allowed".
 
 `GET /api/v1/version` lists `reads` — the typed reads this core serves for the caller, including
 `"may"` and `"may_card"`. A front end reads `reads` once: it asks `GET /api/v1/may` only when
@@ -464,7 +582,7 @@ names, so a front end knows which entry of `GET /api/v1/may` governs each contro
 |---|---|---|
 | POST | `/api/act/{name}` | `{name}` — the catalogued action |
 | POST | `/api/jobs` | `start` |
-| POST | `/api/messages/{project}/answer` | the staged proposal's row (`row_for_staged`), or `ask` when the question stages nothing |
+| POST | `/api/messages/{project}/answer` | the question's row (`action` of that `pending` entry of `GET /api/v1/messages/{project}`): the staged proposal's, or `ask` when the question stages nothing |
 | POST | `/api/messages/{project}/suggestion` | the staged suggestion's row (`action` of `GET /api/v1/messages/{project}`) |
 | POST | `/api/preview/{project}/{unit}/own_shape` | `preview_own_shape` |
 | POST | `/api/preview/{project}/{unit}/rebuild` | `preview_rebuild` |
@@ -484,6 +602,33 @@ names, so a front end knows which entry of `GET /api/v1/may` governs each contro
 | POST | `/api/temporal/jobs` | `start` |
 <!-- writes:end -->
 
+**What the answer to a waiting question takes.** Each entry of `pending` in
+`GET /api/v1/messages/{project}`, and in the `chat` the floor's socket pushes, names the row its
+answer is admitted as, so a page can ask `GET /api/v1/may` before it offers the buttons:
+
+| the question | `action` | `issue` |
+|---|---|---|
+| stages nothing: a plain question, a notice to the operators | `ask` | `""` |
+| stages a proposal whose row does not depend on a card | the proposal's row, such as `product_accept` | `""` |
+| stages a proposal whose row is `per_card` | the proposal's row, such as `product_adjust` | the card, such as `"12"` |
+| the same, over several cards | the proposal's row | `""`: no one card decides it |
+| stages a proposal that cannot be read | `product_answer` | `""` |
+
+`action` is never empty, and it is the same for every entry of `options`: a yes and a no are
+admitted as one row. With an `issue`, ask `GET /api/v1/may?project=<p>&card=<issue>`; without one,
+leave `card` out. The read and the answer take the row from one function, so the row named is always
+the one the answer is admitted as. Two things it does not settle, so a page still handles a 403 and
+shows its `detail`:
+
+- **Whose card, and whose proposal.** With `card`, `GET /api/v1/may` decides by who asked for the
+  card; the answer is admitted by who the proposal was staged for. They are usually one person. When
+  they are not, the one who asked for the card reads `allowed: true` and is refused the answer, and a
+  requester the proposal was staged for reads `allowed: false` and is admitted.
+- **What is behind the admission.** A staged proposal is confirmed by the person it was staged for,
+  or by a product admin where the product lets one answer for somebody else.
+
+An older core sends neither field: keep what the page did before.
+
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
 project does not have; every one of the `states` a job is reported in, with its `station` (`null`
@@ -491,7 +636,8 @@ for a state that says nothing about where it is), the sentence for what it is do
 it is `past_the_merge` and, for a run that `ended` in it, the word; the `needs`, the kinds of ask,
 with their labels; the `board_stages` that a board's `column_keys` name, each with its `meaning`
 and whether `person_moves` a card there; the `deploys` a job's `deploy` takes; the `gate_answers`
-of a pull request waiting for a person; the `attention` states, the `merge_wait` sentences and
+of a pull request waiting for a person; the `knowledge_arms` the metrics compare tickets by (below);
+the `attention` states, the `merge_wait` sentences and
 `stream_ended`, the event a stream ends with (section 4); and the `requirement_statuses`, one for
 each status a requirement can have, in the order a list is read: the `status`, what it `meaning`
 says about the requirement, what it `allows` in words, and the `acts` it allows by their names in
@@ -499,10 +645,24 @@ the action catalogue (`product_accept`, `product_drop`, `product_break_down`). T
 allow-list: offer a requirement's row only the ones its status lists, and none for a status the
 table does not name. An act is listed when it takes effect: `product_accept` on `proposed` and
 `observed`, `product_drop` on every status still in force, `accepted` included, and
-`product_break_down` on `accepted` alone. Everything but `brand` is the same on
+`product_break_down` on `accepted` alone. `not_offered` is every feature a deployment may say it
+does not offer, each with its `meaning` (section 1). Everything but `brand` is the same on
 every deployment of a version, and is committed as [`vocabulary.json`](vocabulary.json), which
 `python -m beeverforge.api.vocabulary` writes and a test holds to the code. A key a front end does
 not know is possible: this read only grows, so show it as it is.
+
+**The arms of the knowledge map.** `GET /api/v1/metrics` says which arm a ticket ran in, in
+`knowledge` of each of its `tasks`, and compares the arms in `knowledge_ab`. `knowledge_arms` names
+each arm in order: its `key`, a `label`, `what` it says about the ticket, and its `part` in the
+comparison:
+
+- `treatment`: the agent was given the map.
+- `control`: the agent ran without it. A comparison takes the first control of the list that has
+  tickets, so one a front end works out for itself (over a filtered period, say) picks the same one
+  as `knowledge_ab.delta`.
+- `baseline`: the tickets with no arm on their record. Their `knowledge` is `""`, not the arm's
+  `key`. They are in `knowledge_ab.baseline`, never in `knowledge_ab.arms`, and are compared with
+  nothing.
 
 Each job of `/api/v1/temporal/jobs` and of the temporal stream says why it needs a person, in
 `need` (a key of `needs`), and which choices are offered, in `options`, the same two
@@ -539,8 +699,9 @@ a new version, served beside the old one, and the old one then follows the same 
 aliases: marked `deprecated: true` in the description, announced in the release notes, and
 answered for at least one more minor release.
 
-**The version.** `GET /api/v1/version` answers which version the deployment runs, for a credential
-like any read of the floor — which add-ons a deployment carries is a fact about the deployment:
+**The version.** `GET /api/v1/version` answers every credential which version the deployment runs and
+which typed reads it serves. The rest of the answer is for a credential that reaches the floor —
+which add-ons a deployment carries is a fact about the deployment:
 
 ```json
 {"version": "0.7.0", "image": {"digest": "sha256:…", "code": "3f9a1c0e2b7d", "built_at": "2026-10-19T08:00:00Z"},
@@ -548,6 +709,15 @@ like any read of the floor — which add-ons a deployment carries is a fact abou
  "addons": [{"distribution": "beeverforge-acme", "version": "1.2.0", "axis": "forge", "kind": "acme"}],
  "reads": ["may", "may_card"]}
 ```
+
+A credential for the product area alone is answered `version` and `reads`, and the other three keys
+are left out, never `null`:
+
+```json
+{"version": "0.7.0", "reads": ["may", "may_card"]}
+```
+
+A core older than this answer refuses that credential the address, with the 403 of the floor.
 
 `reads` lists the typed reads this core serves for the caller. A front end asks a read such as
 `GET /api/v1/may` only when it is listed; a core whose version read has no `reads` is an older core,

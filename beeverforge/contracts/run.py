@@ -143,6 +143,22 @@ class FailingTests(BaseModel):
     unread: str = ""
 
 
+class CountedTests(BaseModel):
+    """How many tests a check ran and how they ended, as its tool's own summary said it
+    (`orchestrator/tests_counted.py`). None is "the output did not say", never 0."""
+
+    #: the tests the run was to execute: pytest's `selected` figure when it prints one
+    collected: int | None = None
+    passed: int | None = None
+    failed: int | None = None
+    skipped: int | None = None
+    errors: int | None = None
+    #: tests left out by a selection (`-k`, `-m`), which `collected` does not count
+    deselected: int | None = None
+    #: whose summary was read: "pytest", "dotnet", "jest", "vitest"
+    tool: str = ""
+
+
 class ValidationResult(BaseModel):
     """One declared validation command, run by the platform (not the agent)."""
 
@@ -184,6 +200,15 @@ class ValidationResult(BaseModel):
     #: EVERYTHING IT PRINTED, for whoever is in the same walk: what is red on the base is cut out of
     #: it and held against it, and the last lines may not have the failure. It travels nowhere.
     whole: str = Field(default="", exclude=True, repr=False)
+    #: How long the command took as the factory saw it, on the wall the limit is applied to; None
+    #: when not measured, and so are the two below for a check that could not run. NOT SERIALIZED,
+    #: as `failures`, nor are they: a measurement is a record, kept by the job's journal, and no
+    #: part of a brief.
+    seconds: float | None = Field(default=None, exclude=True, repr=False)
+    #: The time it had.
+    limit_seconds: int | None = Field(default=None, exclude=True, repr=False)
+    #: The tests its output counted; None when it counted none.
+    tests: CountedTests | None = Field(default=None, exclude=True, repr=False)
 
     def __eq__(self, other: object) -> bool:
         """Two of them are one by what travels, so one that came back from a run's history is the
@@ -465,8 +490,10 @@ AFTER_THE_WAIT = "after-the-wait"
 A_CRITERION_SETTLED = "settled"
 THE_NEW_REVIEW_LEFT_IT = "read-again"
 #: THE FACTORY'S OWN CORRECTIONS of a change that had been reviewed. Where the project takes the
-#: commit that was read, a new review of what one left decides its merge; anything else that writes
-#: to the change, and anything a person did at its gate, leaves the merge theirs.
+#: commit that was read, a new review of what one left decides its merge, and so does the review of
+#: a change somebody asked for at the merge, which the factory makes too (ADR-0003, amended
+#: 2026-12-28: the job keeps which of its asked changes are under that rule). Anything else that
+#: writes to the change, and anything else a person did at its gate, leaves the merge theirs.
 THE_FACTORYS_CORRECTIONS = (A_REPAIR_PASS, A_PASS_AT_THE_MERGE, A_CRITERION_SETTLED)
 #: WHY THE FACTORY STOPPED ASKING FOR A MERGE NOBODY PUSHED TO: the forge refused it each time, the
 #: base requires no build any more, or its checks could not be read.
@@ -672,7 +699,7 @@ class RunResult(BaseModel):
     # WHICH A/B ARM this attempt ran in (ADR-0017's gate). Deliberately records what the agent
     # actually SAW, not what was configured:
     #   ""            — pre-instrumentation run (unknown; excluded from the comparison)
-    #   "off"         — the project has not opted in
+    #   "off"         — left out on purpose: by the project, or by the A/B for this ticket
     #   "injected"    — the module map was in the agent's context
     #   "unavailable" — opted in, but nothing was injected (no bundle, or it was stale/orphaned)
     # The third value is why this isn't a boolean: a flag-on job whose map was stale belongs in
@@ -995,9 +1022,10 @@ class RunResult(BaseModel):
     #: because the job's own code raised (`workflow._the_park_of_a_failed_run_job`); bounded to
     #: `FAILURE_MAX`, the END kept and a cut text begun with "…". It rides in the park's payload to
     #: the Tech Lead's rounds (`techlead/watch.py::Parked.failure`) and to the diagnosis of a park
-    #: asked for on demand. RAW, as `agent_account` is: it is read by operators and the diagnosis,
-    #: and it is meant for no one else; whoever reads it first outside the engine scrubs it. ""
-    #: on every other end, and on a result written before it.
+    #: asked for on demand, and the job's detail gives it to who may read the job
+    #: (`view.job_detail`), held or ended: a skip keeps it. RAW, as `agent_account` is: whoever
+    #: reads it first outside the engine scrubs it. "" on every other end, and on a result written
+    #: before it.
     failure: str = ""
     #: THE OUTCOMES THE BOX REACHED ON THE CARD, IN ORDER, AND DID NOT WRITE (ADR-0055 D7, #414):
     #: a pull request opened, a merge, a delivery, a refusal, a park. The worker that receives this

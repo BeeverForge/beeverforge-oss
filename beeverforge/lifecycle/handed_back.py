@@ -110,6 +110,7 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
     if not handed:
         return []
     from beeverforge.lifecycle import lane_prediction
+    from beeverforge.runtime.told_note import the_park_told
 
     on = lane_prediction.recording_on(project)
     predicted = lane_prediction.prediction_facts(project, card, tracker=tracker) if on else {}
@@ -127,10 +128,13 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
             # environment is a park about the run, whatever state the box named it with
             event = CardEvent.PARKED
         # the reason as the record's own, bounded like the workflow's notes: a merge the forge
-        # refused carries the forge's whole sentence, and the box already wrote it on the card
-        why = str(back.reason or "")[:400]
+        # refused carries the forge's whole sentence, and the box already wrote it on the card.
+        # IT AND THE STOP AS THEY ARE TOLD, as `mark_needs_action` records a park the workflow made:
+        # the box withheld the secrets it knew, and this process may hold others
+        said = the_park_told({"note": str(back.reason or ""), "stop": stops.kept(back.stop)})
+        why = said["note"][:400]
         facts: dict[str, object] = {"job_state": back.state.value, "note": "", "reason": why}
-        if entry := stops.kept(back.stop):
+        if entry := said["stop"]:
             facts["stop"] = entry       # what kind of stop it is, for whoever counts them
         facts.update(predicted)
         facts.update(changed)

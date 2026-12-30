@@ -20,9 +20,10 @@ ONE WRITER, FROM THE FORGE'S CURRENT STATE, so which look noticed first decides 
   * ONE CUT STATE: a cut note an earlier write left is taken out before the body is fitted again, so
     at most one stands, at the very end.
 
-CURRENT STATE FIRST, HISTORY AFTER, HISTORY CUT FIRST: the three paragraphs above stay where the
-description opened with them, and the account of the passes is the last section before the `Cost:`
-line, which `_fit_to_forge` gives up from its oldest pass on a forge that declares a limit.
+CURRENT STATE FIRST, HISTORY AFTER, AND THE OBJECTIVE GIVES WAY BEFORE EITHER: the three paragraphs
+above stay where the description opened with them, and the account of the passes is the last
+section before the `Cost:` line. On a forge that declares a limit `_fit_to_forge` first cuts the
+objective, which the card holds whole, and only then gives the account up from its oldest pass.
 
 PURE: text in, text out. The activity that reads the forge and writes the result is
 `activities.refresh_pr_description`.

@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import re
 
+from beeverforge.util.cut import at_a_word
+
 #: Messages that carry no information — a wrapper's fixed string, or nothing at all. Compared
 #: case-insensitively against the stripped text, and matched EXACTLY: a real message that merely
 #: contains one of these ("activity task failed after 3 attempts: 401 from nuget.org") is the
@@ -93,18 +95,21 @@ def first_message(exc: BaseException, *, limit: int = 300) -> str:
     return _cap(type(exc).__name__, limit)
 
 
-def describe(exc: BaseException, *, limit: int = 300) -> str:
+def describe(exc: BaseException, *, limit: int = 300, whole_words: bool = True) -> str:
     """`Type: message` — for a note where the reader has no other clue what layer failed.
 
     Separate from `first_message` because the two have genuinely different readers. A panel that
     already renders "the durable engine is unreachable" wants the message alone; a park note
     written days before anybody opens it wants the type, because `ValueError` and `TimeoutError`
-    send an operator to entirely different places."""
+    send an operator to entirely different places.
+
+    `whole_words=False` is the cut this made before it ended at a word, for the one reader that
+    must go on seeing it: a workflow that decides by this text, and replays what it decided."""
     for link in _chain(exc):
         text = _informative(link)
         if text:
-            return _cap(f"{type(link).__name__}: {text}", limit)
-    return _cap(type(exc).__name__, limit)
+            return _cap(f"{type(link).__name__}: {text}", limit, whole_words=whole_words)
+    return _cap(type(exc).__name__, limit, whole_words=whole_words)
 
 
 def describe_whole(exc: BaseException, *, limit: int = 4000) -> str:
@@ -118,12 +123,18 @@ def describe_whole(exc: BaseException, *, limit: int = 4000) -> str:
     for link in _chain(exc):
         text = _informative(link)
         if text:
-            return _tail(f"{type(link).__name__}: {text}", limit)
-    return _tail(type(exc).__name__, limit)
+            return its_end(f"{type(link).__name__}: {text}", limit)
+    return its_end(type(exc).__name__, limit)
 
 
-def _tail(text: str, limit: int) -> str:
-    """`text` bounded to `limit`, the END kept, cut at a line start.
+#: What stands for the dropped start of a tool's words INSIDE an error, where a "…" alone could be
+#: the tool's own. Whoever says whether a failure is whole looks for it (`view._the_reason`).
+START_CUT = "…[its start was dropped]"
+
+
+def its_end(text: str, limit: int, *, mark: str = "…") -> str:
+    """`text` bounded to `limit`, the END kept, cut at a line start, with `mark` where the start
+    was.
 
     The cut can fall inside a credential (`https://user:SECRET@host`, a token) or right after the
     label that names it (`Bearer |value`, `password: |value`, where the space is not a clean
@@ -146,7 +157,7 @@ def _tail(text: str, limit: int) -> str:
             while drop < len(words) and _ends_in_a_label(before + kept[:words[drop - 1].end()]):
                 drop += 1
             kept = kept[words[drop].start():] if drop < len(words) else ""
-    return "…" + kept.lstrip()
+    return mark + kept.lstrip()
 
 
 _LABEL = re.compile(r"(?i)(?:bearer|basic|digest|negotiate|token|password|passwd|secret|key"
@@ -158,9 +169,11 @@ def _ends_in_a_label(text: str) -> bool:
     return _LABEL.search(text) is not None
 
 
-def _cap(text: str, limit: int) -> str:
+def _cap(text: str, limit: int, *, whole_words: bool = True) -> str:
     text = " ".join(text.split())  # a stack-trace-shaped message collapses to one line
-    return text if len(text) <= limit else text[: max(1, limit - 1)].rstrip() + "…"
+    if whole_words or len(text) <= limit:
+        return at_a_word(text, limit)
+    return text[: max(1, limit - 1)].rstrip() + "…"
 
 
 def scrubbed(exc: object, *secrets: str, limit: int = 120) -> str:

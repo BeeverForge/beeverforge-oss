@@ -582,6 +582,12 @@ COPY docker/install-addons.sh ./docker/install-addons.sh
 COPY addon[s] ./addons
 RUN sh docker/install-addons.sh '.[runtime,ingest,embed]'
 
+# THE NAMES THE CODE READS, DERIVED AS THE IMAGE IS BUILT. Deriving them parses the whole package,
+# and a container starts from the image's files, so an answer kept in one goes with it. Twice: the
+# package is copied here, which `python -m` imports, and installed, which the command imports.
+RUN python -c "from beeverforge import environ; environ.names_read()" \
+    && cd / && python -c "from beeverforge import environ; environ.names_read()"
+
 # WHICH CODE IS ACTUALLY RUNNING IN THIS IMAGE — the question nobody could answer (2026-08-14).
 # The package is BAKED here, not mounted, so `git pull && docker compose up -d` restarts the OLD
 # build in silence: the operator ran the diagnostic three times against fixes that were on their

@@ -497,15 +497,17 @@ def resolve_box_image(project=None, *, explicit: str | None = None,
 
 
 def github_app_token_from_env() -> str | None:
-    """Auto-mint a GitHub App installation token from env vars, if all present."""
+    """Auto-mint a GitHub App installation token from env vars, if all present.
+
+    ONE FOR A WHOLE RUN OF THE DOCTOR, a new one at each call anywhere else (`sign_in`)."""
     from beeverforge.credentials import app_id, app_installation_id, app_private_key
 
     aid, key, inst = app_id(), app_private_key(), app_installation_id()
     if not (aid and key and inst):
         return None
-    from beeverforge.adapters.github_app import mint_installation_token
+    from beeverforge.adapters.github_app import sign_in
 
-    return mint_installation_token(app_id=aid, private_key=key, installation_id=inst)[0]
+    return sign_in(app_id=aid, private_key=key, installation_id=inst)[0]
 
 
 def notifier_for_project(project=None):

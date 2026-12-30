@@ -17,6 +17,7 @@ import httpx
 import jwt
 
 from beeverforge.adapters import github_host, github_spend
+from beeverforge.util import one_run
 
 log = logging.getLogger("beeverforge.github_app")
 
@@ -38,7 +39,7 @@ def token_from_env() -> str | None:
     aid, key, inst = app_id(), app_private_key(), app_installation_id()
     if not (aid and key and inst):
         return None
-    return mint_installation_token(app_id=aid, private_key=key, installation_id=inst)[0]
+    return sign_in(app_id=aid, private_key=key, installation_id=inst)[0]
 
 
 def _app_jwt(app_id: str, private_key: str) -> str:
@@ -87,6 +88,19 @@ def mint_installation_token(
     expires = datetime.fromisoformat(data["expires_at"].replace("Z", "+00:00")).timestamp()
     github_spend.SPEND.minted(data["token"], installation_id)  # one budget, many tokens
     return data["token"], expires
+
+
+def sign_in(*, app_id: str, private_key: str, installation_id: str) -> tuple[str, float]:
+    """`mint_installation_token`, once for a whole run of the doctor (`util/one_run.py`) and at
+    every call anywhere else.
+
+    EVERY WAY THIS DEPLOYMENT SIGNS IN COMES THROUGH HERE (this module's `token_from_env`, the
+    provider below, `factory.github_app_token_from_env`): the doctor's checks use all of them, and
+    the token is in the address a repository is asked by, so with one for each check no two checks
+    asked the same question."""
+    return one_run.once(("installation token", app_id, installation_id, private_key),
+                        lambda: mint_installation_token(app_id=app_id, private_key=private_key,
+                                                        installation_id=installation_id))
 
 
 def installation_permissions(
@@ -185,7 +199,7 @@ class GitHubAppTokenProvider:
     def token(self) -> str:
         if self._token and time.time() < self._expires - 300:
             return self._token
-        self._token, self._expires = mint_installation_token(
+        self._token, self._expires = sign_in(
             app_id=self.app_id, private_key=self.private_key, installation_id=self.installation_id
         )
         return self._token

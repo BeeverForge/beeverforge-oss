@@ -273,6 +273,7 @@ def start(sandbox: SandboxAdapter, ws: Workspace, *, base: str, remote_url: str 
     if stood is None:
         # what the pass leaves is read the same way: one that cannot be judged is not paid for
         return Started(False, said="the files in conflict could not be read for conflict markers")
+    ws.bases = (*ws.known_bases, latest.tip)    # `put_back` need not undo it: the branch is asked
     return Started(True, conflicts=left, stood=stood, base_sha=latest.tip, workflows=workflows)
 
 

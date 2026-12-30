@@ -15,7 +15,9 @@ PINNED HERE, on the real `JobWorkflow` in a time-skipping engine with the harnes
     commit goes in, nobody is asked; it leaves something to a person: they are told once, with why;
   * EVERY WAY A COMMIT NOBODY READ COULD GO IN that was thought of, each with its test (section 2;
     the list is in the mutation plan `1303_a_corrected_change_is_read_again`);
-  * what a person does at the gate makes the merge theirs, for good;
+  * a change somebody asks for in words at the gate is made by the factory too, and its review
+    decides the same way; what was asked for and not made, a pass on the pull request's comments,
+    and anything else a person does at the gate, makes the merge theirs;
   * a project that takes the branch is as it was, and so is a job whose pass began before the rule.
 """
 # ruff: noqa: F811 — fixtures, imported by name
@@ -67,9 +69,11 @@ from beeverforge.contracts.run import (
     NamedTest,
     PassAccount,
 )
+from beeverforge.contracts.tech_lead import ITSELF
 from beeverforge.review import left as what_is_left
 from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import (
+    REVIEW_THREAD,
     THE_HEAD_MOVED,
     FiledDocuments,
     FileDocumentsInput,
@@ -1047,23 +1051,255 @@ async def test_a_merge_somebody_armed_on_the_forge_stops_the_pass_at_the_push(en
         await h.terminate("done")
 
 
-# ── 3. what a person does at the gate makes the merge theirs ────────────────────────────────────
+# ── 3. a change somebody asks for at the gate is the factory's work too ─────────────────────────
 
-async def test_a_change_a_person_asked_for_is_read_for_them_and_decides_nothing(env):
+ASKED = "add the two other documents and their tests"
+WHO_ASKS = pytest.mark.parametrize("who", ["ana", ITSELF],
+                                   ids=["a person", "the Tech Lead's session"])
+
+
+async def _asked_for_a_change(env, who: str = "ana", through: str = "adjust"):
+    """A change at a person's merge, with its checks green, that `who` asks one more change of: in
+    words (`adjust`), or as the comments left on its pull request (`address`)."""
     gate._CI[0], head._AUTO[0] = GREEN, False
+    h = await gate._start(env.client)
+    await head._at_the_gate(h)
+    await answer_merge_gate(h, through, ASKED if through == "adjust" else "", who)
+    return h
+
+
+@WHO_ASKS
+async def test_a_change_asked_for_at_the_merge_goes_in_when_the_new_review_approves_it(env, who):
+    """It waited for a person whoever had asked: days, with the cards behind it, for a click that
+    added nothing to what the review had read."""
     async with _worker(env):
-        h = await gate._start(env.client)
-        await head._at_the_gate(h)
-        await head._one_more_pass(h)
+        done = await head._merged(await _asked_for_a_change(env, who))
+
+    assert done.state is JobState.MERGED and _commits() == [PUSHED] and _only_by_its_commit()
+    [read] = head._READS
+    assert read.first == READ, "the new review did not read all of it again"
+    assert read.asked == [ASKED], "the review was not told what the change was asked for"
+    [said] = _readings()
+    assert (said.merges, said.left, said.commit) == (True, [], PUSHED)
+    assert _notices() == [] and _tellings() == [], "somebody was told that the merge is theirs"
+
+
+async def test_a_pass_on_the_comments_of_the_pull_request_leaves_the_merge_theirs(env):
+    """`address`: the pass takes its words from the comments on the pull request, which are
+    whoever's wrote them, and the review is not told them. What it leaves is read for a person and
+    decides nothing, as before the rule, and neither does the review of a repair after it."""
+    async with _worker(env):
+        h = await _asked_for_a_change(env, through="address")
         await _when(env, _readings)
         await _looks_go_on(env)
-        assert [r.first for r in head._READS] == [""] and _commits() == []
-        # …and so does a correction of the factory's that comes after it
+        [passed] = head._ADJUSTS
+        assert (passed.source, passed.instruction) == (REVIEW_THREAD, "")
+        [read] = head._READS
+        assert (read.first, read.asked) == ("", []), "a review nobody told what was asked decided"
+        assert _commits() == [] and gate._MERGED == []
         gate._CI[0] = gate.RED
         await _when(env, lambda: len(head._READS) == 2)
         await _looks_go_on(env)
         assert [r.first for r in head._READS] == ["", ""] and _commits() == []
         await h.terminate("done")
+
+
+@WHO_ASKS
+async def test_a_change_asked_for_in_words_that_also_carried_the_comments_leaves_the_merge_theirs(
+        env, who):
+    """A pass asked for in words is also handed the comments still open on the pull request. They
+    are whoever's wrote them and the review is told the words alone, so what such a pass leaves is
+    read for a person and decides nothing, as a pass on the comments does. For good: neither the
+    review of a repair after it decides, nor that of the next change asked for in words, although
+    that one carried no comment."""
+    after._ADJUST_SAYS.update(threads=[{"id": "thread-1"}])    # one answer per thread it was given
+    async with _worker(env):
+        h = await _asked_for_a_change(env, who)
+        await _when(env, _readings)
+        await _looks_go_on(env)
+        [passed] = head._ADJUSTS
+        assert (passed.source, passed.instruction) != (REVIEW_THREAD, ""), "not asked in words"
+        [read] = head._READS
+        assert read.first == "", "a review that was not told the comments decided"
+        assert _commits() == [] and gate._MERGED == []
+        gate._CI[0] = gate.RED
+        await _when(env, lambda: len(head._READS) == 2)
+        await _looks_go_on(env)
+        assert [r.first for r in head._READS] == ["", ""] and _commits() == []
+        after._ADJUST_SAYS.clear()      # the next change asked for carries no comment
+        gate._CI[0] = GREEN
+        await head._at_the_gate(h)
+        await answer_merge_gate(h, "adjust", "the two documents are still missing", "ana")
+        await _when(env, lambda: len(head._READS) == 3)
+        await _looks_go_on(env)
+        assert [r.first for r in head._READS] == ["", "", ""]
+        assert _commits() == [] and gate._MERGED == []
+        await h.terminate("done")
+
+
+@WHO_ASKS
+async def test_what_the_review_of_a_change_asked_for_leaves_to_a_person_is_said_with_why(env, who):
+    _ANSWERS[:] = [{"left_to_a_person": [A_TEST]}]
+    async with _worker(env):
+        h = await _asked_for_a_change(env, who)
+        await _when(env, _readings)
+        await _looks_go_on(env)
+        [said] = _readings()
+        assert (said.merges, said.left, said.commit) == (False, [A_TEST], PUSHED)
+        assert [r.first for r in head._READS] == [READ] and _commits() == []
+        assert what_is_left.said([A_TEST], "en") in await _note(h)
+        await h.terminate("done")
+
+
+@pytest.mark.parametrize("says", [
+    {"code_changed": False}, {"code_changed": None},
+    {"code_changed": True, "not_pushed": "Ana Souza set it to merge by itself, so nothing was pushed."},
+], ids=["changed nothing", "cannot say", "pushed nothing"])
+async def test_a_change_asked_for_that_was_not_made_leaves_the_merge_theirs(env, says):
+    """They still wait for what they asked: no review of a later correction decides it for them."""
+    after._ADJUST_SAYS.update(says)
+    async with _worker(env):
+        h = await _asked_for_a_change(env)
+        await _looks_go_on(env)
+        assert head._READS == [] and _commits() == []
+        gate._CI[0] = gate.RED
+        await _when(env, lambda: len(head._READS) == 1)
+        await _looks_go_on(env)
+        assert [r.first for r in head._READS] == [""] and _commits() == []
+        await h.terminate("done")
+
+
+async def test_a_change_asked_for_again_and_made_is_read_whole_and_goes_in(env):
+    """The first one changed nothing and left the merge theirs. The one they ask for next is what
+    the factory acts on: made, it is read whole and its review decides."""
+    after._ADJUST_SAYS.update(code_changed=False)
+    async with _worker(env):
+        h = await _asked_for_a_change(env)
+        await _looks_go_on(env)
+        assert head._READS == [] and _commits() == []
+        after._ADJUST_SAYS.update(code_changed=True)
+        await head._at_the_gate(h)
+        await answer_merge_gate(h, "adjust", "the two documents are still missing", "ana")
+        done = await head._merged(h)
+    assert done.state is JobState.MERGED and _commits() == [PUSHED] and _only_by_its_commit()
+    assert [r.first for r in head._READS] == [READ]
+    assert _notices() == [] and _tellings() == [], "somebody was told that the merge is theirs"
+
+
+async def test_a_change_asked_for_again_whose_review_leaves_it_is_said_once_with_why(env):
+    """Whether it was made is known before anybody is told: the first one changed nothing and said
+    nothing; the second was made, so nobody hears until its review has read, and then they hear
+    that the review left it, once."""
+    after._ADJUST_SAYS.update(code_changed=False)
+    _ANSWERS[:] = [{"left_to_a_person": [A_TEST]}]
+    async with _worker(env):
+        h = await _asked_for_a_change(env)
+        await _looks_go_on(env)
+        assert head._READS == [] and _notices() == []
+        after._ADJUST_SAYS.update(code_changed=True)
+        await head._at_the_gate(h)
+        await answer_merge_gate(h, "adjust", "the two documents are still missing", "ana")
+        opening = len(after._TOLD)      # whoever asked for the card heard "ready for you" there
+        await _when(env, _notices)
+        await _looks_go_on(env)
+        assert _commits() == [] and gate._MERGED == []
+        assert [r.first for r in head._READS] == [READ]
+        assert _notices() == [JobWorkflow._the_operators_line(
+            after.JobParams(project="p", issue="12", language="en"), after.PR,
+            THE_NEW_REVIEW_LEFT_IT, False)]
+        assert len(after._TOLD) == opening + 1, "whoever asked for the card did not hear it once"
+        await h.terminate("done")
+
+
+async def test_a_change_asked_for_that_a_working_tree_held_is_made_on_resume_and_goes_in(env):
+    """The card's branch was checked out in another working tree, so the pass did not run and the
+    job parked. They still wait for what they asked: nothing is read and nothing goes in until the
+    resume runs that same pass, and what it leaves is read whole."""
+    after._ADJUST_SAYS.update(state=JobState.ON_HOLD, hold_cause="tree", merge_refused=True,
+                              code_changed=False, note="its branch is in another working tree")
+    async with _worker(env):
+        h = await _asked_for_a_change(env)
+
+        async def parked():
+            return await h.query(JobWorkflow.awaiting_action)
+
+        await gate._until("the job parked on the tree that holds its branch", parked)
+        assert head._READS == [] and _commits() == [] and gate._MERGED == []
+        after._ADJUST_SAYS.clear()      # the tree is freed
+        await h.signal(JobWorkflow.act_on_impediment, args=["resume", ""])
+        done = await head._merged(h)
+
+    assert done.state is JobState.MERGED and _commits() == [PUSHED] and _only_by_its_commit()
+    assert len(head._ADJUSTS) == 2, "the resume did not run the pass that was asked for again"
+    assert [r.first for r in head._READS] == [READ]
+
+
+async def test_a_correction_after_a_change_asked_for_is_read_whole_too(env):
+    """The review left the asked change to a person; the build then turned red and was repaired."""
+    _ANSWERS[:] = [{"left_to_a_person": [A_TEST]}, {}]
+    async with _worker(env):
+        h = await _asked_for_a_change(env)
+        await _when(env, _readings)
+        gate._CI[0] = gate.RED
+        done = await head._merged(h)
+    assert done.state is JobState.MERGED and _commits() == [PUSHED]
+    assert [r.first for r in head._READS] == [READ, READ]
+
+
+async def test_a_change_asked_for_before_the_rule_keeps_the_merge_theirs_to_the_jobs_end(
+        env, monkeypatch):
+    """Its people were told that the merge is theirs. A change asked for later, on the code that
+    has the rule, does not take it back, and both histories replay."""
+    from temporalio import workflow as tw
+    from temporalio.worker import Worker
+
+    real = tw.patched
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", lambda name: False
+                  if name.startswith(wf.AN_ASKED_CHANGE_IS_READ_WHOLE) else real(name))
+        async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow],
+                          activities=MOCKS, max_cached_workflows=0):
+            h = await _asked_for_a_change(env)
+            await _when(env, _readings)
+            await _looks_go_on(env, 3)
+            assert [r.first for r in head._READS] == [""] and _commits() == []
+            before = await h.fetch_history()
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(before)
+    async with _worker(env):
+        await head._at_the_gate(h)
+        await answer_merge_gate(h, "adjust", "and the index", "ana")
+        await _when(env, lambda: len(head._READS) == 2)
+        await _looks_go_on(env)
+        assert [r.first for r in head._READS] == ["", ""] and _commits() == []
+        assert gate._MERGED == []
+        then = await h.fetch_history()
+        await h.terminate("done")
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(then)
+
+
+#: A change at its merge that the Tech Lead's session asked one more change of, and then a person
+#: another, each read for them and left to them: recorded on 8e5cca692, BEFORE a change asked for
+#: was read whole. A job that stood there when the rule was installed goes on as it was.
+ASKED_BEFORE_THE_RULE = sorted((Path(__file__).parent / "fixtures"
+                                / "a_change_asked_for_before_the_rule").glob("*.json"))
+
+
+@pytest.mark.parametrize("path", ASKED_BEFORE_THE_RULE,
+                         ids=[p.stem for p in ASKED_BEFORE_THE_RULE])
+async def test_a_job_asked_for_a_change_before_the_rule_replays(path):
+    history = WorkflowHistory.from_json(path.stem, path.read_text())
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+
+
+def test_the_histories_recorded_before_the_rule_are_there():
+    assert [p.stem for p in ASKED_BEFORE_THE_RULE] == [
+        "the_tech_leads_session_then_a_person_asked"]
+
+
+# ── 3b. anything else a person does at the gate makes the merge theirs ──────────────────────────
 
 
 async def test_a_merge_they_gave_before_the_repair_is_asked_for_again(env):

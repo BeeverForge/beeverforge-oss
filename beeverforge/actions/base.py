@@ -550,6 +550,12 @@ class ActionSpec:
     #: runner remembers. Default False: work on the floor or the product is the ordinary case, and
     #: the rows that change the installation say so.
     installation: bool = False
+    #: WHETHER THE PROJECT THIS ROW NAMES IS ONE IT REGISTERS (BeeverForge/beeverforge-panel#332).
+    #: Nobody can ask what they may do on a project that does not exist yet, so `GET /api/v1/may`
+    #: answers such a row without one (`answers_without_a_project`). Default False: every other row
+    #: that names a project acts on a registered one. Held to what the runners write by
+    #: `tests/test_the_installation_is_changed_through_its_rows.py`, in both directions.
+    registers_project: bool = False
     #: WHETHER THIS ROW'S ANSWER DEPENDS ON ONE CARD (#1172, #1174). A card the caller asked
     #: for, a vouched operator, or the project's release setting can change the answer; the
     #: read answers for the role alone until asked with `card`.
@@ -609,6 +615,12 @@ class ActionSpec:
     @property
     def parameters(self) -> tuple[str, ...]:
         return self.required + self.optional
+
+    @property
+    def answers_without_a_project(self) -> bool:
+        """Whether who may run this row can be said with no project named: it names none, or the
+        one it names is the one it registers, where only the deployment-wide grants can speak."""
+        return "project" not in self.parameters or self.registers_project
 
 
 def not_moved_yet(name: str, *, still_in: str) -> Runner:

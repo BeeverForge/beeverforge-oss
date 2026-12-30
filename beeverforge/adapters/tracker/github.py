@@ -528,7 +528,9 @@ class GitHubIssuesTracker(TrackerAdapter):
         if rows is None:
             return None
         why = ""
-        if everything and terms and len(rows) >= _SEARCH_MAX:
+        # SEARCH'S CEILING ARRIVED BEFORE WHAT WAS ASKED FOR, everything or a limit past it: a list
+        # shorter than its limit reads as all there is
+        if terms and len(rows) >= _SEARCH_MAX and (everything or limit > _SEARCH_MAX):
             why = stopped_at(len(rows), "issues")
         elif everything and not terms and len(rows) > _FIRST_READ:
             try:

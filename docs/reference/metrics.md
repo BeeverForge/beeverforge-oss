@@ -36,6 +36,25 @@ absent field. `queue_position` is the one that may be absent (`null`) for a star
 card the pickup did not number. The fields are additive: a row written before them keeps working
 and readers take a default.
 
+## `gate_run` rows
+
+One row per run of a check (a `validate:` command of the manifest), repairs included. The rows are
+read from the job's journal, from its `validation` events: when an attempt ends, by the same two
+drivers that write the `job` row, and when the job ends (`record_outcome`), which takes in the
+runs of the passes made after the last attempt. A run is written once however many times it is
+read. Only a store that can write a row only if its key is absent keeps these rows: `sqlite`,
+`memory`, and an add-on's store that implements `record_if_absent`. `otel`, `null` and any other
+keep none; the journal holds every run. `ts` is
+the event's, `wall_s` is how long the command took as the factory saw it, and `extra` holds
+`gate`, `limit_seconds`, `exit_code`, `passed`, `advisory` and `tests`: the counts read from the
+tool's own summary (`collected`, `passed`, `failed`, `skipped`, `errors`, `deselected`, `tool`, for pytest,
+`dotnet test`, jest and vitest), or `null` when the output had none. A count the output did not
+give is left out, never `0`. A check that was not timed, or could not run, writes no row. These
+rows are not forwarded.
+
+The pull request shows the time, the limit and the counts on each check's line under
+`## Validations`.
+
 ## `card_transition` rows
 
 A card's record (ADR-0055). Two sorts share the kind:

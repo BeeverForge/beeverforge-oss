@@ -20,6 +20,7 @@ import sys
 import pytest
 import test_walking_skeleton as spine
 
+from beeverforge.adapters.sandbox.timeouts import timeout_result
 from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
 from beeverforge.contracts import (
     AcceptanceCriterion,
@@ -162,6 +163,28 @@ def test_a_job_whose_repair_attempts_are_spent_gets_no_pass_and_says_so(repo, tm
     assert result.state is JobState.ON_HOLD
     assert "No repair pass was made" in result.note, result.note
     assert result.hold_cause == CODE and _read_by_the_job(result) == CODE
+
+
+@both
+@pytest.mark.parametrize("passes", [0, 1])
+def test_a_gate_that_only_ran_out_of_time_after_a_pass_gets_none_and_is_not_called_broken(
+        repo, tmp_path, monkeypatch, broke, job, passes):
+    """At once, or after the pass that a failure it did name was given."""
+    made = job(mends=(False,))
+    run = WorktreeSandbox.run
+
+    def out_of_time(self, *, command, timeout, **asked):
+        got = run(self, command=command, timeout=timeout, **asked)
+        return (timeout_result(command, timeout, "") if command == PYTEST and got[0]
+                and len(made[0].gate_briefs) == passes else got)
+
+    monkeypatch.setattr(WorktreeSandbox, "run", out_of_time)
+    result, _, _, agent = _run(repo, tmp_path, made)
+
+    assert result.state is JobState.ON_HOLD and len(agent.gate_briefs) == passes, result.note
+    assert result.stop.code == "gate-out-of-time" and result.hold_cause == PROJECT
+    assert f"It was run after {broke}." in result.note and "broke a gate" not in result.note
+    assert "`timeouts.gate_minutes`" in result.note
 
 
 @both

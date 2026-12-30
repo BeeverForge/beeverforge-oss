@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 
+from beeverforge.knowledge.experiment import BASELINE, CONTROLS, TREATMENT
 from beeverforge.lifecycle.record import KIND as _CARD_TRANSITION
 
 log = logging.getLogger("beeverforge.metrics")
@@ -151,17 +152,6 @@ def _median(xs: list[float]) -> float | None:
     return s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
 
 
-#: tickets that ran before the arm was recorded. `knowledge_map` has defaulted to false for every
-#: project since the field existed, so these demonstrably ran WITHOUT the map — they are a real
-#: baseline, not a mystery. What they are not is a *controlled* arm: nobody chose them, and their
-#: ticket mix is whatever the factory happened to do. Kept as their own bucket so the baseline is
-#: visible without being silently merged into the deliberate `off` control.
-PRE_OKF = "pre_okf"
-
-#: the treatment arm — the only one where the agent actually received the map
-TREATMENT = "injected"
-
-
 def _stats(xs: list[float]) -> dict:
     """n / mean / median for one measure. Median matters as much as mean here: ticket sizes vary
     enormously, so one large ticket landing in a small arm moves the mean and proves nothing."""
@@ -175,9 +165,8 @@ def _stats(xs: list[float]) -> dict:
 
 def _knowledge_ab(tasks: list[dict]) -> dict:
     """The Knowledge Layer's A/B readout (ADR-0017's gate), grouped by which arm each ticket ran
-    in: `injected` (the agent had the module map), `off` (the project hasn't opted in),
-    `unavailable` (opted in, but the map wasn't trustworthy for that checkout — those tickets ran
-    WITHOUT it, so they are controls, not treatment), and `pre_okf` (see above).
+    in. What each arm is, and its part in the comparison, is `knowledge/experiment.py`'s to say;
+    a ticket whose job recorded none is the baseline's.
 
     TOKENS ARE THE HEADLINE MEASURE, not cost. The claim being tested is that the map makes the
     agent read less to find the same code, and tokens measure that directly. Cost is a derived
@@ -191,9 +180,9 @@ def _knowledge_ab(tasks: list[dict]) -> dict:
     used. A human judges."""
     arms: dict[str, dict] = {}
     for t in tasks:
-        arm = t.get("knowledge") or PRE_OKF
-        # `pre_okf` is a BASELINE, not an arm, and it is kept out of the comparison entirely.
-        # Those tickets predate the experiment AND predate changes to what the platform counts
+        arm = t.get("knowledge") or BASELINE
+        # The BASELINE is not an arm, and it is kept out of the comparison entirely. Most of
+        # those tickets predate the experiment AND predate changes to what the platform counts
         # (review-repair started being counted 2026-07-26), so putting them beside a chosen arm
         # invites exactly the comparison that would be wrong. Reported separately, below.
         a = arms.setdefault(arm, {"cost": [], "wall": [], "turns": [], "tokens": [],
@@ -218,8 +207,8 @@ def _knowledge_ab(tasks: list[dict]) -> dict:
             "wall_s": _stats(a["wall"]),
             "turns": _stats(a["turns"]),
         }
-    experiment = {k: v for k, v in out.items() if k != PRE_OKF}
-    return {"arms": experiment, "baseline": out.get(PRE_OKF), "delta": _delta(experiment)}
+    experiment = {k: v for k, v in out.items() if k != BASELINE}
+    return {"arms": experiment, "baseline": out.get(BASELINE), "delta": _delta(experiment)}
 
 
 def _delta(arms: dict) -> dict | None:
@@ -227,9 +216,9 @@ def _delta(arms: dict) -> dict | None:
     a one-arm readout has nothing to compare, and inventing a baseline is how a number that means
     nothing ends up in a slide."""
     t = arms.get(TREATMENT)
-    # `pre_okf` is deliberately NOT a candidate control: it is history, measured under a different
+    # The baseline is deliberately NOT a candidate control: it is history, measured under another
     # platform, and a delta against it would be a before/after wearing an experiment's clothes.
-    control_name = next((c for c in ("off", "unavailable") if arms.get(c)), None)
+    control_name = next((c for c in CONTROLS if arms.get(c)), None)
     if not t or not control_name:
         return None
     c = arms[control_name]

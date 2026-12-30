@@ -432,7 +432,7 @@ def test_may_refuses_every_row_without_a_project_and_answers_an_outside_one_as_u
     assert bare.status_code == 200, bare.text
     rows = bare.json()["actions"]
     no_project = {name for name, spec in actions.CATALOG.items()
-                  if "project" not in spec.parameters}
+                  if "project" not in spec.parameters or spec.registers_project}
     assert set(rows) == no_project
     # a row that answers about no project's data (#263) is the role's to refuse, not confinement's
     assert {name: row["reason"] for name, row in rows.items() if row["reason"] != "no_such_project"
@@ -451,6 +451,28 @@ def test_may_refuses_every_row_without_a_project_and_answers_an_outside_one_as_u
 
     inside = client.get("/api/v1/may?project=alpha", headers=headers)
     assert inside.status_code == 200, inside.text
+
+
+def test_a_confined_person_is_told_they_may_add_no_project_and_the_act_refuses_it(deployment):
+    """Even one whose confinement names a project nobody has registered yet: adding it changes the
+    installation, which is not theirs. The unconfined person is told yes, and it is registered."""
+    client = deployment.client
+    awaited = deployment.make("awaited@acme.example", ("new-line",))
+    params = {"project": "new-line", "repo_path": "https://github.com/acme/new-line.git"}
+
+    for session in (deployment.confined, awaited):
+        said = client.get("/api/v1/may", headers=_headers(session)).json()["actions"]["project_add"]
+        did = client.post("/api/act/project_add", headers=_headers(session),
+                          json={"params": params})
+        assert (said["allowed"], said["reason"]) == (False, "no_such_project"), said
+        assert (did.status_code, did.json()["data"]["reason"]) == (404, "no_such_project"), did.text
+        assert "new-line" not in yaml.safe_load(deployment.registry.read_text())["projects"]
+
+    unconfined = _headers(deployment.unconfined)
+    said = client.get("/api/v1/may", headers=unconfined).json()["actions"]["project_add"]
+    did = client.post("/api/act/project_add", headers=unconfined, json={"params": params})
+    assert said == {"allowed": True} and did.status_code == 200, (said, did.text)
+    assert "new-line" in yaml.safe_load(deployment.registry.read_text())["projects"]
 
 
 def test_the_card_reads_of_an_outside_project_are_the_unregistered_404(deployment):

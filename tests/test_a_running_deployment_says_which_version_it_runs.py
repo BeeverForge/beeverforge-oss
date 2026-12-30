@@ -14,7 +14,9 @@ THE RULES THIS FILE HOLDS, at `GET /api/v1/version`:
     `view.ADDRESS_KINDS` names — and never the address;
   · `addons` is every row an installed distribution declares in the group, with its distribution,
     version, axis and kind — read from a real distribution on disk, and never loaded;
-  · it is credentialed like the floor: no credential is a 401, and a product credential a 403.
+  · no credential is a 401. A product credential is told the version and the `reads` this core
+    serves, so that it can learn that `GET /api/v1/may` is there for it, and nothing of what is
+    installed: that is the floor's.
 """
 
 from __future__ import annotations
@@ -167,19 +169,67 @@ def test_a_metadata_store_that_cannot_be_read_lists_nothing_and_answers(client, 
 
 # ── the credential ──────────────────────────────────────────────────────────────────────────────
 
-def test_it_is_credentialed_like_the_floor(client, monkeypatch):
-    from beeverforge import actions
-    from beeverforge.api.app import _scope_of_path
-
+@pytest.fixture
+def credentialed(client, stranger, monkeypatch):
+    """A deployment that has something to tell: an image with its digest, a declared engine and an
+    add-on, asked by a credential of each kind the `local` row issues."""
+    monkeypatch.setattr("beeverforge.namespace.build_stamp",
+                        lambda: ("3f9a1c0e2b7d", "2026-10-19T08:00:00Z"))
+    monkeypatch.setenv(health.IMAGE_DIGEST_VARIABLE, "sha256:0123abcd")
+    monkeypatch.setenv("TEMPORAL_ADDRESS", ADDRESSES["remote"])
     monkeypatch.setenv("BEEVERFORGE_PANEL_TOKEN", "the-operator")
+    monkeypatch.setenv("BEEVERFORGE_BOARD_TOKENS", "the-board:leo")
     monkeypatch.setenv("BEEVERFORGE_PRODUCT_TOKENS", "the-analyst:bia")
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_TOKEN", "the-shared-product")
+    return client
 
-    assert _scope_of_path(health.VERSION_PATH) == actions.FLOOR
-    assert client.get(health.VERSION_PATH).status_code == 401
-    assert client.get(health.VERSION_PATH,
-                      headers={"Authorization": "Bearer the-analyst"}).status_code == 403
-    assert client.get(health.VERSION_PATH,
-                      headers={"Authorization": "Bearer the-operator"}).status_code == 200
+
+def _bearer(credential: str) -> dict:
+    return {"headers": {"Authorization": f"Bearer {credential}"}}
+
+
+@pytest.mark.parametrize("asked", [
+    {}, _bearer("nobody-issued-this"), {"params": {"token": "nobody-issued-this"}}])
+def test_a_caller_with_no_credential_is_told_nothing(credentialed, asked):
+    answer = credentialed.get(health.VERSION_PATH, **asked)
+
+    assert (answer.status_code, answer.json()) == (401, {"detail": "unauthorized"})
+
+
+@pytest.mark.parametrize("credential", ["the-operator", "the-board"])
+def test_a_credential_that_reaches_the_floor_is_told_all_of_it(credentialed, credential):
+    said = credentialed.get(health.VERSION_PATH, **_bearer(credential)).json()
+
+    assert said["image"] == {"digest": "sha256:0123abcd", "code": "3f9a1c0e2b7d",
+                             "built_at": "2026-10-19T08:00:00Z"}
+    assert said["engine"] == {"address_kind": "remote"}
+    assert "acme-addons" in {row["distribution"] for row in said["addons"]}
+    assert (said["version"], said["reads"]) == (beeverforge.__version__, ["may", "may_card"])
+
+
+@pytest.mark.parametrize("asked", [
+    _bearer("the-analyst"), _bearer("the-shared-product"), {"params": {"token": "the-analyst"}},
+    {"headers": {"Cookie": "beeverforge_token=the-shared-product"}},
+], ids=["a person's", "the shared one", "in the query", "in the cookie"])
+def test_a_product_credential_is_told_the_reads_and_nothing_installed(credentialed, asked):
+    """The whole body, so a key added to the read is the floor's until somebody decides otherwise."""
+    answer = credentialed.get(health.VERSION_PATH, **asked)
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"version": beeverforge.__version__, "reads": ["may", "may_card"]}
+    # …and the read it learns of is one it is answered
+    assert credentialed.get("/api/v1/may", **asked).status_code == 200
+
+
+def test_the_reads_every_credential_makes_are_these_and_no_other():
+    """Opening an address to every credential is a decision: a route that joins these by a prefix,
+    or by a list that grew, is seen here."""
+    from beeverforge.api.app import _ROUTE_CLASSES, _scope_of_path
+
+    assert {path for method, path in _ROUTE_CLASSES
+            if method == "GET" and _scope_of_path(path) is None} == {
+        "/api/whoami", "/api/v1/whoami", "/api/v1/vocabulary", "/api/v1/may", health.VERSION_PATH,
+        "/api/preview/{project}/{unit}", "/api/v1/preview/{project}/{unit}"}
 
 
 def test_it_declares_the_shape_it_answers_in(client):

@@ -122,9 +122,13 @@ def test_the_files_sent_in_a_conversation_are_listed_with_where_each_was_filed(p
     Read through the real app, so the response check that refused it is the one under test."""
     from beeverforge.product.key import product_key
 
+    rules = docx("prazo")
     loose = _upload(panel, "ana-token", "tela.png", PNG).json()
-    kept = _upload(panel, "ana-token", "regras.docx", docx("prazo")).json()
+    kept = _upload(panel, "ana-token", "regras.docx", rules).json()
     assert loose["ok"] and kept["ok"], (loose, kept)
+    # sent: an uploaded file is the conversation's once a message carries it
+    for name, data in (("tela.png", PNG), ("regras.docx", rules)):
+        files.store(product_key(bed.project(tmp_path)), conversation=ANA, name=name, data=data)
     files.mark_filed(product_key(bed.project(tmp_path)), kept["id"], "requirements/regras.md")
 
     got = panel.get("/api/product/lark/attachments?room=0", headers=_as("ana-token"))

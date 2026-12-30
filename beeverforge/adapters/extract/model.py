@@ -76,15 +76,20 @@ def described(harness, project) -> str:
 
 
 def ask(harness, project, room: Path, prompt: str, *, phase: str) -> tuple[str | None, str]:
-    """`(text, "")` — the model's whole answer — or `(None, why)`. Read-only, in `room`."""
+    """`(text, "")` — the model's whole answer — or `(None, why)`. Read-only, in `room`.
+
+    ITS WORDS ARE NOBODY'S TO READ, also when a person's turn asked for it (a file the role files
+    in the middle of its answer): they are the platform's record, never part of the answer."""
     from beeverforge.adapters.agent.base import final_text
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
+    from beeverforge.product import streaming
 
     try:
-        res = harness.ask(sandbox=judging_worktree(project, root=room),
-                          workspace=Workspace(path=room, branch=_BRANCH, base_branch=_BRANCH),
-                          prompt=prompt, phase=phase)
+        with streaming.lent():
+            res = harness.ask(sandbox=judging_worktree(project, root=room),
+                              workspace=Workspace(path=room, branch=_BRANCH, base_branch=_BRANCH),
+                              prompt=prompt, phase=phase)
     except Exception as exc:  # noqa: BLE001 — a harness that raised is a model that did not answer
         return None, f"the model did not answer ({str(exc)[:200]})"
     if not getattr(res, "ok", False):

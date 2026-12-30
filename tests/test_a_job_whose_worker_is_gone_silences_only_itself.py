@@ -43,6 +43,16 @@ class _Clock(asyncio.SelectorEventLoop):
     def time(self) -> float:
         return self.now
 
+    def run_in_executor(self, _executor, work, *args):
+        """What is done on a thread takes no time by this clock: a wait for a real one would jump to
+        the next timer, and the read would end as if the engine had been silent."""
+        done = self.create_future()
+        try:
+            done.set_result(work(*args))
+        except Exception as exc:  # noqa: BLE001 — handed to whoever awaits it, as a thread's is
+            done.set_exception(exc)
+        return done
+
 
 def _run(main):
     """`main()` on a loop of its own: what it returned, and how long it took by that loop."""

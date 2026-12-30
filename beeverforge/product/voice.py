@@ -4317,29 +4317,17 @@ _CARD_ALREADY_SAID = {
     "pt-BR": "O *{number}* já dizia isso, então não mexi nele.",
     "en": "*{number}* already said that, so I left it alone.",
 }
-#: The criteria a refine wrote came from the old text, and they went with it. New ones are one
-#: request away, in whatever words (#565: the role proposes the refine, no sentence is copied).
-_CORRECTED_CRITERIA_WENT = {
-    "pt-BR": (" Os critérios de aceite que ele tinha foram escritos a partir do texto antigo, "
-              "então saíram. Para eu escrever novos para o {number}, é só me pedir."),
-    "en": (" The acceptance criteria it had were written from the old text, so they went. For new "
-           "ones for {number}, just ask me."),
-}
 
 
 def card_corrected(*, number: str, existed: bool = False, noted: bool = True,
-                   criteria_removed: bool = False, language: str | None = None,
-                   agent_name: str = "") -> str:
+                   language: str | None = None, agent_name: str = "") -> str:
     """What the client reads after a correction, composed from what was actually written."""
     sig = f"{agent_name}: " if agent_name.strip() else ""
     number = ref_label(number)
     if existed:
         return sig + _pick(_CARD_ALREADY_SAID, language).format(number=number)
-    text = _pick(_CARD_CORRECTED if noted else _CARD_CORRECTED_UNNOTED, language).format(
+    return sig + _pick(_CARD_CORRECTED if noted else _CARD_CORRECTED_UNNOTED, language).format(
         number=number)
-    if criteria_removed:
-        text += _pick(_CORRECTED_CRITERIA_WENT, language).format(number=number)
-    return sig + text
 
 
 #: Why a correction did not happen, one sentence per reason, in the project's language.
@@ -4515,37 +4503,37 @@ _CORRECTION_WHAT = {
     "pt-BR": {"title": "o título", "request": "o pedido", "defect": "o relato do problema",
               "bar": "os critérios de aceite", "objective": "o objetivo",
               "context": "o que ele diz que já existe hoje",
-              "out_of_scope": "o que fica de fora", "proofs": "como cada critério é provado",
+              "out_of_scope": "o que fica de fora", "questions": "o que falta decidir",
+              "proofs": "como cada critério é provado",
               "repository": "o repositório dele", "own": "o repositório do próprio projeto",
               "and": " e "},
     "en": {"title": "the title", "request": "the request", "defect": "the description of the "
            "problem", "bar": "the acceptance criteria", "objective": "the objective",
            "context": "what it says exists today",
-           "out_of_scope": "what is out of scope", "proofs": "how each criterion is proven",
+           "out_of_scope": "what is out of scope", "questions": "its open questions",
+           "proofs": "how each criterion is proven",
            "repository": "the repository it belongs to", "own": "the project's own repository",
            "and": " and "},
 }
 _CORRECTION_BEFORE = {
     "pt-BR": {"text": "\n\nAntes dizia:\n{text}", "title": "\n\nTítulo anterior: “{title}”",
-              "criteria": ("\n\nOs critérios de aceite escritos a partir do texto anterior foram "
-                           "retirados."),
               "bar": "\n\nOs critérios de aceite diziam antes:\n{items}",
               "no_bar": "\n\nAntes ele não tinha critérios de aceite.",
               "objective": "\n\nO objetivo dizia antes:\n{text}",
               "context": "\n\nSobre o que já existe hoje dizia antes:\n{text}",
               "out_of_scope": "\n\nFora do escopo dizia antes:\n{text}",
+              "questions": "\n\nO que faltava decidir dizia antes:\n{text}",
               # #448: the bar moved at the merge gate, and the pass that builds to it is why
               "repository": "\n\nO repositório dele era antes: {text}",
               "with_a_pass": (" Junto com isso, a mudança dele voltou para mais uma passada no "
                               "mesmo pull request, que é revisada contra estes critérios.")},
     "en": {"text": "\n\nIt said before:\n{text}", "title": "\n\nPrevious title: “{title}”",
-           "criteria": ("\n\nThe acceptance criteria written from the previous text were "
-                        "removed."),
            "bar": "\n\nThe acceptance criteria said before:\n{items}",
            "no_bar": "\n\nIt had no acceptance criteria before.",
            "objective": "\n\nThe objective said before:\n{text}",
            "context": "\n\nOf what exists today it said before:\n{text}",
            "out_of_scope": "\n\nOut of scope said before:\n{text}",
+           "questions": "\n\nThe open questions said before:\n{text}",
            "repository": "\n\nBefore, its repository was: {text}",
            "with_a_pass": (" With it, its change went back for another pass on the same pull "
                            "request, which is reviewed against these criteria.")},
@@ -4572,6 +4560,20 @@ def uncarried_said(criteria: str, language: str | None = None) -> str:
     return _pick(_UNCARRIED, language).format(criteria=criteria)
 
 
+#: The criteria stay when what was asked changes, and only a person can say whether they still say
+#: what is wanted: said in the reply and in the card's own note.
+_CRITERIA_STAY = {
+    "pt-BR": ("Os critérios de aceite ficaram como estavam. Vale a pena ver se ainda servem para o "
+              "texto novo."),
+    "en": ("The acceptance criteria stay as they were. It is worth checking that they still fit "
+           "the new text."),
+}
+
+
+def criteria_stay_said(language: str | None = None) -> str:
+    return _pick(_CRITERIA_STAY, language)
+
+
 def also_on_it_said(headings: list[str], language: str | None = None) -> str:
     return _pick(_ALSO_ON_IT, language).format(
         parts=", ".join(f"“{heading}”" for heading in headings)) if headings else ""
@@ -4579,8 +4581,7 @@ def also_on_it_said(headings: list[str], language: str | None = None) -> str:
 
 def correction_note(*, kind: str, actor: str, old_text: str = "", old_title: str = "",
                     text_changed: bool = False, title_changed: bool = False,
-                    criteria_removed: bool = False, language: str | None = None,
-                    agent_name: str = "", bar_changed: bool = False,
+                    language: str | None = None, agent_name: str = "", bar_changed: bool = False,
                     old_bar: list[str] | tuple[str, ...] = (), with_a_pass: bool = False,
                     parts_were: dict | None = None) -> str:
     """The comment a correction leaves on the card: what moved, on whose word, and what it said
@@ -4588,7 +4589,7 @@ def correction_note(*, kind: str, actor: str, old_text: str = "", old_title: str
     `parts`)."""
     words = _pick(_CORRECTION_WHAT, language)
     parts = (([words["title"]] if title_changed else []) + ([words[kind]] if text_changed else [])
-             + [words[name] for name in ("objective", "context", "out_of_scope")
+             + [words[name] for name in ("objective", "context", "out_of_scope", "questions")
                 if name in (parts_were or {})]
              + ([words["repository"]] if "repository" in (parts_were or {}) else [])
              + ([words["bar"]] if bar_changed else
@@ -4603,14 +4604,12 @@ def correction_note(*, kind: str, actor: str, old_text: str = "", old_title: str
         note += before["title"].format(title=old_title.strip())
     if text_changed:
         note += before["text"].format(text=_quoted(old_text) if old_text.strip() else ">")
-    for name in ("objective", "context", "out_of_scope"):
+    for name in ("objective", "context", "out_of_scope", "questions"):
         if name in (parts_were or {}):
             was = str(parts_were[name])
             note += before[name].format(text=_quoted(was) if was.strip() else ">")
     if "repository" in (parts_were or {}):
         note += before["repository"].format(text=parts_were["repository"] or words["own"])
-    if criteria_removed:
-        note += before["criteria"]
     if bar_changed:
         note += (before["bar"].format(items="\n".join(f"- {c}" for c in old_bar)) if old_bar
                  else before["no_bar"])

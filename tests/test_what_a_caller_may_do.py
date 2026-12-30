@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,14 @@ from tests.test_sso_is_a_row_the_core_ships import Issuer, provider
 DEPLOYMENT_ROWS = {"env_context", "env_read", "preview_proposal", "people_invite", "people_revoke",
                    "poller_pause", "poller_resume", "people_name", "product_handoff_discover",
                    "product_handoff_check"}
+
+#: The rows that register the project they name, so they answer with none named: pinned for the
+#: same reason, and held to what the runners write in
+#: `test_the_installation_is_changed_through_its_rows.py`.
+REGISTERING_ROWS = {"project_add", "project_init", "product_start"}
+
+#: A name no project of the bench has.
+NOBODYS = "new-line"
 
 
 @pytest.fixture(autouse=True)
@@ -210,16 +219,63 @@ def test_a_viewer_holds_every_row_marked_reads_through_the_read_and_the_act(benc
         assert said.status_code != 403, (name, said.text)
 
 
-def test_without_a_project_only_the_deployment_rows_answer(bench):
+def test_without_a_project_only_the_deployment_rows_and_those_that_register_one_answer(bench):
     client, issuer = bench
     said = client.get("/api/v1/may", headers=_headers(_oidc(issuer, "adm@acme.test",
                                                             ("admin",))))
     assert said.status_code == 200, said.text
     body = said.json()
     assert body["project"] is None and body["card"] is None
-    assert set(body["actions"]) == DEPLOYMENT_ROWS
+    assert set(body["actions"]) == DEPLOYMENT_ROWS | REGISTERING_ROWS
     assert set(body["actions"]) == {
-        n for n, s in actions.CATALOG.items() if "project" not in s.parameters}
+        n for n, s in actions.CATALOG.items()
+        if "project" not in s.parameters or s.registers_project}
+    # a row that acts on a registered project has no answer until the project is named
+    assert {"project_update", "project_remove", "enable", "merge", "product_first_source"
+            }.isdisjoint(body["actions"])
+
+
+@pytest.mark.parametrize(("who", "email", "group", "reason"), [
+    ("the administrator", "root@acme.test", "admin", ""),
+    ("a viewer", "somebody@acme.test", "base", "not_role"),
+    # an admin of `demo` by its own `roles:` is nobody's admin on a project that is not there yet
+    ("one project's admin", "adm@acme.test", "base", "not_role"),
+    ("an operator", "somebody@acme.test", "operator", "not_the_installations"),
+    ("an approver", "somebody@acme.test", "approver", "not_the_installations"),
+    ("a product owner", "somebody@acme.test", "product-owner", "out_of_scope"),
+    ("a requester", "somebody@acme.test", "product", "out_of_scope"),
+])
+def test_who_may_add_a_project_is_said_before_there_is_one_and_the_act_does_the_same(
+        bench, who, email, group, reason):
+    """The real act over HTTP, with its real runner and the registry it writes."""
+    client, issuer = bench
+    headers = _headers(_oidc(issuer, email, (group,)))
+
+    said = client.get("/api/v1/may", headers=headers).json()["actions"]["project_add"]
+    did = client.post("/api/act/project_add", headers=headers, json={"params": {
+        "project": NOBODYS, "repo_path": f"https://github.com/acme/{NOBODYS}.git"}})
+
+    registered = NOBODYS in {p.name for p in ProjectRegistry().list()}
+    if reason:
+        assert (said["allowed"], said["reason"]) == (False, reason), (who, said)
+        assert did.status_code == 403 and not registered, (who, did.text)
+        if reason == "out_of_scope":  # the gate refuses the floor's address before the act is asked
+            assert set(did.json()) == {"detail"}, (who, did.text)
+        else:
+            assert did.json()["data"]["reason"] == reason, (who, did.text)
+            assert did.json()["message"] == said["why"], who
+    else:
+        assert said == {"allowed": True}, (who, said)
+        assert did.status_code == 200 and registered, (who, did.text)
+
+
+def test_the_contract_names_the_rows_that_answer_for_a_project_nobody_registered():
+    text = " ".join((Path(__file__).resolve().parents[1] / "docs/reference/the-front-end-api.md"
+                     ).read_text(encoding="utf-8").split())
+    named = text.split("the rows that register the project they name:")[1].split(". ")[0]
+
+    assert set(re.findall(r"`([a-z_]+)`", named)) == {
+        n for n, s in actions.CATALOG.items() if s.registers_project}, named
 
 
 def test_an_unknown_project_and_one_the_caller_may_not_see_are_byte_for_byte_the_same(
@@ -289,11 +345,24 @@ def test_the_openapi_description_declares_the_read_its_refusal_and_the_reads():
     assert "reads" in schemas["VersionRead"]["properties"]
 
 
-def _params_for(spec) -> dict:
-    out = {"project": "demo"} if "project" in spec.parameters else {}
+def _actor_with(headers: dict[str, str]) -> actions.Actor:
+    """Who the panel's own door says these headers are."""
+    from starlette.requests import Request
+
+    from beeverforge.api.app import _actor
+
+    return _actor(Request({
+        "type": "http", "method": "GET", "path": "/api/v1/may", "scheme": "http",
+        "server": ("testserver", 80), "query_string": b"",
+        "headers": [(b"authorization", value.encode()) for key, value in headers.items()
+                    if key.lower() == "authorization"]}))
+
+
+def _params_for(spec, project: str = "demo") -> dict:
+    out = {"project": project} if "project" in spec.parameters else {}
     for name in spec.required:
         if name == "project":
-            out[name] = "demo"
+            out[name] = project
         elif name == "version":
             out[name] = "1.0.0"
         elif name in ("issue", "number", "card"):
@@ -321,17 +390,38 @@ def test_one_function_the_read_and_perform_agree_for_every_row_and_credential(
         read = client.get("/api/v1/may?project=demo", headers=headers)
         assert read.status_code == 200, (label, read.text)
         actions_read = read.json()["actions"]
-        from starlette.requests import Request
-
-        from beeverforge.api.app import _actor
-
-        request = Request({
-            "type": "http", "method": "GET", "path": "/api/v1/may", "scheme": "http",
-            "server": ("testserver", 80), "query_string": b"",
-            "headers": [(b"authorization", value.encode()) for key, value in headers.items()
-                        if key.lower() == "authorization"]})
-        by = _actor(request)
+        by = _actor_with(headers)
         for name, spec in original.items():
             outcome = asyncio.run(actions.perform(name, by=by, **_params_for(spec)))
             allowed = bool(actions_read[name]["allowed"])
             assert allowed == bool(outcome.ok), (label, name, allowed, outcome)
+
+
+def test_without_a_project_the_read_and_perform_agree_for_every_row_and_credential(
+        bench, monkeypatch):
+    """The same for the read that names none, each row that takes a project asked to act on a name
+    nobody registered: the decision, the reason and the sentence are the act's own."""
+    client, _issuer = bench
+
+    async def spy(**_kw):
+        return actions.done("ran")
+    original = dict(catalog.CATALOG)
+    monkeypatch.setattr(catalog, "CATALOG", {
+        n: dataclasses.replace(s, run=spy) for n, s in original.items()})
+    answers = set()
+    for label, headers, identity in _credential_cases(bench):
+        _use(monkeypatch, identity)
+        read = client.get("/api/v1/may", headers=headers)
+        assert read.status_code == 200, (label, read.text)
+        by = _actor_with(headers)
+        for name, said in read.json()["actions"].items():
+            outcome = asyncio.run(actions.perform(
+                name, by=by, **_params_for(original[name], NOBODYS)))
+            assert said["allowed"] == outcome.ok, (label, name, said, outcome)
+            if not said["allowed"]:
+                assert (said["reason"], said["why"]) == (
+                    outcome.data["reason"], outcome.message), (label, name)
+            if name in REGISTERING_ROWS:
+                answers.add((name, said["allowed"]))
+    # both answers were seen for each of them, so an agreement on one word proves nothing here
+    assert answers == {(name, allowed) for name in REGISTERING_ROWS for allowed in (True, False)}

@@ -109,7 +109,8 @@ KEPT = (
     "role's alike",
     "what the tech-lead's rounds and the product sweep already reported (clearing those re-sends "
     "old notices)",
-    "what every agent run and job cost, and who changed how the project runs (its modes)",
+    "what every agent run and job cost, how long each check took, and who changed how the "
+    "project runs (its modes)",
     "the deployment's people and their sessions, and every other project's rows",
     "the durable engine's history of each run this closes, until the engine's retention "
     "expires it — the run itself is closed, so that retention starts",

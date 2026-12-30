@@ -52,8 +52,11 @@ _REF_MAX = 64
 
 #: How many of a card's latest comments the role is handed, and how much of each. The latest is
 #: where the factory says why a job stopped; the rest is room for a person's reply to it.
+#: A person's words are handed whole up to COMMENT_CHARS; past it the line says how many characters
+#: were left out and where to read them whole. The comments left out are counted the same way.
+#: 4 x 3,000 characters sits far inside ADR-0056's prompt budget (160,000 bytes).
 COMMENTS = 4
-COMMENT_CHARS = 600
+COMMENT_CHARS = 3000
 
 
 def _refusal(why: str) -> tuple[dict, str]:
@@ -170,8 +173,16 @@ def _the_card(project, ref: str) -> str:
         lines.append("Its comments could not be read.")
     elif thread:
         lines.append("The latest on it, newest last:")
+        older = max(0, len(thread) - COMMENTS)
+        if older:
+            lines.append(f"- ({older} older comment{'s' if older != 1 else ''} left out here — "
+                         f"read {'them' if older != 1 else 'it'} on card #{ref} on the board.)")
         for c in list(thread)[-COMMENTS:]:
-            said = " ".join(str(getattr(c, "body", "") or "").split())[:COMMENT_CHARS]
+            whole = " ".join(str(getattr(c, "body", "") or "").split())
+            said = whole[:COMMENT_CHARS]
+            if len(whole) > COMMENT_CHARS:
+                said += (f" [… {len(whole) - COMMENT_CHARS} more characters left out — "
+                         f"read the whole comment on card #{ref} on the board]")
             lines.append(f"- {getattr(c, 'author', '') or 'somebody'}: {said}")
     else:
         lines.append("Nobody has commented on it.")

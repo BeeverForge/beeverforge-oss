@@ -115,8 +115,10 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `runtime/ci_park.py::_FINDINGS_LINE_CHARS` | `200` | one such line | its end is cut, with a mark | `said` | — |
 | `contracts/checks.py::MOST_KEPT` | `6` | failing checks a decision carries | the rest are not kept; the park note names and counts them | `said` | — |
 | `contracts/checks.py::MOST_EVIDENCE_CHARS` | `4096` | one check's evidence in the history | its telling lines stay, with the size left out | `said` | — |
+| `contracts/checks.py::REASONS_SAID` | `3` | different reasons one sentence quotes for its failed checks | every check is still named; the panel's read has the reason of each | `harmless` | — |
 | `contracts/checks.py::MOST_FINDINGS_CHARS` | `16000` | a declared review's findings in a repair | the same cut | `said` | — |
-| `contracts/run.py::FAILURE_MAX` | `6000` | a failure's whole text in a result | its start is dropped, and the text begins with `…` | `said` | — |
+| `contracts/run.py::FAILURE_MAX` | `6000` | a failure's whole text in a result | its start is dropped, and the text begins with `…`; the job's detail says it as `failure_cut` | `said` | — |
+| `adapters/sandbox/container.py::SAID_MAX` | `4000` | docker's or git's own words in the error of a box | their start is dropped, and what is left begins with `…[its start was dropped]`; the job's detail says it as `failure_cut` | `said` | — |
 | `contracts/handover.py::NAMES_PER_CRITERION` | `3` | tests the builder names per criterion | the fourth and later are dropped; three tests are proof enough, and the change holds the others | `harmless` | — |
 | `contracts/handover.py::NAME_MAX` | `4096` | one test's name | the name is cut; no path a repository is checked out with is this long | `harmless` | — |
 | `contracts/run.py::CRITERIA_KEPT` | `200` | criteria whose proof a result keeps | the rest are one more criterion nobody proved, for a person | `said` | — |
@@ -136,6 +138,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `orchestrator/machine.py::_GATE_TAIL_LINES` | `5` | lines of one gate in the note | earlier ones stay in the journal | `said` | — |
 | `orchestrator/machine.py::_GATE_TAIL_CHARS` | `400` | the same in characters | as above | `said` | — |
 | `orchestrator/machine.py::_GATE_LINE_CHARS` | `160` | one such line | its end is cut and it ends in `…` | `said` | — |
+| `orchestrator/machine.py::OBJECTIVE_KEPT` | `400` | the objective in a pull request's description, on a forge that limits one | what is over gives way first, with a line saying that the card has all of it | `said` | — |
+| `orchestrator/gate_evidence.py::COMMAND_SHOWN` | `160` | a check's command on its line of the pull request | its end is cut and it ends in `…` | `said` | — |
 | `orchestrator/machine.py::FINDING_LIMIT` | `600` | the builder's last words when it gave no reason | cut, with a mark | `said` | — |
 | `orchestrator/machine.py::_MAX_PATCHED_WORKFLOWS` | `50` | workflow files whose dropped diff is kept | later files are named without their diff | `said` | — |
 | `orchestrator/machine.py::_MAX_PATCH_CHARS` | `30000` | that diff on the pull request | it is not quoted whole, and says so | `said` | — |
@@ -271,6 +275,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `util/yaml_io.py::MAX_BYTES` | `1000000` | one YAML document | it is refused, with the bound | `refused` | — |
 | `util/yaml_io.py::MAX_DEPTH` | `100` | its nesting | it is refused, with the bound | `refused` | — |
 | `util/yaml_io.py::MAX_NODES` | `200000` | its values | it is refused, with the bound | `refused` | — |
+| `util/yaml_io.py::MENDABLE_BYTES` | `8 * MAX_BYTES` | the knowledge manifest (`okf.yaml`) and its shards, when the writer itself reads them back to mend them | it is refused, with the bound, and the refresh renews no description and tells the operators once. The 1,000,000-byte line above does not hold for this one read | `said` | — |
+| `knowledge/okf.py::MANIFEST_BUDGET` | `MAX_BYTES * 9 // 10` | one file of the knowledge manifest, as written | the gaps that do not fit go to `okf.gaps-<n>.yaml` beside it, none dropped; what else the manifest holds cannot be split, and a warning says so | `logged` | — |
 
 ## Boards, forges, documents and searches behind a port
 
@@ -329,6 +335,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `api/app.py::_PREVIEW_UPSTREAM_TIMEOUT_S` | `180.0` | the wait for a preview | the page says it did not answer | `said` | — |
 | `api/attention.py::TRACKER_TIMEOUT_S` | `8.0` | one project's tracker read | the project is said as unread | `said` | — |
 | `api/attention.py::PR_STATUS_TIMEOUT_S` | `5.0` | one pull request's state | it is unknown | `said` | — |
+| `product/project_guidelines.py::DOC_CHARS` | `64_000` | one guideline the API answers | it is named with its size, without its text | `said` | — |
+| `product/project_guidelines.py::ANSWER_BYTES` | `800_000` | that whole answer | the texts that no longer fit are named with their size; more names than fit are refused | `said` | — |
 | `floor/delivered.py::DELIVERED_SHOWN_AT_MOST` | `30` | delivered cards shown | the read says there are more | `said` | — |
 | `floor/delivered.py::CLOSED_READ_AT_MOST` | `2000` | closed cards read to find them | older delivered cards are not reachable | `logged` | — |
 | `floor/ladder.py::ALSO_CAP` | `3` | causes shown under a headline | the rest are not shown: the headline is what to act on, and the next shows once it clears | `harmless` | — |
@@ -377,12 +385,13 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/role.py::NOTICES_PER_REPLY` | `2` | notices one reply carries | the rest are left to the log | `logged` | — |
 | `product/from_chat.py::INGEST_SECONDS` | `90` | the reading of a file just filed | it is read by a later pass | `said` | — |
 | `product/engine.py::DICTATED_LIMIT` | `4000` | the reason given with a card's correction | it is refused, with the bound | `refused` | — |
-| `product/page.py::COMMENTS` | `4` | comments of a card the role is handed | older ones are not | `silent` | — |
-| `product/page.py::COMMENT_CHARS` | `600` | one such comment | its end is cut | `silent` | — |
+| `product/page.py::COMMENTS` | `4` | comments of a card the role is handed | a line says how many older ones were left out and where to read them | `said` | — |
+| `product/page.py::COMMENT_CHARS` | `3000` | one such comment | its end is cut, with a mark that says how many characters and where to read it whole | `said` | — |
 | `product/board.py::PEOPLE_SAID` | `5` | comments of people on a card's view | older ones are not | `silent` | — |
 | `product/attachments.py::MAX_PER_MESSAGE` | `10` | files of one message | it is refused, with the bound | `refused` | — |
 | `product/attachments.py::MAX_TEXT` | `400000` | what is read of one file | cut, with a mark | `said` | — |
 | `product/attachments.py::DEFAULT_MAX_BYTES` | `20 * 1024 * 1024` | one file | it is refused | `refused` | `BEEVERFORGE_ATTACHMENT_MAX_BYTES` |
+| `product/attachments.py::DEFAULT_DRAFT_HOURS` | `24` | a file attached and not sent | it is erased when the next one is attached | `said` | `BEEVERFORGE_ATTACHMENT_DRAFT_HOURS` |
 | `product/shared_files.py::MAX_FILES` | `10` | files one act files | the rest are named | `said` | — |
 | `product/shared_files.py::INSTRUCTION_MAX` | `4000` | an instruction with a file | its end is cut | `silent` | — |
 | `product/sent_file_scan.py::DEPTH` | `6` | files nested in a file | it is not read, and says so | `refused` | — |

@@ -54,8 +54,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from beeverforge import namespace
+from beeverforge import namespace, presentation
 from beeverforge.adapters.abilities import BOARD, Ability
+from beeverforge.util.one_run import one_run
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
@@ -669,6 +670,9 @@ class Probes:
     #: `(ok, message, remedy)`: telemetry forwarding, off or on, whether the collector answers and
     #: how many rows wait or were lost, never the credential (#507). None = an older Probes.
     forwarding: Callable[[], tuple[bool, str, str]] | None = None
+    #: `(what the panel is told of how this deployment presents itself, what is wrong with it)`,
+    #: both "" when nothing is set (`presentation.doctor_line`). None = an older Probes.
+    presentation: Callable[[], tuple[str, str]] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -717,6 +721,7 @@ def _guarded(check: str, fn: Callable[[], Finding]) -> Finding:
                        "re-run with the underlying tool by hand to see the raw error")
 
 
+@one_run()
 def diagnose(probes: Probes) -> Report:
     """Every check, every time. Stopping at the first failure turns one session into six.
 
@@ -726,6 +731,9 @@ def diagnose(probes: Probes) -> Report:
     and asks docker for a digest — the poller bounds it at sixty seconds — so asking it a second
     time would double the cost of the diagnostic AND put a second answer beside a question that
     already has one, which is the shape `_box_proof` was written to avoid.
+
+    WHAT THE CHECKS ASK OF A REMOTE IS ASKED ONCE FOR ALL OF THEM (`util/one_run.py`): where a
+    branch is, and the token to ask with. The memory ends with this call.
     """
     if probes.checkout:
         # THE CHECKOUT IS RESOLVED ONCE: two checks read it (the guidelines, and whether it carries
@@ -846,6 +854,10 @@ def diagnose(probes: Probes) -> Report:
     if probes.forwarding:
         findings.append(_guarded("forwarding",
                                  lambda: Finding("forwarding", *probes.forwarding())))
+    face = (_guarded("presentation", lambda: _presentation(probes)) if probes.presentation
+            else None)
+    if face is not None and face.message:
+        findings.append(face)
     name, said = probes.before_its_code
     if said:
         # ONE LINE FOR THE STATE, NOT ONE RED LINE PER READER OF THE CODE (#992): a product that
@@ -855,6 +867,13 @@ def diagnose(probes: Probes) -> Report:
         findings.insert(0, Finding("code", False, said,
                                    f"beeverforge product first-source {name} <repository>"))
     return Report(findings)
+
+
+def _presentation(p: Probes) -> Finding:
+    """How the panel presents this deployment. ALWAYS A PASS: it is how a page looks, so a wrong
+    value is said, here and in the closing verdict, and holds no ticket."""
+    said, wrong = p.presentation() if p.presentation else ("", "")
+    return Finding("presentation", True, said, note=wrong)
 
 
 def _sealing(p: Probes) -> Finding:
@@ -4484,6 +4503,7 @@ def probes_for(project) -> Probes:
         repo_path=lambda: repo_path_line(project),
         forwarding=_forwarding_probe,
         sealing=_sealing_probe,
+        presentation=presentation.doctor_line,
     )
 
 
@@ -4656,7 +4676,7 @@ def credential_store_line(project) -> tuple[bool, str, str]:
         # THE ENVIRONMENT REFUSES NOTHING, so only a declared store is walked — and a store that
         # lists what it holds is walked by its listing alone: every refusal of an entry is of an
         # entry it lists, and one of the directory is `unusable` above. Only a store that cannot
-        # list is asked by every name the core reads, which parses the package (seconds).
+        # list is asked by every name the core reads, which an installation derives once.
         listing = store.listed(first)
         refused = store.refusals(listing if listing is not None else sorted(
             n for n in environ.names_read() if environ.holds_a_credential(n)))

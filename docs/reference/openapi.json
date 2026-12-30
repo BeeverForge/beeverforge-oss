@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeeverForge",
-    "version": "0.4.2.dev0"
+    "version": "0.4.5"
   },
   "paths": {
     "/api/v1/preview/{project}/{unit}": {
@@ -3313,7 +3313,7 @@
       },
       "post": {
         "summary": "Product Attachment Upload",
-        "description": "Keep one file for a message in a conversation of this person's — `{ok, id, name, type,\nsize}`, or `{ok: false, message}` with the sentence the person is shown.",
+        "description": "Keep one file for a message in a conversation of this person's — `{ok, id, name, type,\nsize}`, or `{ok: false, message}` with the sentence the person is shown. It is their draft\nuntil a message they send carries it.",
         "operationId": "product_attachment_upload_api_product__project__attachments_post",
         "parameters": [
           {
@@ -3438,7 +3438,7 @@
     "/api/product/{project}/attachments/{ident}": {
       "get": {
         "summary": "Product Attachment",
-        "description": "A file sent in one of this person's conversations, back to them — an image shown, anything\nelse downloaded; nothing is ever rendered as a page on the panel's origin.",
+        "description": "A file sent in one of this person's conversations, or one they attached there and have not\nsent, back to them — an image shown, anything else downloaded; nothing is ever rendered as a page on the panel's origin.",
         "operationId": "product_attachment_api_product__project__attachments__ident__get",
         "parameters": [
           {
@@ -3731,6 +3731,66 @@
         }
       }
     },
+    "/api/v1/product/{project}/guidelines": {
+      "get": {
+        "summary": "Product Guidelines",
+        "description": "The project's OWN GUIDELINES: the documents its manifest names in `docs.guidelines`, in the\norder it names them, each with its text, and the commit they were read at — the head of the\nproject's base branch, never a job's branch nor a working tree. What the executor and the\nreviewer are held to, for a client that writes the project's cards.\n\nA DOCUMENT THAT COULD NOT BE READ COSTS ITSELF: it is listed with `error`, and the others are\nanswered. A path that leads out of the repository is refused that way, and never read. One too\nlong to send is listed with its `size` and neither `text` nor `error`: a document is sent up to\n64,000 characters, and the whole answer up to 800,000 bytes (`product/project_guidelines.py`).\n\nUNKNOWN IS A 503, never an empty list nor an older answer: a repository that cannot be reached,\na base branch that is not there or cannot be told, a manifest that cannot be read. A project\nthat declares no guideline is answered an empty list.",
+        "operationId": "product_guidelines_api_v1_product__project__guidelines_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuidelinesRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no project of that name in this deployment — one with no product role is answered alike",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "which guidelines the project declares could not be read — unknown, not none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/product/{project}/search": {
       "get": {
         "summary": "Product Search",
@@ -3905,7 +3965,7 @@
     "/api/v1/may": {
       "get": {
         "summary": "What A Caller May Do",
-        "description": "`GET /api/v1/may?project=<p>[&card=<ref>]` — what this caller may do, from the one admission\nfunction `perform` asks (#1172, #1174).\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, only the rows that name no project answer, from the deployment-wide grants. A grant\nsource the policy cannot read refuses the whole read with 503, never a partial answer.",
+        "description": "`GET /api/v1/may?project=<p>[&card=<ref>]` — what this caller may do, from the one admission\nfunction `perform` asks (#1172, #1174).\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, two kinds of row answer, from the deployment-wide grants: those that name no\nproject, and those that register the one they name, as `project_add` does. A grant source the\npolicy cannot read refuses the whole read with 503, never a partial answer.",
         "operationId": "what_a_caller_may_do_api_v1_may_get",
         "parameters": [
           {
@@ -3986,7 +4046,7 @@
     "/api/v1/whoami": {
       "get": {
         "summary": "Whoami",
-        "description": "Who this credential is, and which areas it may act in.\n\nTHE ONE READ EVERY CREDENTIAL MAY MAKE, and the reason it exists: a single-page app served\nfrom a static file cannot know at load time whether the person holding the token is an\noperator or a business analyst — the credential lives in the browser, not in the HTML. Without\nthis the page would have to render the operator's dashboard and discover its own scope from a\nrow of 403s, which is indistinguishable on screen from a broken deployment.\n\n`scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary\npanel token. It is not the same as `[]`, and a front end must not read it as \"no areas\".",
+        "description": "Who this credential is, and which areas it may act in.\n\nTHE ONE READ EVERY CREDENTIAL MAY MAKE, and the reason it exists: a single-page app served\nfrom a static file cannot know at load time whether the person holding the token is an\noperator or a business analyst — the credential lives in the browser, not in the HTML. Without\nthis the page would have to render the operator's dashboard and discover its own scope from a\nrow of 403s, which is indistinguishable on screen from a broken deployment.\n\n`scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary\npanel token. It is not the same as `[]`, and a front end must not read it as \"no areas\".\n\nHow this deployment presents itself - what it does not offer, its name, the way back, what\nsigning out ends, the theme and the language this person chose - is there only where it is\nknown. It decides nothing (`beeverforge/presentation.py`).",
         "operationId": "whoami_api_v1_whoami_get",
         "responses": {
           "200": {
@@ -4005,7 +4065,7 @@
     "/api/whoami": {
       "get": {
         "summary": "Whoami",
-        "description": "Who this credential is, and which areas it may act in.\n\nTHE ONE READ EVERY CREDENTIAL MAY MAKE, and the reason it exists: a single-page app served\nfrom a static file cannot know at load time whether the person holding the token is an\noperator or a business analyst — the credential lives in the browser, not in the HTML. Without\nthis the page would have to render the operator's dashboard and discover its own scope from a\nrow of 403s, which is indistinguishable on screen from a broken deployment.\n\n`scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary\npanel token. It is not the same as `[]`, and a front end must not read it as \"no areas\".",
+        "description": "Who this credential is, and which areas it may act in.\n\nTHE ONE READ EVERY CREDENTIAL MAY MAKE, and the reason it exists: a single-page app served\nfrom a static file cannot know at load time whether the person holding the token is an\noperator or a business analyst — the credential lives in the browser, not in the HTML. Without\nthis the page would have to render the operator's dashboard and discover its own scope from a\nrow of 403s, which is indistinguishable on screen from a broken deployment.\n\n`scopes: null` means unscoped — every actor that predates #98, and the answer for an ordinary\npanel token. It is not the same as `[]`, and a front end must not read it as \"no areas\".\n\nHow this deployment presents itself - what it does not offer, its name, the way back, what\nsigning out ends, the theme and the language this person chose - is there only where it is\nknown. It decides nothing (`beeverforge/presentation.py`).",
         "operationId": "whoami_api_whoami_get",
         "responses": {
           "200": {
@@ -5329,7 +5389,7 @@
     "/api/v1/version": {
       "get": {
         "summary": "Deployment Version",
-        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.\n`reads` lists the typed reads this core serves, so a front end asks a new read only when it is\nlisted.",
+        "description": "Which version this deployment runs: the package, the image, the kind of address the engine\nis reached at, and every add-on installed, with its distribution, version, axis and kind.\n`reads` lists the typed reads this core serves, so a front end asks a new read only when it is\nlisted. A credential for the product area alone is answered `version` and `reads`, without the\nother keys.",
         "operationId": "deployment_version_api_v1_version_get",
         "responses": {
           "200": {
@@ -8083,6 +8143,39 @@
         "title": "GateAnswerWord",
         "description": "One answer a merge gate takes: the action's name, its button, and what to say while it is\nbeing sent."
       },
+      "GuidelinesRead": {
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "guidelines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProjectGuideline"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidelines"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "GuidelinesRead",
+        "description": "`/api/v1/product/{project}/guidelines` — `product.project_guidelines.read`: the project's own\nguidelines at `revision`, the commit at the head of its base branch (`\"\"` for a project that has\nno code yet)."
+      },
       "HTTPRefusal": {
         "properties": {
           "detail": {
@@ -8621,12 +8714,34 @@
               }
             ],
             "title": "Error"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "failure_cut": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Cut"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "JobDetailRead",
-        "description": "`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why."
+        "description": "`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why.\n\n`failure` is the whole text a job that failed past its retries failed with, held or ended, with\nevery credential in it shown as `[credential withheld]`; the note and `why` quote its beginning.\n`null` where the job has none, as one that was cancelled or that the engine ended: its note is\nthen all there is. `failure_cut` is `true` when some of the text was dropped. At most 6,000\ncharacters are kept, the end of a longer text, which then begins with `…`; what docker or git\nsaid past 4,000 has `…[its start was dropped]` where its start was. Both are absent where\nnothing could be read to say it: the job did not answer (`unread`), the engine did not give what\na closed job ended on, or the body is an `error`."
       },
       "JournalJob": {
         "properties": {
@@ -8762,6 +8877,58 @@
         ],
         "title": "JournalJobs",
         "description": "The local jobs, the most recently updated first."
+      },
+      "KnowledgeArmWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "what": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "KnowledgeArmWord",
+        "description": "One arm the cost dashboard compares tickets by (`knowledge` of a task in `/api/v1/metrics`),\nin words, and its `part` in the comparison. `treatment`: the agent had the map. `control`: it\nran without, and the control of a comparison is the first one of this list that has tickets.\n`baseline`: the tickets with no arm on their record, whose `knowledge` is empty; they are\ncompared with nothing."
       },
       "LoopsRead": {
         "properties": {
@@ -9471,6 +9638,36 @@
         "title": "NoSuchProjectRead",
         "description": "The 404 of `GET /api/v1/may` for a project this caller may not see."
       },
+      "NotOfferedWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "meaning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meaning"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "NotOfferedWord",
+        "description": "One feature a deployment may say it does not offer, and what goes away with it."
+      },
       "Option": {
         "properties": {
           "key": {
@@ -9609,6 +9806,28 @@
             ],
             "title": "Ts"
           },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
           "options": {
             "anyOf": [
               {
@@ -9636,7 +9855,8 @@
         },
         "additionalProperties": true,
         "type": "object",
-        "title": "PendingQuestion"
+        "title": "PendingQuestion",
+        "description": "One question that waits for a person. `action` is the catalogue row its answer is admitted\nas, the same for every option: `ask` when it stages nothing, else the staged proposal's row.\n`issue` is the card that row's decision depends on, to ask `GET /api/v1/may` with, and `\"\"`\nwhen it depends on none or on several."
       },
       "PreviewActionRefusal": {
         "properties": {
@@ -10399,6 +10619,58 @@
         "type": "object",
         "title": "ProductSearchRead",
         "description": "`/api/product/{project}/search` — one product's published knowledge (its requirements, the\ndecisions recorded in its documents, the documents and its board's cards), searched with `q`\nand a `limit`, in the product owner's own ranking. `degraded` says why the semantic stage did\nnot run or ran on part of the index — or that the deployment turned the search off and nothing\nwas searched — and is `\"\"` when it ran whole; never silence. A blank `q` finds nothing. A line\nof a conversation and a conversation's distillate are never returned."
+      },
+      "ProjectGuideline": {
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "ProjectGuideline",
+        "description": "One document `docs.guidelines` names. `size` is in characters. Not read: `error` says why.\nToo long to send: `size` alone, with `text` and `error` both null."
       },
       "ProjectRow": {
         "properties": {
@@ -13853,7 +14125,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "VersionRead",
-        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client.\n`reads` lists the typed reads this core serves — an older client ignores it, and a client\nagainst a core without it keeps its own behaviour."
+        "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client.\n`reads` lists the typed reads this core serves — an older client ignores it, and a client\nagainst a core without it keeps its own behaviour. A credential for the product area alone is\nanswered `version` and `reads`; the other keys are then left out, never null."
       },
       "VocabularyRead": {
         "properties": {
@@ -13952,6 +14224,20 @@
             ],
             "title": "Gate Answers"
           },
+          "knowledge_arms": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeArmWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Arms"
+          },
           "attention": {
             "anyOf": [
               {
@@ -14000,12 +14286,26 @@
               }
             ],
             "title": "Requirement Statuses"
+          },
+          "not_offered": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NotOfferedWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Offered"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "VocabularyRead",
-        "description": "`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is\nthe name this deployment gives its panel; the rest is the same on every deployment of a\nversion, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states\nthat need a person, and `stream_ended` the name of the event a stream ends with.\n`requirement_statuses` says, for each status of a requirement in the order a list is read, what\nit means, what it allows in words and the acts it allows by their catalogue names."
+        "description": "`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is\nthe name this deployment gives its panel; the rest is the same on every deployment of a\nversion, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states\nthat need a person, and `stream_ended` the name of the event a stream ends with.\n`requirement_statuses` says, for each status of a requirement in the order a list is read, what\nit means, what it allows in words and the acts it allows by their catalogue names.\n`not_offered` is every feature `/api/v1/whoami` may list under that name."
       },
       "WaitingLoop": {
         "properties": {
@@ -14190,12 +14490,92 @@
               }
             ],
             "title": "Logout"
+          },
+          "not_offered": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Offered"
+          },
+          "shell_remedy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shell Remedy"
+          },
+          "deployment_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Name"
+          },
+          "return_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return To"
+          },
+          "logout_ends": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logout Ends"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "WhoamiRead",
-        "description": "`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.\n`projects: None` is unconfined — not `[]`, which reaches no project."
+        "description": "`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.\n`projects: None` is unconfined — not `[]`, which reaches no project.\n\nThe fields after `logout` say how the deployment presents itself, and each is LEFT OUT where\nnobody said it, never null. They decide nothing: what a caller may do is `roles` and\n`/api/v1/may`. `not_offered` lists the features not to draw, keys of the vocabulary's list of\nthe same name; `shell_remedy`, there when that list has it, is the sentence to draw in place of\na command. `deployment_name` is the deployment's name (`display` is the person's), `return_to`\nthe absolute http(s) address the panel was opened from. `logout_ends` is what `logout` ends,\n`this_session` or `everywhere`. `theme` (`system`, `light`, `dark`) and `language` (a BCP 47\ntag) are what this person chose where they sign in."
       }
     }
   }

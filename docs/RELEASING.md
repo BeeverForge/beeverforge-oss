@@ -212,6 +212,14 @@ and the release goes on. When no merged pull request closes an issue, the sectio
 nightly reads each title with `gh api repos/…/issues/<n>` and hands the issues to `assemble` in
 the same `--merged` file.
 
+**The check `release-lists`** (`.github/workflows/release-note.yml`) proves both lists on the
+release's version pull request. It reads the history of `main` and GitHub again, up to the commit
+the pull request starts from, and fails with the lines that differ. The semantic review sees
+neither, so for these two lists it relies on this check. It fails too when somebody edits, before
+the merge, the title of an issue or of a pull request that is listed, or the description that
+closes an issue: run the release again. A pull request that is not a final version made from
+`main` passes at once.
+
 **`CHANGELOG.md`**, at the root of the repository, holds every version's notes, newest first, from
 0.1.0 on.
 
@@ -350,28 +358,18 @@ What a run does, each step being the one [Making a release](#making-a-release) d
    may contain, with a closing word. It is built from `main` as it is at the go, so its CI runs the
    whole suite on each Python the classifiers list too: a fix merged after the plan's commit was
    checked that breaks any of them turns this pull request red and nothing is tagged (#1204).
-   **The review checks it against #881 by its contents, without the model** (#1225):
-   `scripts/nightly_release.py own` reads its commits, and anything but the version lines,
-   `info.version`, `release` in the integration contract, one new section of notes carrying each
-   fragment it removes, and those fragments removed, is "changes requested", naming each file. It
-   checks only a head GitHub
-   records the release App as having pushed: `own` holds the shape of the notes, not their words,
-   and the App's key deploys from `main` only. A head anybody else pushed to a `version/` branch,
-   or one whose push cannot be read, is the model's to review. Asked of the model, that review
-   stopped two nights on a pull request the release had written itself: on 2026-12-13 it was
-   "inconclusive" because CI had not finished on the head, and on 2026-12-15 the model could not
-   be reached. The development version's pull request (step 5) is checked the same way. It
-   merges when every check of its head passed and the review passed, and never otherwise:
+   **The BVL reviews it against #881 as it does any pull request**
+   ([Semantic review](../CONTRIBUTING.md#semantic-review)), and so it does the development
+   version's (step 5). It merges when every check of its head passed and the review passed, and
+   never otherwise:
    - a check that fails is started again once, because one test of the suite is known to fail now
-     and then, and a second failure stops the release. Once that rerun has turned every check
-     green, the review is asked again, by hand as a person would (`workflow_dispatch` with the
-     pull request's number), and the release waits for that answer (#1142). The rerun's green end
-     starts a review by itself too, unless the commit has its verdict (#1423). It is asked again
-     once. The checks, one retry and fresh review share 55 minutes per head. On #1508
-     the two CI attempts took 46 minutes together. Each rebuild gets a fresh one-hour App
-     token, with five minutes reserved for work outside the wait.
-   - the review refusing it stops the release, except that one answer given before the rerun's
-     checks were green. A refusal is read once every check has finished;
+     and then, and a second failure stops the release. The BVL reviews once `test` has passed and
+     gives no answer while it is red, so a rerun that turns it green is what gets the change
+     reviewed, and the release asks for nothing (#1142). The checks, one retry and the review
+     share 55 minutes per head. On #1508 the two CI attempts took 46 minutes together. Each
+     rebuild gets a fresh one-hour App token, with five minutes reserved for work outside the wait.
+   - the review not passing stops the release: changes requested, inconclusive, or one that could
+     not finish;
    - `main` moving while it is checked stops the merge. The branch is built again from `main`,
      once, so the notes carry what merged meanwhile.
 3. **The commit to be tagged**: no fragment left in `changes/`, then the upgrade rehearsal, with
@@ -473,7 +471,6 @@ candidate, and for a night or a hotfix the workflow could not finish.
   pull request merged since the last tag that is not one of the release's own (the development
   version, notes brought back): `git log --first-parent --oneline vX.Y.Z..main`. A night with
   neither releases nothing, and `assemble` refuses a version with no fragment and nothing merged.
-  By hand, the list for `--merged` is what `scripts/nightly_release.py`'s `merged_since` returns.
 - **Open the tracking issue**, `Release x.y.z`, from the template at the end of this page.
 - **`main`'s CI is green** on the commit the release will start from.
 - **Read the notes as they stand** and put them in the tracking issue:
@@ -490,17 +487,25 @@ candidate, and for a night or a hotfix the workflow could not finish.
 
 ### 2. The version pull request
 
-A pull request on `main`, titled "The package declares x.y.z", with the label `no-release-note`:
+A pull request on `main` from the branch `version/x.y.z`, titled "The package declares x.y.z", with
+the label `no-release-note`. CI knows a release by that branch: under another name, `release-lists`
+passes without reading the notes. It holds:
 - the version line (the next patch for the nightly release and for a hotfix, the next minor for a
   minor made by hand), and `docs/reference/openapi.json` and
   `docs/reference/integration-contract.json` written again (see [Versions](#versions));
 - for a final, its notes, in the same commit:
   ```bash
-  python3 scripts/release_notes.py assemble x.y.z --date <the release date>
+  git fetch --tags origin main
+  GITHUB_REPOSITORY=BeeverForge/beeverforge-oss \
+    python3 scripts/nightly_release.py merged x.y.z > /tmp/merged.json
+  python3 scripts/release_notes.py assemble x.y.z --date <the release date> --merged /tmp/merged.json
   ```
-  It writes the section `## x.y.z (<the release date>)` at the top of `CHANGELOG.md`, removes the
-  fragments it used, and prints the notes as the release page will carry them: they are the pull
-  request's body. The check `release-note` refuses a final version whose notes are not in
+  The first command after the fetch reads from GitHub, with your `gh` login, what merged since the
+  release before; without it the notes lack the two lists, and the check `release-lists` refuses
+  them. A patch on a `release/x.y` branch leaves out that command and `--merged`: they read what
+  `main` took, and the patch carries what was picked. The second writes the section
+  `## x.y.z (<the release date>)` at the top of `CHANGELOG.md`, removes the fragments it used, and
+  prints the notes as the release page will carry them: they are the pull request's body. The check `release-note` refuses a final version whose notes are not in
   `CHANGELOG.md`, or whose pull request leaves a fragment behind;
 - for a candidate, the version line only: its page reads the fragments so far.
 
@@ -510,7 +515,8 @@ squash-merged.
 
 **Merge it as soon as its checks pass.** A pull request that merges on `main` after those checks
 ran may bring a fragment the notes did not assemble. If `main` moved since they ran, update the
-branch and let them run again: the check `release-note` then refuses the fragment left behind.
+branch and let them run again: the check `release-note` then refuses the fragment left behind, and
+`release-lists` the merge the notes do not list.
 
 ### 3. Verifying the commit to be tagged
 
@@ -913,19 +919,9 @@ release manager decides so.
 
 - **A ruleset on `release/*`** (`release branches`): no deletion, no force-push, and changes only
   through a pull request, merged by squash. As on `main`, the pull request needs no approval, and
-  its required check, `opus/semantic-review`, is the review.
-  - **When it starts, and what it calls (#1423).** The review follows the END of `ci` (the workflow
-    run's `completed` event, at any attempt), not its start; the start only makes
-    `opus/semantic-review` `pending`, so it says that it waits. A `ci` that passed starts the review,
-    once for each head: a commit that has its verdict (Passed, Changes requested or Inconclusive,
-    in its status and in the pull request's comment) is not reviewed again after a re-run. A `ci`
-    that failed, was cancelled or was skipped calls no model: `opus/semantic-review` is
-    `pending`, "Waiting for ci to pass on <sha>", and a `ci` run again that ends green starts the
-    review. A commit that has its verdict and whose `ci` is run again to red goes back to
-    `pending`, and gets its verdict back, with no model asked, when `ci` is green. A review asked for by hand (`gh workflow run opus-semantic-review.yml -f pr=<n>`)
-    still starts at once. The call that names the files the review reads runs on `SELECTION_MODEL`
-    (`sonnet`) and the review on Opus; each answer is refused unless the model that was asked gave
-    it.
+  its required checks are CI's `test` and the review, `BVL OSS Review`
+  ([Semantic review](../CONTRIBUTING.md#semantic-review)). The ruleset takes `BVL OSS Review` from the
+  BVL's App alone.
   - **No "Require linear history" rule.** GitHub checks it over the whole history of a branch being
     created. `main`'s history holds one merge commit, `dd8072e` (#1, from before `main` had the
     rule), so that rule refused the cut of `release/0.5` and would refuse every later one.
@@ -949,18 +945,16 @@ release manager decides so.
   `release.yml` would run.
   - A GitHub App of the organisation, private, installed on this repository only. Its
     permissions: `contents: write`, `pull requests: write`, `actions: write` (to start a failed
-    check again, and the review after it), and `checks` and `commit statuses` read.
+    check again), and `checks` and `commit statuses` read.
   - Its id is the variable `RELEASE_APP_ID` and its private key the secret
     `RELEASE_APP_PRIVATE_KEY`, both of the **environment `release`**. That environment is deployed
     from `main` only, so a workflow on another branch cannot read the key.
   - It is a bypass actor of `release tag creation` and of no other ruleset. Its pull requests
     merge under `main`'s rules like anybody's, and it cannot move or delete a tag.
-  - The review knows its bot by name: `RELEASE_APP` in `.github/workflows/opus-semantic-review.yml`
-    is `<app-slug>[bot]`, `beeverforge-release[bot]` here. A pull request of that bot from a
-    `version/…` branch into `main`, at a head GitHub records that bot as having pushed, is
-    checked by its contents (#1225); with another slug, the model reviews the release's pull
-    requests, as it did before. The review reads the record with its own token
-    (`GET /repos/…/activity`, `contents: read`).
+- **The BVL's App**, `bvl-beeverforge`, installed on this repository by an organisation owner, with
+  its reviewer in **Gate** mode, the check named `BVL OSS Review`, and `test` as the check it waits
+  for. `REVIEW` and `REVIEW_APP` in `scripts/nightly_release.py` are the name of that check and of
+  that App, and the release waits for the check from that App alone.
 - **The environment `release-by-hand`**, where a release a person started waits for its go. Its
   one rule is a required review by the team `release-managers`, and nobody else, deployed from
   `main` only. It holds no secret. `scripts/nightly_release.py go` reads it before the job names

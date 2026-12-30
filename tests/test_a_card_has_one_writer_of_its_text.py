@@ -13,12 +13,16 @@ correction writes is made on purpose, there.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
 import pytest
 
+from beeverforge.actions import catalog
+from beeverforge.actions.base import Actor
 from beeverforge.adapters.tracker.parse import parse_ticket_body
+from beeverforge.product import confirm
 from beeverforge.product.module import ProductModule, card_with_parts
 from tests.a_product_session import ADMIN, OUTSIDER, Session, git_bed, session  # noqa: F401
 
@@ -120,6 +124,93 @@ def test_one_part_of_a_classic_card_changes_and_takes_no_other_away(session, par
     body = _module(session)._tracker().get_ticket(ref).raw
     assert all(one in body for one in stays), body
     assert ("".join(value) in body) and "## Objective" not in body
+
+
+#: a card with everything a correction of its text could take away
+AGREED_BAR = [{"must": "the export has the rate", "proof": "manual_verify"},
+              {"must": "a total row closes it", "proof": "test"}]
+
+
+def _agreed(session: Session, language: str = "en") -> tuple[str, str]:
+    ref = _written(session, language=language)
+    assert _module(session).correct_card(ref, actor=ADMIN, parts={
+        "criteria": AGREED_BAR, "out_of_scope": ["the import"]}).ok
+    return ref, _module(session)._tracker().get_ticket(ref).raw
+
+
+@pytest.mark.parametrize("language, said", [
+    ("en", "The acceptance criteria stay as they were."),
+    ("pt-BR", "Os critérios de aceite ficaram como estavam.")])
+def test_a_new_text_alone_changes_the_text_and_says_that_the_criteria_stay(session, language, said):
+    """A card lost nine criteria its owner had agreed, with the proof of each, to a correction of
+    its description that asked to keep them."""
+    ref, before = _agreed(session, language)
+    done = _module(session, language).correct_card(ref, actor=ADMIN, text="Finance needs the rate.")
+    tracker = _module(session)._tracker()
+    assert done.ok and tracker.get_ticket(ref).raw == before.replace(
+        "Finance needs VAT.", "Finance needs the rate."), "only what was asked changed"
+    note = [c.body for c in tracker.comments(ref, limit=20)][-1]
+    assert said in done.also and said in note and "> Finance needs VAT." in note
+
+
+@pytest.mark.parametrize("given", [{"title": "Export: the rate"}, {"text": "Finance needs VAT."}])
+def test_nothing_is_said_of_the_criteria_when_the_text_did_not_change(session, given):
+    ref, _ = _agreed(session)
+    done = _module(session).correct_card(ref, actor=ADMIN, **given)
+    assert done.ok and "criteria" not in done.also
+
+
+def test_a_text_with_criteria_of_its_own_replaces_them_and_keeps_the_proof_of_the_same_one(session):
+    ref, _ = _agreed(session)
+    done = _module(session).correct_card(ref, actor=ADMIN, text=(
+        "Finance needs the rate.\n\n## Acceptance criteria\n\n- the file opens in a sheet\n"
+        "- the export has the rate\n"))
+    read = parse_ticket_body(id="", title="", repo="",
+                             body=_module(session)._tracker().get_ticket(ref).raw)
+    assert done.ok and "stay" not in done.also
+    assert [c.text for c in read.acceptance_criteria] == ["the file opens in a sheet",
+                                                          "the export has the rate"]
+    assert read.acceptance_criteria[1].verified_by == "manual_verify"
+
+
+@pytest.mark.parametrize("section, said", [
+    ("Out of scope", "Out of scope said before:"),
+    ("Open questions", "The open questions said before:")])
+def test_a_section_the_new_text_brings_takes_the_place_of_the_cards_own(session, section, said):
+    """The card says it once, and the note keeps what the card said before."""
+    ref, body = _agreed(session)
+    tracker = _module(session)._tracker()
+    if section not in body:
+        tracker.update_body(ref, f"{body.rstrip()}\n\n## {section}\n\n- the import\n")
+    done = _module(session).correct_card(ref, actor=ADMIN, text=(
+        f"Finance needs the rate.\n\n## {section}\n\n- the report\n"))
+    body = tracker.get_ticket(ref).raw
+    assert done.ok and body.count(f"## {section}") == 1
+    assert "- the report" in body and "a total row" in body
+    note = [c.body for c in tracker.comments(ref, limit=20)][-1]
+    assert said in note and "> - the import" in note, note
+
+
+@pytest.mark.parametrize("door", ["the act", "the confirmed correction"])
+def test_each_door_keeps_the_criteria_and_says_so(session, door):
+    """What the person reads, and the card they find, through the act of a front end and through
+    the yes given in a conversation."""
+    ref, before = _agreed(session)
+    if door == "the act":
+        done = asyncio.run(catalog._product_correct_card(
+            project="acme", number=ref, by=Actor(id=ADMIN, via="panel"),
+            text="Finance needs the rate.", yes=True))
+        assert done.ok, done.message
+        said = done.message
+    else:
+        said = str(confirm._confirm_correct(
+            session.project, {"number": ref, "text": "Finance needs the rate."},
+            module=_module(session), user=ADMIN, lang="en"))
+    assert "The acceptance criteria stay as they were." in said, said
+    card = _module(session)._tracker().get_ticket(ref).raw
+    assert card == before.replace("Finance needs VAT.", "Finance needs the rate.")
+    read = parse_ticket_body(id="", title="", body=card, repo="").acceptance_criteria
+    assert [(c.text, c.verified_by) for c in read] == [(c["must"], c["proof"]) for c in AGREED_BAR]
 
 
 def test_the_same_parts_again_write_nothing(session):

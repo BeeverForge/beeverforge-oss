@@ -22,7 +22,7 @@ inputs, and runs `scripts/rehearse-upgrade.sh` against a `docker` and a `curl` t
   the checks     a release's pull request merges on every check of its head, not on the review
                  alone; the note check that ran before the label is not read
   the pull       opened as the App, labelled, waited for, one rerun of a failed check, never
-  request        merged when the review refused it or `main` moved under its notes
+  request        merged when the review did not pass it or `main` moved under its notes
   the rehearsal  what it writes into an installation and what it reads back; the script uses the
                  installer's own functions, fails when a value is lost, and leaves nothing behind
 
@@ -55,7 +55,8 @@ INSTALLER = ROOT / "install.sh"
 WORKFLOWS = ROOT / ".github" / "workflows"
 WORKFLOW = WORKFLOWS / "nightly-release.yml"
 ON_A_PULL_REQUEST = WORKFLOWS / "upgrade-rehearsal.yml"
-#: The review, which checks the release's own pull requests with the script's `own` (#1225).
+#: The Opus review, kept disabled: it checks the release's own pull requests with the script's
+#: `own` (#1225).
 REVIEW = WORKFLOWS / "opus-semantic-review.yml"
 
 
@@ -1198,8 +1199,11 @@ def _check(name: str, conclusion: str | None = "success", started: str = "2026-1
     }
 
 
-def _review(state: str, at: str = "2026-12-02T02:12:00Z") -> dict:
-    return {"id": next(_ids), "context": NIGHT.REVIEW, "state": state, "created_at": at}
+def _review(conclusion: str | None, at: str = "2026-12-02T02:12:00Z",
+            app: str = "bvl-beeverforge") -> dict:
+    """The review's check, as the BVL's App writes it: `None` while it goes on."""
+    return {**_check("BVL OSS Review", conclusion, at), "app": {"slug": app},
+            "details_url": "https://bvl.example.invalid/reviews/1"}
 
 
 def _green() -> list[dict]:
@@ -1208,63 +1212,82 @@ def _green() -> list[dict]:
 
 
 def test_a_pull_request_is_green_when_every_check_and_the_review_passed():
-    assert NIGHT.checks(_green(), [_review("success")]).state == "green"
+    assert NIGHT.checks([*_green(), _review("success")]).state == "green"
     passed_otherwise = [*_green(), _check("optional", "skipped"), _check("advice", "neutral")]
-    assert NIGHT.checks(passed_otherwise, [_review("success")]).state == "green"
+    assert NIGHT.checks([*passed_otherwise, _review("success")]).state == "green"
 
 
 def test_the_review_alone_does_not_merge_a_release():
-    """`main`'s ruleset asks for the review only. A release asks for all of CI as well."""
-    found = NIGHT.checks([*_green(), _check("unit (2)", "failure")], [_review("success")])
+    """`main`'s ruleset asks for `test` and the review. A release asks for every check."""
+    found = NIGHT.checks([*_green(), _check("unit (2)", "failure"), _review("success")])
     assert found.state == "red" and found.names == ("unit (2)",)
     assert len(found.failed) == 1
 
 
 def test_it_waits_while_a_check_runs_and_until_the_expected_ones_exist():
-    running = NIGHT.checks([*_green(), _check("unit (3)", None)], [_review("success")])
+    running = NIGHT.checks([*_green(), _check("unit (3)", None), _review("success")])
     assert running.state == "waiting" and running.names == ("unit (3)",)
 
     for expected in NIGHT.EXPECTED:
         without = [check for check in _green() if check["name"] != expected]
-        found = NIGHT.checks(without, [_review("success")])
+        found = NIGHT.checks([*without, _review("success")])
         assert found.state == "waiting" and expected in found.names, expected
 
 
-def test_it_waits_for_the_review_and_stops_when_the_review_refuses():
-    assert NIGHT.checks(_green(), []).names == (NIGHT.REVIEW,)
-    assert NIGHT.checks(_green(), []).state == "waiting"
-    assert NIGHT.checks(_green(), [_review("pending")]).state == "waiting"
+def test_it_waits_for_the_review_and_stops_when_the_review_does_not_pass():
+    assert NIGHT.checks(_green()).names == ("BVL OSS Review",)
+    assert NIGHT.checks(_green()).state == "waiting"
+    assert NIGHT.checks([*_green(), _review(None)]).state == "waiting"
+    # a review that a newer one of the same head replaced is no answer
+    assert NIGHT.checks([*_green(), _review("cancelled")]).state == "waiting"
     # refused at once, while checks still run: the review reads a head once
-    for state in ("failure", "error"):
-        found = NIGHT.checks([*_green(), _check("unit (3)", None)], [_review(state)])
-        assert found.state == "refused", state
-    # the newest status of the review is the one read
-    newer = [_review("failure", "2026-12-02T02:10:00Z"), _review("success", "2026-12-02T02:20:00Z")]
-    assert NIGHT.checks(_green(), newer).state == "green"
-    assert NIGHT.checks(_green(), [{**_review("failure"), "context": "another/status"},
-                                   _review("success")]).state == "green"
+    for conclusion in ("failure", "action_required", "skipped", "neutral", "timed_out"):
+        found = NIGHT.checks([*_green(), _check("unit (3)", None), _review(conclusion)])
+        assert found.state == "refused" and found.names == ("BVL OSS Review",), conclusion
+    # the newest review is the one read
+    older, newer = "2026-12-02T02:10:00Z", "2026-12-02T02:20:00Z"
+    for first, last, state in (("failure", "success", "green"), ("success", "failure", "refused"),
+                               ("success", None, "waiting")):
+        listed = [_review(last, newer), _review(first, older)]
+        assert NIGHT.checks([*_green(), *listed]).state == state, (first, last)
+
+
+def test_the_review_is_taken_from_the_bvls_app_alone():
+    """Any App with `checks: write` can name a check like the review's."""
+    for app in ("github-actions", "another-app"):
+        assert NIGHT.checks([*_green(), _review("success", app=app)]).names == ("BVL OSS Review",)
+        assert NIGHT.checks([*_green(), _review("failure", app=app),
+                             _review("success")]).state == "green"
+    nobody = {key: value for key, value in _review("success").items() if key != "app"}
+    assert NIGHT.checks([*_green(), nobody]).state == "waiting"
+
+
+def test_a_failed_check_is_red_while_the_review_waits_for_it():
+    """The BVL's check stays queued until `test` passes: waited for, the rerun would never come."""
+    found = NIGHT.checks([*_green(), _check("unit (2)", "failure"), _review(None)])
+    assert found.state == "red" and found.names == ("unit (2)",)
 
 
 def test_a_failed_check_is_red_only_when_nothing_is_running():
     """A run that is still going cannot be started again, so `red` waits for the rest."""
     both = [*_green(), _check("unit (2)", "failure"), _check("unit (3)", None)]
-    assert NIGHT.checks(both, [_review("success")]).state == "waiting"
-    assert NIGHT.checks([*_green(), _check("unit (2)", "cancelled")], [_review("success")]).state == "red"
+    assert NIGHT.checks([*both, _review("success")]).state == "waiting"
+    assert NIGHT.checks([*_green(), _check("unit (2)", "cancelled"), _review("success")]).state == "red"
 
 
 def test_the_latest_run_of_a_name_is_read_and_a_run_set_aside_is_not():
     first = _check("release-note", "failure", started="2026-12-02T02:00:05Z")
     second = _check("release-note", "success", started="2026-12-02T02:00:40Z")
     rest = [check for check in _green() if check["name"] != "release-note"]
-    assert NIGHT.checks([*rest, second, first], [_review("success")]).state == "green"
-    assert NIGHT.checks([*rest, first, second], [_review("success")]).state == "green"
+    assert NIGHT.checks([*rest, second, first, _review("success")]).state == "green"
+    assert NIGHT.checks([*rest, first, second, _review("success")]).state == "green"
 
     # set aside by its id: the run that read no label is not read, wherever it started
     late = _check("release-note", "failure", started="2026-12-02T02:09:00Z")
-    assert NIGHT.checks([*rest, second, late], [_review("success")]).state == "red"
-    aside = NIGHT.checks([*rest, second, late], [_review("success")], frozenset({late["id"]}))
+    assert NIGHT.checks([*rest, second, late, _review("success")]).state == "red"
+    aside = NIGHT.checks([*rest, second, late, _review("success")], frozenset({late["id"]}))
     assert aside.state == "green"
-    alone = NIGHT.checks([*rest, late], [_review("success")], frozenset({late["id"]}))
+    alone = NIGHT.checks([*rest, late, _review("success")], frozenset({late["id"]}))
     assert alone.state == "waiting" and alone.names == ("release-note",)
 
 
@@ -1274,14 +1297,12 @@ def test_the_scope_the_release_s_pull_requests_name_is_the_issue_881():
 
 
 def test_the_names_it_waits_for_are_the_workflows_own():
-    """Kept as a YAML read: `EXPECTED`, the review's status and the label are other files' names,
-    repeated here, and a check renamed there is waited for until the release times out."""
+    """Kept as a YAML read: `EXPECTED` and the label are other files' names, repeated here, and a
+    check renamed there is waited for until the release times out. The review's name and its App
+    are the rulesets', which no file here holds, so their values are."""
     assert "test" in _workflow(WORKFLOWS / "ci.yml")["jobs"]
     assert NIGHT.NOTE_CHECK in _workflow(WORKFLOWS / "release-note.yml")["jobs"]
-    posted = [line for job in _workflow(WORKFLOWS / "opus-semantic-review.yml")["jobs"].values()
-              for step in job["steps"] for line in step.get("run", "").splitlines()
-              if not line.lstrip().startswith("#")]                  # the YAML's and the shell's
-    assert [line for line in posted if f'-f context="{NIGHT.REVIEW}"' in line], "no status posted"
+    assert (NIGHT.REVIEW, NIGHT.REVIEW_APP) == ("BVL OSS Review", "bvl-beeverforge")
     assert set(NIGHT.EXPECTED) == {"test", NIGHT.NOTE_CHECK}
     assert NIGHT.LABEL == NOTES.LABEL
 
@@ -1301,13 +1322,12 @@ class Forge:
     REPO = "acme/forge"
 
     def __init__(self, root: Path, open_pulls: list[dict] | None = None, labels=()):
-        self.root, self.calls, self.runs, self.statuses = root, [], [], []
+        self.root, self.calls, self.runs = root, [], []
         self.open_pulls, self.labels = open_pulls or [], list(labels)
         self.base, self.main, self.head = "base000", "base000", "head111"
         self.later, self.on_label, self.time = [], None, 0.0
         self.created = self.merged = self.patched = None
         self.reran, self.listed_when_labelled = [], None
-        self.asked, self.second_answer = [], "success"     # the review, asked again (#1142)
 
     def sleep(self, seconds: float) -> None:
         self.time += seconds
@@ -1350,12 +1370,6 @@ class Forge:
         if command[:3] == ["gh", "run", "rerun"]:
             self.reran.append(command[3:])
             return ""
-        if command[:3] == ["gh", "workflow", "run"]:
-            self.asked.append(command[3:])
-            # the review takes a while to answer, and its first answer stays listed
-            self.later += [lambda f: None,
-                           lambda f: f.statuses.append(_review(f.second_answer))]
-            return ""
         if command[:2] == ["gh", "auth"]:
             return ""
         assert command[:2] == ["gh", "api"], command
@@ -1388,8 +1402,6 @@ class Forge:
             return "[]"
         if path == f"{repo}/commits/{self.head}/check-runs?per_page=100":
             return json.dumps({"check_runs": self.runs})
-        if path == f"{repo}/commits/{self.head}/statuses?per_page=100":
-            return json.dumps(self.statuses)
         if path == f"{repo}/git/ref/heads/main":
             return json.dumps({"object": {"sha": self.main}})
         if path == f"{repo}/rulesets?targets=tag&per_page=100":
@@ -1412,8 +1424,8 @@ class Forge:
 
 def _everything_passes(forge: Forge) -> None:
     forge.add(*[check for check in _green() if check["name"] != "release-note"],
-              _check("release-note", "success", started="2026-12-02T02:01:00Z", run=557))
-    forge.statuses.append(_review("success"))
+              _check("release-note", "success", started="2026-12-02T02:01:00Z", run=557),
+              _review("success"))
 
 
 @pytest.fixture
@@ -1612,14 +1624,21 @@ def test_a_development_version_assembles_nothing_and_merges_whatever_main_does(t
     assert forge.created["head"] == "version/0.4.0.dev0"
 
 
-def test_it_is_not_merged_when_the_review_refuses_it(forge):
+def _reviewed(f: Forge, conclusion: str | None) -> None:
+    """What the review's check says now: `None` puts it back in the BVL's queue."""
+    review = next(run for run in f.runs if run["name"] == "BVL OSS Review")
+    review.update(status="completed" if conclusion else "queued", conclusion=conclusion)
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "action_required", "skipped"])
+def test_it_is_not_merged_when_the_review_does_not_pass_it(forge, conclusion):
     def refused(f: Forge) -> None:
         _everything_passes(f)
-        f.statuses[:] = [_review("failure")]
+        _reviewed(f, conclusion)
     forge.on_label = refused
-    with pytest.raises(NIGHT.Stop, match="asked for changes"):
+    with pytest.raises(NIGHT.Stop, match="the review of #900 did not pass"):
         forge.open()
-    assert forge.merged is None and forge.reran == [] and forge.asked == []
+    assert forge.merged is None and forge.reran == []
 
 
 def _one_fails(f: Forge) -> dict:
@@ -1648,11 +1667,12 @@ def test_a_failed_check_is_started_again_once(forge):
     assert forge.reran == [["555", "--repo", Forge.REPO, "--failed"]]
 
 
-def _fails_once(f: Forge, review: str, *, refused_first: bool = False) -> None:
-    """The suite of CI's first attempt fails one test and passes it on the rerun, and the review
-    answered `review` on that attempt: after the check failed, or while it still ran."""
+def _fails_once(f: Forge, verdict: str | None) -> list:
+    """The suite of CI's first attempt fails one test and passes it on the rerun. The BVL reviews
+    once `test` has passed, so its check is queued until then, and `verdict` comes after. What
+    happens is returned by step, for a test that sets its own times."""
     _everything_passes(f)
-    f.statuses[:] = [_review(review)]
+    _reviewed(f, None)
     unit = _check("unit (3)", None, started="2026-12-02T02:02:00Z", run=555)
     f.add(unit)
 
@@ -1666,21 +1686,20 @@ def _fails_once(f: Forge, review: str, *, refused_first: bool = False) -> None:
     def passed(g: Forge) -> None:
         g.runs[-1].update(status="completed", conclusion="success")
 
-    if not refused_first:
-        failed(f)
-    f.later = [*([lambda g: None, failed] if refused_first else []), started_again, passed]
-
-
-ASKED_AGAIN = [["opus-semantic-review.yml", "--repo", Forge.REPO, "--ref", "main", "-f", "pr=900"]]
+    f.later = [failed, started_again, passed, lambda g: _reviewed(g, verdict)]
+    return f.later
 
 
 @pytest.mark.parametrize("moved", [False, True])
-def test_the_night_waits_for_two_integration_runs_and_a_fresh_review(forge, moved):
-    """#1508 took 24 minutes to fail and another 22 to pass on 2026-12-24."""
+def test_the_night_waits_for_two_integration_runs_and_the_review(forge, moved):
+    """#1508 took 24 minutes to fail and another 22 to pass on 2026-12-24. Half of the BVL's
+    reviews of this repository took 6 minutes or less."""
     def then(f: Forge) -> None:
-        _fails_once(f, "success", refused_first=True)
-        idle, failed, started_again, passed = f.later
-        f.later = [idle] * 23 + [failed, started_again] + [idle] * 20 + [passed]
+        failed, started_again, passed, answered = _fails_once(f, "success")
+
+        def idle(g: Forge) -> None:
+            """Nothing changes."""
+        f.later = [*[idle] * 23, failed, started_again, *[idle] * 20, passed, *[idle] * 5, answered]
 
     forge.on_label = then
     if moved:
@@ -1690,61 +1709,30 @@ def test_the_night_waits_for_two_integration_runs_and_a_fresh_review(forge, move
         assert forge.merged is None
     else:
         assert forge.open(poll=60) == "merged222"
-    assert forge.time == (24 + 22 + 2) * 60  # first attempt, retry, fresh review
-    assert len(forge.reran) == 1 and forge.asked == ASKED_AGAIN
+    assert forge.time == (24 + 22 + 6) * 60  # first attempt, retry, review
+    assert len(forge.reran) == 1
 
 
-@pytest.mark.parametrize("refused_first", [False, True],
-                         ids=["refused after the check failed", "refused while it still ran"])
-def test_a_review_that_refused_the_attempt_a_rerun_mended_is_asked_again(forge, refused_first):
-    """#1142's DEFECT: the review answers CI's first attempt and no other, so the release stopped
-    on an answer given while a check was red, after the rerun it made to forgive that check."""
-    forge.on_label = lambda f: _fails_once(f, "failure", refused_first=refused_first)
-    assert forge.open() == "merged222"
-    assert len(forge.reran) == 1 and forge.asked == ASKED_AGAIN
-    # it was merged on the second answer, not while the first was the only one
-    assert [status["state"] for status in forge.statuses] == ["failure", "success"]
-
-
-@pytest.mark.parametrize("first", ["failure", "success"])
-def test_a_refusal_given_after_the_review_was_asked_again_stops_the_release(forge, first):
-    """The answer that counts is the one given on green checks, whatever the first one was."""
-    forge.on_label = lambda f: _fails_once(f, first)
-    forge.second_answer = "failure"
-    with pytest.raises(NIGHT.Stop, match="the review of #900 asked for changes"):
-        forge.open()
-    assert forge.merged is None and forge.asked == ASKED_AGAIN
-
-
-def test_a_review_that_is_never_answered_again_merges_nothing(forge):
-    """The pass given on the red attempt does not stand in for the answer that was asked for."""
+def test_a_rerun_that_passes_is_reviewed_without_being_asked(forge):
+    """#1142: a release once stopped on an answer given while a check was red. The BVL gives none
+    then, so the release starts no review by itself."""
     forge.on_label = lambda f: _fails_once(f, "success")
-    forge.second_answer = "pending"
-    with pytest.raises(NIGHT.ChecksTimedOut, match="still waited for: opus/semantic-review"):
-        forge.open(timeout=600, poll=30)
-    assert forge.merged is None and forge.asked == ASKED_AGAIN
+    assert forge.open() == "merged222"
+    assert len(forge.reran) == 1 and not forge.said("gh", "workflow", "run")
 
 
-def test_a_review_that_cannot_be_asked_again_stops_the_release_and_says_so(forge):
+def test_a_refusal_after_the_rerun_stops_the_release(forge):
     forge.on_label = lambda f: _fails_once(f, "failure")
+    with pytest.raises(NIGHT.Stop, match="the review of #900 did not pass"):
+        forge.open()
+    assert forge.merged is None and len(forge.reran) == 1
 
-    def dropped(command: list[str]) -> str:
-        if command[:3] == ["gh", "workflow", "run"]:
-            raise NIGHT.Stop("`gh workflow run opus-semantic-review.yml` failed: HTTP 403")
-        return forge(command)
 
-    with pytest.raises(NIGHT.Stop, match="gh workflow run opus-semantic-review.yml"):
-        forge.open(run=dropped)
+def test_a_review_that_never_answers_merges_nothing(forge):
+    forge.on_label = lambda f: _fails_once(f, None)
+    with pytest.raises(NIGHT.ChecksTimedOut, match="still waited for: BVL OSS Review"):
+        forge.open(timeout=600, poll=30)
     assert forge.merged is None
-
-
-def test_the_review_can_be_asked_for_by_hand_as_the_release_asks_for_it():
-    """Kept as a YAML read: a dispatch naming an input the review lost fails only at 02:00, and
-    one the workflow takes for its own (`only_if_missing`) reviews nothing twice (#1142)."""
-    asked = _on(_workflow(WORKFLOWS / NIGHT.REVIEW_FILE))["workflow_dispatch"]["inputs"]
-    assert asked["pr"]["required"] is True
-    assert [name for name, one in asked.items() if one.get("required")] == ["pr"]
-    assert asked["only_if_missing"]["default"] is asked["started_by_workflow"]["default"] is False
 
 
 def test_a_check_that_fails_again_stops_the_release(forge):
@@ -1759,17 +1747,7 @@ def test_a_check_that_fails_again_stops_the_release(forge):
     forge.on_label = then
     with pytest.raises(NIGHT.Stop, match=r"failed again after one rerun: unit \(3\)"):
         forge.open()
-    assert len(forge.reran) == 1 and forge.merged is None and forge.asked == []
-
-
-def test_a_check_that_fails_again_under_a_refusal_stops_the_release_and_asks_nothing(forge):
-    def then(f: Forge) -> None:
-        _fails_once(f, "failure")
-        f.later[-1] = lambda g: g.runs[-1].update(status="completed", conclusion="failure")
-    forge.on_label = then
-    with pytest.raises(NIGHT.Stop, match=r"failed again after one rerun: unit \(3\)"):
-        forge.open()
-    assert len(forge.reran) == 1 and forge.merged is None and forge.asked == []
+    assert len(forge.reran) == 1 and forge.merged is None
 
 
 def test_checks_that_never_answer_stop_the_release(forge):
@@ -1800,7 +1778,7 @@ def test_the_move_of_main_is_an_exit_code_of_its_own(monkeypatch, capsys):
         return NIGHT.main(["pull-request", "0.3.0", "--issue", "77", "--as", "release-bot"])
 
     assert ends(NIGHT.Moved("main moved")) == NIGHT.MOVED == 3
-    assert ends(NIGHT.Stop("the review asked for changes")) == 1
+    assert ends(NIGHT.Stop("the review did not pass")) == 1
     capsys.readouterr()
     assert ends("merged222") == 0
     assert capsys.readouterr().out == "merged222\n"
@@ -2438,7 +2416,8 @@ def _step(job: dict, step_id: str) -> dict:
 
 def _runs() -> list[str]:
     """Every `run:` the release's workflows hold, parsed: a comment naming a command runs nothing."""
-    return [step["run"] for path in (WORKFLOW, ON_A_PULL_REQUEST, REVIEW)
+    return [step["run"] for path in (WORKFLOW, ON_A_PULL_REQUEST, REVIEW,
+                                     WORKFLOWS / "release-note.yml")
             for job in _workflow(path)["jobs"].values() for step in job["steps"] if "run" in step]
 
 
@@ -2681,10 +2660,11 @@ def test_a_re_run_whose_issue_is_open_writes_nothing_before_its_steps(tmp_path):
 
 def test_every_command_the_workflows_give_the_script_is_one_it_has():
     """Kept as a YAML read: a command the script lacks fails only at 02:00, and one no workflow
-    runs is code production never runs (`declare` is the release manager's, by hand)."""
+    runs is code production never runs (`declare` and `merged` are the release manager's, by
+    hand)."""
     has = set(re.search(r"\{([a-z,-]+)\}", _usage()).group(1).split(","))
     given = set(_given())
-    assert given == has - {"declare"}, "a command no workflow runs, or one the script lacks"
+    assert given == has - {"declare", "merged"}, "a command no workflow runs, or one the script lacks"
 
 
 def test_every_option_the_workflows_give_a_command_is_one_it_has_and_the_other_way():

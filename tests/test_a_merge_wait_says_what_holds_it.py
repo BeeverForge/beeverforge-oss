@@ -26,7 +26,7 @@ from test_a_service_that_did_not_answer_is_tried_again_by_the_factory import (  
 from test_walking_skeleton import repo as walk_repo  # noqa: F401 — a second repository
 
 from beeverforge.contracts import JobState, RunResult, ValidationResult
-from beeverforge.contracts.checks import ADVISORY, CiDecision
+from beeverforge.contracts.checks import ADVISORY, Check, CiDecision, decide
 from beeverforge.contracts.run import MergeHold
 from beeverforge.review import holds
 from beeverforge.roles.wakes import the_hold_of
@@ -77,4 +77,23 @@ async def test_the_note_the_card_and_the_tech_lead_name_one_reason_and_no_adviso
     assert criterion in note and criterion in told
     assert "Work item linking" not in card + told
     assert "cannot stop this merge" in note.split("Work item linking", 1)[1]
+
+
+async def test_the_note_says_that_an_advisory_check_never_started_and_why(env):
+    S.fails = lambda inp: RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=PR)
+    W.ci = decide([Check(name="e2e", bucket="fail", blocking=False, never_started=True,
+                         reason="the account is locked")])
+    assert W.ci.verdict == ADVISORY
+    async with _worker(env):
+        h = await _start(env)
+        await _gate_open(h)
+
+        async def named():
+            return "'e2e'" in (await h.query(JobWorkflow.awaiting_merge))["note"]
+
+        await _until(named, "the note names the advisory check")
+        note = (await h.query(JobWorkflow.awaiting_merge))["note"]
+        await h.terminate()
+    assert '\'e2e\' did not start ("the account is locked") and cannot stop this merge' in note
+    assert "failing" not in note
 

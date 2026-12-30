@@ -18,7 +18,7 @@ import errno
 import logging
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -762,6 +762,34 @@ def _left_out(named_by: str, guideline: str, why: str, unread: list[str]) -> Non
                  named_by, guideline, why)
 
 
+def read_guidelines(named: Iterable[tuple[str, str]], repo_path: Path
+                    ) -> Iterator[tuple[str, str, InlinedDocument | None, str]]:
+    """`(named_by, path, its document, "")` for each `(named_by, path)` of `named`, in order, or
+    `(named_by, path, None, why)`: read from `repo_path` and contained in it (`resolve_inside`). A
+    file that is missing, refused or not UTF-8 costs itself alone. ONE AT A TIME, so a reader that
+    keeps no text never holds them all."""
+    for named_by, g in named:
+        # The job's door (`_inside`) says a refusal as the AGENT's ("runs WITHOUT it"); each reader
+        # of this one says it as its own, so the refusal is handed over, through the same rule.
+        try:
+            inside, refused = resolve_inside(repo_path, g)
+        except (OSError, ValueError):       # ValueError: a NUL byte in the path
+            inside, refused = None, "could not be resolved"
+        if refused or inside is None:
+            yield named_by, g, None, refused or "could not be resolved"
+            continue
+        try:
+            document = _read(inside, source=named_by, name=g, open_at=g)
+        except FileNotFoundError:
+            yield named_by, g, None, MISSING
+        except UnicodeDecodeError as exc:
+            yield named_by, g, None, f"not UTF-8 ({exc.reason}) — save it as UTF-8"
+        except OSError as exc:
+            yield named_by, g, None, type(exc).__name__
+        else:
+            yield named_by, g, document, ""
+
+
 def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[InlinedDocument],
                                                                        list[str]]:
     """The guidelines the manifest names, read from `repo_path` through the door the job's own
@@ -773,24 +801,11 @@ def _guideline_documents(manifest: Manifest, repo_path: Path) -> tuple[list[Inli
         raise FileNotFoundError(f"the base clone {repo_path} is not a directory")
     documents: list[InlinedDocument] = []
     unread: list[str] = []
-    for named_by, g in named:
-        # The job's door (`_inside`) says a refusal as the AGENT's ("runs WITHOUT it"); here it is
-        # the reviewer that goes without, so the refusal is said as that, through the same rule.
-        try:
-            inside, refused = resolve_inside(repo_path, g)
-        except OSError:
-            inside, refused = None, "could not be resolved"
-        if refused or inside is None:
-            _left_out(named_by, g, refused or "could not be resolved", unread)
-            continue
-        try:
-            documents.append(_read(inside, source=named_by, name=g, open_at=g))
-        except FileNotFoundError:
-            _left_out(named_by, g, "missing", unread)
-        except UnicodeDecodeError as exc:
-            _left_out(named_by, g, f"not UTF-8 ({exc.reason}) — save it as UTF-8", unread)
-        except OSError as exc:
-            _left_out(named_by, g, type(exc).__name__, unread)
+    for named_by, g, document, why in read_guidelines(named, repo_path):
+        if document is None:
+            _left_out(named_by, g, why, unread)
+        else:
+            documents.append(document)
     return documents, unread
 
 

@@ -4,6 +4,7 @@
     python3 scripts/release_notes.py check [--labels JSON] < <git diff --name-status>
     python3 scripts/release_notes.py preview <x.y.z>
     python3 scripts/release_notes.py assemble <x.y.z> [--date YYYY-MM-DD] [--merged FILE]
+    python3 scripts/release_notes.py lists <x.y.z> --merged FILE
     python3 scripts/release_notes.py page <tag>
 
 Run from the root of a checkout, like `scripts/collect-release-assets.sh`: it reads `changes/`,
@@ -50,6 +51,9 @@ WHAT EACH COMMAND IS FOR (docs/RELEASING.md, "The release notes"):
             nightly release reads them from GitHub (`scripts/nightly_release.py`) and hands them
             over in that file, so this script stays offline. With it, a version with no fragment
             has notes too: a sentence that says so, and the list
+  lists     CI, on a release's own pull request: the two lists its notes end with are the ones
+            FILE holds, line by line. `scripts/nightly_release.py lists` reads FILE from git
+            and GitHub again and calls this
   page      the notes part of a release's page, for `scripts/release-page-body.sh`: a final's
             section of CHANGELOG.md, or a candidate's fragments as they stand. It never fails the
             run: by the time the page is written the images are published under the tag, and a
@@ -70,6 +74,7 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime
+import difflib
 import json
 import re
 import sys
@@ -506,6 +511,41 @@ def assemble(version: str, date: str, merged: Path | None = None) -> int:
     return 0
 
 
+def lists(version: str, merged: Path) -> int:
+    """Whether the notes of `version` end with the two lists `merged` holds, and nothing else.
+
+    The review of a release's pull request sees neither the history of `main` nor what GitHub links
+    to it, so it cannot say that these lists are complete. This can."""
+    listed, why = read_merged(merged)
+    if listed is None:
+        print(why, file=sys.stderr)
+        return 1
+    written = CHANGELOG.read_text(encoding="utf-8") if CHANGELOG.is_file() else ""
+    notes = section_of(written, version)
+    if notes is None:
+        print(f"{CHANGELOG} has no section for {version}, so it lists nothing of what merged",
+              file=sys.stderr)
+        return 1
+    lines = notes.splitlines()
+    # FROM THE FIRST OF THE TWO HEADINGS TO THE END, so a list written twice, or a line after the
+    # last one, is a difference too.
+    headings = ("### Issues closed since ", "### Merged since ")
+    start = next((at for at, line in enumerate(lines) if line.startswith(headings)), len(lines))
+    wanted = f"{render_issues(listed)}\n{render_merged(listed)}".splitlines() \
+        if listed["pulls"] else []
+    if lines[start:] == wanted:
+        print(f"The notes of {version} list exactly what merged since {listed['since']}: "
+              f"{len(listed['pulls'])} pull requests or commits, and {len(listed['issues'])} "
+              f"issues they close.")
+        return 0
+    print(f"The notes of {version} do not list what merged since {listed['since']}. A line with "
+          f"`-` is in {CHANGELOG} and should not be, and one with `+` is missing:\n",
+          file=sys.stderr)
+    print("\n".join(difflib.unified_diff(lines[start:], wanted, str(CHANGELOG),
+                                         "git and GitHub", lineterm="")), file=sys.stderr)
+    return 1
+
+
 def page(tag: str) -> int:
     if not re.match(r"^v[0-9]", tag):
         print(f"`{tag}` is not a version tag (v<x.y.z>…)", file=sys.stderr)
@@ -551,6 +591,10 @@ def main(argv: list[str]) -> int:
     assembling.add_argument("--date", default=datetime.date.today().isoformat())
     assembling.add_argument("--merged", type=Path, default=None,
                             help="a JSON file: every pull request merged since the last release")
+    listing = commands.add_parser("lists", help="a version's notes list exactly what merged")
+    listing.add_argument("version")
+    listing.add_argument("--merged", type=Path, required=True,
+                         help="a JSON file: every pull request merged since the release before")
     commands.add_parser("page", help="the notes part of a release's page").add_argument("tag")
     args = parser.parse_args(argv)
 
@@ -566,6 +610,8 @@ def main(argv: list[str]) -> int:
         return preview(args.version)
     if args.command == "assemble":
         return assemble(args.version, args.date, args.merged)
+    if args.command == "lists":
+        return lists(args.version, args.merged)
     return page(args.tag)
 
 

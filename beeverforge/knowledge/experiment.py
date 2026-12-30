@@ -36,7 +36,24 @@ import logging
 
 log = logging.getLogger("beeverforge.knowledge")
 
-INJECTED, OFF = "injected", "off"
+#: The arms a job records (`JobRunner.knowledge_arm`): its agent was given the map; the map was left
+#: out on purpose, by the project (`knowledge_map: false`) or by the choice made here; the ticket
+#: was due the map and its agent ran without one. The last is never assigned, only found.
+INJECTED, OFF, UNAVAILABLE = "injected", "off", "unavailable"
+
+#: THE TICKETS WITH NO ARM ON THEIR RECORD, under a name of their own. No job records it. They are
+#: mostly the ones from before jobs recorded an arm, and a ticket of an attended run
+#: (`beeverforge run`), which records none, is among them.
+NOT_RECORDED = "pre_okf"
+
+#: EACH ARM'S PART IN THE COMPARISON, said here alone: the dashboard works out its difference from
+#: it (`api/metrics_view._delta`), and `/api/v1/vocabulary` publishes it (`floor/words.py`).
+#: The control is the first of `CONTROLS` that has tickets, so the arm left out on purpose comes
+#: before the one that missed the map by accident. The baseline is compared with nothing: nobody
+#: chose it, and most of it ran under an older platform.
+TREATMENT, CONTROLS, BASELINE = INJECTED, (OFF, UNAVAILABLE), NOT_RECORDED
+PARTS: dict[str, tuple[str, ...]] = {
+    "treatment": (TREATMENT,), "control": CONTROLS, "baseline": (BASELINE,)}
 
 
 def choose_arm(recent: list[str], *, default_on: bool = True) -> bool:

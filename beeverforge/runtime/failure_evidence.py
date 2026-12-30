@@ -33,6 +33,9 @@ from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
+#: What stands for a text that could not be scrubbed.
+UNREAD = "[withheld]"
+
 #: The most lines, and the most characters, the telling lines of one log keep.
 MOST_LINES = 12
 MOST_CHARS = 1500
@@ -91,7 +94,7 @@ def scrubbed(text: str, *, userinfo: str = "") -> str:
     except Exception as exc:  # noqa: BLE001 — withheld whole, never passed through unread
         log.warning("a log line could not be scrubbed, so it is withheld whole (%s)",
                     str(exc)[:120])
-        return "[withheld]"
+        return UNREAD
 
 
 def as_typed(value: object) -> object:

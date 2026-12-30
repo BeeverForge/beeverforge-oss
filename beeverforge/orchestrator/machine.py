@@ -132,16 +132,19 @@ from beeverforge.orchestrator import (
     base_red,
     base_red_hold,
     base_rules,
+    check_base,
     clean_environment,
     conflict_record,
     derived_files,
     dotnet_tests,
+    gate_evidence,
     gate_on_base,
     integration,
     merge_conflict,
     read_again,
     session_tests,
     setup_failure,
+    tests_counted,
     unpushed,
 )
 from beeverforge.orchestrator.at_a_commit import run_at
@@ -202,7 +205,7 @@ from beeverforge.techlead.classify import (
     typed,
 )
 from beeverforge.util.causes import describe, describe_whole
-from beeverforge.util.cut import last_lines
+from beeverforge.util.cut import at_a_word, last_lines
 
 #: How long git may take to look for a card's named tests. The steps that run the PROJECT'S
 #: commands have its own times (`Manifest.timeouts`): the census among them, which enumerates and
@@ -496,25 +499,23 @@ def _never_ran(validations: list[ValidationResult]) -> list[ValidationResult]:
 def _out_of_time(validations: list[ValidationResult]) -> list[ValidationResult]:
     """The blocking gates stopped at their time, when nothing else is red; [] otherwise.
 
-    SUCH A GATE GETS ONE REPAIR, NOT THE JOB'S FIVE. It names no failure, so a pass has nothing to
-    mend unless the change itself never ends, and every round costs the gate's whole time again: a
-    suite that had grown past its thirty minutes was given to the builder until the attempt's own
-    limit of four and a half hours ended it, with nothing said of why. The base is not asked
-    either: a gate that named nothing cannot be held against what it says there."""
+    SUCH A GATE GETS NO REPAIR. It names no failure, so a pass has nothing to mend, and every round
+    costs the gate's whole time again: each card of a project whose suite had grown past its thirty
+    minutes paid a builder and a second run of it, to stop on the same words. A change that never
+    ends stops here too, and the stop names the gate. The base is not asked either: a gate that
+    named nothing cannot be held against what it says there."""
     red = [v for v in validations if not v.passed and not v.advisory]
     return red if red and all(v.out_of_time for v in red) else []
 
 
-def _out_of_time_reason(validations: list[ValidationResult], attempts: int) -> str:
+def _out_of_time_reason(validations: list[ValidationResult]) -> str:
     """The hold's first sentence for those gates, with what gives each one more time, or ""."""
     slow = _out_of_time(validations)
     if not slow:
         return ""
     named = "; ".join(f"`{v.name}` was stopped after {v.out_of_time}" for v in slow[:_GATES_NAMED])
-    return (f"{named}. It did not say what it found"
-            + (", before and after a repair pass" if attempts else "")
-            + ", so it names no failure of this change: the project's checks may have outgrown "
-              "their time")
+    return (f"{named}. It did not say what it found, so it names no failure of this change to "
+            "repair: the project's checks may have outgrown their time")
 
 
 def _red(validations: list[ValidationResult]) -> list[str]:
@@ -572,6 +573,8 @@ _TESTS_SHOWN_OF_A_GATE = 3
 #: of the end of what it printed, which is where a runner says why.
 GATE_EVENT_TESTS = 50
 GATE_EVENT_TAIL_CHARS = 4000
+#: What a check is timed by
+_gate_clock = time.monotonic
 
 
 def _failing_gates(validations: list[ValidationResult]) -> list[ValidationResult]:
@@ -1977,6 +1980,64 @@ def _with_passes(rows: list[str], passes: list[PassAccount]) -> list[str]:
     return rows[:start] + section + rows[end:]
 
 
+#: What the objective keeps of itself on a forge that limits a description, however long the rest:
+#: enough to say what the change is for. The card holds all of it, and the lead line names it.
+OBJECTIVE_KEPT = 400
+_OBJECTIVE_CUT = "[the objective is cut here to fit this forge: the card has all of it]"
+
+
+def _the_objective(before: list[str]) -> tuple[int, int] | None:
+    """The rows of the objective in `before`, between its heading and the last `## Validations`, or
+    None for a body this platform did not write."""
+    end = _sections_from(before) - 1
+    start = next((i + 1 for i in range(max(end, 0)) if before[i] == "## Objective"), None)
+    return None if start is None else (start, end)
+
+
+#: A folded block's opening or closing tag, where a forge renders HTML in a description.
+_A_FOLD = re.compile(r"<(/?)details\b[^<>]*>", re.IGNORECASE)
+#: A tag the end of a text leaves half written: it begins as a tag does, so "x < 200 ms" is not
+#: one, and it reaches the end with no `>` and no blank row, which no tag holds.
+_A_TAG_LEFT_OPEN = re.compile(r"<[A-Za-z/!](?:[^<>\n]|\n(?![ \t]*\n))*\Z")
+#: A code span on one row: a tag named inside it is text, and opens or closes nothing.
+_A_CODE_SPAN = re.compile(r"(`+)[^\n]*?\1")
+
+
+def _read_for_code(text: str) -> tuple[str, list[str]]:
+    """The code fence `text` opens and never closes, or "", and its rows that are in no block. As
+    CommonMark reads it: a block ends only on a row of its own character, at least as long, with
+    nothing after it, so a shorter fence inside a longer one is text of the block and closes
+    nothing."""
+    opened, plain = "", []
+    for row in text.split("\n"):
+        if not opened:
+            fence = _A_FENCE.match(row)
+            opened = fence[1] if fence else ""
+            plain += [] if fence else [row]
+        elif re.fullmatch(rf" {{0,3}}{re.escape(opened[0])}{{{len(opened)},}}[ \t]*", row):
+            opened = ""
+    return opened, plain
+
+
+def _objective_rows(text: str, room: int, *, was_cut: bool) -> list[str]:
+    """`text` in `OBJECTIVE_KEPT` characters and `room` more, cut between words, with the line that
+    says so. What the cut left open would take the checks below with it: a comment and a tag half
+    written are dropped, a code fence is closed, and so is a folded block, which would fold them
+    away."""
+    most = OBJECTIVE_KEPT + room
+    if len(text) > most:
+        text, was_cut = re.sub(r"\s\S*\Z", "", text[:most]).rstrip(), True
+        if text.rfind("<!--") > text.rfind("-->"):
+            text = text[:text.rfind("<!--")].rstrip()
+        text = _A_TAG_LEFT_OPEN.sub("", text).rstrip()
+        opened, plain = _read_for_code(text)
+        if opened:
+            text += "\n" + opened
+        folds = [tag[1] for tag in _A_FOLD.finditer(_A_CODE_SPAN.sub("", "\n".join(plain)))]
+        text += "\n\n</details>" * max(0, folds.count("") - folds.count("/"))
+    return [*text.split("\n"), *(["", _OBJECTIVE_CUT] if was_cut else []), ""]
+
+
 def _fit_to_forge(before: list[str], account: _Account, after: list[str],
                   ceiling: tuple[int, Callable[[str], int]] | None,
                   notes: _Notes | None = None) -> list[str]:
@@ -1986,30 +2047,39 @@ def _fit_to_forge(before: list[str], account: _Account, after: list[str],
     Azure Repos refuses over 4,000 UTF-16 units, and its adapter's last-resort cut is from the end:
     the `Cost:` line first, then the newest pass, then the review. So, on a forge that declares a
     limit (`description_ceiling`), measured in ITS unit:
-      (a) the oldest pass lines go first, one at a time, each folded into the count of earlier
+      (a) the objective goes first, down to `OBJECTIVE_KEPT`: it is the one part that stands whole
+          somewhere else, on the card, and a long one left no room for the checks and the review;
+      (b) then the oldest pass lines, one at a time, each folded into the count of earlier
           passes, until the body fits or only the newest is left;
-      (b) then the executor's quoted block is cut from its end, its cut line saying how much is
+      (c) then the executor's quoted block is cut from its end, its cut line saying how much is
           shown, down to nothing but the cut line if it must.
-    What `before` and `after` hold — the review, the `Cost:` line — always survives. Where they
-    alone are over the limit, the section is cut to its heading, claim, cut line and newest pass,
-    the warning names it, and the adapter's own cut stays the backstop: cutting the objective is
-    not this function's to do. A forge that declares nothing has no limit, and every decided line
-    stands.
+    What `before` holds under the objective and `after` hold — the checks, the review, the `Cost:`
+    line — always survives. Where they alone are over the limit, the section is cut to its heading,
+    claim, cut line and newest pass, the warning names it, and the adapter's own cut stays the
+    backstop. A forge that declares nothing has no limit, and every decided line stands.
 
     THE CHANGE NOTES (#1196) sit between `before` and the account and give way last: the account is
     superseded by them, so only an account already cut to its heading and newest pass leaves them
     cut, from their end, with their own line giving both lengths."""
     passes = account.passes[-AGENT_PASSES_SHOWN:]
     earlier = account.earlier + len(account.passes) - len(passes)
+    at = _the_objective(before) if ceiling else None
+    objective = "\n".join(before[slice(*at)]).strip("\n") if at else ""
+    was_cut = objective.endswith(_OBJECTIVE_CUT)
+    objective = objective.removesuffix(_OBJECTIVE_CUT).rstrip("\n") if was_cut else objective
 
-    def composed(older: int, room: int, notes_room: int) -> list[str]:
+    def composed(objective_room: int, older: int, room: int, notes_room: int) -> list[str]:
         gone = max(0, len(passes) - 1 - older)  # the newest always stands
         acct = _Account(quote=account.quote, total=account.total, passes=passes[gone:],
                         earlier=earlier + gone)
-        return [*before, *(_notes_lines(notes, room=notes_room) if notes else []),
+        first = before if at is None else [
+            *before[:at[0]], *_objective_rows(objective, objective_room, was_cut=was_cut),
+            *before[at[1]:]]
+        return [*first, *(_notes_lines(notes, room=notes_room) if notes else []),
                 *_account_lines(acct, room=room), *after]
 
-    rows = fitted(composed, [max(0, len(passes) - 1), AGENT_ACCOUNT_MAX, PR_NOTES_MAX], ceiling,
+    rows = fitted(composed, [max(0, len(objective) - OBJECTIVE_KEPT), max(0, len(passes) - 1),
+                             AGENT_ACCOUNT_MAX, PR_NOTES_MAX], ceiling,
                   what="the pull request's description")
     cut = next((m for m in map(_CUT.match, rows) if m), None)
     if cut:  # a bound hit is logged
@@ -4164,8 +4234,9 @@ class JobRunner:
             ctx.size_rule = ""
             self._set_state(ticket, JobState.IMPLEMENTING)
             building = True
-            agent_result = self.agent.execute(sandbox=self._agents_box(), workspace=ws,
-                                              context=ctx)
+            with check_base.told(self.sandbox, ws):
+                agent_result = self.agent.execute(sandbox=self._agents_box(), workspace=ws,
+                                                  context=ctx)
             for action in agent_result.actions:
                 self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
             self._take_the_names(agent_result)
@@ -4402,7 +4473,7 @@ class JobRunner:
                 # attempt(s)" is true and useless: it describes the diff, and the diff is not what
                 # is wrong.
                 reason = (_never_ran_reason(validations) or self._leaked
-                          or _out_of_time_reason(validations, attempts)
+                          or _out_of_time_reason(validations)
                           or f"validations failed after {attempts} repair attempt(s)")
                 # A FAILING GATE BESIDE ONE THAT COULD NOT RUN IS STILL NAMED (#1250): its tests
                 # are what a person acts on, even when the hold declares the project's cause.
@@ -4872,11 +4943,12 @@ class JobRunner:
         """The hold of a finished change the forge did not open a pull request for (#952). It was
         raised, and the result went with it: what the gates and the review said was lost, and the
         Resume paid for all of it again. The forge's words come first, because they are what says
-        whether the job tries again by itself (`_the_job_tries_again`)."""
+        whether the job tries again by itself (`_the_job_tries_again`). Quoted AFTER the credentials
+        are out: cut first, half of one has no shape to be known by."""
+        said = at_a_word(_without_credentials(describe(exc, limit=FAILURE_MAX)), 300)
         return self._hold(
             ticket, owner,
-            f"the pull request could not be opened: "
-            f"{_without_credentials(describe(exc, limit=300))}\n\n"
+            f"the pull request could not be opened: {said}\n\n"
             f"The finished change is on branch `{branch}`: Resume opens its pull request and runs "
             f"nothing again.",
             JobState.ON_HOLD, branch=branch, resume_handle=_FROM_THE_FORGE,
@@ -5007,7 +5079,8 @@ class JobRunner:
                          account: str = "") -> tuple[float, RunResult | None]:
         """Run the gates on what a repair pass (`broke` names it) committed. One it left red gets
         ONE PASS from what the gate printed, and the gates again, before anybody is called (#1222):
-        what a gate that fails after the first pass gets.
+        what a gate that fails after the first pass gets, and what one that only ran out of time
+        never does (`_out_of_time`).
 
         THE BOUND IS THE BUILD'S (`repair_max_attempts`), counted on `result.repair_attempts` where
         its own passes are: a second counter would let one job spend the bound twice. And no pass is
@@ -5041,6 +5114,8 @@ class JobRunner:
             if made and _never_ran(result.validations):
                 tried, cause = (
                     _never_ran_reason(result.validations, repaired=True), PROJECT)
+            elif slow := _out_of_time_reason(result.validations):
+                tried, cause = f"{slow}.", PROJECT
             elif made:
                 tried, cause = (
                     "One repair pass was made from what the gate printed, and it still fails.",
@@ -5114,11 +5189,16 @@ class JobRunner:
                            + _failing_gates_said(result.validations,
                                                  self._in_the_gates_reach()))
         else:
-            reason = (f"{broke} broke a gate: {gates}{more}\n\n{tried}\n\n"
-                      + _failing_gates_said(result.validations, self._in_the_gates_reach()))
+            # A GATE OUT OF TIME WAS BROKEN BY NOBODY: it said nothing of what the pass did
+            said = (f"{tried} It was run after {broke}." if _out_of_time(result.validations)
+                    else f"{broke} broke a gate: {gates}{more}\n\n{tried}")
+            reason = f"{said}\n\n" + _failing_gates_said(result.validations,
+                                                         self._in_the_gates_reach())
         result.hold_cause = cause
-        result.stop = stops.of(stops.PASS_BROKE_A_GATE, step=broke, check=_red(result.validations),
-                               tried={"repair": result.repair_attempts})
+        result.stop = stops.of(
+            stops.GATE_OUT_OF_TIME if _out_of_time(result.validations)
+            else stops.PASS_BROKE_A_GATE, step=broke, check=_red(result.validations),
+            tried={"repair": result.repair_attempts})
         result.resume_handle, where = self._kept_for_a_hold(ticket, ws, branch, session)
         reason += f"\n\n{where}"
         result.state, result.note = JobState.ON_HOLD, reason
@@ -5322,12 +5402,13 @@ class JobRunner:
         double — is handed ONE text, the instruction first, which is what every harness was
         handed until now. It keeps working; what it loses is the boundary, and if it still closes
         with a sentence of its own about failed validations, that sentence is its row's to fix."""
-        if takes_instruction(self.agent):
-            res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
-                                    failure_log=brief.words, instruction=brief.instruction)
-        else:
-            res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
-                                    failure_log=f"{brief.instruction}\n\n{brief.words}")
+        with check_base.told(self.sandbox, ws):
+            if takes_instruction(self.agent):
+                res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
+                                        failure_log=brief.words, instruction=brief.instruction)
+            else:
+                res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
+                                        failure_log=f"{brief.instruction}\n\n{brief.words}")
         return self._take_the_names(res)
 
     def _hand(self, door: str, ws: Workspace, context: AgentContext, brief: _Brief,
@@ -5340,12 +5421,14 @@ class JobRunner:
         resume, handed no words, is the order alone, byte for byte what it was handed before.
         `_repair` is not folded in here only because its keyword is `failure_log`, not `brief`."""
         ask = getattr(self.agent, door)
-        if takes_instruction(self.agent, door):
+        with check_base.told(self.sandbox, ws):
+            if takes_instruction(self.agent, door):
+                return self._take_the_names(ask(
+                    sandbox=self._agents_box(), workspace=ws, context=context,
+                    brief=brief.words, instruction=brief.instruction, **also))
             return self._take_the_names(ask(
                 sandbox=self._agents_box(), workspace=ws, context=context,
-                brief=brief.words, instruction=brief.instruction, **also))
-        return self._take_the_names(ask(sandbox=self._agents_box(), workspace=ws, context=context,
-                                        brief=brief.one_text, **also))
+                brief=brief.one_text, **also))
 
     def _agents_box(self):
         """The box as an agent pass is handed it: the test runs the agent starts in it are bounded
@@ -6156,7 +6239,7 @@ class JobRunner:
         absent = _never_ran_reason(validations)
         costly = ("" if absent or self._leaked or not self._over_cost_ceiling(spent)
                   else self._cost_reason(spent))
-        slow = _out_of_time_reason(validations, attempts)
+        slow = _out_of_time_reason(validations)
         reason = absent or self._leaked or costly or slow or (
             "the adjusted change fails the project's gates ("
             + ", ".join(f"`{v.name}` exit {v.exit_code}" for v in validations
@@ -7117,10 +7200,9 @@ class JobRunner:
                         exit=failed.exit_code if failed else "")
 
     def _repairs_for(self, validations: list[ValidationResult]) -> int:
-        """How many repair passes red gates get: the project's number, or one for gates that were
+        """How many repair passes red gates get: the project's number, or none for gates that were
         only stopped at their time (`_out_of_time`)."""
-        most = self.manifest.repair_max_attempts
-        return min(most, 1) if _out_of_time(validations) else most
+        return 0 if _out_of_time(validations) else self.manifest.repair_max_attempts
 
     def _stop_of_the_gates(self, validations: list[ValidationResult], attempts: int,
                            reason: str) -> stops.Stop:
@@ -8549,9 +8631,8 @@ class JobRunner:
         as_read = result.read_commit is not None and self._head(ws) == result.read_commit
         read_before = result.read_commit
         try:
-            status = self.sandbox.rebase_onto_base(
-                workspace=ws, base=base, remote_url=self.forge.push_remote()
-            )
+            status = check_base.rebase(self.sandbox, ws, base=base,
+                                       remote_url=self.forge.push_remote())
         except RuntimeError as exc:  # git's own sentence, redacted by the box (#276)
             return self._hold(ticket, owner, f"could not rebase: {exc}", JobState.ON_HOLD,
                               branch=branch, pr_url=pr,
@@ -9090,10 +9171,10 @@ class JobRunner:
 
         ITS BOUND IS THE BUILD'S (`repair_max_attempts`), counted on `result.repair_attempts` where
         the build's own passes are — a second counter would let one job spend the bound twice — and
-        it stops where the build's loop stops: a gate that could not run, a failure that reads only
-        what the commit drops, the effort budget and the cost ceiling. None when the gates are green
-        after it (the caller publishes), else the hold: the same sentence as before, and under it
-        the gates that failed and whether a pass was made."""
+        it stops where the build's loop stops: a gate that could not run or only ran out of time, a
+        failure that reads only what the commit drops, the effort budget and the cost ceiling. None
+        when the gates are green after it (the caller publishes), else the hold: the same sentence
+        as before, and under it the gates that failed and whether a pass was made."""
         said, made, used = "", False, False
         met = conflict_record.opened(self, "red")
         met.gates = "red"
@@ -9112,6 +9193,8 @@ class JobRunner:
         limit = self._why_no_more_passes()
         if _never_ran(validations):
             said = "no repair pass was made: " + _never_ran_reason(validations)
+        elif slow := _out_of_time_reason(validations):
+            said = f"no repair pass was made: {slow}"
         elif result.repair_attempts >= self.manifest.repair_max_attempts:
             said = (f"no repair pass was made: the job is at its pass limit (its "
                     f"{self.manifest.repair_max_attempts} repair attempt(s) are used)")
@@ -9169,20 +9252,25 @@ class JobRunner:
                 return self._it_waits_for_main(ticket, result, compared, base, at=todays)
             said = ("one repair pass was made, and "
                     + _never_ran_reason(validations, repaired=True) if _never_ran(validations)
+                    else f"one repair pass was made, and {slow}"
+                    if (slow := _out_of_time_reason(validations))
                     else "one repair pass was made and the gates still fail")
+        # ONLY ITS TIME IS SHORT: another build of the card would meet the same limit
+        slow = _out_of_time(validations)
         absent = _never_ran_reason(validations, repaired=made)
         tried = (f"{said}:\n\n" + _failing_gates_said(validations, self._in_the_gates_reach())
                  + self._not_compared_said(base))
-        starts_over, why = self._starts_over_with_its_merge_withdrawn(pr, used)
+        starts_over, why = self._starts_over_with_its_merge_withdrawn(pr, used and not slow)
         return self._hold(
             ticket, owner,
             f"PR {pr} rebased onto {base} but validations then failed — needs a human"
             f"{_gates_named(validations)}\n\n{tried}{why}",
             JobState.ON_HOLD, branch=branch, pr_url=pr,
-            hold_cause=PROJECT if absent else _cause_at_the_merge(said), starts_over=starts_over,
-            decision=self._the_question_about(ticket, met, tried),
-            stop=stops.of(stops.RED_ON_THE_NEW_BASE, base=base, pull_request=pr,
-                          check=_red(validations), tried={"repair": result.repair_attempts}))
+            hold_cause=PROJECT if absent or slow else _cause_at_the_merge(said),
+            starts_over=starts_over, decision=self._the_question_about(ticket, met, tried),
+            stop=stops.of(stops.GATE_OUT_OF_TIME if slow else stops.RED_ON_THE_NEW_BASE, base=base,
+                          pull_request=pr, check=_red(validations),
+                          tried={"repair": result.repair_attempts}))
 
     def _decided_again(
         self, ticket: Ticket, owner: str | None, ws: Workspace, pr: str, base: str, branch: str,
@@ -9357,8 +9445,9 @@ class JobRunner:
         if not scans or (head and head == self._scanned):
             return ""
         for name, gate in scans.items():
-            rc, out = self.sandbox.run(workspace=ws, command=gate.command,
-                                       timeout=gate_seconds(gate, self.manifest))
+            with check_base.told(self.sandbox, ws):
+                rc, out = self.sandbox.run(workspace=ws, command=gate.command,
+                                           timeout=gate_seconds(gate, self.manifest))
             if rc == 0:
                 continue
             if why := could_not_run(rc, out):
@@ -9422,8 +9511,9 @@ class JobRunner:
         if not (scans or audits) or len(failed_steps_of(self.forge, pr_url) or ()) != 1:
             return ""
         for name, gate in scans.items():
-            ran = self.sandbox.run(workspace=ws, command=gate.command,
-                                   timeout=gate_seconds(gate, self.manifest))
+            with check_base.told(self.sandbox, ws):
+                ran = self.sandbox.run(workspace=ws, command=gate.command,
+                                       timeout=gate_seconds(gate, self.manifest))
             if ran[0] != 0 and not could_not_run(*ran):
                 return self._rotate_it(name)
         for name, command in audits.items():
@@ -9793,11 +9883,13 @@ class JobRunner:
         the recorded balance unchanged and the next ticket would be assigned to the control again,
         forever. One treated ticket, then nothing but controls, on a dashboard showing the control
         as "map unavailable" — which reads as a malfunction rather than as an arm."""
+        from beeverforge.knowledge.experiment import INJECTED, OFF, UNAVAILABLE
+
         if not self.manifest.knowledge_map:
-            return "off"
+            return OFF
         if not self._experiment_arm():
-            return "off"  # withheld on purpose by the A/B — a CHOSEN control
-        return "injected" if getattr(self, "_knowledge_map", "") else "unavailable"
+            return OFF  # withheld on purpose by the A/B — a CHOSEN control
+        return INJECTED if getattr(self, "_knowledge_map", "") else UNAVAILABLE
 
     def _the_change_or_a_hold(self, ticket: Ticket, owner: str | None, ws: Workspace, base: str,
                               branch: str, result: RunResult) -> tuple[str, RunResult | None]:
@@ -10539,8 +10631,9 @@ class JobRunner:
         # would raise there, caught silently by that stage's own broad `except Exception`.
         profile = getattr(self, "_profile", None)
         promoted = profile.promoted_gates(self._risk.level) if profile is not None else frozenset()
-        got = self._run_validations(ws, touched, ticket, promoted_gates=promoted, scoped=scoped,
-                                    reach=self._in_the_gates_reach)
+        with check_base.told(self.sandbox, ws):
+            got = self._run_validations(ws, touched, ticket, promoted_gates=promoted,
+                                        scoped=scoped, reach=self._in_the_gates_reach)
         # the head a declared secret scan passed on is pushed without a second one; asked of the
         # manifest in hand, as this method is also driven on a holder that has no method of ours
         if scans := unpushed.secret_scans(self.manifest, touched):
@@ -10729,7 +10822,9 @@ class JobRunner:
             # hangs must not hold the floor for the test timeout.
             timeout = gate_seconds(gate, self.manifest)
             with handed_to(self.sandbox):
+                began = _gate_clock()
                 rc, out = self.sandbox.run(workspace=ws, command=cmd, timeout=timeout)
+                seconds = round(_gate_clock() - began, 1)
             # THE SHELL'S VERDICT ON THE COMMAND, kept apart from the gate's verdict on the code.
             unrunnable = could_not_run(rc, out)
             # THE PROJECT'S CLASS CAN PROMOTE AN ADVISORY GATE TO BLOCKING, NEVER THE REVERSE — a
@@ -10750,6 +10845,10 @@ class JobRunner:
                         *gate_time(name, gate, self.manifest)) if timed_out(rc, out) else ""),
                 failing=dotnet_tests.of_a_gate(cmd, out) if rc != 0 and not unrunnable else None,
                 whole=out if rc != 0 else "",
+                # a check that could not run holds no measure
+                seconds=None if unrunnable else seconds,
+                limit_seconds=None if unrunnable else timeout,
+                tests=None if unrunnable else tests_counted.read(out),
             )
             results.append(vr)
             # WHAT A RED GATE SAID, KEPT (#1250): the command and `exit_code: 1` named nothing a
@@ -10764,6 +10863,10 @@ class JobRunner:
                            if tests else {})}
                 if whole := failures_said(said):
                     kept["failures"] = whole
+            if vr.seconds is not None:
+                kept.update(seconds=vr.seconds, limit_seconds=vr.limit_seconds)
+            if vr.tests is not None:
+                kept["tests"] = vr.tests.model_dump(exclude_none=True)
             self._emit(
                 ticket, "validation",
                 f"{name}: {'PASS' if vr.passed else ('COULD NOT RUN' if unrunnable else 'FAIL')}"
@@ -10771,7 +10874,8 @@ class JobRunner:
                 + (" · advisory" if advisory else "")
                 + (" · promoted by profile" if gate.advisory and not advisory else "")
                 + (" · only the tests the repair can have changed" if only else ""),
-                command=cmd, exit_code=rc, **kept,
+                command=cmd, exit_code=rc, gate=name, passed=vr.passed, advisory=advisory,
+                **kept,
             )
         return results
 
@@ -10994,7 +11098,8 @@ class JobRunner:
             # request — so if the line does not say it, nothing does.
             if v.unrunnable:
                 note += f" · could not run: {v.unrunnable}"
-            lines.append(f"- {mark} `{v.name}`: `{v.command}` (exit {v.exit_code}){note}")
+            lines.append(f"- {mark} `{v.name}`: `{gate_evidence.command(v)}` "
+                         f"(exit {v.exit_code}){note}{gate_evidence.said(v)}")
         known = [t for t in result.base_red if audit_on_base.advisories(t)]
         if tests := [t for t in result.base_red if t not in known]:
             lines += ["", "## Red on base",

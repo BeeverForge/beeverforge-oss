@@ -316,10 +316,21 @@ class EngineJobsRead(ReadModel):
 
 
 class JobDetailRead(ReadModel):
-    """`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why."""
+    """`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why.
+
+    `failure` is the whole text a job that failed past its retries failed with, held or ended, with
+    every credential in it shown as `[credential withheld]`; the note and `why` quote its beginning.
+    `null` where the job has none, as one that was cancelled or that the engine ended: its note is
+    then all there is. `failure_cut` is `true` when some of the text was dropped. At most 6,000
+    characters are kept, the end of a longer text, which then begins with `…`; what docker or git
+    said past 4,000 has `…[its start was dropped]` where its start was. Both are absent where
+    nothing could be read to say it: the job did not answer (`unread`), the engine did not give what
+    a closed job ended on, or the body is an `error`."""
 
     connected: bool | None = None
     error: str | None = None
+    failure: str | None = None
+    failure_cut: bool | None = None
 
 
 # ── the board ───────────────────────────────────────────────────────────────────────────────────
@@ -591,9 +602,16 @@ class ChannelMessage(ReadModel):
 
 
 class PendingQuestion(ReadModel):
+    """One question that waits for a person. `action` is the catalogue row its answer is admitted
+    as, the same for every option: `ask` when it stages nothing, else the staged proposal's row.
+    `issue` is the card that row's decision depends on, to ask `GET /api/v1/may` with, and `""`
+    when it depends on none or on several."""
+
     token: str | None = None
     text: str | None = None
     ts: str | None = None
+    action: str | None = None
+    issue: str | None = None
     options: list[Option] | None = None
     answer: HowToAnswer | None = None
 
@@ -683,6 +701,25 @@ class DocumentsRead(ReadModel):
     internal_withheld: int | None = None
     unreadable_internal: list[UnreadableDocument] | None = None
     documents_internal: list[ProductDocument] | None = None
+
+
+class ProjectGuideline(ReadModel):
+    """One document `docs.guidelines` names. `size` is in characters. Not read: `error` says why.
+    Too long to send: `size` alone, with `text` and `error` both null."""
+
+    path: str | None = None
+    size: int | None = None
+    text: str | None = None
+    error: str | None = None
+
+
+class GuidelinesRead(ReadModel):
+    """`/api/v1/product/{project}/guidelines` — `product.project_guidelines.read`: the project's own
+    guidelines at `revision`, the commit at the head of its base branch (`""` for a project that has
+    no code yet)."""
+
+    revision: str | None = None
+    guidelines: list[ProjectGuideline] | None = None
 
 
 class ProductSearchHit(ReadModel):
@@ -1054,7 +1091,16 @@ class SystemRead(ReadModel):
 
 class WhoamiRead(ReadModel):
     """`/api/whoami`. `scopes: None` is unscoped — not `[]`, which is no area at all.
-    `projects: None` is unconfined — not `[]`, which reaches no project."""
+    `projects: None` is unconfined — not `[]`, which reaches no project.
+
+    The fields after `logout` say how the deployment presents itself, and each is LEFT OUT where
+    nobody said it, never null. They decide nothing: what a caller may do is `roles` and
+    `/api/v1/may`. `not_offered` lists the features not to draw, keys of the vocabulary's list of
+    the same name; `shell_remedy`, there when that list has it, is the sentence to draw in place of
+    a command. `deployment_name` is the deployment's name (`display` is the person's), `return_to`
+    the absolute http(s) address the panel was opened from. `logout_ends` is what `logout` ends,
+    `this_session` or `everywhere`. `theme` (`system`, `light`, `dark`) and `language` (a BCP 47
+    tag) are what this person chose where they sign in."""
 
     id: str | None = None
     display: str | None = None
@@ -1063,6 +1109,13 @@ class WhoamiRead(ReadModel):
     roles: list[str] | None = None
     projects: list[str] | None = None
     logout: str | None = None
+    not_offered: list[str] | None = None
+    shell_remedy: str | None = None
+    deployment_name: str | None = None
+    return_to: str | None = None
+    logout_ends: str | None = None
+    theme: str | None = None
+    language: str | None = None
 
 
 class ActionRow(ReadModel):
@@ -1149,7 +1202,8 @@ class VersionRead(ReadModel):
     """`/api/v1/version` — which version this deployment runs, and what is installed into it.
     `image` is null outside an image; `address_kind` is null on an install with no engine client.
     `reads` lists the typed reads this core serves — an older client ignores it, and a client
-    against a core without it keeps its own behaviour."""
+    against a core without it keeps its own behaviour. A credential for the product area alone is
+    answered `version` and `reads`; the other keys are then left out, never null."""
 
     version: str | None = None
     image: ImageRead | None = None
@@ -1282,6 +1336,19 @@ class GateAnswerWord(ReadModel):
     doing: str | None = None
 
 
+class KnowledgeArmWord(ReadModel):
+    """One arm the cost dashboard compares tickets by (`knowledge` of a task in `/api/v1/metrics`),
+    in words, and its `part` in the comparison. `treatment`: the agent had the map. `control`: it
+    ran without, and the control of a comparison is the first one of this list that has tickets.
+    `baseline`: the tickets with no arm on their record, whose `knowledge` is empty; they are
+    compared with nothing."""
+
+    key: str | None = None
+    label: str | None = None
+    what: str | None = None
+    part: str | None = None
+
+
 class MergeWaitWords(ReadModel):
     auto: str | None = None
     human: str | None = None
@@ -1294,13 +1361,21 @@ class RequirementStatusWord(ReadModel):
     acts: list[str] | None = None
 
 
+class NotOfferedWord(ReadModel):
+    """One feature a deployment may say it does not offer, and what goes away with it."""
+
+    key: str | None = None
+    meaning: str | None = None
+
+
 class VocabularyRead(ReadModel):
     """`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is
     the name this deployment gives its panel; the rest is the same on every deployment of a
     version, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states
     that need a person, and `stream_ended` the name of the event a stream ends with.
     `requirement_statuses` says, for each status of a requirement in the order a list is read, what
-    it means, what it allows in words and the acts it allows by their catalogue names."""
+    it means, what it allows in words and the acts it allows by their catalogue names.
+    `not_offered` is every feature `/api/v1/whoami` may list under that name."""
 
     brand: str | None = None
     stations: list[StationWord] | None = None
@@ -1309,7 +1384,9 @@ class VocabularyRead(ReadModel):
     board_stages: list[BoardStageWord] | None = None
     deploys: list[DeployWord] | None = None
     gate_answers: list[GateAnswerWord] | None = None
+    knowledge_arms: list[KnowledgeArmWord] | None = None
     attention: list[str] | None = None
     merge_wait: MergeWaitWords | None = None
     stream_ended: str | None = None
     requirement_statuses: list[RequirementStatusWord] | None = None
+    not_offered: list[NotOfferedWord] | None = None

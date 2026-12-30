@@ -23,6 +23,22 @@ def first_of(text: str, most: int, what: str, rest: str = "") -> str:
     return f"{text[:most]}\n\n{cut_mark(what, len(text), most, rest)}"
 
 
+def at_a_word(text: str, most: int) -> str:
+    """`text` in at most `most` characters: cut between two words, with "…" where it was.
+
+    NEVER INSIDE A WORD: a job's reason ended "Unable to find image 'beeverforge-…", and the name
+    was the answer. Half a name, a path or an address reads as another one. A TEXT WITH NO WORDS TO
+    CUT BETWEEN (a JSON body, an address as long as the line) is cut where the room ends: going
+    back to the word before would give up more than half of the room, and say less than the half."""
+    if len(text) <= most:
+        return text
+    room = max(1, most - 1)
+    kept = text[:room]
+    if not text[room].isspace() and (word := re.search(r"\s\S*$", kept)):
+        kept = kept[:word.start()] if word.start() * 2 >= room else kept
+    return kept.rstrip() + "…"
+
+
 #: A mark `line_of` wrote, at the end of its line.
 _MARKED = re.compile(r" \[\.\.\. [^\[\]]* was cut here: [\d,]+ characters in total, "
                      r"the first [\d,]+ shown\.\]$")

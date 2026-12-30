@@ -7,7 +7,8 @@ them, and a reason for a rate-limited park that was not `floor.ladder.need_kind`
 WHAT IS HERE IS THE WORDING; WHAT IT IS ABOUT IS READ FROM WHERE THE FACTORY DECIDES IT: which
 states are past the merge (`contracts/state.py`), which need a person and what a standing merge wait
 is on (`runtime/temporal/vocabulary.py`), the board's stages in order and the ones a person may move
-a card to (`adapters/board/columns.py`). The keys this module words — every state a job is reported
+a card to (`adapters/board/columns.py`), the arms of the knowledge map's comparison and each one's
+part in it (`knowledge/experiment.py`). The keys this module words — every state a job is reported
 in, every kind of ask, every deploy outcome and merge-gate answer — are held to the code that
 produces them by `tests/test_a_front_end_reads_the_words_the_server_owns.py`.
 
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 from beeverforge.adapters.board.columns import BEFORE_THE_FACTORY, BOARD_ORDER
 from beeverforge.contracts.state import PAST_THE_MERGE
+from beeverforge.knowledge.experiment import PARTS
 from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES, ITS_TURN, merge_wait_note
 
 #: The stations of the line, left to right: `(key, label, what happens there, two-stage only)`. A
@@ -126,6 +128,19 @@ GATE_ANSWERS: dict[str, tuple[str, str]] = {
     "discard": ("Discard", "Discarding"),
 }
 
+#: The arms the cost dashboard compares tickets by (`knowledge/experiment.py::PARTS`), in words for
+#: whoever reads that page: `(label, what it says about the ticket)`.
+KNOWLEDGE_ARMS: dict[str, tuple[str, str]] = {
+    "injected": ("with map", "The agent was given the map of the project's code"),
+    "off": ("without map", "The map was left out on purpose: the project turns it off, or the "
+                           "experiment chose this ticket to run without it"),
+    "unavailable": ("map unavailable", "The ticket was due the map and its agent ran without one, "
+                                       "usually because none could be made or trusted for its "
+                                       "code"),
+    "pre_okf": ("not recorded", "Nothing recorded whether the agent had the map, as on tickets "
+                                "from before this was recorded"),
+}
+
 
 def published() -> dict:
     """Everything here that does not depend on the deployment, in the shape the read answers."""
@@ -141,6 +156,9 @@ def published() -> dict:
         "deploys": [{"key": key, "word": word} for key, word in DEPLOYS.items()],
         "gate_answers": [{"key": key, "label": label, "doing": doing}
                          for key, (label, doing) in GATE_ANSWERS.items()],
+        "knowledge_arms": [{"key": key, "label": KNOWLEDGE_ARMS[key][0],
+                            "what": KNOWLEDGE_ARMS[key][1], "part": part}
+                           for part, keys in PARTS.items() for key in keys],
         "attention": sorted(ATTENTION_STATES),
         "merge_wait": {"auto": merge_wait_note(True), "human": merge_wait_note(False)},
     }

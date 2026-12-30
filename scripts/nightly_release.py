@@ -127,10 +127,10 @@ WITH_A_FIX = ("upgrade", "limitation")
 #: The label a release's own pull requests carry: `scripts/release_notes.py`'s `LABEL`.
 LABEL = "no-release-note"
 
-#: The status `main`'s ruleset requires, which `.github/workflows/opus-semantic-review.yml` writes.
-REVIEW = "opus/semantic-review"
-#: The file of that workflow, which a run started by hand asks for a pull request by its number.
-REVIEW_FILE = "opus-semantic-review.yml"
+#: The check `main`'s ruleset requires from the BeeverForge Verification Lab (BVL), and the GitHub
+#: App that writes it: a check of that name from anybody else is not the review.
+REVIEW = "BVL OSS Review"
+REVIEW_APP = "bvl-beeverforge"
 
 #: The check that reads the label (`.github/workflows/release-note.yml`).
 NOTE_CHECK = "release-note"
@@ -139,7 +139,7 @@ NOTE_CHECK = "release-note"
 #: they exist: `ci.yml`'s `test`, which passes only when every job of CI did, and the note check.
 EXPECTED = ("test", NOTE_CHECK)
 
-# Two integration attempts took 46 minutes on #1508, before the fresh review.
+# Two integration attempts took 46 minutes on #1508, and the review starts after them.
 # Leave room for setup and merge within the App token's one-hour lifetime.
 PR_TIMEOUT = 55 * 60
 
@@ -163,7 +163,7 @@ MAIN = "main"
 
 #: The issue that says what a release's own pull requests may contain. Each of them names it with
 #: a closing word, because that is how the review finds the scope it reads a pull request against
-#: (`.github/workflows/opus-semantic-review.yml`), and nobody writes an issue at 02:00. The first
+#: (`CONTRIBUTING.md`, "Semantic review"), and nobody writes an issue at 02:00. The first
 #: merge closes it, and a closed issue is still the scope of the pull requests that name it.
 SCOPE = 881
 
@@ -835,6 +835,25 @@ def merged_since(previous: str, ref: str, *, repo: str,
                         "pulls": by} for issue, by in closed.items()]}
 
 
+def merged_for(version: str, base: str, head: str, *, repo: str,
+               run: Callable[[list[str]], str] | None = None) -> dict:
+    """What the notes of the final `version` have to list, read again for its pull request: every
+    merge from the final before it to the commit where `head` leaves `base`.
+
+    Not to the tip of `base`: `main` may take a merge while the pull request waits, and that one
+    is the next version's."""
+    run = run or _command
+    numbers = tuple(int(part) for part in version.split("."))
+    tags = run(["git", "tag", "--list", "v*"]).split()
+    # THE FINAL BEFORE IT, not the newest: a run started again after the tag finds its own.
+    before = last_final([tag for tag in tags if (last_final([tag]) or numbers) < numbers])
+    if before is None:
+        raise Stop(f"the repository has no final release tag before {version}, so there is no "
+                   f"release its notes follow")
+    start = run(["git", "merge-base", base, head]).strip()
+    return merged_since("v{}.{}.{}".format(*before), start, repo=repo, run=run)
+
+
 def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
          merged: list[tuple[str, str, str]] | tuple = (), merge: int | None = None) -> Plan:
     """What tonight's run, or a hotfix started by hand, releases.
@@ -1001,36 +1020,39 @@ class Checks:
     failed: frozenset[int] = frozenset()
 
 
-def checks(check_runs: list[dict], statuses: list[dict],
-           ignore: frozenset[int] = frozenset()) -> Checks:
-    """Whether a release's pull request may merge, from its head's check runs and statuses as
-    GitHub's API lists them.
+def checks(check_runs: list[dict], ignore: frozenset[int] = frozenset()) -> Checks:
+    """Whether a release's pull request may merge, from its head's check runs as GitHub's API
+    lists them.
 
-    MORE THAN THE RULESET ASKS. `main` requires one status, the review. A release is not merged
-    on the review alone: every check of the head has to have passed, and `EXPECTED` has to be
-    among them.
+    MORE THAN THE RULESET ASKS. `main` requires `test` and the review. A release is not merged on
+    those two alone: every check of the head has to have passed, and `EXPECTED` has to be among
+    them.
 
     THE LATEST RUN OF A NAME IS THE ONE READ, because a check that ran twice is listed twice.
     `ignore` holds the check runs that are not read at all: the note check that started before
     the pull request had its label, which fails, and fails again however often it is run.
 
     `red` IS SAID ONLY WHEN NOTHING IS RUNNING, because a run that is still going cannot be run
-    again, and `refused` at once, because the review reads a head once."""
+    again, and `refused` at once, because the review reads a head once. It ends as `failure` for
+    changes requested, and as `action_required` when it is inconclusive or could not finish.
+    `cancelled` is a review that a newer one of the same head replaced, so it is waited for. ONLY
+    `success` IS A PASS: a review that was skipped, or that only comments, lets no release
+    through."""
     latest: dict[str, dict] = {}
     for run in check_runs:
         if run["id"] in ignore:
+            continue
+        if run["name"] == REVIEW and (run.get("app") or {}).get("slug") != REVIEW_APP:
             continue
         held = latest.get(run["name"])
         if held is None or (run.get("started_at") or "", run["id"]) > (
             held.get("started_at") or "", held["id"]
         ):
             latest[run["name"]] = run
-    reviews = sorted(
-        (status for status in statuses if status.get("context") == REVIEW),
-        key=lambda status: (status.get("created_at") or "", status.get("id") or 0),
-    )
-    review = reviews[-1].get("state") if reviews else ""
-    if review in ("failure", "error"):
+    # The review is read apart: while CI is red it stays queued, and is not a run to wait for.
+    answer = latest.pop(REVIEW, {})
+    review = answer.get("conclusion") if answer.get("status") == "completed" else None
+    if review not in (None, "success", "cancelled"):
         return Checks("refused", (REVIEW,))
     unfinished = sorted(name for name, run in latest.items() if run.get("status") != "completed")
     unfinished += [name for name in EXPECTED if name not in latest]
@@ -1181,7 +1203,12 @@ def own_pull_request(title: str, branch: str, base: str, head: str, *,
     request does not: on 2026-12-13 it was "inconclusive" because CI had not finished on the
     head, and on 2026-12-15 the model could not be reached. Either way a night stopped on a pull
     request the release had written itself. What #881 lists is exact, so it is checked here the
-    way the release writes it:
+    way the release writes it.
+
+    KEPT, AND NOT IN USE: only the Opus review's workflow calls it, and that is disabled. The BVL
+    reviews these pull requests as it does any other (`CONTRIBUTING.md`, "Semantic review").
+
+    What is checked:
       - `pyproject.toml` and `beeverforge/__init__.py` are what `declare` writes over them;
       - `docs/reference/openapi.json` differs in `info.version` alone, which says the version;
       - `docs/reference/integration-contract.json` differs in `release` alone, which says the
@@ -1528,37 +1555,17 @@ def pull_request(
     # ONE RERUN, because one test of the suite is known to fail now and then, and a night's
     # release should not be lost to it. A check that fails again is a failure.
     #
-    # THE REVIEW IS THEN ASKED AGAIN, AND ITS SECOND ANSWER IS THE ONE THAT COUNTS (#1142). It
-    # starts on CI's first attempt alone, so after a rerun its only answer was given while a check
-    # was red, or not finished: on 2026-12-12 the panel's release stopped on such a refusal, though
-    # the rerun had turned every check green. `before` holds the answers given until then, which
-    # are not read any more. Asked once: a refusal given after that stops the release.
+    # THE REVIEW IS NOT ASKED AGAIN AFTER IT (#1142): the BVL starts once `test` has passed on the
+    # head and gives no answer while it is red, so a rerun that turns it green is what gets the
+    # change reviewed, and no answer was given on the attempt that failed.
     reran: frozenset[int] = frozenset()
-    before: frozenset[int] = frozenset()
     while True:
-        listed = runs()
-        answers = [status for status in api(f"repos/{repo}/commits/{head}/statuses?per_page=100")
-                   if status["id"] not in before]
-        seen = checks(listed, answers, unlabelled)
-        if seen.state == "refused":
-            # A REFUSAL IS READ ONCE THE CHECKS ARE DONE: until then nobody knows whether it was
-            # given on an attempt that fails.
-            unreviewed = checks(listed, [], unlabelled)
-            if unreviewed.names != (REVIEW,):
-                seen = unreviewed
-        if reran and not before and seen.state in ("green", "refused"):
-            print(f"the checks passed on their rerun: the review of #{number} is asked again",
-                  file=sys.stderr)
-            run(["gh", "workflow", "run", REVIEW_FILE, "--repo", repo, "--ref", MAIN,
-                 "-f", f"pr={number}"])
-            before = frozenset(status["id"] for status in answers)
-            wait((REVIEW,))
-            continue
+        seen = checks(runs(), unlabelled)
         if seen.state == "green":
             break
         if seen.state == "refused":
             raise Stop(
-                f"the review of #{number} asked for changes, so it is not merged: "
+                f"the review of #{number} did not pass, so it is not merged: "
                 f"https://github.com/{repo}/pull/{number}"
             )
         if seen.state == "red" and not seen.failed <= reran:
@@ -1794,6 +1801,17 @@ def main(argv: list[str] | None = None) -> int:
     opening.add_argument("version")
     opening.add_argument("--issue", default="", help="the release's tracking issue")
     opening.add_argument("--as", dest="author", default="", help="the release App's slug")
+    merging = commands.add_parser("merged", help="what a version's notes list, as the JSON "
+                                                 "`release_notes.py assemble --merged` takes")
+    merging.add_argument("version")
+    merging.add_argument("--base", default="origin/main", help="what the pull request goes into")
+    merging.add_argument("--head", default="HEAD", help="the pull request's branch")
+    listing = commands.add_parser("lists", help="CI, on every pull request: a release's own "
+                                                "lists exactly what merged")
+    listing.add_argument("--branch", required=True, help="the pull request's head branch")
+    listing.add_argument("--into", required=True, help="the pull request's base branch")
+    listing.add_argument("--base", required=True, help="the pull request's base commit")
+    listing.add_argument("--head", required=True, help="the pull request's head commit")
     owning = commands.add_parser("own", help="the review of a release's own pull request, as "
                                              "`key=value` lines")
     owning.add_argument("--title", required=True, help="the pull request's title")
@@ -1814,7 +1832,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         needs_repo = ("due", "plan", "go", "rerun", "labelled", "ci", "left", "published",
-                      "pull-request", "hotfix", "missed", "not-started", "track")
+                      "pull-request", "hotfix", "missed", "not-started", "track", "lists",
+                      "merged")
         if args.command in needs_repo and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "kind":
@@ -1914,6 +1933,25 @@ def main(argv: list[str] | None = None) -> int:
             print(published(args.tag, repo=repo))
         elif args.command == "push":
             _command(["git", "push", "origin", args.ref])
+        elif args.command == "merged":
+            print(json.dumps(merged_for(args.version, args.base, args.head, repo=repo)))
+        elif args.command == "lists":
+            version = args.branch.removeprefix("version/")
+            # A PATCH ON A RELEASE LINE CARRIES WHAT A PERSON PICKED, so its notes are not made of
+            # what `main` took. A development version and a candidate assemble no notes.
+            if version == args.branch or not _FINAL.match(version) \
+                    or args.into.startswith("release/"):
+                print(f"`{args.branch}` into `{args.into}` is not a final version made from "
+                      f"`{MAIN}`, so there is no list to check.")
+                return 0
+            with tempfile.TemporaryDirectory() as scratch:
+                listing = Path(scratch) / "merged.json"
+                listing.write_text(json.dumps(merged_for(version, args.base, args.head,
+                                                         repo=repo)), encoding="utf-8")
+                # NOT THROUGH `_command`, which keeps the end of what a command said: a difference
+                # is read whole.
+                return subprocess.run([sys.executable, str(Path(__file__).with_name(
+                    "release_notes.py")), "lists", version, "--merged", str(listing)]).returncode
         elif args.command == "own":
             # THE REPORT IS ONE LINE OF JSON, as the review's step outputs carry the model's.
             version, problems = own_pull_request(args.title, args.branch, args.base, args.head,
