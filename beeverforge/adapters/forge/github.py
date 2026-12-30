@@ -6,12 +6,14 @@ reads for the host: `github_host.gh_env`); falls back to ambient `gh` auth other
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 import subprocess
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -65,6 +67,10 @@ from beeverforge.adapters.rate_limit import rate_limited, redact
 from beeverforge.contracts import platform_mark
 from beeverforge.observability.limits import ci_log_max
 from beeverforge.util.bounded import BoundedDict
+
+#: How many claim tags `claims_held` reads at once: the claims line's time stops growing one
+#: claim after another, and many leftover claims cannot start an unbounded number of `gh`.
+CLAIM_READS_AT_ONCE = 8
 
 log = logging.getLogger("beeverforge.forge.github")
 
@@ -2787,7 +2793,12 @@ class GitHubForge(ForgeAdapter):
             raise ClaimFailed(f"the claim of {card} in {target} is not an annotated tag, so it "
                               f"names no deployment — remove {claim_ref(card)} by hand once no "
                               f"deployment works the card")
-        t = self._gh_read(["api", f"repos/{target}/git/tags/{obj['sha']}", "--jq", ".message"],
+        return self._claim_tag_holder(card, target, str(obj["sha"])), str(obj["sha"])
+
+    def _claim_tag_holder(self, card: str, target: str, tag_sha: str) -> Holder:
+        """The holder named by the claim's tag object `tag_sha`: one REST read. Raises
+        `ClaimFailed` (`ClaimUnanswered` for a 5xx) when it could not be read or names no one."""
+        t = self._gh_read(["api", f"repos/{target}/git/tags/{tag_sha}", "--jq", ".message"],
                           f"read the claim of {card} in {target}")
         if t is None or t.returncode != 0:
             if t is not None:
@@ -2798,7 +2809,7 @@ class GitHubForge(ForgeAdapter):
         if found is None:
             raise ClaimFailed(f"the claim of {card} in {target} names no deployment — remove "
                               f"{claim_ref(card)} by hand once no deployment works the card")
-        return found, str(obj["sha"])
+        return found
 
     def unclaim(self, card: str, holder: Holder, *, repo: str = "") -> bool:
         """Delete the card's claim ref in `repo` if it still names `holder` (#750). See
@@ -2862,16 +2873,30 @@ class GitHubForge(ForgeAdapter):
             rows = _json.loads(p.stdout or "[]")
         except ValueError as exc:
             raise ClaimFailed(f"GitHub answered the claims in {target} with no list") from exc
-        out: list[tuple[str, Holder]] = []
+        wanted: list[tuple[str, str]] = []  # (claim key, the claim's tag object)
         for row in rows if isinstance(rows, list) else []:
             name = str((row or {}).get("ref") or "")
             if not name.startswith(CLAIM_REFS):
                 continue
             key = name.removeprefix(CLAIM_REFS)
-            found = self.claim_holder(card_of_key(key), repo=repo)
-            if found is not None:
-                out.append((key, found))
-        return out
+            obj = (row or {}).get("object") or {}
+            if obj.get("type") != "tag" or not obj.get("sha"):
+                raise ClaimFailed(f"the claim of {card_of_key(key)} in {target} is not an "
+                                  f"annotated tag, so it names no deployment — remove "
+                                  f"{name} by hand once no deployment works the card")
+            wanted.append((key, str(obj["sha"])))
+        if not wanted:
+            return []
+        # The listing already gave each tag object: one read per claim, together, up to a bound.
+        # `map` yields in the listing's order and re-raises the first unreadable claim. Each read
+        # runs in a copy of this run's context, which holds its token: without it a thread signs in
+        # for itself. One copy each, because a context is entered by one thread at a time.
+        runs = [contextvars.copy_context() for _ in wanted]
+        with ThreadPoolExecutor(max_workers=min(CLAIM_READS_AT_ONCE, len(wanted))) as pool:
+            holders = list(pool.map(
+                lambda ctx, w: ctx.run(self._claim_tag_holder, card_of_key(w[0]), target, w[1]),
+                runs, wanted))
+        return [(key, holder) for (key, _sha), holder in zip(wanted, holders, strict=True)]
 
     def latest_tag(self) -> str | None:
         p = self._gh(["api", f"repos/{self.repo}/tags?per_page=1", "--jq", ".[0].name"])
