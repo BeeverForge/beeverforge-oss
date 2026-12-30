@@ -113,7 +113,9 @@ def _carry_the_daemon(config: str, user_dir: str) -> dict[str, str]:
 def pull(image: str, credential: PullCredential, *, timeout: int = 900,
          run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> tuple[bool, str]:
     """Pull `image` with `credential`, resolved now. `(pulled, what the client said)`; the secret
-    is never in what comes back, in an argument list, or anywhere once this returns."""
+    is never in what comes back, in an argument list, or anywhere once this returns. What the client
+    said comes back whole: who quotes it bounds it. RAISES `subprocess.TimeoutExpired` past
+    `timeout`, as any other host command of the box."""
     from beeverforge.adapters.credential_store import registry as store
 
     if not credential.username:
@@ -136,9 +138,7 @@ def pull(image: str, credential: PullCredential, *, timeout: int = 900,
                        capture_output=True, text=True, timeout=timeout)
         except FileNotFoundError:
             return False, "docker is not installed in this environment"
-        except subprocess.SubprocessError as exc:
-            return False, f"the pull did not finish ({type(exc).__name__})"
         said = ((done.stdout or "") + (done.stderr or "")).strip()
-        return done.returncode == 0, said.replace(secret, "***").replace(auth, "***")[-300:]
+        return done.returncode == 0, said.replace(secret, "***").replace(auth, "***")
     finally:
         shutil.rmtree(config, ignore_errors=True)

@@ -2684,7 +2684,10 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
 
         credential = pull_credential_of(getattr(project, "box", None))
         if credential is not None:
-            pulled = pull(img, credential)[0]
+            try:
+                pulled = pull(img, credential)[0]
+            except subprocess.TimeoutExpired:
+                pulled = False
         else:
             pulled = _sh(["docker", "pull", "--quiet", img], timeout=900)[0] == 0
         if not pulled and _sh(["docker", "image", "inspect", img])[0] != 0:
