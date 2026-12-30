@@ -39,6 +39,13 @@ describe('Other group', () => {
 
 
 LAYOUTS = r"""describe('list', () => {
+  it( // keep this case separate
+    'opens an empty list', () => {},
+  );
+  it(
+    // 'a comment is not a title'
+    'opens a saved list', () => {},
+  );
   it('returns []', () => {});
   it('calls close()', () => {});
   it('doesn\'t fail', () => {});
@@ -97,6 +104,15 @@ def test_the_name_with_the_describe_titles_joined_by_spaces_is_found(repo):
     "a group named below is inside it"])
 def test_a_title_is_found_whatever_it_ends_in_and_however_it_is_laid_out(repo, title):
     assert _found(repo, f"layouts.test.js::list {title}") == [True]
+
+
+def test_line_comments_before_a_jest_title_leave_the_call_open(repo):
+    assert _found(
+        repo,
+        "layouts.test.js::list opens an empty list",
+        "layouts.test.js::list opens a saved list",
+        "layouts.test.js::list a comment is not a title",
+    ) == [True, True, False]
 
 
 def test_a_title_that_differs_only_in_its_end_is_missing(repo):
