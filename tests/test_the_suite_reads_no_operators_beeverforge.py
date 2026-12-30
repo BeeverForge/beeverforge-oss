@@ -265,3 +265,17 @@ def test_docker_compose_is_found_from_a_tests_home():
     assert done.returncode == 0, (
         f"`docker compose` works from the operator's home and not from a test's: "
         f"{(done.stderr or done.stdout)[-400:]}")
+
+
+def test_the_isolation_keeps_the_names_the_platform_sets_in_a_box(monkeypatch, tmp_path):
+    kept = ("BEEVERFORGE_TEST_RUN", "BEEVERFORGE_TEST_WORKERS", "BEEVERFORGE_TEST_SECONDS",
+            "BEEVERFORGE_TEST_SCOPED", "BEEVERFORGE_COMMAND_MARK", "BEEVERFORGE_JOB_MARK")
+    for name in (*kept, "BEEVERFORGE_BOARD_DB"):
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setattr(conftest, "_OPERATOR_ENV", {})
+    monkeypatch.setattr(conftest, "_OPERATOR_HOME", None)
+
+    conftest._isolate_the_operator(tmp_path / "home")
+
+    assert all(os.environ.get(name) == "x" for name in kept)
+    assert "BEEVERFORGE_BOARD_DB" not in os.environ
