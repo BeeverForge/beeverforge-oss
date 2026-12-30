@@ -8741,7 +8741,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "JobDetailRead",
-        "description": "`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why.\n\n`failure` is the whole text a job that failed past its retries failed with, held or ended, with\nevery credential in it shown as `[credential withheld]`; the note and `why` quote its beginning.\n`null` where the job has none: its note is then all there is. At most 6,000 characters are kept,\nthe end of a longer text, cut between two lines or two words: `failure_cut` is then `true`, and\n`failure` begins with `…`. Both are absent when the job did not answer (`unread`)."
+        "description": "`/api/jobs/{project}/{issue}/detail` — one job's briefing, or `connected: false` and why.\n\n`failure` is the whole text a job that failed past its retries failed with, held or ended, with\nevery credential in it shown as `[credential withheld]`; the note and `why` quote its beginning.\n`null` where the job has none, as one that was cancelled or that the engine ended: its note is\nthen all there is. `failure_cut` is `true` when some of the text was dropped. At most 6,000\ncharacters are kept, the end of a longer text, which then begins with `…`; what docker or git\nsaid past 4,000 has `…[its start was dropped]` where its start was. Both are absent where\nnothing could be read to say it: the job did not answer (`unread`), the engine did not give what\na closed job ended on, or the body is an `error`."
       },
       "JournalJob": {
         "properties": {

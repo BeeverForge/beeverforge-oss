@@ -205,7 +205,7 @@ from beeverforge.techlead.classify import (
     typed,
 )
 from beeverforge.util.causes import describe, describe_whole
-from beeverforge.util.cut import last_lines
+from beeverforge.util.cut import at_a_word, last_lines
 
 #: How long git may take to look for a card's named tests. The steps that run the PROJECT'S
 #: commands have its own times (`Manifest.timeouts`): the census among them, which enumerates and
@@ -4943,11 +4943,12 @@ class JobRunner:
         """The hold of a finished change the forge did not open a pull request for (#952). It was
         raised, and the result went with it: what the gates and the review said was lost, and the
         Resume paid for all of it again. The forge's words come first, because they are what says
-        whether the job tries again by itself (`_the_job_tries_again`)."""
+        whether the job tries again by itself (`_the_job_tries_again`). Quoted AFTER the credentials
+        are out: cut first, half of one has no shape to be known by."""
+        said = at_a_word(_without_credentials(describe(exc, limit=FAILURE_MAX)), 300)
         return self._hold(
             ticket, owner,
-            f"the pull request could not be opened: "
-            f"{_without_credentials(describe(exc, limit=300))}\n\n"
+            f"the pull request could not be opened: {said}\n\n"
             f"The finished change is on branch `{branch}`: Resume opens its pull request and runs "
             f"nothing again.",
             JobState.ON_HOLD, branch=branch, resume_handle=_FROM_THE_FORGE,

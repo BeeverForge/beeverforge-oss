@@ -252,6 +252,15 @@ def test_a_parked_jobs_whole_cause_reaches_the_round_without_a_credential(tmp_pa
     assert held.note == "job errored after retries: CalledProcessError"
 
 
+def test_the_note_the_round_reads_holds_no_credential_either(tmp_path, monkeypatch):
+    """The round says the note in the channel and keeps it in the Tech Lead's memory."""
+    note = f"job errored after retries: git push https://bot:{TOKEN}@example.test/shop.git failed"
+    state = _the_round_reads(monkeypatch, tmp_path, {
+        "kind": "impediment", "state": "on_hold", "note": note})
+    [held] = state.parked
+    assert held.note == note.replace(f"bot:{TOKEN}", "[credential withheld]")
+
+
 def test_a_park_with_no_failure_text_reads_as_none(tmp_path, monkeypatch):
     state = _the_round_reads(monkeypatch, tmp_path, {
         "kind": "impediment", "state": "on_hold", "note": "validations failed"})

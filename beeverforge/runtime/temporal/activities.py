@@ -6784,12 +6784,25 @@ async def say_the_re_review(inp: ReReviewSaidInput) -> bool:
         return False
 
 
+async def _as_told(inp, *words: str):
+    """`inp` with the job's own words (the fields `words`, else its `note`) as they are told outside
+    the engine, every credential withheld (`told_note.the_reason_told`): the workflow wrote them
+    and cannot scrub. Asked FIRST by every activity that puts them where somebody reads: a card, its
+    record, its journal, a channel, the log."""
+    from beeverforge.runtime.told_note import told
+
+    return inp.model_copy(update={name: (await told(getattr(inp, name)))[0]
+                                  for name in words or ("note",)})
+
+
 @activity.defn
 async def say_who_acts(inp: WhoActsInput) -> bool:
     """WHO ACTS ON A STOPPED CARD NOW, SAID ON IT: the factory trying a service again, said once
     however many times it tries; the operators, when it stopped trying; a person, when the Tech
     Lead's pass settled nothing. Returns whether the card was told; NEVER RAISES — what is said to
     be happening happens whatever this manages, and a card that was not told is said in the log."""
+    inp = await _as_told(inp, "why")
+
     def _say() -> bool:
         from beeverforge.techlead.voice import DETAIL, NARRATION, REMEDY, say, why_it_stopped
 
@@ -6821,6 +6834,7 @@ async def tell_a_stop_ends(inp: StopEndsInput) -> str:
     the operators' line. A failure is the caller's to log: the stop stands whatever was said."""
     from beeverforge.runtime import unanswered
 
+    inp = await _as_told(inp)
     project = ProjectRegistry().get(inp.project)
     return await asyncio.to_thread(unanswered.say, project, inp,
                                    tracker=_queued(project, _tracker_for(project)))
@@ -7398,6 +7412,7 @@ async def mark_needs_action(inp: HoldSyncInput) -> str:
     but a crash or activity timeout kills the job BEFORE it can, so the ticket silently stays
     'In progress' while it's really waiting for a human (the hole #394 hit). Best-effort and
     idempotent. Returns "" if the author can't be read. Worker (creds)."""
+    inp = await _as_told(inp)
     tracker = _tracker_for(ProjectRegistry().get(inp.project))
     try:
         state = JobState(inp.state)
@@ -7488,6 +7503,7 @@ async def end_for_refinement(inp: HoldSyncInput) -> str:
     `inp.event_id` is the park the box already handed back (`recorded_park`), answered from the
     card's record: the box said the finding on the card, so the door says nothing twice. NEVER
     RAISES: the job ends whatever this managed, and the log says what it did not."""
+    inp = await _as_told(inp)
 
     def _do() -> str:
         from beeverforge.runtime import endings
@@ -7667,6 +7683,8 @@ async def _record_outcome(inp: HoldSyncInput) -> str:
 
     NEVER RAISES. The job has already ended; nothing about recording that may fail it.
     """
+    inp = await _as_told(inp)
+
     def _write() -> str:
         # THE ONE WRITER OF THE ENDING LINE, which the attended driver writes through too (#551)
         from beeverforge.observability.job_record import record_ending
@@ -8092,6 +8110,7 @@ async def settle_ticket(inp: HoldSyncInput) -> str:
 
     BEST-EFFORT, LIKE ITS TWIN. The ticket has already merged. Nothing about recording that may
     fail the job or hold the floor."""
+    inp = await _as_told(inp)
     project = ProjectRegistry().get(inp.project)
     tracker = _tracker_for(project)
     try:
@@ -10376,8 +10395,11 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     stands, so the human is never left with nothing."""
     from beeverforge.contracts import handoff_to_markdown, handoff_to_plain
     from beeverforge.factory import notifier_for_project
+    from beeverforge.runtime.told_note import the_reason_told
     from beeverforge.techlead import diagnosis
 
+    # AS IT IS TOLD: the comment below quotes the note the workflow wrote
+    note, failure = the_reason_told(inp.note, inp.failure)
     project = ProjectRegistry().get(inp.project)
     tracker = _tracker_for(project)
     # C-18 (the ref may carry the card's own repo) is the TRACKER's problem now: `ticket_url`
@@ -10386,7 +10408,7 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     ref = str(inp.issue).strip()
 
     ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state,
-                            note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
+                            note=diagnosis.with_the_whole_cause(note, failure),
                             tracker=tracker, branch=inp.branch, stop=getattr(inp, "stop", None),
                             ci_log=_the_failing_log(project, inp),
                             declared_checks=list(inp.declared_checks),
@@ -10398,7 +10420,7 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
 
     posted = False
     try:  # durable record on the ticket
-        _queued(project, tracker).comment(ref, handoff_to_markdown(ho, raw_note=inp.note))
+        _queued(project, tracker).comment(ref, handoff_to_markdown(ho, raw_note=note))
         posted = True
     except Exception as exc:  # noqa: BLE001 — the channel below may still carry it
         activity.logger.warning("the diagnosis never reached ticket %s (%s)", ref, str(exc)[:120])
@@ -11824,6 +11846,8 @@ async def notify_coordinator(item: CoordinatorItem) -> None:
     delivers the signal. Best-effort: a coordinator hiccup must never block the parked job."""
     from beeverforge.runtime.temporal import TASK_QUEUE
 
+    item = await _as_told(item, "note", "question", "context")
+
     # ASKED OUTSIDE THE `try`, deliberately. What the `try` forgives is the ENGINE — a coordinator
     # that cannot be reached must not block the parked job. The seam never fails for the engine's
     # reasons, only for ours (not an activity, or a `def` one), and that sentence must not be
@@ -11861,6 +11885,7 @@ async def notify_coordinator_say(inp: CoordinatorSayInput) -> None:
     `deploy` stays skipped — `notify_deploy` already speaks it."""
     from beeverforge.runtime.temporal import TASK_QUEUE
 
+    inp = await _as_told(inp, "text")       # it quotes the note of the job it speaks of
     client = engine_client()  # outside the `try`, for `notify_coordinator`'s reason
     try:
         if former := await _former_coordinator(client, inp.project):
@@ -14141,6 +14166,7 @@ async def techlead_watch(project_name: str) -> str:
     from beeverforge.runtime.temporal import view as tv_view
     from beeverforge.runtime.temporal.view import job_handle as tv_job_handle
     from beeverforge.runtime.temporal.view import parse_job_id as tv_parse_job_id
+    from beeverforge.runtime.told_note import told
     from beeverforge.techlead.classify import REQUIREMENT as CAUSE_REQUIREMENT_PARK
     from beeverforge.techlead.classify import classify, remedy_for
     from beeverforge.techlead.memory import learn_from, remedy_verdicts, temper
@@ -14342,8 +14368,10 @@ async def techlead_watch(project_name: str) -> str:
             continue
         on_people.append((ticket, wf))
         running -= 1  # parked is not running
-        parked.append(Parked(ticket=ticket, hours=hours_running,
-                             note=str(state.get("note") or ""),
+        # THE WORKFLOW WROTE BOTH AND CANNOT SCRUB, and a tool that failed quotes its own command
+        # line: they are cleaned here, where the round first reads them
+        note, failure = await told(state.get("note"), state.get("failure"))
+        parked.append(Parked(ticket=ticket, hours=hours_running, note=note,
                              kind=str(state.get("kind") or "impediment"),
                              attempts_spent=int(state.get("attempts_spent") or 0),
                              # WHAT THE PARK SAID IT IS (`RunResult.hold_cause`), so this
@@ -14365,13 +14393,8 @@ async def techlead_watch(project_name: str) -> str:
                              parked_at=str(state.get("parked_at") or ""),
                              decision=bool(state.get("decision")),
                              # THE WHOLE CAUSE of a job that failed past its retries: `note` is
-                             # the short sentence and the reason is at the END of this text. The
-                             # workflow wrote it and cannot scrub (a scrub reads this process's
-                             # secrets, which a replay must not), and a tool that failed quotes
-                             # its own command line, a remote's address with a token in it
-                             # included: so it is scrubbed here, where it is first read outside
-                             # the engine, and whoever reads `Parked.failure` next gets it clean.
-                             failure=_scrubbed_failure(state.get("failure"))))
+                             # the short sentence and the reason is at the END of this text
+                             failure=failure))
 
     # NO JOB ENDS WITHOUT A WORD (ADR-0065): the engine ends any job at its ceiling, and one that
     # cannot say so itself is said here the day before
@@ -14877,16 +14900,6 @@ def _sig_of(finding, parked: list) -> str:
     return signature(finding.detail)
 
 
-def _scrubbed_failure(text) -> str:
-    """A park's whole failure text (`RunResult.failure`) with every credential withheld, or "" when
-    the park carries none. The workflow wrote the text and could not scrub it; this is where it is
-    first read outside the engine."""
-    from beeverforge.runtime.failure_evidence import scrubbed
-
-    whole = str(text or "").strip()
-    return scrubbed(whole) if whole else ""
-
-
 async def _what_the_engine_ends(project, client, on_people: list, now) -> None:
     """THE JOBS THE ENGINE ENDS WITHIN A DAY (`JOB_EXECUTION_CEILING_DAYS`) while they wait for a
     person and cannot say it themselves — one already waiting when this was installed, whose own
@@ -14932,6 +14945,7 @@ async def _say_the_engine_ends(project, client, card: str, wf, *, ended: bool) -
     from beeverforge.observability.job_record import record_ending
     from beeverforge.runtime import unanswered
     from beeverforge.runtime.temporal import view as tv_view
+    from beeverforge.runtime.told_note import told
 
     try:
         handle = client.get_workflow_handle(wf.id, run_id=wf.run_id)
@@ -14949,7 +14963,7 @@ async def _say_the_engine_ends(project, client, card: str, wf, *, ended: bool) -
             did = {}
         if did.get("told") and not ended:
             return
-        note = str(did.get("note") or "")
+        note, _failure = await told(did.get("note"))
         line = await asyncio.to_thread(
             unanswered.say, project, StopEndsInput(
                 project=project.name, issue=card, run=tv_view.chain_of(described), ended=ended,

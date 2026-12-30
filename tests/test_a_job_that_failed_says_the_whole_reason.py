@@ -295,6 +295,18 @@ async def test_a_real_job_says_its_reason_while_it_is_held_and_after_a_person_en
     assert ended["state"] == "skipped" and ended["failure"] == held["failure"]
 
 
+async def test_a_held_job_that_ends_with_no_persons_skip_keeps_its_whole_reason():
+    """Nobody skipped it: its time ran out, and it ends held. The person who opens it the week
+    after reads the same reason."""
+    from beeverforge.runtime.temporal import workflow as wf
+
+    params = JobParams(project="acme", issue="12", stops_have_codes=True)
+    held = wf._the_park_of_a_failed_run_job(_raised(BOX), params)
+    ended = await wf.JobWorkflow()._skip(params, held, held.note, by_a_person=False)
+    assert ended.state == JobState.ON_HOLD and ended.stop == held.stop
+    assert ended.failure == held.failure and ended.failure.endswith(BOX)
+
+
 async def test_a_change_the_line_to_merge_could_not_take_keeps_its_whole_reason(monkeypatch):
     """The other stop with the code of a job that failed: its note quotes 160 characters."""
     from beeverforge.runtime.temporal import workflow as wf

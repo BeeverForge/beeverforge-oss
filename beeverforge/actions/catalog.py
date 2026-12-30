@@ -834,6 +834,7 @@ async def _end_refinement_parks(*, by: Actor, project: str = "") -> Outcome:
     from beeverforge.runtime.temporal import activities as pickup
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.runtime.temporal.workflow import JobWorkflow
+    from beeverforge.runtime.told_note import told
 
     client, bad = await _connected()
     if bad:
@@ -863,7 +864,7 @@ async def _end_refinement_parks(*, by: Actor, project: str = "") -> Outcome:
             continue
         found = registry.get(name)
         tracker = pickup._tracker_for(found)
-        reason = str(parked.get("note") or "")
+        reason, _failure = await told(parked.get("note"))
         finding = refinement.parts_of(parked.get("refinement_finding"))
         key = hashlib.sha256(f"{name}|{issue}|{parked.get('parked_at')}".encode()).hexdigest()
         # MARKED FIRST, ASKED AFTER THE JOB ENDED: one route, in two steps, so a job that could
