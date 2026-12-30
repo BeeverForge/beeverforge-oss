@@ -391,6 +391,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/attachments.py::MAX_PER_MESSAGE` | `10` | files of one message | it is refused, with the bound | `refused` | — |
 | `product/attachments.py::MAX_TEXT` | `400000` | what is read of one file | cut, with a mark | `said` | — |
 | `product/attachments.py::DEFAULT_MAX_BYTES` | `20 * 1024 * 1024` | one file | it is refused | `refused` | `BEEVERFORGE_ATTACHMENT_MAX_BYTES` |
+| `product/attachments.py::DEFAULT_DRAFT_HOURS` | `24` | a file attached and not sent | it is erased when the next one is attached | `said` | `BEEVERFORGE_ATTACHMENT_DRAFT_HOURS` |
 | `product/shared_files.py::MAX_FILES` | `10` | files one act files | the rest are named | `said` | — |
 | `product/shared_files.py::INSTRUCTION_MAX` | `4000` | an instruction with a file | its end is cut | `silent` | — |
 | `product/sent_file_scan.py::DEPTH` | `6` | files nested in a file | it is not read, and says so | `refused` | — |
