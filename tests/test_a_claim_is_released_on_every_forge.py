@@ -288,6 +288,8 @@ def test_a_github_release_refused_is_an_error_naming_the_cause(refusal):
         release_card(repo.github(), "12", A)
     if "502" in refusal:
         assert "contents: write" not in str(failure.value)
+    else:
+        assert "contents: write" in str(failure.value)
     assert "refs/beeverforge/claims/12" in repo.refs, "a refused release leaves the claim"
 
 
@@ -389,3 +391,33 @@ def test_github_releases_an_annotated_tag_only_at_the_oid_it_read(git_bed, tmp_p
     result = forge._release_tag("acme/app", ref, before)
     assert (result.returncode == 0) is (not retaken), result.stderr
     assert git("for-each-ref", "--format=%(objectname)", ref) == (successor if retaken else "")
+
+
+def test_the_claim_push_keeps_network_settings_and_signs_only_in_the_environment(monkeypatch):
+    from beeverforge import gitcredential
+    from beeverforge.adapters.forge.github import GitHubForge
+
+    forge = GitHubForge("acme/app", token="synthetic-claim-token")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    monkeypatch.setenv("SSL_CERT_FILE", "/worker/ca.pem")
+    monkeypatch.delenv("GIT_SSL_CAINFO", raising=False)
+    monkeypatch.setenv("GIT_SSL_NO_VERIFY", "1")
+    monkeypatch.setenv("UNRELATED_SECRET", "must not pass")
+    calls = []
+
+    def run(command, *, env, **kwargs):
+        calls.append((command, env))
+        return _cp()
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert forge._release_tag("acme/app", "refs/beeverforge/claims/12", "a" * 40).returncode == 0
+    command, env = calls[-1]
+    assert "push" in command
+    assert forge.token not in " ".join(command)
+    assert env[gitcredential.WORD_VARIABLE] == forge.token
+    assert env["HTTPS_PROXY"] == "http://proxy.invalid"
+    assert env["NO_PROXY"] == "localhost"
+    assert env["GIT_SSL_CAINFO"] == "/worker/ca.pem"
+    assert "GIT_SSL_NO_VERIFY" not in env
+    assert "UNRELATED_SECRET" not in env

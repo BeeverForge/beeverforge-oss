@@ -7,6 +7,7 @@ reads for the host: `github_host.gh_env`); falls back to ambient `gh` auth other
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 import tempfile
@@ -2701,6 +2702,16 @@ class GitHubForge(ForgeAdapter):
                                       env=env, capture_output=True, text=True, timeout=15)
                 if init.returncode:
                     return init
+                # Keep the worker's network route and trust roots, never arbitrary Git options.
+                for key in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+                    for name in (key, key.upper()):
+                        if name in os.environ:
+                            env[name] = os.environ[name]
+                for source, option in (("SSL_CERT_FILE", "GIT_SSL_CAINFO"),
+                                       ("SSL_CERT_DIR", "GIT_SSL_CAPATH")):
+                    value = os.environ.get(option) or os.environ.get(source)
+                    if value:
+                        env[option] = value
                 url = self.clone_url(target, token=token)
                 command, signed_env = gitcredential.signed(gitpin.argv([
                     "push", f"--force-with-lease={ref}:{before}", "--", url, f":{ref}",
@@ -2755,8 +2766,11 @@ class GitHubForge(ForgeAdapter):
             return True
         if after[1] != read_at:
             return False
+        detail = redact(p.stderr or p.stdout or "")
+        hint = ("check the token has contents: write — "
+                if "Resource not accessible by integration" in detail else "")
         raise ClaimFailed(f"GitHub refused to release the claim of {card} in {target} "
-                          f"({redact(p.stderr or p.stdout or '')[-200:]}) — the claim stays until "
+                          f"({detail[-200:]}) — {hint}the claim stays until "
                           f"it is released")
 
     def claims_held(self, *, repo: str = "") -> list[tuple[str, Holder]]:
