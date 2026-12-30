@@ -49,6 +49,8 @@ _RUNS_NOTHING = ("help", "version", "markers", "showfixtures", "show_fixtures_pe
                  "cacheshow", "collectonly")
 
 _said: list[str] = []
+#: The mark of the run this process holds, while it holds one.
+_holding: list[str] = []
 
 
 def _most_workers(config) -> int:
@@ -177,6 +179,10 @@ def _the_only_run():
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         held.close()
+        if os.environ.get("PYTEST_XDIST_WORKER"):
+            raise pytest.UsageError(
+                "beeverforge: this is a worker of the run that holds the lock, and was refused "
+                "it as a run of its own. Run the tests again.") from None
         raise pytest.UsageError(
             "beeverforge: another test run of this session has not ended, and the box has room for "
             "one at a time. Wait for it, or stop it, then run this one.") from None
@@ -199,7 +205,8 @@ def _let_go(held) -> None:
 def pytest_cmdline_main(config):
     if config.option.tests_for:
         _choose_the_tests(config)  # in a worker too, which is handed the command line as it was
-    if os.environ.get(RUNNING) or any(getattr(config.option, o, None) for o in _RUNS_NOTHING):
+    if (os.environ.get(RUNNING) or hasattr(config, "workerinput")
+            or any(getattr(config.option, o, None) for o in _RUNS_NOTHING)):
         yield
         return
     if not _selects(config):
@@ -211,6 +218,7 @@ def pytest_cmdline_main(config):
     held = _the_only_run()
     _bound_the_workers(config)
     os.environ[RUNNING] = str(os.getpid())
+    _holding[:] = [os.environ[RUNNING]]
     timer = _the_cap(held)
     try:
         yield
@@ -218,7 +226,16 @@ def pytest_cmdline_main(config):
         if timer is not None:
             timer.cancel()
         os.environ.pop(RUNNING, None)
+        _holding.clear()
         _let_go(held)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionstart(session):
+    """A `pytest_configure` of the project may have deleted the mark, and xdist starts its workers
+    here: they are told of the run by it (a test that starts pytest of its own is too)."""
+    if _holding and not os.environ.get(RUNNING):
+        os.environ[RUNNING] = _holding[0]
 
 
 def pytest_report_header():
