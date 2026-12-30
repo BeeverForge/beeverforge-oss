@@ -121,7 +121,7 @@ def may_be_a_test(name: str) -> bool:
 
 #: Jest's own words for a block of tests: `describe`, `it`, `test`, with a modifier or two
 #: (`test.only`, `describe.skip`). Each line that opens one is read for its indent and its title,
-#: which is on that line or alone on the next, a quote escaped in it read as the quote it is.
+#: which is on that line or on the next line of code, a quote escaped in it read as the quote it is.
 _JEST_CHAIN = r"""
 function opened(indent, word, rest,   quote, title, i, c, full) {
   quote = substr(rest, 1, 1); title = ""
@@ -139,7 +139,7 @@ function opened(indent, word, rest,   quote, title, i, c, full) {
   if (full == name) { found = 1; exit }
 }
 BEGIN { name = ENVIRON["BVF_NAME"] }
-waiting != "" && /[^ \t]/ {
+waiting != "" && /[^ \t]/ && !/^[ \t]*[/][/]/ {
   word = waiting; waiting = ""; rest = $0; sub(/^[ \t]+/, "", rest)
   if (rest ~ /^['"`]/) { opened(from, word, rest); next }
 }
@@ -148,7 +148,7 @@ match($0, /^[ \t]*(describe|context|it|test)(\.[A-Za-z]+)*[ \t]*\([ \t]*/) {
   indent = match(head, /[^ \t]/) - 1
   word = head; sub(/^[ \t]+/, "", word); sub(/[^A-Za-z].*$/, "", word)
   if (rest ~ /^['"`]/) opened(indent, word, rest)
-  else if (rest == "" || rest == "\r") { waiting = word; from = indent }
+  else if (rest == "" || rest == "\r" || index(rest, "//") == 1) { waiting = word; from = indent }
 }
 END { exit(found ? 0 : 1) }
 """
