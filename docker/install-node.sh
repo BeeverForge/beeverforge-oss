@@ -13,18 +13,18 @@
 # comes from here too.
 #
 # WHY A PINNED SHA-256 AND NOT ONLY HTTPS. The tarball is checked against the digest written
-# below, taken from nodejs.org's SHASUMS256.txt for this release, before a byte of it is
-# unpacked; `tests/test_the_images_run_one_pinned_node_and_no_distribution_node.py` checks these
-# lines against the published file. So `NODE_DIST` may name a mirror of your own (a network that
+# below, taken from SHASUMS256.txt for this release, before a byte of it is unpacked.
+# Compare the output of --print with the two published Linux tar.gz digests when updating.
+# `NODE_DIST` may name a mirror of your own (a network that
 # cannot reach nodejs.org) without trusting it: a mirror serving another file is refused.
 #
 # Bumping Node is three lines: the version and its two digests, from
 # https://nodejs.org/dist/<version>/SHASUMS256.txt.
 set -eu
 
-NODE_VERSION=v24.22.3
-NODE_SHA256_X64=061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2
-NODE_SHA256_ARM64=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8
+NODE_VERSION=v24.24.0
+NODE_SHA256_X64=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937
+NODE_SHA256_ARM64=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8
 
 tarball() { printf 'node-%s-linux-%s.tar.gz' "$NODE_VERSION" "$1"; }
 
