@@ -176,10 +176,10 @@ def delivered_in_all(project) -> int | None:
 
 def done_window(shown: int, total: int | None, *, everything: bool, offset: int,
                 more: bool) -> dict:
-    """What the Done column shows and how much there is (T5): `{shown, total, days, at_most,
-    offset, more, said}` — `days` None when the read is every delivered card ("show all"), `total`
-    None when nobody could count them. The board's header says `said`, never a count of what it
-    shows as if it were all."""
+    """What the Done column shows and how much there is (T5): `{shown, total, unlisted, days,
+    at_most, offset, more, said}` — `days` None when the read is every delivered card ("show all"),
+    `total` None when nobody could count them. The board's header says `said`, never a count of
+    what it shows as if it were all."""
     days = None if everything else DELIVERED_SHOWN_DAYS
     window = (f"{shown} delivered in the last {days} days" if days is not None
               else f"{shown} delivered shown, from number {offset + 1}, newest first" if offset
@@ -190,11 +190,20 @@ def done_window(shown: int, total: int | None, *, everything: bool, offset: int,
     floor = total is not None and total < seen
     if floor:
         total = seen
+    # THE RECORD HOLDS MORE THAN THE TRACKER LISTS: on the last page, what the record counts beyond
+    # what was listed was delivered under an earlier tracker, which this one cannot return. Said
+    # only where every card the tracker holds has been listed (`more` is false), never on a page
+    unlisted = total - seen if everything and not more and total is not None and not floor \
+        and total > seen else 0
     said = window + (f", at least {total} in all (the record is younger than the board)" if floor
                      else f", {total} in all" if total is not None
                      else ", the total could not be counted")
-    return {"shown": shown, "total": total, "total_is_a_floor": floor, "days": days,
-            "at_most": DELIVERED_SHOWN_AT_MOST, "offset": offset, "more": more, "said": said}
+    if unlisted:
+        said += (f"; {unlisted} more not listed: they were delivered before the project's "
+                 "tracker changed")
+    return {"shown": shown, "total": total, "unlisted": unlisted, "total_is_a_floor": floor,
+            "days": days, "at_most": DELIVERED_SHOWN_AT_MOST, "offset": offset, "more": more,
+            "said": said}
 
 
 

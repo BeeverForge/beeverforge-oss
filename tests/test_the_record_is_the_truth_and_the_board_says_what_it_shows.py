@@ -107,6 +107,54 @@ def test_show_all_pages_through_every_delivered_card(deployment):
     assert seen == set(refs)
 
 
+def _delivered_before_the_tracker_changed(n: int) -> None:
+    """`n` cards the record holds as delivered that the current tracker has never held."""
+    from beeverforge.lifecycle import record
+
+    sink = record.keyed_sink()
+    for i in range(n):
+        record.write(sink, ROOM, _row(str(9000 + i), 1, "delivered", after="delivered"))
+
+
+def test_show_all_counts_the_cards_the_tracker_cannot_list_and_says_why(deployment):
+    from beeverforge.api.app import board_view
+
+    _delivered(deployment, 7)
+    _delivered_before_the_tracker_changed(31)
+
+    window = board_view(ROOM, done="all")["windows"]["done"]
+    assert window["shown"] == 7 and window["total"] == 38 and window["more"] is False
+    assert window["unlisted"] == 31
+    assert "31" in window["said"] and "before the project's tracker changed" in window["said"]
+    for offset in (0, 3, 30):
+        w = board_view(ROOM, done="all", done_offset=offset)["windows"]["done"]
+        assert w["more"] is False
+        assert w["offset"] + w["shown"] + w["unlisted"] == w["total"]
+
+
+def test_pages_of_cards_both_hold_say_nothing_of_unlisted_ones(deployment):
+    from beeverforge.api.app import board_view
+
+    _delivered(deployment, 75)
+    pages = [board_view(ROOM, done="all", done_offset=o)["windows"]["done"] for o in (0, 30, 60)]
+    assert [w["shown"] for w in pages] == [30, 30, 15]
+    assert [w["more"] for w in pages] == [True, True, False]
+    assert all(w["unlisted"] == 0 and "tracker changed" not in w["said"] for w in pages)
+
+
+def test_an_unreadable_tracker_gives_no_count_of_unlisted_cards(deployment, monkeypatch):
+    from beeverforge.adapters.tracker.local import LocalTracker
+    from beeverforge.api.app import board_view
+
+    _delivered(deployment, 3)
+    _delivered_before_the_tracker_changed(4)
+    real = LocalTracker.list_tickets
+    monkeypatch.setattr(LocalTracker, "list_tickets",
+                        lambda self, **kw: None if kw.get("state") == "closed" else real(self, **kw))
+    window = board_view(ROOM, done="all")["windows"].get("done")
+    assert window is None or window.get("unlisted", 0) == 0 and "tracker changed" not in window["said"]
+
+
 def test_a_deployment_that_keeps_no_record_says_it_could_not_count(deployment, monkeypatch):
     from beeverforge.api.app import board_view
 
