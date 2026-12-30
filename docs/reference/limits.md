@@ -275,6 +275,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `util/yaml_io.py::MAX_BYTES` | `1000000` | one YAML document | it is refused, with the bound | `refused` | — |
 | `util/yaml_io.py::MAX_DEPTH` | `100` | its nesting | it is refused, with the bound | `refused` | — |
 | `util/yaml_io.py::MAX_NODES` | `200000` | its values | it is refused, with the bound | `refused` | — |
+| `util/yaml_io.py::MENDABLE_BYTES` | `8 * MAX_BYTES` | the knowledge manifest (`okf.yaml`) and its shards, when the writer itself reads them back to mend them | it is refused, with the bound, and the refresh renews no description and tells the operators once. The 1,000,000-byte line above does not hold for this one read | `said` | — |
+| `knowledge/okf.py::MANIFEST_BUDGET` | `MAX_BYTES * 9 // 10` | one file of the knowledge manifest, as written | the gaps that do not fit go to `okf.gaps-<n>.yaml` beside it, none dropped; what else the manifest holds cannot be split, and a warning says so | `logged` | — |
 
 ## Boards, forges, documents and searches behind a port
 

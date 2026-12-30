@@ -97,14 +97,16 @@ def retire_in_bundle(bundle_dir: Path, key: str, *, answer: str, by: str, at: st
     door re-rendered — and say whether the key was there. Writes nothing when it was not."""
     from beeverforge.knowledge.okf import (
         OKF_INDEX_FILE,
+        load_manifest,
         read_concepts,
-        read_manifest,
         render_index,
         write_okf,
     )
 
     bundle = Path(bundle_dir)
-    manifest = read_manifest(bundle)
+    # THE STRICT READER: a damaged shard of gaps stops the write, as an unreadable `okf.yaml` does
+    # (`ManifestUnreadable`), rather than being skipped and then written over without its gaps.
+    manifest = load_manifest(bundle)
     if manifest is None or not any(g.key == key for g in manifest.gaps):
         log.info("BEEVERFORGE_GAP_NOT_FOUND key=%s bundle=%s", key, bundle)
         return False

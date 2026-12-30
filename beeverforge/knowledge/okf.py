@@ -72,7 +72,7 @@ SCOPE_LIMIT = (
     "SHOULD do, and it authorises no change on its own.")
 #: THE CEILING THE WRITER KEEPS, set under the one its own reader holds (`yaml_io.MAX_BYTES`). The
 #: manifest grew from 983,741 to 1,009,826 bytes in three rounds, and the next round could not read
-#: what the last had written: no description was renewed for five days (BOSS-74). A manifest whose
+#: what the last had written, so no description was renewed for five days. A manifest whose
 #: gaps do not fit is SPLIT, never cut: the rest goes to `okf.gaps-<n>.yaml` beside it, each file
 #: within this, and the readers here put them back together.
 MANIFEST_BUDGET = yaml_io.MAX_BYTES * 9 // 10

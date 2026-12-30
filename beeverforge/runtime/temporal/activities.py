@@ -12320,8 +12320,13 @@ def _tell_what_could_not_be_renewed(project, source: str, renewal) -> None:
     from beeverforge.runtime import ready
 
     if getattr(renewal, "mode", "") in (renew.MANIFEST_UNREADABLE, renew.CORRECTIONS_UNREADABLE):
-        ready.tell_the_operators(project, "", ready.descriptions_not_renewed_said(
-            project, source=source, reason=getattr(renewal, "reason", "") or renewal.mode))
+        reason = getattr(renewal, "reason", "") or renewal.mode
+        # the key holds the reason WITHOUT the path it names: the same fault in a checkout at
+        # another directory is the same notice
+        matter = _re_module.sub(r"`[^`]*`", "`…`", " ".join(str(reason).split()))
+        ready.tell_the_operators(
+            project, "", ready.descriptions_not_renewed_said(project, source=source, reason=reason),
+            once=f"descriptions_not_renewed {source} {renewal.mode} {matter}")
 
 
 def _tell_what_is_behind(project, source: str, renewal) -> None:

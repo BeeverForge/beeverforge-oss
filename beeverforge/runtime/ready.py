@@ -981,12 +981,14 @@ def compared(project, card: str, result) -> bool | None:
 _TOLD: BoundedDict[tuple[str, str, str], bool] = BoundedDict(4096)
 
 
-def tell_the_operators(project, card: str, sentence: str) -> bool:
+def tell_the_operators(project, card: str, sentence: str, *, once: str = "") -> bool:
     """Say `sentence` to the people who run this deployment: the log, by name, and the project's
-    channel (its notifier). Once per (project, card, sentence) in this process. Returns whether a
-    channel took it; the log line is said whatever the channel does."""
+    channel (its notifier). Once per (project, card, `once`) in this process — `once` is the
+    caller's own key when the sentence holds something that changes without the matter changing
+    (a path), and the sentence itself when it gives none. Returns whether a channel took it; the
+    log line is said whatever the channel does."""
     name = str(getattr(project, "name", "") or "")
-    key = (name, _canonical(card), sentence[:200])
+    key = (name, _canonical(card), (once or sentence)[:200])
     if key in _TOLD:
         return False
     _TOLD[key] = True

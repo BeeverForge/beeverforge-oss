@@ -1,4 +1,4 @@
-"""BOSS-74: a map's manifest (`okf.yaml`) grew past the 1,000,000 bytes `yaml_io` reads, and every
+"""A map's manifest (`okf.yaml`) grew past the 1,000,000 bytes `yaml_io` reads, and every
 refresh after that could not read its own file and renewed no description. The writer keeps within
 the reader's ceiling (splitting what does not fit), an oversize file already written is read and
 mended, and the operators are told when a refresh cannot renew."""
@@ -100,3 +100,75 @@ def test_a_refresh_that_cannot_renew_tells_the_operators_once_with_the_reason(
     fine = renew.Renewal(3, 0, 0, 0, "fresh")
     activities._tell_what_could_not_be_renewed(project, "other/app", fine)
     assert len(sent) == 1
+
+
+# ── the refresh itself, over a manifest that cannot be read ────────────────────────────────────
+
+def _a_refresh_over_a_broken_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The real refresh activity (`_do_refresh_knowledge`) over a context repository whose
+    `okf.yaml` is not YAML; returns a function that runs one more round, and the messages sent
+    to the project's channel."""
+    from beeverforge.runtime import ready
+    from tests import test_the_refresh_judges_what_it_left as bed
+
+    real = ready.tell_the_operators
+    acts, work, context, _told = bed._a_product(tmp_path, monkeypatch)
+    assert bed._round(acts, bed.Clock()).startswith("published")    # the map, first
+    bed._seed(tmp_path, context, work, twins=1)         # then a bundle of concepts
+    monkeypatch.setattr(ready, "tell_the_operators", real)       # the real one, not the recorder
+    sent: list[str] = []
+    notifier = SimpleNamespace(notify=lambda message, level="info": sent.append(message))
+    monkeypatch.setattr("beeverforge.factory.notifier_for_project", lambda project: notifier)
+    ready._TOLD.clear()
+    bed._author(monkeypatch)
+
+    def break_the_manifest(name: str) -> None:
+        live = bed._live(tmp_path, context, name)
+        (live / okf.OKF_MANIFEST_FILE).write_text("gaps: [unclosed\n", encoding="utf-8")
+        bed._git(live.parents[2], "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
+        bed._git(live.parents[2], "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm",
+                 "break")
+        bed._git(live.parents[2], "push", "-q", "origin", "HEAD")
+
+    break_the_manifest("breaker")
+    return (lambda: bed._round(acts, bed.Clock())), sent
+
+
+def test_the_refresh_itself_tells_the_operators_once_when_its_manifest_cannot_be_read(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    again, sent = _a_refresh_over_a_broken_manifest(tmp_path, monkeypatch)
+    again()
+    again()
+    assert len(sent) == 1, sent
+    assert "not renewed" in sent[0] and "cannot be read" in sent[0] and "not YAML" in sent[0]
+
+
+def test_the_same_fault_in_a_checkout_elsewhere_is_one_notice(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from beeverforge.runtime import ready
+    from beeverforge.runtime.temporal import activities
+
+    sent: list[str] = []
+    notifier = SimpleNamespace(notify=lambda message, level="info": sent.append(message))
+    monkeypatch.setattr("beeverforge.factory.notifier_for_project", lambda project: notifier)
+    ready._TOLD.clear()
+    project = SimpleNamespace(name="acme", language=None)
+    for where in ("/work/one", "/srv/elsewhere/two"):
+        why = f"the knowledge bundle's manifest `{where}/okf.yaml` cannot be read (it is not YAML)"
+        activities._tell_what_could_not_be_renewed(
+            project, "acme/app", renew.Renewal(3, 0, 0, 0, renew.MANIFEST_UNREADABLE, reason=why))
+    assert len(sent) == 1
+
+
+def test_answering_a_question_writes_nothing_over_a_damaged_shard(tmp_path: Path) -> None:
+    from beeverforge.knowledge.gaps import retire_in_bundle
+
+    gaps = _gaps(2500)
+    okf.write_okf(tmp_path, manifest=OkfManifest(gaps=gaps), concepts=[])
+    shard = tmp_path / "okf.gaps-1.yaml"
+    assert shard.exists()
+    shard.write_text("gaps: [unclosed\n", encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    with pytest.raises(okf.ManifestUnreadable):
+        retire_in_bundle(tmp_path, gaps[0].key, answer="yes", by="carol", at="2026-09-06T10:00:00Z")
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
