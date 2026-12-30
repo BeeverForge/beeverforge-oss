@@ -718,7 +718,8 @@ def _bvl_forge(*comments, login=BVL_AUTHOR, title="Semantic review: changes requ
 def test_a_commit_line_with_no_colon_names_the_head():
     from beeverforge.adapters.forge.base import Published, findings_for_the_head
 
-    for line in (f"Commit `{HEAD[:12]}` · x", f"Commit: `{HEAD[:12]}` · x", f"Commit {HEAD[:12]}", f"Commit `{HEAD[:12]}`"):
+    for line in (f"Commit `{HEAD[:12]}` · x", f"Commit: `{HEAD[:12]}` · x", f"Commit {HEAD[:12]}",
+                 f"Commit `{HEAD[:12]}`"):
         got, why = findings_for_the_head(
             [Published(BVL_AUTHOR, f"{BVL_MARKER}\n{line}\nfindings")], marker=BVL_MARKER,
             author=BVL_AUTHOR, head=HEAD, theirs=lambda c: True)

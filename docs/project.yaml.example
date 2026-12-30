@@ -184,7 +184,8 @@ validate:
 # display name is not accepted: two accounts may share one. A card that stops says which account
 # wrote the comment it found.
 # After a repair pushes, the watch waits (up to 45 minutes) for the comment to name the new head.
-# `inconclusive` lists the status descriptions that mean the review reached NO verdict: it is
+# `inconclusive` lists the status descriptions (or, for a check run, its titles) that mean the
+# review reached NO verdict: it is
 # re-run once, with `rerun_workflow` dispatched (`gh workflow run <file> -f <rerun_input>=<pr>`,
 # `rerun_input` is `pr` unless said) or, with none, by re-running whole the workflow run its status
 # links to (`gh run rerun <id>`), and the watch waits up to 45 minutes for the verdict; then a

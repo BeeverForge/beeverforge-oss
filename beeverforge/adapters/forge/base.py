@@ -888,9 +888,11 @@ def head_check_of(forge: object, pr: str, check: str, head: str = "") -> str:
     return said if said in HEAD_CHECK_STATES else "unreadable"
 
 
-#: The line a review's comment names the commit it read with: ``Commit: `<sha>` `` or, as the BVL
-#: review writes it, ``Commit `<sha>` `` with no colon. The sha may be a short one.
-_READ_COMMIT = re.compile(r"^[ \t]*Commit:?[ \t]*`?([0-9a-f]{12,40})", re.IGNORECASE | re.MULTILINE)
+#: How a review's comment names the commit it read: ``Commit: `<sha>` `` anywhere in a line or, at
+#: the start of one, ``Commit `<sha>` `` with no colon: a sentence about a commit names none.
+#: The sha may be a short one.
+_READ_COMMIT = re.compile(r"(?:Commit:\s*|^[ \t]*Commit[ \t]+)`?([0-9a-f]{12,40})",
+                          re.IGNORECASE | re.MULTILINE)
 
 
 @dataclass(frozen=True)

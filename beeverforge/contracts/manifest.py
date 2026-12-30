@@ -401,7 +401,8 @@ class CheckDecl(BaseModel):
     #: The login whose comment counts, as the forge names it (how a forge spells a bot's login is
     #: the forge row's to read: `adapters/forge/github.py::_same_login`).
     author: str = ""
-    #: THE WORDS A VERDICT WITH NO FINDINGS IS PUBLISHED AS, in the status's own description
+    #: THE WORDS A VERDICT WITH NO FINDINGS IS PUBLISHED AS, in the status's own description, or
+    #: the title of a check run, which has none
     #: ("Inconclusive", "Review unavailable"): the review ended without saying what to change, so
     #: the merge watch re-runs it once instead of sending an agent after findings that do not
     #: exist. Empty: every verdict that is not a pass is read for its findings (#1205).
