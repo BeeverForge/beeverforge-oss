@@ -7,5 +7,5 @@ MUTATIONS = [
     ("Forget the call when a comment follows the opening parenthesis", SOURCE,
      ' || index(rest, "//") == 1', ""),
     ("Consume the pending call on a comment-only line", SOURCE,
-     r' && !/^[ \t]*[/][/]/', ""),
+     r' && !/^[ \t]*\/\//', ""),
 ]

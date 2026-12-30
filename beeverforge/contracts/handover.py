@@ -139,7 +139,7 @@ function opened(indent, word, rest,   quote, title, i, c, full) {
   if (full == name) { found = 1; exit }
 }
 BEGIN { name = ENVIRON["BVF_NAME"] }
-waiting != "" && /[^ \t]/ && !/^[ \t]*[/][/]/ {
+waiting != "" && /[^ \t]/ && !/^[ \t]*\/\// {
   word = waiting; waiting = ""; rest = $0; sub(/^[ \t]+/, "", rest)
   if (rest ~ /^['"`]/) { opened(from, word, rest); next }
 }
