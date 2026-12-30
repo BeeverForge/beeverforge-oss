@@ -2610,6 +2610,28 @@ def _re_check_the_hold(key: str, proof: Proof) -> None:
 
 # ── the real probes ─────────────────────────────────────────────────────────────────────────────
 
+def _the_forge_to_read_the_base_from(project, repo_path: Path | None) -> str | None:
+    """The forge's URL when the project is registered by one, as a job passes it (`push_remote`),
+    so the proof's box reads the base from the forge and not from the cache, which holds the
+    registry's base branch or the default branch alone. None for a local path, or a proof of a
+    checkout that is not the project's own: the base is then read from that repository."""
+    from beeverforge.factory import looks_like_a_clone_url
+
+    raw = (getattr(project, "repo_path", "") or "").strip()
+    if repo_path is not None or not looks_like_a_clone_url(raw):
+        return None
+    try:
+        from beeverforge.adapters.forge.registry import build_forge
+        from beeverforge.credentials import deployment_forge_token, forge_token_for
+
+        token = forge_token_for(project) or deployment_forge_token(project)
+        return build_forge(project, token=token).push_remote() or raw
+    except (ValueError, RuntimeError, OSError) as exc:
+        # No forge to build or mint for: the proof reads the clone, as before.
+        log.info("no forge to read the proof's base from (%s)", type(exc).__name__)
+        return None
+
+
 @contextmanager
 def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=None,
                key: str | None = None, sandbox: str | None = None,
@@ -3015,7 +3037,9 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             # the lock above is what keeps a second proof of THIS key off this branch.
             workspace = box.prepare(
                 repo_path=repo, base_branch=start_from or manifest.base_branch,
-                branch=f"{namespace.BRANCH_PREFIX}/box-prove-{_prove_slug(subject)}")
+                branch=f"{namespace.BRANCH_PREFIX}/box-prove-{_prove_slug(subject)}",
+                remote_url=None if start_from else _the_forge_to_read_the_base_from(
+                    project, repo_path))
         except Exception as exc:  # noqa: BLE001 — an unstartable box IS the finding, not a crash
             start_error, start_exception = str(exc)[:300], exc
             log.info("the box could not be started for the proof (%s)", start_error)
