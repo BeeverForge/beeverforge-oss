@@ -2998,7 +2998,7 @@ from beeverforge.floor.delivered import (  # noqa: E402, F401 — re-exported wh
     DELIVERED_SHOWN_AT_MOST,
     DELIVERED_SHOWN_DAYS,
     closed_beside,
-    delivered_in_all,
+    delivered_in_record,
     done_of,
     done_window,
 )

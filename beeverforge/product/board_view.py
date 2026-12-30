@@ -268,7 +268,7 @@ def compose(project, *, tickets, stages, verdicts, todo, sessions=None, asking=(
         on_board = {c["ref"] for c in columns["done"]}
         columns["done"] += [_a_delivered_card(c, delivered=delivered or {}) for c in cards
                             if str(c.get("ref") or "") not in on_board]
-        counts["done"] += len(columns["done"]) - min(len(placed_done), MAX_DONE)
+        counts["done"] = len({c["ref"] for c in placed_done + columns["done"]})
     shown = {name: len(cards) for name, cards in columns.items()}
     return {"project": str(getattr(project, "name", "") or ""), "read": True, "why": "",
             "columns": columns, "counts": counts, "lane": lane, "gaps": list(gaps),
@@ -317,10 +317,10 @@ def _the_floors_done(project, tracker, tickets, *, token: str | None, show_all: 
     if placed is None or tracker is None:
         return None
     cards, window = done_of(project, board, tracker, placed=placed, names=names,
-                            # what this read already draws: its open cards, and a closed card
-                            # only where the board still places it — as the floor's read does
-                            shown={str(t.number) for t in tickets
-                                   if t.state != "closed" or t.column},
+                            # the open cards alone, as the floor's read says it: a closed card
+                            # the board still places is one of Done's, counted in its window
+                            # (`compose` draws it once)
+                            shown={str(t.number) for t in tickets if t.state != "closed"},
                             everything=bool(show_all),
                             offset=max(0, int(done_offset or 0)))
     return None if window is None else (cards, window)

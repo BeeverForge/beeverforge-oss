@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import Future
+from typing import NamedTuple
 
 from beeverforge.util.beside import beside
 
@@ -36,6 +37,26 @@ CLOSED_READ_AT_MOST = 2000
 
 
 
+class DeliveredRead(NamedTuple):
+    """One page of delivered cards, and what the read behind it saw of the tracker."""
+
+    #: the page: at most `DELIVERED_SHOWN_AT_MOST` cards, newest first
+    cards: list[dict]
+    #: how many delivered cards were found, on every page the read reached
+    found: int
+    #: every closed card the tracker returned, delivered or not (`_same`)
+    closed: set[str]
+    #: whether that is every closed card it holds, and the board has a column to draw them in
+    whole: bool
+
+
+def _same(ref: object) -> str:
+    """The spelling two refs are compared in: `#12` is `12`, and a key's case says nothing."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    return canonical_ref(ref).upper()
+
+
 def _wanted(everything: bool, offset: int) -> int:
     """How many delivered cards one page needs, and so how many closed cards are listed first."""
     return max(0, offset) + DELIVERED_SHOWN_AT_MOST + 1 if everything else DELIVERED_SHOWN_AT_MOST
@@ -53,7 +74,7 @@ def closed_beside(tracker, *, everything: bool, offset: int) -> Future | None:
 
 def delivered_cards(project, board, tracker, *, placed: dict, names: list[str] | None,
                     shown: set[str], everything: bool = False, offset: int = 0,
-                    asked: Future | None = None) -> list[dict] | None:
+                    asked: Future | None = None) -> DeliveredRead | None:
     """The board's recent cards CLOSED AS DELIVERED, for its Done column (#500, #195).
 
     DELIVERED IS `triage.Ticket.delivered`, ASKED, NOT RESTATED: closed, and not as `not_planned`.
@@ -78,6 +99,9 @@ def delivered_cards(project, board, tracker, *, placed: dict, names: list[str] |
     `everything` READS PAST THE WINDOW (T5): every delivered card, newest first, `offset` of them
     skipped and `DELIVERED_SHOWN_AT_MOST` shown — the board's "show all", one page at a time."""
     from datetime import UTC, datetime, timedelta
+
+    from beeverforge.adapters.board.base import stage_column
+    from beeverforge.contracts.in_part import why_in_part
 
     name = getattr(project, "name", "") or ""
     limit = wanted = _wanted(everything, offset)
@@ -104,13 +128,17 @@ def delivered_cards(project, board, tracker, *, placed: dict, names: list[str] |
                 or limit >= CLOSED_READ_AT_MOST):
             break
         limit, asked = min(limit * 2, CLOSED_READ_AT_MOST), None
-    if everything and len(found) < wanted and len(closed) >= limit:
+    # READ TO ITS END ONLY WHEN THE TRACKER RAN OUT BEFORE THE LIMIT, not at a ceiling of its own
+    ended = len(closed) < limit and not why_in_part(closed)
+    if everything and len(found) < wanted and not ended:
         log.warning("BEEVERFORGE_BOARD_DELIVERED_CUT project=%s — %d closed cards were read and "
                     "the page is still short of delivered ones; the rest are not reachable here",
                     name, len(closed))
-    out = found[max(0, offset):] if everything else found
-    return out[:DELIVERED_SHOWN_AT_MOST + (1 if everything else 0)]
-
+    page = found[max(0, offset):] if everything else found
+    return DeliveredRead(cards=page[:DELIVERED_SHOWN_AT_MOST], found=len(found),
+                         closed={_same(s.ref) for s in closed},
+                         whole=ended and bool(stage_column(board, "done", existing=True,
+                                                           names=names)))
 
 
 def _delivered_of(closed, *, placed: dict, shown: set[str], board, names, everything: bool,
@@ -155,8 +183,8 @@ def _delivered_of(closed, *, placed: dict, shown: set[str], board, names, everyt
     return out
 
 
-def delivered_in_all(project) -> int | None:
-    """How many cards of `project` its record holds as DELIVERED, for all time (T5,
+def delivered_in_record(project) -> set[str] | None:
+    """The cards of `project` its record holds as DELIVERED, for all time (T5,
     `lifecycle.story.delivered`) — None on a deployment that keeps no record, or when the record
     could not be read, said in the log: the board then says what it shows and not a total."""
     from beeverforge.lifecycle import record, story
@@ -166,35 +194,37 @@ def delivered_in_all(project) -> int | None:
     except record.Unrecordable:
         return None
     try:
-        return len(story.delivered(record.cards(sink, str(getattr(project, "name", "") or ""))))
+        held = record.cards(sink, str(getattr(project, "name", "") or ""))
+        return {_same(card) for card, _when in story.delivered(held)}
     except Exception as exc:  # noqa: BLE001 — the board says what it shows, and no total
         log.warning("BEEVERFORGE_BOARD_TOTAL_UNREAD project=%s — how many cards were delivered "
                     "could not be read (%s)", getattr(project, "name", "?"), str(exc)[:160])
         return None
 
 
-
 def done_window(shown: int, total: int | None, *, everything: bool, offset: int,
-                more: bool) -> dict:
+                more: bool, unlisted: int | None = None) -> dict:
     """What the Done column shows and how much there is (T5): `{shown, total, unlisted, days,
     at_most, offset, more, said}` — `days` None when the read is every delivered card ("show all"),
     `total` None when nobody could count them. The board's header says `said`, never a count of
-    what it shows as if it were all."""
+    what it shows as if it were all.
+
+    `unlisted` is how many delivered cards the current tracker does not hold, counted on the last
+    page of "show all" (0 on every other read), and None where it could not be told. Counted, the
+    cards listed and these are all there are: `offset` + `shown` + `unlisted` is `total`."""
     days = None if everything else DELIVERED_SHOWN_DAYS
     window = (f"{shown} delivered in the last {days} days" if days is not None
               else f"{shown} delivered shown, from number {offset + 1}, newest first" if offset
               else f"{shown} delivered shown, newest first")
     # A TOTAL BELOW WHAT IS SHOWN IS A RECORD YOUNGER THAN THE BOARD (cards delivered before the
     # card record began): never "30 delivered, 12 in all" — what is known is at least what is seen
-    seen = shown + (offset if everything else 0)
+    seen = shown + (offset if everything else 0) + (unlisted or 0)
     floor = total is not None and total < seen
-    if floor:
+    # AND ON A LAST PAGE THAT COUNTED THEM ALL, THE TOTAL IS WHAT WAS COUNTED: a card the record
+    # calls delivered and the tracker holds as open, or withdrawn, is not a delivered card
+    counted = everything and not more and unlisted is not None
+    if floor or (counted and total is not None):
         total = seen
-    # THE RECORD HOLDS MORE THAN THE TRACKER LISTS: on the last page, what the record counts beyond
-    # what was listed was delivered under an earlier tracker, which this one cannot return. Said
-    # only where every card the tracker holds has been listed (`more` is false), never on a page
-    unlisted = total - seen if everything and not more and total is not None and not floor \
-        and total > seen else 0
     said = window + (f", at least {total} in all (the record is younger than the board)" if floor
                      else f", {total} in all" if total is not None
                      else ", the total could not be counted")
@@ -204,7 +234,6 @@ def done_window(shown: int, total: int | None, *, everything: bool, offset: int,
     return {"shown": shown, "total": total, "unlisted": unlisted, "total_is_a_floor": floor,
             "days": days, "at_most": DELIVERED_SHOWN_AT_MOST, "offset": offset, "more": more,
             "said": said}
-
 
 
 def updated_before(stamp: str, since) -> bool:
@@ -226,11 +255,30 @@ def done_of(project, board, tracker, *, placed: dict, names: list[str] | None, s
     (see the module). The cards are `delivered_cards`' page, at most `DELIVERED_SHOWN_AT_MOST`;
     the window is `done_window` over them with the record's total. `([], None)` when the closed
     cards could not be read: the page says no window for Done rather than a zero."""
-    delivered = delivered_cards(project, board, tracker, placed=placed, names=names, shown=shown,
-                                everything=everything, offset=offset, asked=asked)
-    if delivered is None:
+    read = delivered_cards(project, board, tracker, placed=placed, names=names, shown=shown,
+                           everything=everything, offset=offset, asked=asked)
+    if read is None:
         return [], None
-    more = everything and len(delivered) > DELIVERED_SHOWN_AT_MOST
-    delivered = delivered[:DELIVERED_SHOWN_AT_MOST]
-    return delivered, done_window(len(delivered), delivered_in_all(project),
-                                  everything=everything, offset=offset, more=more)
+    recorded = delivered_in_record(project)
+    more = everything and read.found > max(0, offset) + DELIVERED_SHOWN_AT_MOST
+    unlisted: int | None = 0
+    if everything:
+        # A PAGE PAST THE END STARTS AFTER THE LAST CARD THERE IS, not at the number asked for
+        offset = min(max(0, offset), read.found)
+        if not more:
+            unlisted = _unlisted(recorded, read, shown=shown, placed=placed)
+    return read.cards, done_window(len(read.cards), None if recorded is None else len(recorded),
+                                   everything=everything, offset=offset, more=more,
+                                   unlisted=unlisted)
+
+
+def _unlisted(recorded: set[str] | None, read: DeliveredRead, *, shown: set[str],
+              placed: dict) -> int | None:
+    """How many cards the record holds as delivered and the current tracker does not hold: WHICH
+    CARDS, never one count less another, so a card reopened or withdrawn since is not one of them.
+    None when that is not known: no record, a closed read that was cut, or a card the board places
+    that the tracker's lists left out."""
+    if recorded is None or not read.whole:
+        return None
+    gone = recorded - read.closed - {_same(ref) for ref in shown}
+    return None if gone & {_same(ref) for ref in placed} else len(gone)
