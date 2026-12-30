@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -685,3 +686,69 @@ def test_a_review_of_the_usual_length_reaches_the_repair_whole():
     d = decide(checks.read(f, PR))
     assert d.action == REPAIR
     assert "1. finding number 1:" in d.evidence and "30. finding number 30:" in d.evidence
+
+
+# ═══ the BVL review's own comment: `Commit` and the sha, with no colon ═════════════════════════
+
+BVL_MARKER = "<!-- bvl:review -->"
+BVL_NAME = "BVL OSS Review"
+BVL_AUTHOR = "bvl-beeverforge"
+
+
+def _bvl_review(sha: str, text: str = "1. a test that starts pytest is still refused.") -> str:
+    """The shape of the review's comment on CORE!1752: the marker first, the commit with no colon."""
+    return (f"{BVL_MARKER}\n## Semantic review: changes requested\n\n"
+            f"Commit `{sha[:12]}` · 2 findings\n\n{text}\n")
+
+
+def _bvl_forge(*comments, login=BVL_AUTHOR):
+    gh = FakeGh(head=HEAD, required=(BVL_NAME,))
+    gh.set_check(BVL_NAME, "fail")
+    for body in comments:
+        gh.comment(body, login=login)
+    f = GitHubForge("acme/x")
+    vars(f)["_gh"] = gh
+    f.declared_checks = {BVL_NAME: CheckDecl(findings="comment", marker=BVL_MARKER,
+                                             author=BVL_AUTHOR)}
+    return f, gh
+
+
+def test_a_commit_line_with_no_colon_names_the_head():
+    from beeverforge.adapters.forge.base import Published, findings_for_the_head
+
+    for line in (f"Commit `{HEAD[:12]}` · x", f"Commit: `{HEAD[:12]}` · x", f"Commit {HEAD[:12]}"):
+        got, why = findings_for_the_head(
+            [Published(BVL_AUTHOR, f"{BVL_MARKER}\n{line}\nfindings")], marker=BVL_MARKER,
+            author=BVL_AUTHOR, head=HEAD, theirs=lambda c: True)
+        assert "findings" in got and why == "", line
+
+
+def test_a_commit_line_with_no_colon_naming_an_older_commit_is_refused():
+    f, _ = _bvl_forge(_bvl_review(OLD))
+    d = decide(checks.read(f, PR))
+    assert d.action == ASK and d.evidence == "" and "older" in d.note
+
+
+def test_a_commit_line_with_no_colon_by_another_author_is_refused():
+    f, _ = _bvl_forge(_bvl_review(HEAD), login="mallory")
+    d = decide(checks.read(f, PR))
+    assert d.action == ASK and d.evidence == "" and "'mallory'" in d.note
+
+
+def test_the_project_declares_the_bvl_review_findings():
+    manifest = Manifest.model_validate(yaml.safe_load(
+        (Path(__file__).resolve().parent.parent / ".beeverforge" / "project.yaml").read_text()))
+    decl = manifest.checks[BVL_NAME]
+    assert (decl.findings, decl.marker, decl.author) == ("comment", BVL_MARKER, BVL_AUTHOR)
+    assert "semantic review: inconclusive" in {w.lower() for w in decl.inconclusive}
+
+
+def test_a_failed_bvl_review_with_its_comment_starts_a_repair_with_the_findings():
+    decl = Manifest.model_validate(yaml.safe_load(
+        (Path(__file__).resolve().parent.parent / ".beeverforge" / "project.yaml").read_text())
+    ).checks[BVL_NAME]
+    f, _ = _bvl_forge(_bvl_review(HEAD))
+    f.declared_checks = {BVL_NAME: decl}
+    d = decide(checks.read(f, PR))
+    assert d.action == REPAIR and d.checks == [BVL_NAME]
+    assert "still refused" in d.evidence

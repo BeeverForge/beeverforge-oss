@@ -888,8 +888,9 @@ def head_check_of(forge: object, pr: str, check: str, head: str = "") -> str:
     return said if said in HEAD_CHECK_STATES else "unreadable"
 
 
-#: The line a review's comment names the commit it read with: ``Commit: `<sha>` ``.
-_READ_COMMIT = re.compile(r"Commit:\s*`?([0-9a-f]{12,40})", re.IGNORECASE)
+#: The line a review's comment names the commit it read with: ``Commit: `<sha>` `` or, as the BVL
+#: review writes it, ``Commit `<sha>` `` with no colon. The sha may be a short one.
+_READ_COMMIT = re.compile(r"\bCommit:?\s*`?([0-9a-f]{12,40})", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -908,8 +909,9 @@ def findings_for_the_head(comments: Iterable[Published], *, marker: str, author:
 
     ONE RULE FOR EVERY ROW, because what it answers becomes an agent's work order. The comment
     counts only when its text starts with the marker, the declared account wrote it (`theirs`,
-    which the row answers: how a vendor spells an account is its own), and its `Commit:` line names
-    the pull request's head: anybody can comment, and a review of an older commit is a review of
+    which the row answers: how a vendor spells an account is its own), and its commit line
+    (`Commit: <sha>`, colon or not) names the pull request's head: anybody can comment, and a
+    review of an older commit is a review of
     code that is gone. The newest such comment by its creation wins; a review that edits its one
     comment in place names the head it read last."""
     marked = [c for c in comments if c.body.lstrip().startswith(marker)]
