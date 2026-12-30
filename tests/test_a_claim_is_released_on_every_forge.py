@@ -393,7 +393,9 @@ def test_github_releases_an_annotated_tag_only_at_the_oid_it_read(git_bed, tmp_p
     assert git("for-each-ref", "--format=%(objectname)", ref) == (successor if retaken else "")
 
 
-def test_the_claim_push_keeps_network_settings_and_signs_only_in_the_environment(monkeypatch):
+@pytest.mark.parametrize("git_ca", [None, "/worker/git.pem"])
+def test_the_claim_push_keeps_network_settings_and_signs_only_in_the_environment(monkeypatch,
+                                                                                git_ca):
     from beeverforge import gitcredential
     from beeverforge.adapters.forge.github import GitHubForge
 
@@ -401,7 +403,11 @@ def test_the_claim_push_keeps_network_settings_and_signs_only_in_the_environment
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
     monkeypatch.setenv("NO_PROXY", "localhost")
     monkeypatch.setenv("SSL_CERT_FILE", "/worker/ca.pem")
+    monkeypatch.setenv("SSL_CERT_DIR", "/worker/certs")
+    monkeypatch.delenv("GIT_SSL_CAPATH", raising=False)
     monkeypatch.delenv("GIT_SSL_CAINFO", raising=False)
+    if git_ca:
+        monkeypatch.setenv("GIT_SSL_CAINFO", git_ca)
     monkeypatch.setenv("GIT_SSL_NO_VERIFY", "1")
     monkeypatch.setenv("UNRELATED_SECRET", "must not pass")
     calls = []
@@ -418,6 +424,7 @@ def test_the_claim_push_keeps_network_settings_and_signs_only_in_the_environment
     assert env[gitcredential.WORD_VARIABLE] == forge.token
     assert env["HTTPS_PROXY"] == "http://proxy.invalid"
     assert env["NO_PROXY"] == "localhost"
-    assert env["GIT_SSL_CAINFO"] == "/worker/ca.pem"
+    assert env["GIT_SSL_CAINFO"] == (git_ca or "/worker/ca.pem")
+    assert env["GIT_SSL_CAPATH"] == "/worker/certs"
     assert "GIT_SSL_NO_VERIFY" not in env
     assert "UNRELATED_SECRET" not in env
