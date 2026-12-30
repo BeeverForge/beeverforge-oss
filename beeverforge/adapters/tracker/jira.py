@@ -725,6 +725,12 @@ class JiraTracker:
         # editor stores right after a list (KAN-4, recorded 2026-10-19) is not a second blank.
         list_blank: list[int] = [-1]
 
+        def children(node: dict) -> list:
+            # ADF lists and code blocks require an array. A scalar here used to abort the
+            # entire ticket read before the next section, even when it was well formed.
+            content = node.get("content")
+            return content if isinstance(content, list) else []
+
         def inline(node) -> str:
             if isinstance(node, list):
                 return "".join(inline(child) for child in node)
@@ -735,7 +741,7 @@ class JiraTracker:
                 return str(node.get("text", ""))
             if kind == "hardBreak":
                 return "\n"
-            if kind in _ATTR_INLINE:
+            if isinstance(kind, str) and kind in _ATTR_INLINE:
                 return _attr_text(kind, node.get("attrs"))
             return inline(node.get("content") or [])
 
@@ -746,7 +752,7 @@ class JiraTracker:
             # bare line under the one above: `["a make test passes", "c"]`. A nested list draws
             # its own `- ` lines; an image gives no line, so the paragraph after it opens the item.
             opened = False
-            for child in node.get("content") or []:
+            for child in children(node):
                 kind = child.get("type") if isinstance(child, dict) else None
                 if not opened and kind == "paragraph":
                     line = inline(child)
@@ -783,7 +789,7 @@ class JiraTracker:
                 prefix = ("#" * level + " ") if type(level) is int and 1 <= level <= 6 else ""
                 out.append(prefix + inline(node))
             elif kind in ("bulletList", "orderedList"):
-                for child in node.get("content") or []:
+                for child in children(node):
                     if isinstance(child, dict) and child.get("type") == "listItem":
                         item(child)
                     else:
@@ -792,7 +798,7 @@ class JiraTracker:
                     out.append("")
                     list_blank[0] = len(out) - 1
             elif kind == "codeBlock":
-                out.extend(str(t.get("text", "")) for t in node.get("content") or []
+                out.extend(str(t.get("text", "")) for t in children(node)
                            if isinstance(t, dict) and t.get("type") == "text")
             elif kind == "text":
                 # taskItem and decisionItem content is inline (ADF 57.7.18), so their text nodes
