@@ -261,6 +261,17 @@ def test_the_note_the_round_reads_holds_no_credential_either(tmp_path, monkeypat
     assert held.note == note.replace(f"bot:{TOKEN}", "[credential withheld]")
 
 
+def test_nor_does_the_stop_the_round_reads(tmp_path, monkeypatch):
+    """The Tech Lead's ledger keeps it whole."""
+    data = {"question": f"push to https://bot:{TOKEN}@example.test/shop.git?", "branch": "b"}
+    state = _the_round_reads(monkeypatch, tmp_path, {
+        "kind": "impediment", "state": "on_hold", "note": "decision needed",
+        "stop": {"code": "decision-needed", "data": data, "tried": {}}})
+    [held] = state.parked
+    assert held.stop == {"code": "decision-needed", "tried": {}, "data": {
+        **data, "question": data["question"].replace(f"bot:{TOKEN}", "[credential withheld]")}}
+
+
 def test_a_park_with_no_failure_text_reads_as_none(tmp_path, monkeypatch):
     state = _the_round_reads(monkeypatch, tmp_path, {
         "kind": "impediment", "state": "on_hold", "note": "validations failed"})

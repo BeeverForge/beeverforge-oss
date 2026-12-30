@@ -396,14 +396,14 @@ engine did not give what a closed job ended on, or the body is an `error`. An ol
 neither.
 
 Every credential the platform recognises is shown as `[credential withheld]`, in `failure`, in the
-note and in the question a job asks, wherever they are given: in these reads, in
-`GET /api/v1/decisions` and `GET /api/v1/coordinator/messages`, and in what the factory writes of
-the stop on the card, in the job's journal and in the channel. That covers the secrets this
-deployment holds and text shaped like one (a token by its prefix, a password in an address, an
-`Authorization` header, a value under a name like `password`); a secret of somebody else's with no
-such shape is not recognised. A word that a cut ended is withheld when it may be the front of a
-credential, so what is written on the card can also lose the host of an address that was cut before
-its path.
+note, in the question a job asks and in every value of its stop's `data`, wherever they are given:
+in these reads, in `GET /api/v1/decisions` and `GET /api/v1/coordinator/messages`, in what the
+factory writes of the stop on the card, in its record, in the job's journal and in the channel, and
+in what it asks the Tech Lead's model about it. That covers the secrets this deployment holds and
+text shaped like one (a token by its prefix, a password in an address, an `Authorization` header, a
+value under a name like `password`); a secret of somebody else's with no such shape is not
+recognised. A word that a cut ended is withheld when it may be the front of a credential, so what is
+written on the card can also lose the host of an address that was cut before its path.
 
 **The project's guidelines.** `GET /api/v1/product/{project}/guidelines` answers the documents the
 project's manifest names in `docs.guidelines`, in its order, as the head of the project's base

@@ -9,7 +9,7 @@ holds, both inside the 150 characters the note quotes:
   1. the list of jobs, the inbox, the decisions and the event stream, through their real routes, for
      a job that is held and for one that ended;
   2. what the worker says of the stop: the card's comment, its record and its journal, the message to
-     the channel, the hourly round;
+     the channel, the hourly round; and the stop as data, which travels beside the note;
   3. a quote cut inside a credential shows no half of it;
   4. a note told once is not cleaned again, and nothing is cleaned on the event loop;
   5. the detail says whether it holds the whole reason, and says so of every job.
@@ -17,8 +17,11 @@ holds, both inside the 150 characters the note quotes:
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -27,7 +30,8 @@ from temporalio.testing import ActivityEnvironment
 
 from beeverforge.adapters.sandbox import container
 from beeverforge.contracts import HandOff, JobState, RunResult
-from beeverforge.contracts.run import FAILURE_MAX
+from beeverforge.contracts import stop as stops
+from beeverforge.contracts.run import FAILURE_MAX, HandedBack
 from beeverforge.runtime import told_note
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal import view as tv
@@ -71,6 +75,12 @@ def _failed(text: str, *, coded: bool = True) -> RunResult:
     return _the_park_of_a_failed_run_job(
         _activity_error(ApplicationError(text, type="RuntimeError")),
         JobParams(project="acme", issue="12", stops_have_codes=coded))
+
+
+def _a_stop_that_says(text: str) -> stops.Stop:
+    """A stop with `text` under every name its data may hold, and under one nobody has added yet."""
+    return stops.of(stops.DECISION_NEEDED, tried={"read": 1},
+                    **dict.fromkeys((*sorted(stops.DATA), "added_later"), text))
 
 
 def _park(result: RunResult, **more) -> dict:
@@ -180,7 +190,7 @@ def test_a_decision_shows_no_credential_either(routes, path, which):
     the stop beside it repeats the question."""
     text, secret = SAID[which]
     asks = {**DECISION, "context": f"What the factory tried: {text}"}
-    stop = {"code": "decision-needed", "data": {"question": f"which way? {text}"}}
+    stop = stops.told(_a_stop_that_says(f"which way? {text}"))
     said = routes(path, *_both(text, decision=asks, stop=stop))
     assert secret not in said, said
     assert "which way?" in said and "What the factory tried: " in said and WITHHELD in said, said
@@ -273,8 +283,9 @@ def deployment(monkeypatch, tmp_path):
     monkeypatch.setattr(acts, "_former_coordinator", no_former)
     monkeypatch.setattr(factory, "notifier_for_project", lambda _p: SimpleNamespace(
         notify=lambda *, message, **_k: heard.append(message)))
-    monkeypatch.setattr("beeverforge.techlead.diagnosis.diagnose",
-                        lambda *_a, **_k: HandOff(headline="it stopped", what_happened="a push"))
+    # a model that says back what it was asked
+    monkeypatch.setattr("beeverforge.techlead.diagnosis.diagnose", lambda *_a, **asked: HandOff(
+        headline="it stopped", what_happened=f"{asked['note']} {json.dumps(asked['stop'])}"))
 
     def written() -> str:
         try:
@@ -285,11 +296,13 @@ def deployment(monkeypatch, tmp_path):
             return written()
         return "\n".join([*heard, *(c.body for c in tracker.comments(card) or []), *kept])
 
-    return SimpleNamespace(card=card, written=written, heard=heard)
+    return SimpleNamespace(card=card, written=written, heard=heard, project=project,
+                           tracker=tracker)
 
 
 def _held(card, note, **more) -> HoldSyncInput:
-    return HoldSyncInput(project="acme", issue=card, note=note, **more)
+    return HoldSyncInput(project="acme", issue=card, note=note,
+                         stop=stops.told(_a_stop_that_says(note)), **more)
 
 
 #: Each activity that puts the words of a stop where somebody reads them, with what the workflow
@@ -371,6 +384,158 @@ def test_every_activity_told_of_a_stop_is_tried_here():
     # the first says what became of the documents and not why the job stopped; the other is handed
     # what `notify_coordinator` told the coordinator
     assert takes - {acts.keep_what_a_skip_leaves, acts.coordinator_advise} == set(SAID_BY)
+
+
+# …the stop as data, beside the note
+
+async def _the_workflow_parks_it(deployment, text):
+    await ActivityEnvironment().run(acts.mark_needs_action, _held(deployment.card, text))
+
+
+async def _its_box_hands_it_back(deployment, text):
+    from beeverforge.lifecycle import handed_back
+
+    stop = _a_stop_that_says(text)
+    await asyncio.to_thread(
+        handed_back.apply, deployment.project, deployment.card,
+        RunResult(ticket_id=deployment.card, state=JobState.ON_HOLD, note=text, stop=stop,
+                  handed_back=[HandedBack(state=JobState.ON_HOLD, reason=text, stop=stop)]),
+        event_id="e", tracker=deployment.tracker)
+
+
+@EACH_CREDENTIAL
+@pytest.mark.parametrize("parks", [_the_workflow_parks_it, _its_box_hands_it_back])
+async def test_the_cards_record_keeps_the_stop_without_the_credential(deployment, parks, which):
+    from beeverforge.lifecycle import record
+
+    text, secret = SAID[which]
+    await parks(deployment, text)
+
+    [kept] = [row.facts["stop"] for row in record.read(
+        record.keyed_sink(), "acme", deployment.card).rows if "stop" in row.facts]
+    assert kept["code"] == stops.DECISION_NEEDED and kept["tried"] == {"read": 1}
+    assert set(kept["data"]) == {*stops.DATA, "added_later"}
+    assert all(WITHHELD in said and secret not in said for said in kept["data"].values()), kept
+    assert secret not in deployment.written()
+
+
+@EACH_CREDENTIAL
+async def test_every_word_of_a_stops_data_is_told_clean_whatever_its_name(which):
+    """…and nothing beside its data changes: the code and the cause decide what is done next."""
+    text, secret = SAID[which]
+    entry = stops.told(_a_stop_that_says(text))
+    said = (await told_note.park_told({"stop": entry}))["stop"]
+
+    raw, clean = entry.pop("data"), said.pop("data")
+    assert said == entry and set(clean) == set(raw)
+    assert [name for name, words in clean.items()
+            if secret in words or WITHHELD not in words] == []
+
+
+async def test_a_stop_that_quotes_no_credential_is_told_as_it_is():
+    entry = stops.told(stops.of(
+        stops.CHECKS_RED, branch="beeverforge/12-add-a-token-page", check="rate-limit tests, build",
+        commit="8f8515922e67717f32e0bacca3361189593c983c", exit=128, limit="3.50",
+        pull_request="https://forge.example/acme/shop/pull/12", command="make -j4 test",
+        run="https://forge.example/acme/shop/actions/runs/9", file=["a/secrets.py", "b/" + "c" * 400],
+        question="Which password policy?", value="registry.example/sandbox:9", tried={"read": 2}))
+    assert entry["data"]["file"].endswith("…"), "no value was cut"
+    assert (await told_note.park_told({"stop": entry}))["stop"] == entry
+
+
+def test_a_stop_says_words_nowhere_but_in_its_data():
+    """The rest of an entry is a closed word or a number, so only its data is cleaned. A FIELD ADDED
+    TO IT LATER TURNS THIS RED: say here that it is one of those, or clean it in `told_note` too."""
+    closed = {"code", "cause", "detail", "stage", "tried", "retry_after", "spent"}
+    of_the_registry = {"what", "acts_first", "may_try", "lane", "goes_on"}
+    whole = stops.Stop(code=stops.JOB_FAILED, data={"value": "x"}, tried={"read": 1}, cause="code",
+                       detail="race", stage="setup", retry_after=3, spent=True)
+    assert set(stops.Stop.model_fields) == closed | {"data"}
+    assert set(stops.told(whole)) == closed | of_the_registry | {"data"}
+    assert stops.Stop.model_fields["data"].annotation == dict[str, str]
+
+
+#: EVERY PLACE THAT IS TOLD OF A STOP: it asks the job itself what it waits on or what it did, or it
+#: takes the stop as data. `CLEANS` tells the words on, through `told_note`; of the others, why no
+#: word of it is told from there.
+CLEANS = "cleans"
+TOLD_OF_A_STOP = {
+    "actions/catalog.py::_end_refinement_parks": CLEANS,
+    "actions/catalog.py::_what_a_skip_leaves": "the card's record keeps the stop's code of it",
+    "actions/catalog.py::_what_it_is_waiting_on": "only whether the job waits",
+    "actions/catalog.py::_the_whole_failure_of": "the diagnosis cleans it (`with_the_whole_cause`)",
+    "lifecycle/handed_back.py::apply": CLEANS,
+    "runtime/temporal/activities.py::mark_needs_action": CLEANS,
+    "runtime/temporal/activities.py::_the_failure_behind": "whoever wakes the Tech Lead cleans it",
+    "runtime/temporal/activities.py::techlead_watch": CLEANS,
+    "runtime/temporal/activities.py::_say_the_engine_ends": CLEANS,
+    "runtime/temporal/view.py::_domain_state": CLEANS,
+    "runtime/temporal/view.py::_where_it_hears": "its link, its passes and its gates' names",
+    "runtime/temporal/view.py::_a_park_that_hears_adjust": "its link and its passes",
+    "runtime/temporal/view.py::merge_gate": "read as a `Gate`: its link and its passes",
+    "runtime/temporal/view.py::merge_gate_of": "its link",
+    "runtime/temporal/view.py::set_aside_at_the_gate": "only whether the job is at its merge",
+    "runtime/temporal/view.py::the_lead_says": "only who has the stop",
+    "runtime/temporal/view.py::act_job": "the options' keys, for a wrong answer",
+}
+
+
+def _the_places_told_of_a_stop() -> dict[str, bool]:
+    """Each such place of the package, and whether it calls what cleans. The workflow is left out:
+    it writes the words, and cannot clean them."""
+    import beeverforge
+
+    package = Path(beeverforge.__file__).parent
+    found: dict[str, bool] = {}
+
+    def is_told(call: ast.Call, whole: str) -> bool:
+        asks = call.func
+        if not isinstance(asks, ast.Attribute):
+            return False
+        if asks.attr in ("kept", "told"):
+            return isinstance(asks.value, ast.Name) and asks.value.id == "stops"
+        if asks.attr != "query" or not call.args:
+            return False
+        # a query asked by a variable is one of these when its function names them
+        asked = whole if isinstance(call.args[0], ast.Name) else ast.unparse(call.args[0])
+        return any(name in asked for name in ("awaiting_action", "awaiting_merge", "what_it_did"))
+
+    for path in package.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        where = path.relative_to(package).as_posix()
+        if where == "runtime/temporal/workflow.py" or not (".query(" in text or "stops." in text):
+            continue
+        tree = ast.parse(text)
+        for holder in (tree, *(n for n in tree.body if isinstance(n, ast.ClassDef))):
+            for fn in holder.body:
+                if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+                    continue
+                calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call)]
+                if any(is_told(c, ast.unparse(fn)) for c in calls):
+                    found[f"{where}::{fn.name}"] = any(
+                        getattr(c.func, "id", "") in ("told", "park_told", "the_park_told",
+                                                      "_as_told") for c in calls)
+    return found
+
+
+def test_every_place_told_of_a_stop_is_known_here():
+    """A NEW ONE TURNS THIS RED, in the activities or anywhere else: clean what it tells, with a test
+    that reads it back, or say above why it tells none of it."""
+    found = _the_places_told_of_a_stop()
+    assert set(found) == set(TOLD_OF_A_STOP)
+    assert {place for place, cleans in found.items() if cleans} == {
+        place for place, how in TOLD_OF_A_STOP.items() if how == CLEANS}
+
+
+def test_every_input_that_carries_a_stop_is_one_the_activities_are_tried_with():
+    from pydantic import BaseModel
+
+    from beeverforge.runtime.temporal import io
+
+    carry = {m for m in vars(io).values() if isinstance(m, type) and issubclass(m, BaseModel)
+             and m.__module__ == io.__name__ and "stop" in m.model_fields
+             and m.model_fields["stop"].annotation is not int}     # which stop, not what it is
+    assert carry == {HoldSyncInput}
 
 
 # ── 3. a credential the quote was cut in ───────────────────────────────────────────────────────

@@ -6785,14 +6785,22 @@ async def say_the_re_review(inp: ReReviewSaidInput) -> bool:
 
 
 async def _as_told(inp, *words: str):
-    """`inp` with the job's own words (the fields `words`, else its `note`) as they are told outside
-    the engine, every credential withheld (`told_note.the_reason_told`): the workflow wrote them
-    and cannot scrub. Asked FIRST by every activity that puts them where somebody reads: a card, its
-    record, its journal, a channel, the log."""
-    from beeverforge.runtime.told_note import told
+    """`inp` with the job's own words as they are told outside the engine, every credential
+    withheld: the fields `words`, or else what a stop is handed over with, cleaned as every read
+    cleans it (`told_note.the_park_told`). The workflow wrote them and cannot scrub. Asked FIRST by
+    every activity that puts them where somebody reads: a card, its record, its journal, a channel,
+    the log."""
+    from beeverforge.runtime.told_note import park_told, told
 
-    return inp.model_copy(update={name: (await told(getattr(inp, name)))[0]
-                                  for name in words or ("note",)})
+    if words:
+        return inp.model_copy(update={name: (await told(getattr(inp, name)))[0] for name in words})
+    return inp.model_copy(update=await park_told(_what_a_stop_is_told_with(inp)))
+
+
+def _what_a_stop_is_told_with(inp) -> dict:
+    """The note, the failure behind it and the stop as data, of an input that has them."""
+    return {name: said for name in ("note", "failure", "stop")
+            if (said := getattr(inp, name, None))}
 
 
 @activity.defn
@@ -10395,11 +10403,12 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     stands, so the human is never left with nothing."""
     from beeverforge.contracts import handoff_to_markdown, handoff_to_plain
     from beeverforge.factory import notifier_for_project
-    from beeverforge.runtime.told_note import the_reason_told
+    from beeverforge.runtime.told_note import the_park_told
     from beeverforge.techlead import diagnosis
 
-    # AS IT IS TOLD: the comment below quotes the note the workflow wrote
-    note, failure = the_reason_told(inp.note, inp.failure)
+    # AS IT IS TOLD: a model is asked about the note and the stop, and the comment below quotes both
+    # the note and what the model answers
+    inp = inp.model_copy(update=the_park_told(_what_a_stop_is_told_with(inp)))
     project = ProjectRegistry().get(inp.project)
     tracker = _tracker_for(project)
     # C-18 (the ref may carry the card's own repo) is the TRACKER's problem now: `ticket_url`
@@ -10408,7 +10417,7 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     ref = str(inp.issue).strip()
 
     ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state,
-                            note=diagnosis.with_the_whole_cause(note, failure),
+                            note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch, stop=getattr(inp, "stop", None),
                             ci_log=_the_failing_log(project, inp),
                             declared_checks=list(inp.declared_checks),
@@ -10420,7 +10429,7 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
 
     posted = False
     try:  # durable record on the ticket
-        _queued(project, tracker).comment(ref, handoff_to_markdown(ho, raw_note=note))
+        _queued(project, tracker).comment(ref, handoff_to_markdown(ho, raw_note=inp.note))
         posted = True
     except Exception as exc:  # noqa: BLE001 — the channel below may still carry it
         activity.logger.warning("the diagnosis never reached ticket %s (%s)", ref, str(exc)[:120])
@@ -14166,7 +14175,7 @@ async def techlead_watch(project_name: str) -> str:
     from beeverforge.runtime.temporal import view as tv_view
     from beeverforge.runtime.temporal.view import job_handle as tv_job_handle
     from beeverforge.runtime.temporal.view import parse_job_id as tv_parse_job_id
-    from beeverforge.runtime.told_note import told
+    from beeverforge.runtime.told_note import park_told
     from beeverforge.techlead.classify import REQUIREMENT as CAUSE_REQUIREMENT_PARK
     from beeverforge.techlead.classify import classify, remedy_for
     from beeverforge.techlead.memory import learn_from, remedy_verdicts, temper
@@ -14368,10 +14377,10 @@ async def techlead_watch(project_name: str) -> str:
             continue
         on_people.append((ticket, wf))
         running -= 1  # parked is not running
-        # THE WORKFLOW WROTE BOTH AND CANNOT SCRUB, and a tool that failed quotes its own command
-        # line: they are cleaned here, where the round first reads them
-        note, failure = await told(state.get("note"), state.get("failure"))
-        parked.append(Parked(ticket=ticket, hours=hours_running, note=note,
+        # THE WORKFLOW WROTE IT AND CANNOT SCRUB, and a tool that failed quotes its own command
+        # line: it is cleaned here, where the round first reads it
+        state = await park_told(state)
+        parked.append(Parked(ticket=ticket, hours=hours_running, note=str(state.get("note") or ""),
                              kind=str(state.get("kind") or "impediment"),
                              attempts_spent=int(state.get("attempts_spent") or 0),
                              # WHAT THE PARK SAID IT IS (`RunResult.hold_cause`), so this
@@ -14394,7 +14403,7 @@ async def techlead_watch(project_name: str) -> str:
                              decision=bool(state.get("decision")),
                              # THE WHOLE CAUSE of a job that failed past its retries: `note` is
                              # the short sentence and the reason is at the END of this text
-                             failure=failure))
+                             failure=str(state.get("failure") or "")))
 
     # NO JOB ENDS WITHOUT A WORD (ADR-0065): the engine ends any job at its ceiling, and one that
     # cannot say so itself is said here the day before

@@ -1,10 +1,11 @@
-"""The note of a job, and the failure behind it, as they are told outside the engine: with every
-credential withheld.
+"""What a job says of its stop, as it is told outside the engine: with every credential withheld.
 
-The workflow writes both. A tool that failed quotes its own command line, and the workflow cannot
-scrub it: that reads this process's secrets, which a replay must not. So whoever reads them first
-does, through here: `view._as_told` for what a front end is given, `activities._as_told` for what
-the worker writes on a card, in a journal and in a channel.
+The workflow writes it: the note, the failure behind it, the question it asks and the stop as data
+(`contracts/stop.py`). A tool that failed quotes its own command line, an agent quotes what it read,
+and the workflow cannot scrub them: that reads this process's secrets, which a replay must not. So
+whoever reads them first does, ALL THROUGH `the_park_told`: `view._as_told` for what a front end is
+given, `activities._as_told` for what the worker writes on a card, in a journal and in a channel and
+for what it asks a model, `lifecycle/handed_back.py` for what a box hands back.
 
 NEVER IMPORTED BY THE WORKFLOW, which loads `failure_evidence`: what is kept here is kept behind a
 lock, and the engine's sandbox refuses one.
@@ -15,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Callable
 from os.path import commonprefix
 
 from beeverforge.product.model import WITHHELD_CREDENTIAL, _secrets_of_this_process
@@ -40,27 +42,25 @@ _told: BoundedDict[tuple[str, str], tuple[str, str]] = BoundedDict(2000)
 async def told(note: object, failure: object = "") -> tuple[str, str]:
     """`the_reason_told`, for an event loop: on a thread, and with none for a text told before, or
     for no text."""
-    key = str(note or ""), str(failure or "").strip()
-    if not any(key):
-        return key
-    return _told.get(key) or await asyncio.to_thread(the_reason_told, note, failure)
+    try:
+        return _told_before(note, failure)
+    except KeyError:
+        return await asyncio.to_thread(the_reason_told, note, failure)
 
 
 async def park_told(park: dict) -> dict:
-    """What a job that waits answers (`awaiting_action`, `awaiting_merge`), or a job's result, as it
-    is told: its note, the failure behind it, and the question it asks, whose context quotes the
-    same errors and which its stop repeats."""
-    note, failure = await told(park.get("note"), park.get("failure"))
-    out = {**park, **({"note": note} if park.get("note") else {}),
-           **({"failure": failure} if park.get("failure") else {})}
-    if isinstance(asks := park.get("decision"), dict):
-        out["decision"] = {**asks, **{name: (await told(asks[name]))[0]
-                                      for name in ("question", "context") if asks.get(name)}}
-    stop = park.get("stop")
-    data = stop.get("data") if isinstance(stop, dict) else None
-    if isinstance(data, dict) and data.get("question"):
-        out["stop"] = {**stop, "data": {**data, "question": (await told(data["question"]))[0]}}
-    return out
+    """`the_park_told`, for an event loop, on the terms of `told`."""
+    try:
+        return the_park_told(park, _told_before)
+    except KeyError:
+        return await asyncio.to_thread(the_park_told, park)
+
+
+def _told_before(note: object, failure: object = "") -> tuple[str, str]:
+    """`the_reason_told` from what is kept, and no text for none. Raises `KeyError` for a text that
+    was not told before: nothing is cleaned here."""
+    key = str(note or ""), str(failure or "").strip()
+    return _told[key] if any(key) else key
 
 
 def the_reason_told(note: object, failure: object = "") -> tuple[str, str]:
@@ -92,6 +92,28 @@ def the_reason_told(note: object, failure: object = "") -> tuple[str, str]:
     if UNREAD not in (said, whole):
         _told[key] = said, dropped + whole
     return said, dropped + whole
+
+
+def the_park_told(park: dict, tell: Callable[..., tuple[str, str]] = the_reason_told) -> dict:
+    """What a job that waits answers (`awaiting_action`, `awaiting_merge`), a job's result, or what
+    an activity is handed of a stop, as it is told: its note, the failure behind it, the question it
+    asks, whose context quotes the same errors, and the stop as data. Called on a thread, for
+    `the_reason_told`'s reason.
+
+    EVERY VALUE OF THE STOP'S DATA, WHATEVER ITS NAME: a question is an agent's, a command and a
+    check are a project's, and a name added later is cleaned from its first day. The rest of the
+    entry is closed words and numbers, which decide what is done next, and stays as it is."""
+    note, failure = tell(park.get("note"), park.get("failure"))
+    out = {**park, **({"note": note} if park.get("note") else {}),
+           **({"failure": failure} if park.get("failure") else {})}
+    if isinstance(asks := park.get("decision"), dict):
+        out["decision"] = {**asks, **{name: tell(asks[name])[0]
+                                      for name in ("question", "context") if asks.get(name)}}
+    stop = park.get("stop")
+    if isinstance(stop, dict) and isinstance(data := stop.get("data"), dict):
+        out["stop"] = {**stop, "data": {name: tell(said)[0] if isinstance(said, str) else said
+                                        for name, said in data.items()}}
+    return out
 
 
 def _quoted_again(note: str, failure: str, clean: str) -> tuple[str, str, str]:
