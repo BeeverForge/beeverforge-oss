@@ -316,6 +316,38 @@ def test_a_run_past_its_cap_is_ended_and_the_next_one_starts(session, tmp_path, 
     assert rc == 0 and "1 passed" in out, "the run that was ended still holds the session"
 
 
+def test_a_run_past_its_cap_whose_stderr_reader_has_gone_is_ended_and_the_next_one_starts(
+        session, monkeypatch):
+    """`| true` leaves stderr a pipe nobody reads: the sentence cannot be written, and the run is
+    ended, and its lock let go, all the same."""
+    monkeypatch.setattr(session_tests, "SESSION_TEST_SECONDS", 4321)
+
+    rc, out = session(f"( {PYTEST} test_0.py; echo $? > rc ) 2>&1 >out | true; sleep 0.2; "
+                      f"cat rc; {PYTEST} -q test_next.py", {
+        "test_0.py": f"{TIME_IS_UP}import os, time\ndef test_it():\n"
+                     "    for _ in range(100):\n"
+                     "        os.system('true | true')\n"
+                     "    _time_is_up()\n",
+        "test_next.py": "def test_it():\n    pass\n"})
+
+    assert rc == 0 and out.splitlines()[0] == "124" and "1 passed" in out, out
+
+
+def test_a_run_that_is_killed_leaves_no_lock_with_a_child_it_forked(session):
+    """The child left the process group and holds a copy of the descriptor. It polls for `go`, which
+    the next run creates, so it is gone when the wait ends and nothing here sleeps on the clock."""
+    rc, out = session(f"{PYTEST} test_0.py; {PYTEST} -q test_next.py", {
+        "test_0.py": "import os, signal, time\ndef test_it():\n    if not os.fork():\n"
+                     "        os.setsid()\n"
+                     "        for _ in range(400):\n"
+                     "            os.path.exists('go') or time.sleep(0.05)\n"
+                     "        os._exit(0)\n"
+                     "    os.kill(os.getpid(), signal.SIGKILL)\n",
+        "test_next.py": "def test_it():\n    open('go', 'w').close()\n"})
+
+    assert rc == 0 and "1 passed" in out, out
+
+
 def test_a_run_past_its_cap_takes_its_workers_with_it(session, tmp_path, monkeypatch):
     """The worker is inside a test that never returns. `cat` ends when nobody holds the other end
     of its pipe, which is when the worker is gone: so the command itself is the wait."""

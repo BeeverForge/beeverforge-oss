@@ -52,6 +52,8 @@ _RUNS_NOTHING = ("help", "version", "markers", "showfixtures", "show_fixtures_pe
 _said: list[str] = []
 #: The mark of the run this process holds, while it holds one.
 _holding: list[str] = []
+#: The lock a fork must let go of: one entry, set once the fork hook is registered.
+_forks: list = []
 
 
 def _most_workers(config) -> int:
@@ -175,16 +177,21 @@ def _end(held, seconds: float, stderr: int) -> None:
     """This run has had its time. By the process on itself: the main thread may be inside a test
     that never returns, so nothing can be asked of it. Its workers end by themselves when it is
     gone. The lock is let go first: a process a test left behind would go on holding it."""
-    os.write(stderr, (f"\nbeeverforge: this test run was ended at its cap of {seconds:g} seconds. "
-                      f"Run fewer tests at a time: name the test files your change touches.\n"
-                      ).encode())
-    _let_go(held)
-    for pid in _descendants():
+    try:
+        _let_go(held)
         try:
-            os.kill(pid, signal.SIGKILL)
+            os.write(stderr, (f"\nbeeverforge: this test run was ended at its cap of {seconds:g} "
+                              f"seconds. Run fewer tests at a time: name the test files your "
+                              f"change touches.\n").encode())
         except OSError:
-            pass  # ended already
-    os._exit(ENDED)
+            pass  # nobody reads the terminal any more: the run is ended all the same
+        for pid in _descendants():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass  # ended already
+    finally:
+        os._exit(ENDED)
 
 
 def _the_cap(held):
@@ -219,7 +226,32 @@ def _the_only_run():
     except OSError:
         held.close()
         return None
+    _let_a_fork_go_of(held)
     return held
+
+
+def _let_a_fork_go_of(held) -> None:
+    """A lock belongs to the open file, so a child forked without exec holds it too, and would
+    keep it after this run is killed. In the child the descriptor is pointed at /dev/null:
+    closing it there never unlocks the parent's."""
+    if _forks:
+        _forks[0] = held
+        return
+    _forks.append(held)
+
+    def in_the_child() -> None:
+        mine = _forks[0]
+        try:
+            if mine is not None and not mine.closed:
+                null = os.open(os.devnull, os.O_RDONLY)
+                try:
+                    os.dup2(null, mine.fileno())
+                finally:
+                    os.close(null)
+        except OSError:
+            pass  # the child goes on with the copy it has: no worse than before
+
+    os.register_at_fork(after_in_child=in_the_child)
 
 
 def _let_go(held) -> None:
