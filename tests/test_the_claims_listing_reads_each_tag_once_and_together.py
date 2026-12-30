@@ -4,6 +4,8 @@ up to a fixed bound, so the time of the claims line does not grow one claim afte
 
 from __future__ import annotations
 
+import contextvars
+import json
 import threading
 import time
 
@@ -89,3 +91,47 @@ def test_a_release_still_deletes_only_the_claim_it_read():
 
     asked = [dict(a.split("=", 1) for a in c if "=" in a) for c in repo.calls if "graphql" in c]
     assert [f["before"] for f in asked] == [read_at]
+
+
+def test_a_listed_ref_that_is_not_an_annotated_tag_makes_the_listing_raise(
+        monkeypatch: pytest.MonkeyPatch):
+    repo = _held(3)
+    forge = repo.github()
+    real = repo.gh
+
+    def one_points_at_a_commit(args, timeout=120, *, stdin=None):
+        answered = real(args, timeout, stdin=stdin)
+        if not any("/git/matching-refs/" in a for a in args):
+            return answered
+        rows = json.loads(answered.stdout)
+        rows[1]["object"]["type"] = "commit"
+        return _cp(stdout=json.dumps(rows))
+
+    monkeypatch.setattr(forge, "_gh", one_points_at_a_commit)
+    with pytest.raises(ClaimFailed, match="is not an annotated tag"):
+        forge.claims_held()
+
+
+def test_the_reads_together_see_what_the_run_that_asked_remembers(
+        monkeypatch: pytest.MonkeyPatch):
+    """What a doctor's run remembers, its token among them, follows the context: a thread without
+    it signs in for itself."""
+    run = contextvars.ContextVar("run", default="none")
+    repo = _held(5)
+    forge = repo.github()
+    real = repo.gh
+    seen: list[str] = []
+
+    def noting(args, timeout=120, *, stdin=None):
+        if any("/git/tags/" in a for a in args):
+            seen.append(run.get())
+        return real(args, timeout, stdin=stdin)
+
+    monkeypatch.setattr(forge, "_gh", noting)
+    mark = run.set("this run")
+    try:
+        forge.claims_held()
+    finally:
+        run.reset(mark)
+
+    assert seen == ["this run"] * 5

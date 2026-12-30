@@ -6,6 +6,7 @@ reads for the host: `github_host.gh_env`); falls back to ambient `gh` auth other
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 import subprocess
@@ -2887,10 +2888,14 @@ class GitHubForge(ForgeAdapter):
         if not wanted:
             return []
         # The listing already gave each tag object: one read per claim, together, up to a bound.
-        # `map` yields in the listing's order and re-raises the first unreadable claim.
+        # `map` yields in the listing's order and re-raises the first unreadable claim. Each read
+        # runs in a copy of this run's context, which holds its token: without it a thread signs in
+        # for itself. One copy each, because a context is entered by one thread at a time.
+        runs = [contextvars.copy_context() for _ in wanted]
         with ThreadPoolExecutor(max_workers=min(CLAIM_READS_AT_ONCE, len(wanted))) as pool:
             holders = list(pool.map(
-                lambda w: self._claim_tag_holder(card_of_key(w[0]), target, w[1]), wanted))
+                lambda ctx, w: ctx.run(self._claim_tag_holder, card_of_key(w[0]), target, w[1]),
+                runs, wanted))
         return [(key, holder) for (key, _sha), holder in zip(wanted, holders, strict=True)]
 
     def latest_tag(self) -> str | None:
