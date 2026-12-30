@@ -1,6 +1,7 @@
 """`GitHubForge.claims_held` on a shared board: the listing already names each claim's tag object,
 so each claim costs one tag read, not a ref read and a tag read — and the tag reads run together,
 up to a fixed bound, so the time of the claims line does not grow one claim after another."""
+
 from __future__ import annotations
 
 import threading
@@ -35,7 +36,7 @@ def test_a_listing_that_gave_the_tag_object_does_not_read_the_ref_again():
     assert len(tags) == 3
 
 
-def test_the_tag_reads_run_concurrently_up_to_a_fixed_bound():
+def test_the_tag_reads_run_concurrently_up_to_a_fixed_bound(monkeypatch: pytest.MonkeyPatch):
     repo = _held()
     forge = repo.github()
     real = repo.gh
@@ -55,7 +56,7 @@ def test_the_tag_reads_run_concurrently_up_to_a_fixed_bound():
             with lock:
                 state["now"] -= 1
 
-    forge._gh = slow  # type: ignore[method-assign]
+    monkeypatch.setattr(forge, "_gh", slow)
     held = forge.claims_held()
 
     assert len(held) == len(CARDS)
@@ -63,7 +64,7 @@ def test_the_tag_reads_run_concurrently_up_to_a_fixed_bound():
     assert len(CARDS) > github_module.CLAIM_READS_AT_ONCE
 
 
-def test_one_unreadable_claim_still_makes_the_listing_raise():
+def test_one_unreadable_claim_still_makes_the_listing_raise(monkeypatch: pytest.MonkeyPatch):
     repo = _held(5)
     forge = repo.github()
     real = repo.gh
@@ -74,7 +75,7 @@ def test_one_unreadable_claim_still_makes_the_listing_raise():
             return _cp(returncode=1, stderr="gh: Forbidden (HTTP 403)\n")
         return real(args, timeout, stdin=stdin)
 
-    forge._gh = one_fails  # type: ignore[method-assign]
+    monkeypatch.setattr(forge, "_gh", one_fails)
     with pytest.raises(ClaimFailed):
         forge.claims_held()
 
