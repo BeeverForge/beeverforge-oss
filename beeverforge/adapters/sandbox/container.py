@@ -850,28 +850,37 @@ class ContainerSandbox(SandboxAdapter):
         PROJECT'S PULL CREDENTIAL when it declares one; WITHOUT ONE, by the docker client as it
         stands (its own login, as `docker run` uses). Either way under `_PULL_TIMEOUT`, never
         `docker run`'s `_HOST_TIMEOUT`: a new image is a gigabyte, and a limit that cancels the pull
-        leaves it absent for the next try. RAISES naming the image and that the pull did not
-        finish, never the secret, before anything else is created."""
-        if _host(["docker", "image", "inspect", self.image])[0] == 0:
-            return
-        if self.pull_credential is None:
-            try:
+        leaves it absent for the next try. RAISES naming the image, that the pull did not finish and
+        what to do, never the secret, before anything else is created: `DaemonTimedOut` when it ran
+        out of time, which holds the job instead of pulling again for as long."""
+        try:
+            if _host(["docker", "image", "inspect", self.image])[0] == 0:
+                return
+            if self.pull_credential is None:
                 rc, said = _host(["docker", "pull", "--quiet", self.image], timeout=_PULL_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                rc, said = 1, f"it ran past {_PULL_TIMEOUT} s"
-            except FileNotFoundError:
-                rc, said = 1, "docker is not installed in this environment"
-            if rc != 0:
-                raise RuntimeError(f"the pull of the box image {self.image!r} did not finish: "
-                                   f"{its_end(said.strip(), SAID_MAX)}")
-            return
-        from beeverforge.adapters.sandbox.pull import pull
+                pulled, whose = rc == 0, ""
+            else:
+                from beeverforge.adapters.sandbox.pull import pull
 
-        pulled, said = pull(self.image, self.pull_credential, timeout=_PULL_TIMEOUT)
+                pulled, said = pull(self.image, self.pull_credential, timeout=_PULL_TIMEOUT)
+                whose = (" with the project's pull credential "
+                         f"`{self.pull_credential.reference}`")
+        except FileNotFoundError:
+            raise RuntimeError(f"the box image {self.image!r} could not be looked for: docker is "
+                               "not installed in this environment; install its client, then "
+                               "resume.") from None
+        except subprocess.TimeoutExpired as exc:
+            if "pull" not in exc.cmd:
+                raise
+            raise DaemonTimedOut(
+                f"the pull of the box image {self.image!r} did not finish within {_PULL_TIMEOUT} "
+                f"s, so no work began; pull it where the worker's daemon runs (`docker pull "
+                f"{self.image}`), then resume.", name=self.image) from None
         if not pulled:
-            raise RuntimeError(f"the pull of the box image {self.image!r} did not finish, with the "
-                               f"project's pull credential `{self.pull_credential.reference}`: "
-                               f"{said}")
+            raise RuntimeError(
+                f"the pull of the box image {self.image!r}{whose} did not finish, so no work "
+                f"began: {its_end(_redact(said), SAID_MAX)} — check that the image exists and that "
+                "this login may read it, then resume.")
 
     def _passthrough(self) -> dict[str, str]:
         """`{name: value}` of what crosses into the box right now: the harness defaults plus this

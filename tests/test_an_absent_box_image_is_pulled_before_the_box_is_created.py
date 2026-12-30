@@ -9,6 +9,7 @@ import pytest
 
 import beeverforge.adapters.sandbox.container as container
 import beeverforge.adapters.sandbox.pull as pulling
+from beeverforge.adapters.sandbox.base import DaemonTimedOut
 from beeverforge.adapters.sandbox.pull import PullCredential
 
 IMAGE = "registry.example/sandbox:9"
@@ -89,3 +90,63 @@ def test_the_pull_without_a_credential_uses_the_docker_clients_own_login(monkeyp
     container.ContainerSandbox(image=IMAGE)._pull_if_absent()
     [(argv, _)] = daemon.pulls()
     assert argv[:2] == ["docker", "pull"] and "--config" not in argv
+
+
+#: More than 300 characters, less than `SAID_MAX`: quoted whole, first line and last.
+LONG = "\n".join(["FIRST: a layer was refused", *["still pulling a layer"] * 40, "LAST: denied"])
+
+
+def _a_docker_that_says(monkeypatch, said: str = "", *, hang: bool = False):
+    """The docker client itself, for the pull with a credential and the one without."""
+    def run(argv, timeout=None, **kw):
+        if argv[:3] == ["docker", "image", "inspect"]:
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        if hang:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return subprocess.CompletedProcess(argv, 1, "", said)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(pulling.pull, "__kwdefaults__", {**pulling.pull.__kwdefaults__, "run": run})
+    monkeypatch.setattr("beeverforge.adapters.credential_store.registry.resolve",
+                        lambda reference: "fictitious-secret")
+
+
+def _refused(credential) -> Exception:
+    with pytest.raises(RuntimeError) as stopped:
+        container.ContainerSandbox(image=IMAGE, pull_credential=credential)._pull_if_absent()
+    return stopped.value
+
+
+@pytest.mark.parametrize("credential", [None, CREDENTIAL])
+def test_a_refused_pull_quotes_the_daemon_and_says_what_to_do(monkeypatch, credential):
+    _a_docker_that_says(monkeypatch, LONG)
+    message = str(_refused(credential))
+    assert "FIRST: a layer was refused" in message and "LAST: denied" in message
+    assert IMAGE in message and "did not finish" in message and "then resume" in message
+    assert ("file:registry" in message) == (credential is not None)
+    assert "fictitious-secret" not in message
+
+    _a_docker_that_says(monkeypatch, "\n".join(["a layer"] * 5000 + ["LAST: denied"]))
+    message = str(_refused(credential))
+    assert "LAST: denied" in message and len(message) < container.SAID_MAX + 1000
+
+
+@pytest.mark.parametrize("credential", [None, CREDENTIAL])
+def test_a_pull_that_runs_out_of_time_holds_the_job_as_any_slow_start_does(
+        monkeypatch, credential):
+    """`DaemonTimedOut` is what the machine parks the job on, with the sentence: a plain error
+    would be tried again, each time for the whole limit."""
+    _a_docker_that_says(monkeypatch, hang=True)
+    stopped = _refused(credential)
+    assert isinstance(stopped, DaemonTimedOut)
+    assert f"{container._PULL_TIMEOUT} s" in str(stopped)
+    assert f"docker pull {IMAGE}" in str(stopped) and "then resume" in str(stopped)
+
+
+@pytest.mark.parametrize("credential", [None, CREDENTIAL])
+def test_a_missing_docker_client_is_said_by_name(monkeypatch, credential):
+    def absent(argv, **kw):
+        raise FileNotFoundError(argv[0])
+
+    monkeypatch.setattr(subprocess, "run", absent)
+    assert "docker is not installed" in str(_refused(credential))

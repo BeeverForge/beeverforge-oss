@@ -682,6 +682,35 @@ def test_box_prove_pulls_with_the_projects_credential(secrets, monkeypatch, tmp_
         ("registry.acme.example/ci:1", "file:acme-registry")]
 
 
+@pytest.mark.parametrize("present", [True, False])
+def test_box_prove_reads_a_pull_out_of_time_as_not_pulled(secrets, monkeypatch, tmp_path, present):
+    """An image already on the machine is still provable; an absent one is not obtainable."""
+    import beeverforge.adapters.sandbox.pull as pulling
+    from beeverforge import box_prove
+    from beeverforge.adapters.sandbox import registry as sandboxes
+    from beeverforge.contracts import Manifest
+
+    def slow(image, cred, **kw):
+        raise subprocess.TimeoutExpired(["docker", "pull", image], 900)
+
+    monkeypatch.setattr(pulling, "pull", slow)
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
+        argv, 0 if present else 1,
+        "registry.acme.example/ci@sha256:" + "a" * 64 if present else "", ""))
+    monkeypatch.setattr(sandboxes, "installed_box_traits",
+                        lambda _kind: SimpleNamespace(honours_image=True))
+    monkeypatch.setattr(sandboxes, "build_sandbox", lambda *_a, **_kw: SimpleNamespace(
+        prepare=lambda **_k: SimpleNamespace(path=str(tmp_path)), cleanup=lambda **_k: None))
+    project = SimpleNamespace(name="acme", box=BoxConfig(pull_credential="file:acme-registry",
+                                                         pull_username="ci-bot"))
+
+    with box_prove.box_probes(project, "registry.acme.example/ci:1", repo_path=tmp_path,
+                              manifest=Manifest(version=1, base_branch="main"), key="acme",
+                              sandbox="container") as probes:
+        assert probes.resolve_digest("registry.acme.example/ci:1") == (
+            "sha256:" + "a" * 64 if present else None)
+
+
 # ── the doctor says references and stores, never values ─────────────────────────────────────────
 
 def test_the_doctor_reports_where_credentials_come_from_and_each_reference_a_project_names(
