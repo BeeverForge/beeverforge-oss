@@ -78,3 +78,13 @@ docs:
 
 # Repo-wide gates: the core is one Python package.
 components: {}
+
+# The required review, BVL OSS Review: when it asks for changes its findings are a comment on the
+# pull request, whose first line is the marker. A review that ends without a verdict is a check run
+# titled "Semantic review: inconclusive" or "Semantic review: could not be finished".
+checks:
+  BVL OSS Review:
+    findings: comment
+    marker: "<!-- bvl:review -->"
+    author: bvl-beeverforge
+    inconclusive: ["Semantic review: inconclusive", "Semantic review: could not be finished"]

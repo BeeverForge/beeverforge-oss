@@ -1674,10 +1674,15 @@ class GitHubForge(ForgeAdapter):
                 # A DECLARED CHECK'S FINDINGS ARE A COMMENT: it is about the code, and its link is
                 # not a run to read a log from or to re-run (`_failing_runs`)
                 row["kind"], row["declared"] = "code", True
-                # …AND ITS STATUS SAYS WHEN THE REVIEW REACHED NO VERDICT (#1206): the project's
-                # own words for it, matched on the status's description
+                # …AND IT SAYS WHEN THE REVIEW REACHED NO VERDICT (#1206): the project's own words
+                # for it, matched on the status's description — or on the title of a check run,
+                # which has no description (`gh pr checks` answers "" for it)
                 words = {str(w).strip().lower() for w in getattr(declared, "inconclusive", [])}
-                row["inconclusive"] = bool(said.get(row["name"])) and said[row["name"]] in words
+                told = said.get(row["name"]) or ""
+                if words and not told and row["bucket"] == "fail":
+                    of = (str(row["name"] or ""), row["url"])
+                    told = self.check_reasons(pr=pr, checks=[of]).get(of, ("", False))[0]
+                row["inconclusive"] = bool(told) and told.strip().lower() in words
         return out
 
     def check_reasons(self, *, pr: str, checks: Sequence[tuple[str, str]],
