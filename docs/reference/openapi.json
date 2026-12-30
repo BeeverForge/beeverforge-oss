@@ -3313,7 +3313,7 @@
       },
       "post": {
         "summary": "Product Attachment Upload",
-        "description": "Keep one file for a message in a conversation of this person's — `{ok, id, name, type,\nsize}`, or `{ok: false, message}` with the sentence the person is shown.",
+        "description": "Keep one file for a message in a conversation of this person's — `{ok, id, name, type,\nsize}`, or `{ok: false, message}` with the sentence the person is shown. It is their draft\nuntil a message they send carries it.",
         "operationId": "product_attachment_upload_api_product__project__attachments_post",
         "parameters": [
           {
@@ -3438,7 +3438,7 @@
     "/api/product/{project}/attachments/{ident}": {
       "get": {
         "summary": "Product Attachment",
-        "description": "A file sent in one of this person's conversations, back to them — an image shown, anything\nelse downloaded; nothing is ever rendered as a page on the panel's origin.",
+        "description": "A file sent in one of this person's conversations, or one they attached there and have not\nsent, back to them — an image shown, anything else downloaded; nothing is ever rendered as a page on the panel's origin.",
         "operationId": "product_attachment_api_product__project__attachments__ident__get",
         "parameters": [
           {

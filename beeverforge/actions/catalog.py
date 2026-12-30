@@ -6490,6 +6490,14 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
     if not conversation:
         return refused(DENIED, why)
     key = product_key(proj)
+    # FILING WHAT THEY ATTACHED IS THEIR OWN ACT ON IT: a draft of theirs becomes the
+    # conversation's here, and stays a draft if it could not be filed
+    owner = files.draft_owner(by)
+    try:
+        claimed = files.claim_drafts(key, conversation=conversation, owner=owner,
+                                     idents=[attachment])
+    except files.Refused as why_not:
+        return refused(INVALID, str(why_not))
     found = files.find(key, conversation=conversation, ident=attachment)
     data = files.data_of(key, found) if found else None
     if found is None or data is None:
@@ -6501,6 +6509,8 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
                                      conversation=conversation, found=found, data=data,
                                      by=by.id, budget_seconds=PRODUCT_INGEST_SECONDS,
                                      filer=module.file_document)
+    files.settle_drafts(key, conversation=conversation, owner=owner, claimed=claimed,
+                        sent=filing.ok)
     if filing.already:
         return done(f"{found.name} is already the product's, at {filing.path}.", path=filing.path,
                     filed=True)
@@ -6592,6 +6602,14 @@ async def _product_document_upload(*, project: str, attachment: str, by: Actor,
     if not conversation:
         return refused(DENIED, why)
     key = product_key(proj)
+    # FILING WHAT THEY ATTACHED IS THEIR OWN ACT ON IT: a draft of theirs becomes the
+    # conversation's here, and stays a draft if it could not be filed
+    owner = files.draft_owner(by)
+    try:
+        claimed = files.claim_drafts(key, conversation=conversation, owner=owner,
+                                     idents=[attachment])
+    except files.Refused as why_not:
+        return refused(INVALID, str(why_not))
     found = files.find(key, conversation=conversation, ident=attachment)
     data = files.data_of(key, found) if found else None
     if found is None or data is None:
@@ -6600,6 +6618,8 @@ async def _product_document_upload(*, project: str, attachment: str, by: Actor,
                                    conversation=conversation, found=found, data=data,
                                    by=by.id, budget_seconds=PRODUCT_INGEST_SECONDS,
                                    filer=module.file_document, source="uploaded")
+    files.settle_drafts(key, conversation=conversation, owner=owner, claimed=claimed,
+                        sent=filed.ok)
     if not filed.ok:
         return refused(UNAVAILABLE, filed.why or "the document could not be filed just now.")
     path = filed.path
@@ -6733,7 +6753,8 @@ async def _product_document_delete(*, project: str, by: Actor, id: str = "",  # 
 
 async def _product_discard_attachment(*, project: str, by: Actor, attachment: str,
                                       room: object = False, session: str = "") -> Outcome:
-    """Discard a file sent in one of your conversations (#336): it leaves the conversation — it
+    """Remove a file you attached and have not sent — yours, wherever you attached it — or
+    discard a file sent in one of your conversations (#336): it leaves the conversation — it
     can no longer be opened there, and a message rebuilt from a queue no longer reaches it — and
     its bytes are erased when no other conversation holds it. The message that carried it still
     names it, and what the role already said of it stays; a file already filed stays the
@@ -6756,6 +6777,13 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     conversation, why = conversation_for(by, proj, {"room": asked_room, "session": session})
     if not conversation:
         return refused(DENIED, why)
+    # WHAT THEY ATTACHED AND DID NOT SEND is nobody's but theirs, in the room too
+    mine = files.draft(product_key(proj), conversation=conversation, ident=attachment,
+                       owner=files.draft_owner(by))
+    if mine is not None:
+        files.drop_draft(product_key(proj), conversation=conversation, ident=mine.id,
+                         owner=mine.owner)
+        return done(f"{mine.name} was discarded from this conversation.", discarded=mine.id)
     if is_room(conversation) and not _a_product_admin(proj, by):
         return refused(DENIED, "a file in the project's room is everybody's — a product admin "
                                "takes it out.")
@@ -7241,14 +7269,16 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
         return bad_key
     key = key or proj.name
 
-    # THE FILES IT CARRIES (#336), each one sent in THIS conversation — an id is not a key to
-    # somebody else's file
+    # THE FILES IT CARRIES (#336), each one sent in THIS conversation or the sender's own draft in
+    # it — an id is not a key to somebody else's file
     files: list[dict] = []
     if named_files:
-        from beeverforge.product.attachments import resolve
+        from beeverforge.product import attachments as kept
         from beeverforge.product.key import product_key
 
-        found, why = resolve(product_key(proj), conversation=key, idents=named_files)
+        sender = kept.draft_owner(by)
+        found, why = kept.resolve(product_key(proj), conversation=key, idents=named_files,
+                                  sender=sender)
         if why:
             return refused(INVALID, why)
         files = [a.as_dict() for a in found]
@@ -7278,8 +7308,25 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
                       speaker=by.id, text=said, via=getattr(by, "via", "") or "api",
                       context=looking, mentions_role=_names_the_role(mentioned),
                       attachments=tuple(files))
+    # SENT NOW, AND NOT BEFORE: their drafts become the conversation's once nothing above can refuse
+    # the message, and before the door, because the turn may start as soon as it is enqueued. A
+    # message the door refuses gives them back (`_sent`)
+    claimed: list[tuple[str, bool]] = []
+    if named_files:
+        try:
+            claimed = kept.claim_drafts(product_key(proj), conversation=key, owner=sender,
+                                        idents=named_files)
+        except kept.Refused as why_not:
+            return refused(INVALID, str(why_not))
+
+    def _sent(accepted: bool) -> None:
+        if claimed:
+            kept.settle_drafts(product_key(proj), conversation=key, owner=sender,
+                               claimed=claimed, sent=accepted)
+
     if not _waits(wait):
         ack = await door.receive(said_it, project=proj, client=client)
+        _sent(ack.accepted)
         if not ack.accepted:
             log.error("the door refused a message for %s: %s", proj.name, ack.reason)
             return _failed(ack.reason, did="product_say", project=proj.name)
@@ -7288,6 +7335,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
                     replies=[], acknowledged=ack.text, pending=True, asks=False, token="",
                     approve="", reject="", language=ack.language)
     ack, replies = await door.converse(said_it, project=proj, client=client)
+    _sent(ack.accepted)
     if not ack.accepted:
         log.error("the door refused a message for %s: %s", proj.name, ack.reason)
         return _failed(ack.reason, did="product_say", project=proj.name)

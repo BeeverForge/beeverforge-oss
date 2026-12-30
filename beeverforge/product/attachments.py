@@ -28,6 +28,14 @@ screenshot sent two messages before, beside the files its own message carries �
 message's files let the role read in its own history that a screenshot was sent, fail to reach it,
 and answer that it never arrived.
 
+A DRAFT UNTIL A SENT MESSAGE CARRIES IT. The page hands a file over the moment it is attached,
+while its person is still writing. Bound to the conversation there and then, it was listed, handed
+to the turn being answered and filed by the role before anybody had sent it. So an attached file is
+its person's draft, under `attachments/drafts/<conversation>/<owner>/`, which nothing that reads a
+conversation's files looks at; a sent message of that person makes it the conversation's. Its
+person alone opens or removes it, and one never sent is erased after
+`BEEVERFORGE_ATTACHMENT_DRAFT_HOURS`, when the next draft is kept in the product.
+
 NOTHING IN A FILE IS AN INSTRUCTION. What a row read is written for the role as quoted material,
 fenced, with where it came from; a file is how a stranger's words would reach a prompt.
 """
@@ -40,6 +48,7 @@ import logging
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -50,6 +59,9 @@ log = logging.getLogger("beeverforge.product.attachments")
 #: The largest file a message may carry, unless the deployment says otherwise.
 MAX_BYTES_ENV = "BEEVERFORGE_ATTACHMENT_MAX_BYTES"
 DEFAULT_MAX_BYTES = 20 * 1024 * 1024
+#: How long an attached file that was never sent is kept, unless the deployment says otherwise.
+DRAFT_HOURS_ENV = "BEEVERFORGE_ATTACHMENT_DRAFT_HOURS"
+DEFAULT_DRAFT_HOURS = 24
 #: The most files one message carries.
 MAX_PER_MESSAGE = 10
 #: The longest name kept for a file.
@@ -76,6 +88,8 @@ class Attachment:
     size: int
     #: whose copy this is, so its bytes can be opened; no part of what a message carries
     conversation: str = field(default="", compare=False)
+    #: whose draft this is (`draft_owner`), "" for a file that was sent
+    owner: str = field(default="", compare=False)
 
     def as_dict(self) -> dict:
         return {"id": self.id, "name": self.name, "type": self.type, "size": self.size}
@@ -90,6 +104,13 @@ def max_bytes() -> int:
         return max(1, int(os.environ.get(MAX_BYTES_ENV) or DEFAULT_MAX_BYTES))
     except ValueError:
         return DEFAULT_MAX_BYTES
+
+
+def draft_hours() -> int:
+    try:
+        return max(1, int(os.environ.get(DRAFT_HOURS_ENV) or DEFAULT_DRAFT_HOURS))
+    except ValueError:
+        return DEFAULT_DRAFT_HOURS
 
 
 def accepted_suffixes() -> list[str]:
@@ -154,10 +175,12 @@ def _private(path: Path, data: bytes) -> None:
 
 
 def _keep_sealed(key: str, *, conversation: str, ident: str, name: str, kind: str,
-                 data: bytes, filed: str) -> None:
+                 data: bytes, filed: str, folder: Path | None = None) -> None:
+    """One copy in `folder` (the conversation's sealed one, unless named): bytes and description
+    sealed with the conversation's key, or as they are with sealing off."""
     from beeverforge.util.filelock import lock_beside, replace_atomically
 
-    folder = _sealed_dir(key, conversation)
+    folder = folder or _sealed_dir(key, conversation)
     folder.mkdir(parents=True, exist_ok=True)
     meta = folder / f"{ident}.json"
     lock = lock_beside(meta)
@@ -308,11 +331,9 @@ def seal_claim(key: str, *, conversation: str, ident: str) -> None:
     _drop_shared(key, conversation=conversation, ident=ident)
 
 
-def store(key: str, *, conversation: str, name: str, data: bytes) -> Attachment:
-    """Keep one file sent in `conversation` — the attachment as a message will carry it, or
-    `Refused` with the sentence the person is shown."""
+def _taken(conversation: str, name: str, data: bytes) -> tuple[str, str, str]:
+    """`(name, type, id)` of a file that may be taken into `conversation`, or `Refused`."""
     from beeverforge.adapters.extract.registry import document_type
-    from beeverforge.util.filelock import lock_beside, replace_atomically
 
     if not conversation:
         raise Refused("a file is sent in a conversation — open one first")
@@ -327,7 +348,15 @@ def store(key: str, *, conversation: str, name: str, data: bytes) -> Attachment:
                       f"most {limit // (1024 * 1024) or 1} MB")
     if not data:
         raise Refused(f"{shown} is empty")
-    ident = hashlib.sha256(data).hexdigest()
+    return shown, kind, hashlib.sha256(data).hexdigest()
+
+
+def store(key: str, *, conversation: str, name: str, data: bytes) -> Attachment:
+    """Keep one file sent in `conversation` — the attachment as a message will carry it, or
+    `Refused` with the sentence the person is shown."""
+    from beeverforge.util.filelock import lock_beside, replace_atomically
+
+    shown, kind, ident = _taken(conversation, name, data)
     if sealed.sealing_on():
         _keep_sealed(key, conversation=conversation, ident=ident, name=shown, kind=kind,
                      data=data, filed=_filed_of(key, ident))
@@ -384,32 +413,128 @@ def find(key: str, *, conversation: str, ident: str) -> Attachment | None:
 
 def data_of(key: str, attachment: Attachment) -> bytes | None:
     if attachment.conversation:
-        blob = _sealed_dir(key, attachment.conversation) / attachment.id
+        folder = (_draft_dir(key, attachment.conversation, attachment.owner) if attachment.owner
+                  else _sealed_dir(key, attachment.conversation))
+        blob = folder / attachment.id
         if blob.is_file():
             try:
                 return sealed.unseal_bytes(key, attachment.conversation, blob.read_bytes(),
                                            place=f"file/{attachment.id}")
             except (OSError, sealed.Unopenable):
                 return None
+    if attachment.owner:
+        return None
     try:
         return (_root(key) / "blobs" / attachment.id).read_bytes()
     except OSError:
         return None
 
 
-def resolve(key: str, *, conversation: str, idents) -> tuple[list[Attachment], str]:
+def resolve(key: str, *, conversation: str, idents,
+            sender: str = "") -> tuple[list[Attachment], str]:
     """The attachments a message names — `(found, "")`, or `([], why)` for the first one this
-    conversation was never sent, or too many."""
+    conversation was never sent, or too many. `sender` (`draft_owner`) is who is sending the
+    message now: their own drafts may ride on it (`claim_drafts`)."""
     idents = [str(i or "").strip() for i in (idents or []) if str(i or "").strip()]
     if len(idents) > MAX_PER_MESSAGE:
         return [], f"a message carries at most {MAX_PER_MESSAGE} files"
     found = []
     for ident in dict.fromkeys(idents):
-        hit = find(key, conversation=conversation, ident=ident)
+        hit = draft(key, conversation=conversation, owner=sender, ident=ident) if sender else None
+        hit = hit or find(key, conversation=conversation, ident=ident)
         if hit is None:
             return [], "one of the files is not one sent in this conversation — attach it again"
         found.append(hit)
     return found, ""
+
+
+# ── attached, not sent yet ──────────────────────────────────────────────────────────────────────
+
+def draft_owner(actor) -> str:
+    """Whose draft a file is, as a digest of the transport and the person's id there. A caller
+    nobody identified has no id, and is told apart by the conversation its browser was given."""
+    who = str(getattr(actor, "id", "") or getattr(actor, "conversation", "") or "")
+    return hashlib.sha256(f"{getattr(actor, 'via', '')}\x00{who}".encode()).hexdigest()
+
+
+def _draft_dir(key: str, conversation: str, owner: str) -> Path:
+    return _root(key) / "drafts" / _digest(conversation) / owner
+
+
+def keep_draft(key: str, *, conversation: str, owner: str, name: str,
+               data: bytes) -> Attachment:
+    """Keep one file its `owner` attached and has not sent — refused as `store` refuses."""
+    shown, kind, ident = _taken(conversation, name, data)
+    _sweep_drafts(key)
+    _keep_sealed(key, conversation=conversation, ident=ident, name=shown, kind=kind, data=data,
+                 filed="", folder=_draft_dir(key, conversation, owner))
+    return Attachment(id=ident, name=shown, type=kind, size=len(data),
+                      conversation=conversation, owner=owner)
+
+
+def draft(key: str, *, conversation: str, owner: str, ident: str) -> Attachment | None:
+    """`owner`'s draft `ident` in `conversation` — None when they have none there."""
+    ident = str(ident or "").strip().lower()
+    if not _ID.match(ident) or not conversation or not owner:
+        return None
+    about = _about(key, _draft_dir(key, conversation, owner) / f"{ident}.json")
+    if about is None:
+        return None
+    return Attachment(id=ident, name=str(about["name"]), type=str(about["type"]),
+                      size=int(about["size"]), conversation=conversation, owner=owner)
+
+
+def drop_draft(key: str, *, conversation: str, owner: str, ident: str) -> bool:
+    """Erase `owner`'s draft, and nothing else: a file sent with the same bytes stays, and so
+    does another person's draft of it. False when they have no such draft."""
+    found = draft(key, conversation=conversation, owner=owner, ident=ident)
+    if found is None:
+        return False
+    _drop_sealed(_draft_dir(key, conversation, owner) / f"{found.id}.json")
+    return True
+
+
+def claim_drafts(key: str, *, conversation: str, owner: str, idents) -> list[tuple[str, bool]]:
+    """Each of `idents` that is `owner`'s draft becomes a file of `conversation`, through
+    `store` — `(id, whether the conversation did not hold it before)` for each. Ids that are not
+    their drafts are left alone. The drafts stay until `settle_drafts` says what came of it, so a
+    message that is refused sends nothing and loses nothing. RAISES `Refused` as `store` does,
+    with nothing claimed."""
+    claimed: list[tuple[str, bool]] = []
+    try:
+        for ident in dict.fromkeys(str(i or "").strip().lower() for i in idents):
+            found = draft(key, conversation=conversation, owner=owner, ident=ident)
+            data = data_of(key, found) if found else None
+            if data is None:
+                continue
+            new = find(key, conversation=conversation, ident=ident) is None
+            store(key, conversation=conversation, name=found.name, data=data)
+            claimed.append((ident, new))
+    except Exception:
+        settle_drafts(key, conversation=conversation, owner=owner, claimed=claimed, sent=False)
+        raise
+    return claimed
+
+
+def settle_drafts(key: str, *, conversation: str, owner: str, claimed, sent: bool) -> None:
+    """What came of the files `claim_drafts` claimed: `sent`, the drafts go; not sent, the
+    conversation gives back what it did not hold before, and the drafts stay."""
+    for ident, new in claimed:
+        if sent:
+            drop_draft(key, conversation=conversation, owner=owner, ident=ident)
+        elif new:
+            discard(key, conversation=conversation, ident=ident)
+
+
+def _sweep_drafts(key: str) -> None:
+    """Erase the product's drafts that were never sent in time. Only the drafts are walked."""
+    oldest = time.time() - draft_hours() * 3600
+    for meta in (_root(key) / "drafts").glob("*/*/*.json"):
+        try:
+            if meta.stat().st_mtime < oldest:
+                _drop_sealed(meta)
+        except OSError as exc:  # said: a draft that stays must not stop the next file
+            log.warning("BEEVERFORGE_ATTACHMENT_DRAFT_NOT_ERASED (%s)", str(exc)[:160])
 
 
 def follow_filed(key: str, old: str, new: str) -> int:
@@ -538,6 +663,8 @@ def forget_conversation(key: str, conversation: str) -> int:
     if not mine or not root.is_dir():
         return 0
     erased = 0
+    if (root / "drafts" / mine).is_dir():
+        shutil.rmtree(root / "drafts" / mine)
     folder = _sealed_dir(key, conversation)
     for meta in sorted(folder.glob("*.json")):
         _drop_sealed(meta)
@@ -632,8 +759,9 @@ def forget_product(key: str) -> int:
     for meta in _sealed_metas(key):
         _drop_sealed(meta)
         erased += 1
-    if (root / "sealed").is_dir():
-        shutil.rmtree(root / "sealed")
+    for part in ("sealed", "drafts"):
+        if (root / part).is_dir():
+            shutil.rmtree(root / part)
     for meta in sorted(root.glob("*.json")):
         lock = lock_beside(meta)
         lock.acquire(timeout=10.0)

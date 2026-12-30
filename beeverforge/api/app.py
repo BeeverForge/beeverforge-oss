@@ -5414,7 +5414,8 @@ def product_attachment_limits(project: str, request: Request) -> dict:
 @app.post("/api/product/{project}/attachments")
 async def product_attachment_upload(project: str, request: Request) -> JSONResponse:
     """Keep one file for a message in a conversation of this person's — `{ok, id, name, type,
-    size}`, or `{ok: false, message}` with the sentence the person is shown."""
+    size}`, or `{ok: false, message}` with the sentence the person is shown. It is their draft
+    until a message they send carries it."""
     from urllib.parse import unquote
 
     from beeverforge.product import attachments as files
@@ -5460,8 +5461,9 @@ async def product_attachment_upload(project: str, request: Request) -> JSONRespo
                           outcome=actions.refused(actions.INVALID, said))
             return JSONResponse({"ok": False, "message": said}, status_code=413)
     try:
-        kept = await asyncio.to_thread(files.store, product_key(proj), conversation=key,
-                                       name=name, data=bytes(body))
+        kept = await asyncio.to_thread(files.keep_draft, product_key(proj), conversation=key,
+                                       owner=files.draft_owner(actor), name=name,
+                                       data=bytes(body))
     except files.Refused as refused:
         await asyncio.to_thread(
             actions.audit, "product_say", by=actor, project=proj.name,
@@ -5533,8 +5535,8 @@ async def product_handoff_submit(project: str, request: Request) -> JSONResponse
 
 @app.get("/api/product/{project}/attachments/{ident}")
 def product_attachment(project: str, ident: str, request: Request) -> Response:
-    """A file sent in one of this person's conversations, back to them — an image shown, anything
-    else downloaded; nothing is ever rendered as a page on the panel's origin."""
+    """A file sent in one of this person's conversations, or one they attached there and have not
+    sent, back to them — an image shown, anything else downloaded; nothing is ever rendered as a page on the panel's origin."""
     from urllib.parse import quote
 
     from beeverforge.product import attachments as files
@@ -5543,6 +5545,9 @@ def product_attachment(project: str, ident: str, request: Request) -> Response:
     proj = _project_or_404(project)
     key, _why = _attachment_conversation(request, proj)
     found = files.find(product_key(proj), conversation=key, ident=ident) if key else None
+    if found is None and key:
+        found = files.draft(product_key(proj), conversation=key, ident=ident,
+                            owner=files.draft_owner(_actor(request)))
     data = files.data_of(product_key(proj), found) if found else None
     if found is None or data is None:
         raise HTTPException(404, "no such file in this conversation")

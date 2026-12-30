@@ -276,10 +276,10 @@ means any credential the deployment issued.
 | GET | `/api/product/projects` | product | deprecated alias of `/api/v1/product/projects` |
 | WS | `/api/product/stream` | product | the conversation with the product role (stream, section 4) |
 | GET | `/api/product/{project}/attachments` | product | deprecated alias of `/api/v1/product/{project}/attachments` |
-| POST | `/api/product/{project}/attachments` | product | keep one file for a message |
+| POST | `/api/product/{project}/attachments` | product | keep one file for a message, as the person's draft until a message they send carries it |
 | POST | `/api/product/{project}/handoff` | product, the `producer` role | a handoff `.zip` as the body, into the product's import inbox; answers its reference ([handoff](handoff.md)) |
 | POST | `/api/product/handoff/check` | product, the `producer` role | a handoff `.zip` as the body; the verdict and findings, nothing kept |
-| GET | `/api/product/{project}/attachments/{ident}` | product | a file sent in one of the person's conversations |
+| GET | `/api/product/{project}/attachments/{ident}` | product | a file sent in one of the person's conversations, or one they attached there and have not sent |
 | GET | `/api/product/{project}/documents` | product | deprecated alias of `/api/v1/product/{project}/documents` |
 | GET | `/api/product/{project}/documents/file/{path:path}` | product | one of the product's documents, as it is |
 | GET | `/api/product/{project}/search` | product | deprecated alias of `/api/v1/product/{project}/search` |
