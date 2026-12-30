@@ -99,3 +99,6 @@ tests/.identity-forbidden.txt
 # the local environment, a directory or a link to one
 .venv
 calibration-results/
+
+# the default file of the metrics store (`metrics_db_path()`), made in the current directory
+beeverforge-metrics.db

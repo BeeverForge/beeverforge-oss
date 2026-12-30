@@ -85,10 +85,12 @@ def test_a_cost_nobody_can_tell_is_said_unknown_and_never_free(registered, on_re
     assert "12 agent passes, cost unknown" in said and why in said and "US$" not in said
 
 
-def test_the_records_are_read_from_the_store_this_deployment_writes(registered, monkeypatch):
+def test_the_records_are_read_from_the_store_this_deployment_writes(
+        registered, monkeypatch, tmp_path):
     """The same row a pass leaves, through the same sink, and back."""
     from beeverforge.onboarding.spend import Spend
 
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
     Spend(registered.name, "acme/api").note(metered.RESULT)
 

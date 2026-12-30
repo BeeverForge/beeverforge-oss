@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.the_checkout_stays_clean import the_guard_for
 from tests.the_runners_trust import CHECKOUT_ROOT, the_runners_trust_in_the_checkout
 from tests.the_tree_read_once import forget as forget_the_trees
 
@@ -271,6 +272,9 @@ def operators_ambient_environment() -> dict[str, str]:
 def ambient_digest(value: str) -> str:
     """The digest `operators_ambient_environment` holds for `value`, to compare against."""
     return _digest(value)
+
+
+_a_test_leaves_no_metrics_store_in_the_checkout = the_guard_for(CHECKOUT_ROOT)
 
 
 @pytest.fixture(autouse=True)
