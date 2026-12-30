@@ -119,7 +119,9 @@ _GOES_ON = re.compile(r"\|\|\s*(?:true|:)(?=\s|$|;)", re.IGNORECASE)
 #: A failing exit as the very next command, with nothing after it on the line but what closes the
 #: block it is in. Not a `return` (it ends a function, and what its caller does the line does not
 #: say), not `exit 1 | tee log` (it ends one side of a pipe), not `exit 1)` (it ends a subshell).
-_THEN_FAILS = re.compile(r"\s*;\s*exit\s+[1-9]\d*\s*(?:;\s*|\bfi\b\s*|\bdone\b\s*|\}\s*)*$")
+#: The code is 1 to 255: a shell keeps the low eight bits, so `exit 256` ends green.
+_THEN_FAILS = re.compile(r"\s*;\s*exit\s+(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d?)\s*"
+                         r"(?:;\s*|\bfi\b\s*|\bdone\b\s*|\}\s*)*$")
 #: Options that leave tests out of a run, on a command line or in the options a config gives it.
 _LEFT_OUT = re.compile(r"(--ignore(?:-glob)?[= ]\S+|--deselect[= ]\S+|-k\s+[\"']?not\b[^\"'\n]*)")
 #: A test told not to run, in the frameworks a project's tests are written with.

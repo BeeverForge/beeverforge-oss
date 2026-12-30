@@ -43,6 +43,7 @@ def _said(removed: list[str], added: list[str], path: str = PIPELINE) -> list[st
      ["          docker logs app-backend || :; exit 2"]),
     ("after a substitution that is closed", [],
      ["          docker logs $(cat name.txt) || true; exit 1"]),
+    ("with the last code a shell keeps", [], ["          docker logs app-backend || true; exit 255"]),
 ])
 def test_a_command_told_to_go_on_before_a_failing_exit_is_not_named(name, removed, added):
     assert _said(removed, added) == [], name
@@ -81,6 +82,10 @@ def test_a_command_told_to_go_on_before_a_failing_exit_is_not_named(name, remove
      ["          run() { pytest -q || true; return 1; }"]),
     ("an exit that ends well", [], ["          pytest -q || true; exit 0"]),
     ("an exit with a code the line does not show", [], ["          pytest -q || true; exit $rc"]),
+    ("an exit with a code a shell wraps to a green end", [],
+     ["          pytest -q || true; exit 256"]),
+    ("an exit with a longer code that wraps the same way", [],
+     ["          pytest -q || true; exit 1024"]),
     # the exit is not what comes next, or something comes after it
     ("a failing exit that is not the next command", [],
      ["          pytest -q || true; echo done; exit 1"]),
