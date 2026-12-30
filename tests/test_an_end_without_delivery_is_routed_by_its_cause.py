@@ -1129,6 +1129,33 @@ def test_the_operators_command_ends_a_park_as_the_cause_the_park_declared(
     assert stamped["cause"] == refinement.NO_REASON
 
 
+def test_the_operators_command_tells_no_credential_the_parks_note_quotes(
+        deployment, asked, monkeypatch, caplog):
+    """The note goes on the card, in its record, to the product owner and in the answer: read back
+    from each."""
+    from beeverforge import actions
+    from tests.test_the_action_layer import _AsyncReturns
+
+    secret = "Sw0rdfish-for-the-forge"
+    note = f"nothing was changed: https://deploy:{secret}@forge.example/acme/shop.git was refused"
+    ref = _queued(deployment)
+    _tracker(deployment).set_state(ref, JobState.NEEDS_REFINEMENT)
+    parked = _ParkedEngine(ref, {
+        "kind": "impediment", "state": "needs_refinement", "note": note, "decision": None,
+        "parked_at": "2026-12-08T10:00:00+00:00", "refinement_finding": None})
+    monkeypatch.setattr("beeverforge.runtime.temporal.view.connect",
+                        lambda: _AsyncReturns(parked))
+
+    done = asyncio.run(actions.perform("end_refinement_parks",
+                                       by=actions.Actor(id="cli", via="cli", admin=True)))
+
+    [ended], [stamped] = done.data["ended"], _ended(deployment, ref)
+    told = [str(done.data), done.message, json.dumps(stamped), str(asked),
+            *_comments(deployment, ref), caplog.text]
+    assert [said for said in told if secret in said] == []
+    assert "[credential withheld]" in ended["finding"] and "[credential withheld]" in str(stamped)
+
+
 def test_a_park_about_the_run_is_never_ended_as_a_refinement_by_the_operators_command(
         deployment, asked, monkeypatch):
     """A park that only CARRIES the needs-refinement state while its declared cause is the

@@ -127,8 +127,14 @@ def describe_whole(exc: BaseException, *, limit: int = 4000) -> str:
     return its_end(type(exc).__name__, limit)
 
 
-def its_end(text: str, limit: int) -> str:
-    """`text` bounded to `limit`, the END kept, cut at a line start.
+#: What stands for the dropped start of a tool's words INSIDE an error, where a "…" alone could be
+#: the tool's own. Whoever says whether a failure is whole looks for it (`view._the_reason`).
+START_CUT = "…[its start was dropped]"
+
+
+def its_end(text: str, limit: int, *, mark: str = "…") -> str:
+    """`text` bounded to `limit`, the END kept, cut at a line start, with `mark` where the start
+    was.
 
     The cut can fall inside a credential (`https://user:SECRET@host`, a token) or right after the
     label that names it (`Bearer |value`, `password: |value`, where the space is not a clean
@@ -151,7 +157,7 @@ def its_end(text: str, limit: int) -> str:
             while drop < len(words) and _ends_in_a_label(before + kept[:words[drop - 1].end()]):
                 drop += 1
             kept = kept[words[drop].start():] if drop < len(words) else ""
-    return "…" + kept.lstrip()
+    return mark + kept.lstrip()
 
 
 _LABEL = re.compile(r"(?i)(?:bearer|basic|digest|negotiate|token|password|passwd|secret|key"

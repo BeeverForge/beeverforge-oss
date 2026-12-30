@@ -379,19 +379,31 @@ per acceptance criterion of the card is on the pull request, not in these record
 
 **Why a job failed, whole.** A job that failed past its retries is held with a note that quotes the
 first 150 characters of the error, cut between two words and ended with `…`. That note is what the
-job list and the inbox carry. `GET /api/v1/jobs/{project}/{issue}/detail` gives the rest, in two
-fields at the top of the body, the same for a job that is held and for one that ended:
+job list, the inbox, the attention list and the event streams carry.
+`GET /api/v1/jobs/{project}/{issue}/detail` gives the rest, in two fields at the top of the body,
+the same for a job that is held and for one that ended:
 
 - `failure`: the whole text, with its line breaks, or `null` for a job that did not fail this way,
-  whose note is all there is. Every credential the platform recognises is shown as
-  `[credential withheld]`, in `failure` and in the note and `why` beside it. That covers the
-  secrets this deployment holds and text shaped like one (a token by its prefix, a password in an
-  address, an `Authorization` header, a value under a name like `password`); a secret of somebody
-  else's with no such shape is not recognised.
-- `failure_cut`: `true` when the text was longer than the 6,000 characters that are kept. Its end is
-  kept, where a tool puts its reason, and `failure` begins with `…`.
+  whose note is all there is. A job that was cancelled or terminated, or that the engine ended at
+  its time limit, is one of those.
+- `failure_cut`: `true` when some of the text was dropped. Its end is kept, where a tool puts its
+  reason. A text past 6,000 characters begins with `…`; what docker or git said past 4,000 has
+  `…[its start was dropped]` where its start was. A `…` that the tool wrote itself is not a cut. An
+  output that was shortened before it became the error, such as a setup command's, is not counted.
 
-Both are absent when the job did not answer (`unread: true`), and from an older deployment.
+Both are absent where nothing could be read to say it: the job did not answer (`unread: true`), the
+engine did not give what a closed job ended on, or the body is an `error`. An older deployment sends
+neither.
+
+Every credential the platform recognises is shown as `[credential withheld]`, in `failure`, in the
+note, in the question a job asks and in every value of its stop's `data`, wherever they are given:
+in these reads, in `GET /api/v1/decisions` and `GET /api/v1/coordinator/messages`, in what the
+factory writes of the stop on the card, in its record, in the job's journal and in the channel, and
+in what it asks the Tech Lead's model about it. That covers the secrets this deployment holds and
+text shaped like one (a token by its prefix, a password in an address, an `Authorization` header, a
+value under a name like `password`); a secret of somebody else's with no such shape is not
+recognised. A word that a cut ended is withheld when it may be the front of a credential, so what is
+written on the card can also lose the host of an address that was cut before its path.
 
 **The project's guidelines.** `GET /api/v1/product/{project}/guidelines` answers the documents the
 project's manifest names in `docs.guidelines`, in its order, as the head of the project's base

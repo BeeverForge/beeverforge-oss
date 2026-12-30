@@ -320,9 +320,12 @@ class JobDetailRead(ReadModel):
 
     `failure` is the whole text a job that failed past its retries failed with, held or ended, with
     every credential in it shown as `[credential withheld]`; the note and `why` quote its beginning.
-    `null` where the job has none: its note is then all there is. At most 6,000 characters are kept,
-    the end of a longer text, cut between two lines or two words: `failure_cut` is then `true`, and
-    `failure` begins with `…`. Both are absent when the job did not answer (`unread`)."""
+    `null` where the job has none, as one that was cancelled or that the engine ended: its note is
+    then all there is. `failure_cut` is `true` when some of the text was dropped. At most 6,000
+    characters are kept, the end of a longer text, which then begins with `…`; what docker or git
+    said past 4,000 has `…[its start was dropped]` where its start was. Both are absent where
+    nothing could be read to say it: the job did not answer (`unread`), the engine did not give what
+    a closed job ended on, or the body is an `error`."""
 
     connected: bool | None = None
     error: str | None = None

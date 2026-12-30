@@ -82,7 +82,7 @@ from beeverforge.adapters.sandbox.stopping import (
     own_group,
 )
 from beeverforge.observability import logs
-from beeverforge.util.causes import its_end
+from beeverforge.util.causes import START_CUT, its_end
 
 log = logging.getLogger("beeverforge.sandbox.container")
 
@@ -157,6 +157,12 @@ SAID_MAX = 4000
 _PULL_TIMEOUT = 900
 
 
+def _in_its_words(said: str) -> str:
+    """What docker or git said, as an error of the box quotes it: `SAID_MAX` characters, the end
+    kept, and the start that was dropped marked where it was."""
+    return its_end(said, SAID_MAX, mark=f"{START_CUT} ")
+
+
 def _host(cmd: list[str], timeout: int = _HOST_TIMEOUT,
           env: dict[str, str] | None = None) -> tuple[int, str]:
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
@@ -206,7 +212,7 @@ def _unread(out: str, served: Sequence[str], what: str) -> RuntimeError:
         return gitowner.Refused(what, "git said nothing more")
     if served:
         return gitowner.Refused(words, detail=what)
-    return RuntimeError(f"{what}: {its_end(words, SAID_MAX)}")
+    return RuntimeError(f"{what}: {_in_its_words(words)}")
 
 
 def _served_by_its_owner(remote_url: str | None,
@@ -879,7 +885,7 @@ class ContainerSandbox(SandboxAdapter):
         if not pulled:
             raise RuntimeError(
                 f"the pull of the box image {self.image!r}{whose} did not finish, so no work "
-                f"began: {its_end(_redact(said), SAID_MAX)} — check that the daemon answers, that "
+                f"began: {_in_its_words(_redact(said))} — check that the daemon answers, that "
                 "the image exists and that this login may read it, then resume.")
 
     def _passthrough(self) -> dict[str, str]:
@@ -1093,7 +1099,7 @@ class ContainerSandbox(SandboxAdapter):
             # SOMEBODY ELSE'S container: another client's checkout, cache and network.
             raise RuntimeError(
                 f"could not start the box {cname!r} (docker run exited {rc}): "
-                f"{its_end(out, SAID_MAX)}"
+                f"{_in_its_words(out)}"
                 + _NO_INIT_BINARY * any(w in out for w in ("init binary", "catatonit")))
         # A PROJECT THAT CHOSE THE MACHINE'S IDENTITY IS HANDED A TOKEN AND NOT THE IDENTITY
         # (#1236): the box is cut off from the metadata endpoint before anything runs in it, and

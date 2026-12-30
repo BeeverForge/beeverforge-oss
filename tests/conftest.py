@@ -797,6 +797,18 @@ def _a_job_list_does_not_outlive_its_test() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _a_note_told_does_not_outlive_its_test() -> None:
+    """Clear what `beeverforge/runtime/told_note.py` told of each note: it is kept by its text, and
+    the secrets it was cleaned of are the environment of the test that asked first. A tree without
+    the module (a red-first run) has nothing to clear."""
+    try:
+        from beeverforge.runtime import told_note as _told_note
+    except ImportError:
+        return
+    _told_note._told.clear()
+
+
+@pytest.fixture(autouse=True)
 def _a_readiness_answer_does_not_outlive_its_test() -> None:
     """Clear `beeverforge/observability/health.py`'s kept answers, the questions in flight and
     the verdicts its log already said (#681) — the floor's memos' shape, one module over, and the
