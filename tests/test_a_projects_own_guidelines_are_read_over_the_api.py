@@ -403,6 +403,21 @@ def test_a_link_that_stays_inside_the_repository_is_followed(served):
     assert served.said()["guidelines"] == [_entry("docs/also.txt", "the house rule\n")]
 
 
+def test_a_parent_step_after_a_directory_link_uses_the_target_directory(served):
+    path = "docs/current/../HOUSE"
+    (served.repo / "docs/current").symlink_to("../versions/v2", target_is_directory=True)
+    _commit(served.repo, {
+        "versions/v2/README": "current version",
+        "versions/HOUSE": "the rule for all versions",
+        "docs/HOUSE": "a different rule",
+        ".beeverforge/project.yaml": _manifest([path, "docs/style.md"]),
+    })
+
+    assert served.said()["guidelines"] == [
+        _entry(path, "the rule for all versions"), _entry("docs/style.md", STYLE),
+    ]
+
+
 # ── how large ────────────────────────────────────────────────────────────────────────────────────
 
 def test_a_document_past_the_bound_is_named_with_its_size_and_not_sent(served):
