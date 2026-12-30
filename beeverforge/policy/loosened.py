@@ -24,9 +24,8 @@ WHAT COUNTS, each said as one sentence that names the file and exactly what move
     maximum raised (`max-complexity`, `line-length`), a strict switch turned off, a lenient one on;
   * a check tool's version moves back, or the tool leaves every dependency file the change edits;
   * a CI step that runs a check is removed, or a step is made non-blocking (`continue-on-error`,
-    `continueOnError`, `allow_failure`, `|| true`). Two things are not that: a command the removed
-    lines already told to fail softly, the same command and as softly, on a line the change
-    rewrites or moves; and one whose very next command is a failing exit that ends the step
+    `continueOnError`, `allow_failure`, `|| true`). One line is not that: a command told to go on
+    that is followed at once by a failing exit, which ends the step red whatever the command did
     (`docker logs app || true; exit 1`).
 
 WHATEVER THE MERGE POLICY, a change that loosens goes to a person who is told exactly this
@@ -38,7 +37,6 @@ PURE: a unified diff in, sentences out. What it cannot read it does not claim.
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass, field
 
 #: How many sentences a change's account carries; the rest are counted.
@@ -115,15 +113,9 @@ _OFF = re.compile(r"""^["']?([@\w./-]+)["']?\s*[:=]\s*\[?\s*["']?(off|none|silen
 #: A step told to fail softly, wherever it is written.
 _SOFT = re.compile(r"(?:continue-on-error|continueOnError|allow_failure)\s*:\s*true\b|"
                    r"\|\|\s*(?:true|exit 0|:)(?:\s|$|;)|(?:^|\s)set \+e\b", re.IGNORECASE)
-#: …a COMMAND told so in a shell line (`<command> || true`): the one softness that belongs to a
-#: command and not to the step, so it can be read for which command it is and what follows it.
-_SOFT_COMMAND = re.compile(r"\|\|\s*(?:true|exit 0|:)(?=\s|$|;)", re.IGNORECASE)
-#: What YAML writes before the command of a line (`- script: `), and a word the shell puts there.
-_YAML_FIRST = re.compile(r"\s*(?:-\s+)?(?:[\w-]+:\s+)?")
-_A_WORD_FIRST = re.compile(r"^\s*(?:then|do|else)\s+")
-#: What no command begins with: the word or the sign that closes a block of commands (what is told
-#: to fail softly is then the block, which the line does not show), or an option of a command.
-_NOT_A_BEGINNING = re.compile(r"(?:fi|done|esac)\b|[)}\-]")
+#: …a COMMAND told to go on when it fails (`<command> || true`): the one softness that belongs
+#: to a command and not to the step. `|| exit 0` is not one: it ends the whole step green there.
+_GOES_ON = re.compile(r"\|\|\s*(?:true|:)(?=\s|$|;)", re.IGNORECASE)
 #: A failing exit as the very next command, with nothing after it on the line but what closes the
 #: block it is in. Not a `return` (it ends a function, and what its caller does the line does not
 #: say), not `exit 1 | tee log` (it ends one side of a pipe), not `exit 1)` (it ends a subshell).
@@ -340,20 +332,13 @@ def _tools(files: list[_File]) -> list[Loosened]:
     return out
 
 
-def _begins(text: str, end: int) -> tuple[int, bool]:
-    """Where the command that ends at `end` of a shell line begins, and whether an exit after it
-    would end the step and not a subshell only — `(-1, False)` when `end` is inside a quoted text.
-
-    READ AS A SHELL READS IT, left to right: a quoted text and a closed `$(…)`, `${…}`, `(…)`
-    belong to the command they sit in, so a `;` or a `{` inside one begins nothing. Cut at the last
-    bracket, `rm -rf ${DIR}` and `npm test --prefix ${DIR}` were one command, `DIR}`.
-
-    THE COMMAND IS THE WHOLE LIST. In `make lint && pytest -q || true` it is both that may now
-    fail, so only a `;` begins another: `&&` and `||` join what the softness is told of."""
-    begins = [_YAML_FIRST.match(text).end()]    # of the line, then of each `(` or `{` still open
+def _in_the_open(text: str, end: int) -> bool:
+    """Whether what is written at `end` of a shell line is a command of the step's own shell: not
+    inside a quoted text, nor inside a `(…)` or `$(…)` opened on the line, where an exit ends a
+    subshell only. Read left to right as a shell reads it, so a closed one opens nothing."""
     opened = ""
     quote = ""
-    i = begins[0]
+    i = 0
     while i < end:
         c = text[i]
         if quote:
@@ -366,81 +351,45 @@ def _begins(text: str, end: int) -> tuple[int, bool]:
         elif c in "'\"`":
             quote = c
         elif c in "({":
-            begins.append(i + 1)
             opened += c
         elif c in ")}" and opened:
-            begins.pop()
             opened = opened[:-1]
-        elif c == ";":
-            begins[-1] = i + 1
         i += 1
-    return (-1, False) if quote else (begins[-1], "(" not in opened)
+    return not quote and "(" not in opened
 
 
-def _softened(text: str, carried: bool = False) -> list[tuple[str, bool]]:
-    """The commands a shell line tells to fail softly — `(command, fails_anyway)`.
+def _fails_anyway(text: str) -> bool:
+    """Whether a line's ONE softness is a command told to go on, followed at once by a failing
+    exit that ends the step.
 
-    `command` is "" when the line does not show which one it is: the line carries on the one
-    before it (`carried`), the mark is inside a quoted text, or what stands before it closes a
-    block of commands or is an option. Such a one is nobody's twin.
-
-    `fails_anyway`: the very next command is a failing exit that ends the step, so the softness
-    only keeps that command (a log printed on the way out) from hiding the failure."""
-    out: list[tuple[str, bool]] = []
-    for found in _SOFT_COMMAND.finditer(text):
-        begin, ends_the_step = (-1, False) if carried else _begins(text, found.start())
-        if begin < 0:
-            out.append(("", False))
-            continue
-        command = " ".join(_A_WORD_FIRST.sub("", text[begin:found.start()]).split())
-        out.append(("" if _NOT_A_BEGINNING.match(command) else command,
-                    ends_the_step and _THEN_FAILS.match(text, found.end()) is not None))
-    return out
-
-
-def _side(f: _File, sign: str) -> list[tuple[str, bool]]:
-    """The lines a change wrote (`+`) or took out (`-`), each with whether the line before it on
-    that side ends in a backslash: the line then carries on a command it does not show."""
-    out: list[tuple[str, bool]] = []
-    for hunk in f.hunks:
-        carried = False
-        for s, text in hunk:
-            if s in (sign, " "):
-                if s == sign:
-                    out.append((text, carried))
-                carried = text.rstrip().endswith("\\")
-    return out
+    The softness then only keeps that command (a log printed on the way out) from hiding the
+    failure: the step is red whatever the command did. READ STRICTLY, since it is of a line the
+    change writes: one such command and no other softness on the line, the exit the very next
+    command, and nothing after it but what closes its block."""
+    marks = list(_GOES_ON.finditer(text))
+    if len(marks) != 1 or _SOFT.search(_GOES_ON.sub(" ", text)):
+        return False
+    return (_in_the_open(text, marks[0].start())
+            and _THEN_FAILS.match(text, marks[0].end()) is not None)
 
 
 def _made_soft(f: _File) -> list[str]:
-    """The added lines of a pipeline that make a step non-blocking.
+    """The added lines of a pipeline that make a step non-blocking: every one that holds a
+    softness, but a line that fails anyway (`_fails_anyway`).
 
-    WHAT THE FILE ALREADY SAID IS NOT WHAT THE CHANGE ADDS. A softened command is counted once for
-    each time the change has it MORE than the lines it removes had, the same command: a line
-    rewritten or moved around `docker logs app || true` softens nothing new.
-
-    AS SOFTLY. A removed softness that failed anyway (`…|| true; exit 1`) is twin to none: taking
-    the exit away and keeping the `|| true` is the step made non-blocking, and is named.
-
-    A step's own switch (`continueOnError: true`, `set +e`) is always counted: a diff does not say
-    whose step it is."""
-    had = Counter(command for text, carried in _side(f, "-") if not _comment(text)
-                  for command, fails_anyway in _softened(text, carried)
-                  if command and not fails_anyway)
+    A line that carries on the one before it (a backslash) is not read for that: it does not show
+    what it is part of. Nor is anything taken from the lines a change removes: a softness the file
+    had before, on a line the change rewrites, is named as it always was."""
     out: list[str] = []
-    for text, carried in _side(f, "+"):
-        if _comment(text) or not _SOFT.search(text):
-            continue
-        new = False
-        for command, fails_anyway in _softened(text, carried):
-            if fails_anyway:
+    for hunk in f.hunks:
+        carried = False
+        for sign, text in hunk:
+            if sign not in "+ ":
                 continue
-            if had[command] > 0:
-                had[command] -= 1
-            else:
-                new = True
-        if new or _SOFT.search(_SOFT_COMMAND.sub(" ", text)):
-            out.append(text)
+            if (sign == "+" and not _comment(text) and _SOFT.search(text)
+                    and (carried or not _fails_anyway(text))):
+                out.append(text)
+            carried = text.rstrip().endswith("\\")
     return out
 
 
