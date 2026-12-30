@@ -38,6 +38,12 @@ guide for a screen of one's own.
 | the `beeverforge_token` cookie (`__Host-beeverforge_token` when the panel is served over TLS) | a browser on the API's own origin |
 | `?token=<credential>` | an `EventSource`, which cannot set a header |
 
+**Put a credential in an address only where neither of the others can be sent.** An address is kept
+where a header is not: by a proxy's log, a browser's history, a page's `Referer`. The core's own log
+writes `token=***` in its place, and the same for what an invitation's link, a sign-in on its way
+back and a preview's link carry; what stands in front of the core writes what it likes. On the API's
+own origin the browser sends the cookie with an `EventSource` and a WebSocket by itself.
+
 **Nothing configured means open.** With no credential configured on the deployment
 (`BEEVERFORGE_PANEL_TOKEN(S)`, `BEEVERFORGE_PRODUCT_TOKEN(S)`, `BEEVERFORGE_BOARD_TOKEN(S)`, an
 identity provider) every route
