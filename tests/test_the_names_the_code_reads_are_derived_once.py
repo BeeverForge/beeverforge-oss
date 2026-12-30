@@ -162,3 +162,40 @@ def test_an_image_is_built_with_the_answer(image, installed, tmp_path):
                    env=kept | {"PATH": f"{tools}:{kept['PATH']}", "PYTHONPATH": str(tmp_path)})
     assert installed.ask()[1] == 0
     assert installed.record().stat().st_mode & 0o777 == 0o644, "built by root, read by anybody"
+
+
+def test_a_call_can_precede_the_module_that_reads_its_key(installed):
+    (installed.package / "caller.py").write_text(
+        'from .reader import read_key\n'
+        'KEY = "ACME_CALLER_KEY"\n'
+        'read_key(KEY)\n'
+        'read_key("ACME_LITERAL_KEY")\n'
+        'print("ACME_NOT_READ")\n')
+    installed.reader.write_text(
+        'import os\n'
+        'KEY = "ACME_OTHER_KEY"\n'
+        'def read_key(key):\n'
+        '    return os.getenv(key)\n')
+    names, _ = installed.ask()
+    assert {"ACME_CALLER_KEY", "ACME_LITERAL_KEY"} <= set(names)
+    assert {"ACME_NOT_READ", "ACME_OTHER_KEY"}.isdisjoint(names)
+
+
+def test_deriving_names_releases_earlier_trees_before_parsing_the_last_module(installed):
+    # Count live trees instead of imposing a memory limit specific to one interpreter.
+    live = installed.run("""
+import ast, gc, weakref
+from beeverforge import environ
+parse = ast.parse
+trees = weakref.WeakSet()
+def observe(*args, **kwargs):
+    tree = parse(*args, **kwargs)
+    trees.add(tree)
+    gc.collect()
+    print(len(trees))
+    return tree
+ast.parse = observe
+environ.names_read()
+""")
+    counts = [int(line) for line in live.splitlines()]
+    assert len(counts) == 4 and counts[-1] < len(counts)
