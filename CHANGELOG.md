@@ -7,6 +7,70 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.4.5 (2026-12-30)
+
+### Fixes
+
+- A job kept from before a project moved tracker, whose reference cannot name a ticket of the present one (a number asked of Jira), is told apart from a ticket that could not be read: it is logged once per process and reference, without a traceback, and it leaves the attention list instead of staying as open work (#1741).
+- A listing of a shared board's card claims on GitHub reads each claim's tag once, from the tag object the listing already names, and reads up to eight together, so the doctor's claims line no longer grows one claim after another (#1746).
+- A box proof of a project registered by a clone URL starts from the manifest's base branch read from the forge, as a job does, instead of failing when that branch is not the repository's default branch (#1747).
+- A test no longer leaves `beeverforge-metrics.db` in the checkout: the onboarding cost test keeps its store in its own temporary directory, a guard fails any test that leaves one, and `.gitignore` covers the default name (#1748).
+- The board's Done window, read as every delivered card, says how many delivered cards the project's current tracker does not hold, and that they were delivered before its tracker changed, instead of counting them with no way to reach them. A read that could not see every closed card says no such number, and a card the tracker still holds is never counted in it, on the floor's board and on the product area's (#1749).
+- The product role is handed a card's comments up to 3,000 characters each, and when a comment is longer, or older comments are left out, a line says how many characters or comments and where to read them on the card, instead of cutting a person's words with no mark (#1751).
+- A knowledge map's manifest is kept within the size its reader accepts (the gaps that do not fit go to `okf.gaps-<n>.yaml` beside it, none dropped), a manifest already over that size is read and written back split, and the operators are told, once with the reason, when a refresh cannot renew the descriptions (#1752).
+- A pytest run an agent starts with workers is no longer refused in the box when the project's own conftest deletes every BEEVERFORGE_ variable: a worker is part of the run that started it, the run's mark is set again before the workers start, and a test's own pytest is bounded as before. The core's test isolation keeps the names the platform sets in a box (#1753).
+- **A file the product role files while it answers is no longer read out in the chat.** The reading the platform makes of the file (its summary and decisions, as raw text) appeared in the chat as the role's own words. It is kept with the document as before, and only the role's own answer is shown as it is written (#1756).
+- **A file attached to a message reaches the product role only when the message is sent.** Until then it is its person's alone: it is not listed with the conversation's files, no turn is handed it and the role cannot file it, and removing it erases it. A file attached and never sent is erased after 24 hours, or the time set in `BEEVERFORGE_ATTACHMENT_DRAFT_HOURS` (#1757).
+
+### Security
+
+- **A job's note no longer shows a credential.** A job that fails is held with a note that quotes the start of the error, and a tool that fails can print its own command line, with a token or the password of an address in it. Only the job's own page withheld it (#1754).
+
+  - The note was shown as it was written in the job list, the inbox, the attention list and the live streams, to whoever may read the project's jobs. It was also written on the card, in the card's record and in the job's journal, and sent to the project's channel.
+  - It now reads `[credential withheld]` in all of them, also where the note was cut in the middle of a credential.
+  - The same holds for the details a stop carries beside its note, such as the question it asks: in those reads, in the card's record and in what the Tech Lead's model is asked.
+  - **What to do:** what was already written stays as it is. Read what the factory wrote on the cards whose job failed past its retries or whose pull request could not be opened, and in the channel. If a credential is there, replace it at whoever issued it, and then delete the message.
+  - A job's detail also says `failure_cut: true` when the start of what docker or git said was dropped, and `failure: null` for a job that was cancelled or that the engine ended.
+- **The core's log no longer holds a credential that a request carried in its address.** The core wrote the address of every request and socket whole, so a credential sent as `?token=` was in its log in the clear. The panel opened its live stream that way, so on a deployment with sign-in the log of an earlier version can hold the credential of everybody who opened the panel. It is now written `token=***`, in both log formats, with the rest of the line as it was. What an invitation's link, a sign-in on its way back and a preview's link carry is left out the same way, and so are the `Cookie` and `Authorization` headers that `BEEVERFORGE_LOG_LEVEL=DEBUG` writes (#1758).
+
+  The upgrade does not clean lines already written, and a credential in one is good until it ends. After upgrading:
+  - Look at who can read the core's log, and at every place it is sent to or copied (a log store, a backup, a support bundle). Delete what was kept, or limit who reads it.
+  - Replace every credential set in `BEEVERFORGE_PANEL_TOKEN(S)`, `BEEVERFORGE_PRODUCT_TOKEN(S)`, `BEEVERFORGE_BOARD_TOKEN(S)` and `BEEVERFORGE_PRODUCER_TOKENS`, and start the core and the worker again.
+  - End the sessions of people registered by invitation, which last 30 days: `beeverforge people list` names them, `beeverforge people revoke <id>` ends every session a person holds and takes their registration off, and `beeverforge people invite <id>`, with the same options as before, lets them back in. Signing out ends that browser's session alone. The last person registered is not revoked while none of the variables above is set.
+  - With `BEEVERFORGE_IDENTITY=oidc` there is no session in the core to end: a credential is the identity provider's token and is good until it expires, which the provider's settings decide.
+  - If a proxy of your own stands in front of the panel or the core, have its log leave the query out too.
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.4
+
+No pull request merged since v0.4.4 closes an issue of this repository.
+
+### Merged since v0.4.4
+
+- #1744 After a project moves from GitHub issues to Jira, its old jobs are asked of Jira by number every minute and stay listed for ever
+- #1746 The doctor reads a shared board's card claims together, each tag once
+- #1747 A box proof fails when the manifest's base branch is not the repository's default branch
+- #1750 A test leaves beeverforge-metrics.db in the checkout, and a card built after it commits the file
+- #1749 The board's Done window counts the cards a project delivered under its earlier tracker but cannot list them
+- #1751 People's words reach the roles cut with no mark: a card's comments at 600 characters, the conversation behind a requirement at its last 3,500, and three more (a) [auto-split of #BOSS-95]
+- #1752 A knowledge map stops being renewed once its own manifest passes the size the reader accepts, and nobody is told
+- #1754 The note of a held or ended job carries no credential, wherever it is read
+- #1756 The reading of a file the product role files while it answers is shown in the chat as the role's own words
+- #1757 A file attached in the chat reaches the product role before the person sends the message
+- #1758 The core's log names no credential that a request carried in its address
+- #1753 An agent's own test run with workers is refused in the box when the project's conftest clears BEEVERFORGE_ variables
+
 ## 0.4.4 (2026-12-30)
 
 ### New behaviour
