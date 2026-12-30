@@ -24,6 +24,7 @@ file (`scoped_tests.py`, copied beside this one).
 from __future__ import annotations
 
 import os
+import signal
 import sys
 import threading
 
@@ -146,6 +147,30 @@ def _selects(config) -> bool:
                 or any("::" in a or os.path.isfile(a) for a in config.option.file_or_dir))
 
 
+def _descendants() -> list[int]:
+    """Every process this one started and still has, from the process table: a test's own pytest
+    is one, and ending only this process would leave it running past the cap."""
+    children: dict[int, list[int]] = {}
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/stat") as stat:
+                    parent = int(stat.read().rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                continue  # gone while read, or not readable: not ours to end
+            children.setdefault(parent, []).append(int(entry))
+    except OSError:
+        return []  # no process table here: the process ends alone, as it did
+    found, queue = [], [os.getpid()]
+    while queue:
+        for child in children.get(queue.pop(), []):
+            found.append(child)
+            queue.append(child)
+    return found
+
+
 def _end(held, seconds: float, stderr: int) -> None:
     """This run has had its time. By the process on itself: the main thread may be inside a test
     that never returns, so nothing can be asked of it. Its workers end by themselves when it is
@@ -154,6 +179,11 @@ def _end(held, seconds: float, stderr: int) -> None:
                       f"Run fewer tests at a time: name the test files your change touches.\n"
                       ).encode())
     _let_go(held)
+    for pid in _descendants():
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass  # ended already
     os._exit(ENDED)
 
 
@@ -205,6 +235,16 @@ def _let_go(held) -> None:
 def pytest_cmdline_main(config):
     if config.option.tests_for:
         _choose_the_tests(config)  # in a worker too, which is handed the command line as it was
+    if hasattr(config, "workerinput") and os.environ.get(RUNNING):
+        # a worker remembers the mark it was started with: its project's conftest may delete it in
+        # `pytest_configure`, and a test of the worker that starts pytest must still find it
+        _holding[:] = [os.environ[RUNNING]]
+        try:
+            yield
+        finally:
+            os.environ.pop(RUNNING, None)
+            _holding.clear()
+        return
     if (os.environ.get(RUNNING) or hasattr(config, "workerinput")
             or any(getattr(config.option, o, None) for o in _RUNS_NOTHING)):
         yield

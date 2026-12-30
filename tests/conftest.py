@@ -197,7 +197,8 @@ def _is_set_by_the_box(name: str) -> bool:
 
 def _isolate_the_operator(suite_home: Path, workerinput: dict | None = None) -> None:
     """Capture the operator's home and ambient `BEEVERFORGE_*`/`TEMPORAL_*`, then take both away:
-    point `HOME` at a directory of the suite's own and delete every one of those variables. Pin
+    point `HOME` at a directory of the suite's own and delete every one of those variables, except the names the platform sets in a
+    box (`BEEVERFORGE_TEST_*`, `BEEVERFORGE_COMMAND_MARK`, `BEEVERFORGE_JOB_MARK`). Pin
     the locale too (`SUITE_LOCALE`), so a tool's sentence reads the same on every machine.
 
     Called from `pytest_configure`, BEFORE collection — the same window the registry hook below

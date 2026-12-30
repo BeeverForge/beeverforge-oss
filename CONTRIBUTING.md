@@ -51,7 +51,9 @@ never reads or writes the registry named by your `BEEVERFORGE_REGISTRY` or the d
 your home directory. You do not need to unset it. A regression guard runs a known registry writer
 and an import-time writer with a sentinel registry and verifies that the sentinel is unchanged.
 Before collection it also points `HOME` at a directory of its own, deletes every
-`BEEVERFORGE_*`, `TEMPORAL_*` and `OPENFACTORY_*` variable your shell carries, and runs every test
+`BEEVERFORGE_*`, `TEMPORAL_*` and `OPENFACTORY_*` variable your shell carries, except the names the
+platform sets in a box (`BEEVERFORGE_TEST_*`, `BEEVERFORGE_COMMAND_MARK`,
+`BEEVERFORGE_JOB_MARK`), and runs every test
 and every subprocess a test starts under `LC_ALL=C.UTF-8` with `LANGUAGE` cleared, so a tool's
 message reads the same whatever your shell's locale. You do not need to export any of these.
 

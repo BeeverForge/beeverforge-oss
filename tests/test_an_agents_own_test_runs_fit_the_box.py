@@ -18,6 +18,7 @@ import inspect
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -412,18 +413,59 @@ def test_a_test_that_runs_pytest_itself_is_not_refused_when_the_conftest_clears_
 
 
 def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(project, tmp_path):
+    """A test starts a pytest that never ends, in a project whose conftest cleared the variables.
+    The run's cap (8 seconds here) ends the run, and the inner pytest ends with it."""
+    (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
+    (project / "test_hang.py").write_text(
+        "import os, time\n"
+        "def test_hang():\n"
+        "    if not os.environ.get('HANG'):  # the gate's run, after the agent's: nothing to wait for\n"
+        "        return\n"
+        f"    open({str(tmp_path / 'inner-pid')!r}, 'w').write(str(os.getpid()))\n"
+        "    time.sleep(60)\n")
+    (project / "test_0.py").write_text(
+        "import subprocess, sys\n"
+        "def test_it():\n"
+        "    inner = subprocess.Popen([sys.executable, '-m', 'pytest', '-q', 'test_hang.py'],\n"
+        "                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "    inner.wait(timeout=100)\n")
+    _commit(project, "a test that runs a pytest that does not end")
+
+    agent = job_where_the_agent_types(
+        project, tmp_path, f"HANG=1 BEEVERFORGE_TEST_SECONDS=8 {FOCUSED} -n 1 test_0.py")
+
+    assert "ended at its cap of 8 seconds" in agent.out, agent.out
+    assert "has not ended" not in agent.out, agent.out
+    pid = int((tmp_path / "inner-pid").read_text())
+    for _ in range(100):
+        try:  # a process the kernel keeps only for its parent to collect (state Z) has ended
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except OSError:
+            break
+        if state == "Z":
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        pytest.fail("the inner run outlived the run the cap ended")
+
+
+def test_a_test_in_a_worker_that_runs_pytest_is_not_refused_when_the_conftest_clears_them(
+        project, tmp_path):
     (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
     (project / "test_0.py").write_text(
-        "import os\n"
+        "import os, subprocess, sys\n"
         "def test_it():\n"
-        "    # the run's mark is back after the conftest cleared it: the run's timer ends this\n"
-        "    # process and the pytest it starts, which is left alone as a run inside a run\n"
-        "    assert os.environ.get('BEEVERFORGE_TEST_RUN'), dict(os.environ)\n")
-    _commit(project, "a test that runs pytest with workers")
+        "    done = subprocess.run([sys.executable, '-m', 'pytest', '-q', 'test_1.py'],\n"
+        "                          capture_output=True, text=True)\n"
+        "    assert done.returncode == 0, done.stdout + done.stderr\n"
+        "    assert 'has not ended' not in done.stderr\n")
+    _commit(project, "a test that runs pytest, in a worker")
 
-    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} test_0.py")
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 2 test_0.py")
 
     assert agent.rc == 0 and "1 passed" in agent.out, agent.out
+    assert "has not ended" not in agent.out, agent.out
 
 
 def test_a_worker_yields_without_taking_the_lock(tmp_path, monkeypatch):
