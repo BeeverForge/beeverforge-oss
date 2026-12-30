@@ -696,7 +696,8 @@ BVL_AUTHOR = "bvl-beeverforge"
 
 
 def _bvl_review(sha: str, text: str = "1. a test that starts pytest is still refused.") -> str:
-    """The shape of the review's comment on CORE!1752: the marker first, the commit with no colon."""
+    """The review's comment as the card quotes it: the marker on the first line, then the word Commit,
+    the short sha in backticks and no colon (the text of the comment itself is not in this repository)."""
     return (f"{BVL_MARKER}\n## Semantic review: changes requested\n\n"
             f"Commit `{sha[:12]}` · 2 findings\n\n{text}\n")
 
@@ -716,7 +717,7 @@ def _bvl_forge(*comments, login=BVL_AUTHOR):
 def test_a_commit_line_with_no_colon_names_the_head():
     from beeverforge.adapters.forge.base import Published, findings_for_the_head
 
-    for line in (f"Commit `{HEAD[:12]}` · x", f"Commit: `{HEAD[:12]}` · x", f"Commit {HEAD[:12]}"):
+    for line in (f"Commit `{HEAD[:12]}` · x", f"Commit: `{HEAD[:12]}` · x", f"Commit {HEAD[:12]}", f"Commit `{HEAD[:12]}`"):
         got, why = findings_for_the_head(
             [Published(BVL_AUTHOR, f"{BVL_MARKER}\n{line}\nfindings")], marker=BVL_MARKER,
             author=BVL_AUTHOR, head=HEAD, theirs=lambda c: True)
