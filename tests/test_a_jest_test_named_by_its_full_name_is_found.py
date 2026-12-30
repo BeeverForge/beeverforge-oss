@@ -17,7 +17,10 @@ from beeverforge.contracts import AcceptanceCheck, Manifest, ReviewResult, RunRe
 from beeverforge.contracts.handover import in_the_file, look, looked
 from beeverforge.contracts.run import NamedTest, ValidationResult
 from beeverforge.orchestrator import merge_policy
+from tests import the_git_bed
 from tests.a_techlead_session import CLEAR
+
+git_bed = the_git_bed.git_bed
 
 JEST = """\
 describe('Outer group', () => {
@@ -35,18 +38,40 @@ describe('Other group', () => {
 """
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    def git(*args: str) -> None:
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                       cwd=tmp_path, check=True, capture_output=True)
+LAYOUTS = r"""describe('list', () => {
+  it('returns []', () => {});
+  it('calls close()', () => {});
+  it('doesn\'t fail', () => {});
+  it(
+    'has a title on the line after the call',
+    () => {},
+  );
+  describe(
+    "a group named below",
+    () => {
+      it('is inside it', () => {});
+    },
+  );
+});
+"""
 
-    git("init", "-q")
-    (tmp_path / "a.test.js").write_text(JEST)
-    (tmp_path / "plain.test.js").write_text("it('lonely title', () => {});\n")
-    git("add", ".")
-    git("commit", "-q", "-m", "x")
-    return tmp_path
+
+@pytest.fixture
+def repo(git_bed, tmp_path: Path) -> Path:
+    def build(where: Path, env) -> None:
+        def git(*args: str) -> None:
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                           cwd=where, check=True, capture_output=True)
+
+        where.mkdir(parents=True, exist_ok=True)
+        git("init", "-q")
+        (where / "a.test.js").write_text(JEST)
+        (where / "layouts.test.js").write_text(LAYOUTS)
+        (where / "plain.test.js").write_text("it('lonely title', () => {});\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "x")
+
+    return git_bed.copy("jest-titles", tmp_path / "repo", build)
 
 
 def _found(repo: Path, *names: str) -> list[bool]:
@@ -65,6 +90,18 @@ def test_the_name_with_the_describe_titles_joined_by_spaces_is_found(repo):
         "a.test.js::Other group is somewhere else",
         "plain.test.js::lonely title",
     ) == [True, True, True, True]
+
+
+@pytest.mark.parametrize("title", [
+    "returns []", "calls close()", "doesn't fail", "has a title on the line after the call",
+    "a group named below is inside it"])
+def test_a_title_is_found_whatever_it_ends_in_and_however_it_is_laid_out(repo, title):
+    assert _found(repo, f"layouts.test.js::list {title}") == [True]
+
+
+def test_a_title_that_differs_only_in_its_end_is_missing(repo):
+    assert _found(repo, "layouts.test.js::list returns [1]", "layouts.test.js::list calls open()",
+                  "layouts.test.js::list returns") == [False, False, False]
 
 
 def test_a_joined_name_whose_test_title_is_not_in_the_file_is_missing(repo):
