@@ -22,9 +22,11 @@ the product does with what it hears:
 WHERE THE PARTIAL GOES. `partials(sink)` installs the turn's sink for the thread (the worker's,
 `activities._Stages.partial`), and `listening`, which the role's one `_ask` opens around EVERY
 model call of the turn, builds the pipe and installs the listener around the product's answer
-and around nothing else: a judge or a summary has no reader. THE STOP IS LENT TO EVERY CALL
-(`lent`): a person who presses Stop while the turn judges, sums up or breaks a requirement
-down ends that harness too, where it used to run to its end or its timeout.
+and around nothing else: a judge or a summary has no reader. A CALL MADE WHILE THE ANSWER IS
+BEING WRITTEN (a tool of the role's that has a document read) runs inside the answer's listener,
+so every such call is made inside `lent`, which takes the listener away for its block. THE STOP
+IS LENT TO EVERY CALL (`lent`): a person who presses Stop while the turn judges, sums up or
+breaks a requirement down ends that harness too, where it used to run to its end or its timeout.
 `engine.turn` lends it for the whole turn, so a call that does not pass `_ask` (the summary's
 `cards.in_a_room`) is killed the same. With no sink and no stop installed, nothing is
 listened to and the run is what it always was. NOTHING HERE RAISES INTO THE TURN: a partial that
@@ -213,16 +215,16 @@ def unheard() -> Iterator[None]:
 
 @contextlib.contextmanager
 def lent() -> Iterator[None]:
-    """THE TURN'S STOP, LENT TO EVERY MODEL CALL MADE INSIDE THIS BLOCK, whoever makes it: the
-    role's one `_ask`, the card's draft and its judge in a room of their own
-    (`cards.in_a_room`), and a caller written tomorrow. `engine.turn` holds it for the whole
-    turn. The stop alone, no listener: such a run is the command it always was, started in a
-    group the stop can kill."""
+    """A MODEL CALL NOBODY READS: nothing it writes and no tool it opens is told to anyone, and
+    the turn's stop is lent to it. For every call that is not the role's answer, whoever makes it:
+    the role's one `_ask`, the card's draft and its judge in a room of their own
+    (`cards.in_a_room`), a document read while the role files it (`adapters/extract/model.py`),
+    and a caller written tomorrow. `engine.turn` holds it for the whole turn.
+
+    THE LISTENER IS REPLACED, NEVER ONLY LEFT OUT: a call made by a tool of the role's runs while
+    the answer's listener is installed, and would be heard as the answer."""
     halt = stop.current()
-    if halt is None:
-        yield
-        return
-    with live_mod.listening(live_mod.Live(stop=halt.box)):
+    with live_mod.listening(live_mod.Live(stop=halt.box) if halt is not None else None):
         yield
 
 
@@ -231,11 +233,7 @@ def listening(phase: str) -> Iterator[None]:
     """Around one model call of the turn: the turn's stop is lent to the run whatever the call is,
     and the run is listened to when it writes the role's answer and somebody wants its words."""
     sink, halt = _SINK.get(), stop.current()
-    heard = phase == PHASE and _HEARD.get()
-    if halt is None and not (heard and sink is not None):
-        yield
-        return
-    if not heard:
+    if phase != PHASE or not _HEARD.get() or (sink is None and halt is None):
         # A DRAFT, A COMPARISON, A SURVEY: nobody reads its words, and a person's Stop ends it
         # all the same
         with lent():
