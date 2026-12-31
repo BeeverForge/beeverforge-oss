@@ -1724,7 +1724,8 @@
       ],
       "optional": [
         "room",
-        "session"
+        "session",
+        "draft"
       ],
       "refusals": [
         "bad_parameters",
