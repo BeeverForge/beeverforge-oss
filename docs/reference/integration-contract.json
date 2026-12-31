@@ -1,6 +1,6 @@
 {
   "schema": "beeverforge.integration-contract/1",
-  "release": "0.4.7.dev0",
+  "release": "0.4.7",
   "actions": {
     "ack": {
       "required": [
