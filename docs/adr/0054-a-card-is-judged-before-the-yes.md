@@ -840,6 +840,16 @@ files change" broken by that fourth file. Three rules:
   does not allow, and the builder is told so. A test it does name is still looked for.
   The plan a rehearsal hands it creates no test file there either (`rehearsal.verify`).
 
+**Amended 2026-12-31 — a test a later pass renamed.** The hand-over names a test at the head it was
+made on. A later pass may rename that test to the name the card asks for and name nothing in its own
+hand-over: the name handed over before is then not at the head, and the criterion was held as having
+no test while the test its card names was there. Where a test the builder named is not at the head
+and the card itself names ONE test for that criterion (`new test: <file>::<test>`, also written
+`<file>#<test>`) that is at the head, the card's test stands for the missing name and is checked the
+same way: it exists, and a gate that passed runs it. A card that names only a file stands for no
+missing name, because a file would prove every criterion that names it. With neither at the head the
+criterion is held as before, and both names are said.
+
 ## Amended 2026-12-13 (second) — "after the merge" can look inside the run
 
 A criterion proven by `after-merge` was met by the watched run going green, and a green run that
