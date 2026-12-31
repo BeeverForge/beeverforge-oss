@@ -277,23 +277,27 @@ def test_a_leftover_that_will_not_go_parks_the_job_with_the_sentence(git_bed, tm
 # ── a removal the daemon is still doing ─────────────────────────────────────────────────────────
 
 class _Going(_Daemon):
-    """The first `docker rm -f` times out; the second is answered `answer`; the box is gone after
-    `looks` inspections (None: never)."""
+    """The first `slow` tries of `docker rm -f` time out; the next is answered `answer`; the box is
+    gone after `looks` inspections (None: never), each of which fails with `busy` where it is
+    given."""
 
-    def __init__(self, answer: str, looks: int | None = 2) -> None:
-        super().__init__(leftover=True, slow=1)
-        self.answer, self.looks, self.seen = answer, looks, 0
+    def __init__(self, answer: str, looks: int | None = 2, *, slow: int = 1,
+                 busy: str = "") -> None:
+        super().__init__(leftover=True, slow=slow)
+        self.answer, self.looks, self.seen, self.busy = answer, looks, 0, busy
 
     def __call__(self, args, timeout=120, env=None):
-        if args[:3] == ["docker", "rm", "-f"] and self.rm_tries == 1:
+        if args[:3] == ["docker", "rm", "-f"] and self.rm_tries == self.slow:
             self.calls.append(list(args))
             self.rm_tries += 1
             return 1, self.answer
-        if args[:2] == ["docker", "inspect"] and self.rm_tries >= 2:
+        if args[:2] == ["docker", "inspect"] and self.rm_tries > self.slow:
             self.calls.append(list(args))
             self.seen += 1
             gone = self.looks is not None and self.seen > self.looks
-            return (1, "No such object") if gone else (0, "cid\n")
+            if gone:
+                return 1, "No such object"
+            return (1, self.busy) if self.busy else (0, "cid\n")
         return super().__call__(args, timeout, env)
 
 
@@ -311,8 +315,11 @@ def _ticking(box, waits):
     box.clock = lambda: now[0]
 
 
-def test_a_removal_still_in_progress_is_waited_for_and_the_box_starts(monkeypatch):
-    daemon = _Going(_IN_PROGRESS, looks=2)
+@pytest.mark.parametrize("slow", [0, 1], ids=["at-the-first-removal", "at-the-second"])
+@pytest.mark.parametrize("busy", ["", "Cannot connect to the Docker daemon"],
+                         ids=["it-is-there", "the-daemon-cannot-say"])
+def test_a_removal_still_in_progress_is_waited_for_and_the_box_starts(monkeypatch, slow, busy):
+    daemon = _Going(_IN_PROGRESS, looks=2, slow=slow, busy=busy)
     box, waits = _box(daemon, monkeypatch)
     _ticking(box, waits)
 
