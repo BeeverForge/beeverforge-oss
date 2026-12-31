@@ -24,7 +24,9 @@ WHAT COUNTS, each said as one sentence that names the file and exactly what move
     maximum raised (`max-complexity`, `line-length`), a strict switch turned off, a lenient one on;
   * a check tool's version moves back, or the tool leaves every dependency file the change edits;
   * a CI step that runs a check is removed, or a step is made non-blocking (`continue-on-error`,
-    `continueOnError`, `allow_failure`, `|| true`).
+    `continueOnError`, `allow_failure`, `|| true`). One line is not that: a command told to go on
+    that is followed at once by a failing exit, which ends the step red whatever the command did
+    (`docker logs app || true; exit 1`).
 
 WHATEVER THE MERGE POLICY, a change that loosens goes to a person who is told exactly this
 (`merge_policy.should_auto_merge`, `HOLDS_THE_MERGE["checks_loosened"]`, the pull request's body).
@@ -111,6 +113,15 @@ _OFF = re.compile(r"""^["']?([@\w./-]+)["']?\s*[:=]\s*\[?\s*["']?(off|none|silen
 #: A step told to fail softly, wherever it is written.
 _SOFT = re.compile(r"(?:continue-on-error|continueOnError|allow_failure)\s*:\s*true\b|"
                    r"\|\|\s*(?:true|exit 0|:)(?:\s|$|;)|(?:^|\s)set \+e\b", re.IGNORECASE)
+#: …a COMMAND told to go on when it fails (`<command> || true`): the one softness that belongs
+#: to a command and not to the step. `|| exit 0` is not one: it ends the whole step green there.
+_GOES_ON = re.compile(r"\|\|\s*(?:true|:)(?=\s|$|;)", re.IGNORECASE)
+#: A failing exit as the very next command, with nothing after it on the line but what closes the
+#: block it is in. Not a `return` (it ends a function, and what its caller does the line does not
+#: say), not `exit 1 | tee log` (it ends one side of a pipe), not `exit 1)` (it ends a subshell).
+#: The code is 1 to 255: a shell keeps the low eight bits, so `exit 256` ends green.
+_THEN_FAILS = re.compile(r"\s*;\s*exit\s+(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d?)\s*"
+                         r"(?:;\s*|\bfi\b\s*|\bdone\b\s*|\}\s*)*$")
 #: Options that leave tests out of a run, on a command line or in the options a config gives it.
 _LEFT_OUT = re.compile(r"(--ignore(?:-glob)?[= ]\S+|--deselect[= ]\S+|-k\s+[\"']?not\b[^\"'\n]*)")
 #: A test told not to run, in the frameworks a project's tests are written with.
@@ -323,12 +334,72 @@ def _tools(files: list[_File]) -> list[Loosened]:
     return out
 
 
+def _in_the_open(text: str, end: int) -> bool:
+    """Whether what is written at `end` of a shell line is a command of the step's own shell: not
+    inside a quoted text, nor inside a `(…)` or `$(…)` opened on the line, where an exit ends a
+    subshell only. Read left to right as a shell reads it, so a closed one opens nothing."""
+    opened = ""
+    quote = ""
+    i = 0
+    while i < end:
+        c = text[i]
+        if quote:
+            if c == "\\" and quote != "'":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c == "\\":
+            i += 1
+        elif c in "'\"`":
+            quote = c
+        elif c in "({":
+            opened += c
+        elif c in ")}" and opened:
+            opened = opened[:-1]
+        i += 1
+    return not quote and "(" not in opened
+
+
+def _fails_anyway(text: str) -> bool:
+    """Whether a line's ONE softness is a command told to go on, followed at once by a failing
+    exit that ends the step.
+
+    The softness then only keeps that command (a log printed on the way out) from hiding the
+    failure: the step is red whatever the command did. READ STRICTLY, since it is of a line the
+    change writes: one such command and no other softness on the line, the exit the very next
+    command, and nothing after it but what closes its block."""
+    marks = list(_GOES_ON.finditer(text))
+    if len(marks) != 1 or _SOFT.search(_GOES_ON.sub(" ", text)):
+        return False
+    return (_in_the_open(text, marks[0].start())
+            and _THEN_FAILS.match(text, marks[0].end()) is not None)
+
+
+def _made_soft(f: _File) -> list[str]:
+    """The added lines of a pipeline that make a step non-blocking: every one that holds a
+    softness, but a line that fails anyway (`_fails_anyway`).
+
+    A line that carries on the one before it (a backslash) is not read for that: it does not show
+    what it is part of. Nor is anything taken from the lines a change removes: a softness the file
+    had before, on a line the change rewrites, is named as it always was."""
+    out: list[str] = []
+    for hunk in f.hunks:
+        carried = False
+        for sign, text in hunk:
+            if sign not in "+ ":
+                continue
+            if (sign == "+" and not _comment(text) and _SOFT.search(text)
+                    and (carried or not _fails_anyway(text))):
+                out.append(text)
+            carried = text.rstrip().endswith("\\")
+    return out
+
+
 def _pipeline(f: _File) -> list[Loosened]:
     """A CI step that runs a check removed, or a step made non-blocking."""
     out: list[Loosened] = []
-    for text in f.lines("+"):
-        if not _comment(text) and _SOFT.search(text):
-            out.append(Loosened(f.path, f"a step was made non-blocking (`{text.strip()[:80]}`)"))
+    for text in _made_soft(f):
+        out.append(Loosened(f.path, f"a step was made non-blocking (`{text.strip()[:80]}`)"))
     still = {m.group(1) for text in f.lines("+") if not _comment(text)
              for m in _A_CHECK_RUN.finditer(text)}
     gone = dict.fromkeys(m.group(1) for text in f.lines("-") if not _comment(text)
