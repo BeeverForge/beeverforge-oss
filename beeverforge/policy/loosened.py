@@ -18,7 +18,7 @@ WHAT COUNTS, each said as one sentence that names the file and exactly what move
   * an ignore, skip, exclude or disable list gains an entry, in a lint, type, test or coverage
     configuration — `ignore`, `extend-ignore`, `per-file-ignores`, `exclude`, `omit`, `skip`,
     `disable`, `deselect`, and the like — or a test is skipped (`--ignore` in the test options, a
-    skip marker in a test file);
+    skip marker in the code of a test file, not one written in a string or a comment);
   * a rule leaves a `select` or `enable` list, or a rule's severity is turned off;
   * a threshold moves the lenient way: a minimum lowered (`fail_under`, `--cov-fail-under`), a
     maximum raised (`max-complexity`, `line-length`), a strict switch turned off, a lenient one on;
@@ -129,6 +129,28 @@ _SKIP_MARK = re.compile(
     r"@pytest\.mark\.skip(?:if)?\b|\bpytest\.skip\(|@unittest\.skip\w*|\b(?:it|test|describe)\."
     r"skip\(|\bx(?:it|describe|test)\(|@Disabled\b|@Ignore\b|\[(?:Fact|Theory)\([^\]]*Skip\s*=|"
     r"\bt\.Skip(?:Now|f)?\(")
+#: How each language a skip marker is written in opens text that is not code: `text` a string that
+#: closes on the line, `comment`, `unsure` a quote or a comment's end with no beginning or end here.
+_DOUBLE, _SINGLE = r'"(?:\\.|[^"\\])*"', r"'(?:\\.|[^'\\])*'"
+_SLASHES = r"(?P<comment>//.*|/\*.*?(?:\*/|$))"
+_PYTHON = (r'(?P<text>"""(?:\\.|(?!""").)*"""|' r"'{3}(?:\\.|(?!'{3}).)*'{3}|"
+           r'(?!"""|' r"'{3})" rf"(?:{_DOUBLE}|{_SINGLE}))|(?P<comment>#.*)|"
+           r"""(?P<unsure>["'])""")
+_CSHARP = (r'(?P<text>(?P<raw>"{3,}).*?(?P=raw)|(?:@\$?|\$@)"(?:""|[^"])*"|'
+           rf'(?<!@)(?<!@\$)(?!"""){_DOUBLE}|{_SINGLE})|{_SLASHES}|' r"""(?P<unsure>["']|\*/)""")
+_JVM = (rf'(?P<text>"""(?:\\.|(?!""").)*"""|(?!"""){_DOUBLE}|{_SINGLE})|{_SLASHES}|'
+        r"""(?P<unsure>["']|\*/)""")
+_SCRIPT = (rf"(?P<text>{_DOUBLE}|{_SINGLE}|`(?:\\.|[^`\\])*`)|\\.|{_SLASHES}|"
+           r"""(?P<unsure>["'`]|\*/)""")
+_GO = rf"""(?P<text>{_DOUBLE}|{_SINGLE}|`[^`]*`)|{_SLASHES}|(?P<unsure>["'`]|\*/)"""
+#: `{extension: (the reading, the quotes that can stay open over several lines)}`
+_LANGUAGES = {
+    extension: (re.compile(reading), spanning)
+    for extensions, reading, spanning in (
+        ("py", _PYTHON, ('"""', "\'\'\'")), ("cs", _CSHARP, ('"',)),
+        ("java kt", _JVM, ('"""',)), ("js jsx ts tsx mjs cjs mts cts", _SCRIPT, ("`",)),
+        ("go", _GO, ("`",)))
+    for extension in extensions.split()}
 #: `key = value` or `key: value`, as TOML, INI, YAML and JSON write one.
 _KEY = re.compile(r"""^\s*["']?([\w.@/*-]+)["']?\s*[=:](?!:)\s*(.*)$""")
 _SECTION = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+\s*$")
@@ -410,10 +432,45 @@ def _pipeline(f: _File) -> list[Loosened]:
     return out + _left_out(f)
 
 
+def _code(text: str, path: str) -> str:
+    """A line of `path` with what its strings and comments say blanked, their marks kept.
+
+    ONE LINE IS ALL THAT IS READ, so the line comes back WHOLE, everything in it taken for code,
+    where it does not show what is text: a quote or a comment's end left alone on it (the string or
+    comment began on an earlier line, or ends on a later one), a comment holding one half of a
+    quote that spans lines, a string with code inside it (`${…}`), or a language not read here."""
+    language = _LANGUAGES.get(path.rsplit(".", 1)[-1])
+    if language is None:
+        return text
+    reading, spanning = language
+    out, done = [], 0
+    for found in reading.finditer(text):
+        kind, token = found.lastgroup, found.group()
+        if kind == "unsure":
+            return text
+        if kind == "comment":
+            if (any(token.count(quote) % 2 for quote in spanning)
+                    or (token.startswith("//") and "*/" in token)):
+                return text
+            keep = 2 if token.startswith("/") else 1
+            tail = "*/" if token.startswith("/*") and token.endswith("*/") else ""
+        elif kind == "text":
+            if "${" in token and path.endswith((".kt", "js", "jsx", "ts", "tsx")):
+                return text
+            keep, tail = 1, token[-1]
+        else:
+            continue
+        out += [text[done:found.start()], token[:keep],
+                " " * (len(token) - keep - len(tail)), tail]
+        done = found.end()
+    return "".join(out) + text[done:]
+
+
 def _skipped(f: _File) -> list[Loosened]:
-    """A test told not to run, in a test file."""
-    before = sum(1 for text in f.lines("-") if _SKIP_MARK.search(text))
-    after = [text.strip() for text in f.lines("+") if _SKIP_MARK.search(text)]
+    """A test told not to run, in a test file: a skip marker in the code (`_code`), not one that
+    is test data in a string or words in a comment."""
+    before = sum(1 for text in f.lines("-") if _SKIP_MARK.search(_code(text, f.path)))
+    after = [text.strip() for text in f.lines("+") if _SKIP_MARK.search(_code(text, f.path))]
     if len(after) <= before:
         return []
     return [Loosened(f.path, f"{len(after) - before} test(s) told not to run "
