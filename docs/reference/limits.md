@@ -63,7 +63,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `adapters/reviewer/claude_code.py::_TIMEOUT` | `1200` | one review pass | the pass is killed and says it never ran | `said` | — |
 | `orchestrator/a_persons_mend.py::NAMED` | `20` | commits a person made on the branch, in the brief | the older are counted | `said` | — |
 | `orchestrator/a_persons_mend.py::READ` | `500` | commits read to find them | the count says "+" | `said` | — |
-| `review/threads.py::MAX_CHARS` | `12000` | review comments one pass carries | the rest wait for the next pass, which the text says | `said` | — |
+| `review/threads.py::MAX_CHARS` | `12000` | review comments one pass carries, and what a person asked for with the open review threads beside it | the rest wait for the next pass, which the text says; beside a request that leaves no room even to say so, the threads are not handed and the log says it (`BEEVERFORGE_REVIEW_THREADS_NOT_HANDED`) | `said` | — |
 | `review/threads.py::MAX_COMMENTS` | `30` | the same, as a count | as above | `said` | — |
 | `review/threads.py::MAX_ONE` | `3000` | one review comment | its end is cut, with a mark | `said` | — |
 | `runtime/product_material.py::REQUIREMENT_INLINE_MAX` | `12000` | the requirement inside the brief | the brief names the file instead of quoting it | `said` | — |
@@ -91,7 +91,9 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `runtime/temporal/workflow.py::_MAX_PAUSE_RESUMES` | `48` | resumes after a usage limit | the job is put on hold | `said` | — |
 | `runtime/temporal/workflow.py::_MAX_SPLIT_RATE_WAITS` | `3` | waits for the forge's rate limit in a split | the split parks | `said` | — |
 | `runtime/temporal/workflow.py::_FINDINGS_WAIT` | `timedelta(minutes=45)` | the wait for a declared review to speak of a head | a person is asked | `said` | — |
-| `runtime/temporal/workflow.py::_ADJUST_CHARS` | `2000` | an adjust instruction as it reaches the agent | its end is cut; every door refuses a longer one first | `refused` | — |
+| `contracts/project.py::ADJUST_INSTRUCTION_CHARS` | `12000` | what a person asks of one more pass, or of a stopped card | every door refuses a longer one, with both sizes; the workflow cuts at the same number | `refused` | — |
+| `runtime/temporal/workflow.py::_FACTORY_PASS_CHARS` | `2000` | what the factory itself writes for a pass | its end is cut | `silent` | — |
+| `runtime/temporal/workflow.py::_STOPPED_ON_CHARS` | `2000` | why a job stopped, as its next job is told | its end is cut | `silent` | — |
 | `runtime/temporal/workflow.py::_TURNS_SAID` | `40` | times a job tells that its forge stopped answering | only the ending is told to the wait; the log goes on saying each look | `logged` | — |
 | `runtime/temporal/job_life.py::JOB_EXECUTION_CEILING_DAYS` | `21` | the life of one job | the engine ends the workflow | `said` | — |
 | `runtime/temporal/activities.py::_DESCRIPTION_DIFF_CHARS` | `600000` | the diff read to say what a change loosens | the diff says it was cut | `said` | — |
@@ -323,7 +325,6 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
 | `preview/demand.py::DEFAULT_MAX` | `4` | previews running at once | the next is refused, with the cap | `refused` | `BEEVERFORGE_PREVIEW_MAX` |
-| `actions/catalog.py::_ADJUST_MAX_CHARS` | `2000` | an adjust instruction | it is refused, with both sizes | `refused` | — |
 | `actions/catalog.py::_THREAD_BUDGET` | `2400` | the conversation beside a Tech Lead question | older turns are left out, counted in the prompt | `said` | — |
 | `actions/catalog.py::SESSION_SCAN` | `5000` | rows read to list a person's conversations | older conversations are not listed | `logged` | — |
 | `actions/catalog.py::_ASK_COPY_LIMIT` | `256 * 1024 * 1024` | the copy made for a question to a context | it is refused | `refused` | — |
@@ -469,7 +470,6 @@ a turn of it runs. A session reads the rest with its own tools, unless the row s
 |---|---|---|---|---|---|
 | `product/cards.py::TITLE_LIMIT` | `80` | a card's title, at every door that writes a card | the card is refused, never cut, and the answer says the title's length and this limit; the refusal of a role's tool is kept in the audit as `role_tool_refused`. A problem reported with no title of its own takes the start of its text | `refused` | — |
 | `product/cards.py::ATTEMPTS` | `2` | drafts of one card | the person is told what is still wrong | `said` | — |
-| `product/adjust.py::INSTRUCTION_LIMIT` | `2000` | an adjust instruction | it is refused, with both sizes | `refused` | — |
 | `product/sizing.py::_COMMAND_CHARS` | `160` | one gate's command, as a card is checked against it | cut, with a mark | `said` | — |
 | `runtime/temporal/io.py::BREAKDOWN_ROUNDS` | `2` | rounds of one breakdown | what is still wrong is told | `said` | — |
 | `runtime/temporal/io.py::BREAKDOWN_RE_RUNS` | `3` | rounds lost to a worker that went away | the breakdown ends and says so | `said` | — |

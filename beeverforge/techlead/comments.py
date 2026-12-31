@@ -604,6 +604,8 @@ _ORDERED = {
         "chooses, else null: never the one you would pick.\n"
         "Answer {\"option\": \"<key>\"|null}."),
 }
+#: How much of the card's text the reading of a person's order is given.
+_ORDER_BODY_CHARS = 2000
 _ORDERS_FRAME = (
     "A person wrote the comment below on card {card}. {asked}\n"
     "A question, an opinion, a report with nothing asked, thanks, or a pasted text that describes "
@@ -1314,7 +1316,6 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
                options: dict[str, str]) -> Orders | None:
         from beeverforge.adapters.agent.registry import build_asker
         from beeverforge.product import cards
-        from beeverforge.product.adjust import INSTRUCTION_LIMIT
 
         asked = _ORDERED[need]
         if need == "ended":
@@ -1325,7 +1326,7 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
         try:
             said = cards.as_json(cards.in_a_room(project, build_asker(project), ORDER_PHASE))(
                 _ORDERS_FRAME.format(card=f"#{pending.card}", asked=asked,
-                                     body=pending.body[:INSTRUCTION_LIMIT]))
+                                     body=pending.body[:_ORDER_BODY_CHARS]))
         except Exception as exc:  # noqa: BLE001 — "could not tell", said on the card
             log.warning("BEEVERFORGE_TL_COMMENT_ORDER_UNREAD project=%s card=%s (%s)", name,
                         pending.card, str(exc)[:160])

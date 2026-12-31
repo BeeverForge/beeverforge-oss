@@ -472,6 +472,11 @@ or the card has none: then who asked cannot be told, which is not the same as no
 no request per card for them. They are the card's own text, and anybody who can write the card can
 change them: hold them no higher than you hold the card's body.
 
+**One more pass, from the card.** Where `product_board` offers it to this viewer, the card's
+`adjust` carries `limit`, the most characters `product_adjust` (and the floor's `adjust`) takes as
+`instruction`. A page's box takes that number and none of its own; a longer one is refused, with both
+sizes.
+
 **One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
 drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's
 controls (`started`, `finished`, `removes`, `open`, `words`) — and nothing of the board: no columns,
