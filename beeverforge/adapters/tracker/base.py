@@ -120,7 +120,7 @@ _QUEUED = (JobState.TODO, JobState.READY)
 _WORKING = (JobState.SPEC_VALIDATION, JobState.PREPARING, JobState.PLANNING,
             JobState.IMPLEMENTING, JobState.VALIDATING, JobState.REPAIRING)
 _REVIEW = (JobState.REVIEWING, JobState.PR_OPEN, JobState.MERGED, JobState.STAGING_VERIFYING,
-           JobState.PROD_VERIFYING)
+           JobState.PROD_RELEASING, JobState.PROD_VERIFYING, JobState.ROLLING_BACK)
 #: A PRODUCTION GATE IS A PERSON, NOT A REVIEW (#166). `awaiting_prod_approval` sat in `_REVIEW`
 #: while `view.ATTENTION_STATES` — the platform's own list of what needs a human — has always
 #: named it. So the floor said "Needs you" and the client's board said "In review" with its

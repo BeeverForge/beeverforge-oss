@@ -89,7 +89,9 @@ STATUS_MAP: dict[JobState, str] = {
     # software in front of real users. Kept in step with `STATE_KEYS` by the guard that caught
     # this edit one-sided.
     JobState.AWAITING_PROD_APPROVAL: _PARK,
+    JobState.PROD_RELEASING: "In review",  # approved, being tagged and watched, like the next
     JobState.PROD_VERIFYING: "In review",
+    JobState.ROLLING_BACK: "In review",  # still the platform's to do; a park follows
     JobState.DONE: "Done",
     # A human took it off the floor. Open work nobody is working on — not shipped, not waiting.
     JobState.SKIPPED: "Backlog",
