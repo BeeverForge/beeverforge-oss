@@ -1900,11 +1900,13 @@ class _Asked(NamedTuple):
 
 
 #: What the scan asked the paths of, by `(project, card, digest)`: a card is asked at most once for
-#: the same text, and a new text is a new digest.
+#: the same text, and a new text is a new digest. An asking that FAILED is no answer: the card is
+#: asked again after `_ASKED_AGAIN_AFTER_SECONDS`, or a short outage of the model held it for good.
 _PREDICTED: BoundedDict = BoundedDict(2048)
 #: How long an asking is waited for before its hold says it timed out and another card is asked. An
 #: answer that comes later is still used: it is read from the record, as any verdict.
 _PREDICTION_SECONDS = 600
+_ASKED_AGAIN_AFTER_SECONDS = 1800
 
 
 def _came_of_asking(project, ref: str, card) -> tuple[str, str]:
@@ -1920,6 +1922,9 @@ def _came_of_asking(project, ref: str, card) -> tuple[str, str]:
         return "", ""
     if asked.cause == "predicting" and time.monotonic() - asked.at >= _PREDICTION_SECONDS:
         return "predict_timeout", ""
+    if (asked.cause == "predict_failed"
+            and time.monotonic() - asked.at >= _ASKED_AGAIN_AFTER_SECONDS):
+        return "", ""
     return asked.cause, asked.detail
 
 
