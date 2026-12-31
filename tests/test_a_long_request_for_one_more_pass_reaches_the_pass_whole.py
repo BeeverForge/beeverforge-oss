@@ -187,6 +187,23 @@ def test_a_stopped_cards_next_attempt_reads_the_whole_instruction(session, monke
     assert LONGEST in brief
 
 
+def test_a_stopped_cards_view_says_how_long_the_instruction_may_be(session, monkeypatch):
+    """The page's box for what the next attempt should do takes what the door takes: the stopped
+    card's view carries the number, as the view of one more pass does."""
+    from beeverforge.product import parked
+    from tests.a_product_session import ADMIN
+
+    [card] = _cards(session, "Rates: read the published table")
+    _in_column(session, card, "In progress")
+    monkeypatch.setattr(parked, "_jobs", lambda: [{
+        "project": "acme", "issue": card, "status": parked.LIVE, "state": "on_hold",
+        "action": {"kind": "impediment", "state": "on_hold"}}])
+
+    view = _act("product_board", who=ADMIN, project="acme", card=card).data["card"]["parked"]
+
+    assert view["offered"] and view["limit"] == 12_000
+
+
 # ── the page is given the number, and the card quotes the person whole ──────────────────────────
 
 def test_the_card_view_says_how_long_the_request_may_be(deployment, tracker, board, engine):
