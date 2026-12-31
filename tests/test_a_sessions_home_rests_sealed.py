@@ -21,6 +21,7 @@ import pytest
 from beeverforge.memory import sealed
 from beeverforge.roles import places
 from tests.test_a_conversation_is_one_session_that_goes_on import World
+from tests.the_folder_at_rest import files_at_rest
 
 PHRASE = "the pumpernickel merger closes in march"
 ANA = "person:ana"
@@ -40,8 +41,8 @@ def world(tmp_path, monkeypatch) -> World:
 def _holding(world: World, phrase: str = PHRASE) -> list[str]:
     """Every file of the installation, the ground and the turn's folders that says `phrase`."""
     where = [world.tmp] + [Path(run["env"]["HOME"]).parent for run in world.runs()]
-    return sorted({str(one) for root in where for one in root.rglob("*")
-                   if one.is_file() and not one.is_symlink() and one.name not in THE_DOUBLES_OWN
+    return sorted({str(one) for one in files_at_rest(*where)
+                   if not one.is_symlink() and one.name not in THE_DOUBLES_OWN
                    and phrase.encode() in one.read_bytes()})
 
 

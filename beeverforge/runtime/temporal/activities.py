@@ -6489,9 +6489,10 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
     said = (inp.instruction or "").strip()
     if inp.source == THE_BASE_MOVED:    # a conflict is all this pass is for
         return _run_ci_repair(repair, run_id, ci_log=said, conflict=True)
-    # the words reach a remote box in one environment variable, so the threads take what is left
+    # the words reach a remote box in one environment variable, so the threads take what is left:
+    # past the whole, a harness cuts the middle of what the person asked for
     handed = threads.beside(said, lambda: _forge_for(ProjectRegistry().get(inp.project)),
-                            inp.pr_url, room=threads.MAX_CHARS - len(said))
+                            inp.pr_url, whole=threads.MAX_CHARS)
     return _run_ci_repair(repair, run_id, ci_log=handed.words, given=handed.given)
 
 
@@ -6580,7 +6581,8 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
             **_its_branch(project, inp.issue),
         )).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from,
                     **({"first": inp.first} if inp.first else {}),
-                    **({"asked": inp.asked} if inp.asked else {}))
+                    **({"asked": inp.asked} if inp.asked else {}),
+                    **({"kept": inp.kept, "kept_commit": inp.kept_commit} if inp.kept else {}))
 
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
@@ -6598,6 +6600,15 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
             forge_options=box_options(project, "forge", references=references),
         )
 
+    kept = ""
+    if inp.kept is not None:
+        kept = json.dumps({"review": inp.kept.model_dump(mode="json"), "commit": inp.kept_commit},
+                          separators=(",", ":"))
+        if len(kept) > DECIDED_ENV_MAX:
+            # NO BOX WITHOUT IT: handed none, it would call the reviewer
+            activity.logger.warning("BEEVERFORGE_MERGE_NOT_DECIDED_AGAIN — the review that stands "
+                                    "is more than a box is handed (%d characters)", len(kept))
+            return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, code_changed=False)
     journal = journal_for(events_file(project, inp.issue), dedup=True)
     return _remote_launch(
         project, inp.sandbox, box, variant="-review",
@@ -6607,10 +6618,87 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **_the_session_env(project),
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from),
                    **({"BEEVERFORGE_FIRST_READ": inp.first} if inp.first else {}),
-                   **({"BEEVERFORGE_ASKED_SINCE": json.dumps(inp.asked)} if inp.asked else {})},
+                   **({"BEEVERFORGE_ASKED_SINCE": json.dumps(inp.asked)} if inp.asked else {}),
+                   **({"BEEVERFORGE_KEPT_REVIEW": kept} if kept else {})},
         # a reading that decides a corrected change runs the project's setup and gates too
-        journal=journal, timeout=LAUNCHER_TIMEOUT if inp.first else 1800, run_id=run_id,
+        journal=journal, timeout=LAUNCHER_TIMEOUT if inp.first or kept else 1800, run_id=run_id,
     )
+
+
+def _the_declaration_now(project_name: str, pr_url: str) -> str:
+    """`merge_policy.decided_with` of the project's declaration as it stands now, read from the
+    same checkout a runner reads it from, brought up to date; "" when it could not be read."""
+    from beeverforge.adapters.forge.base import repository_of_change
+    from beeverforge.factory import resolve_repo_path
+    from beeverforge.loader import load_manifest
+    from beeverforge.orchestrator.merge_policy import decided_with
+    from beeverforge.runtime.card_repo import _is_default_repo
+
+    try:
+        project = ProjectRegistry().get(project_name)
+        repo = repository_of_change(_forge_for(project), pr_url)
+        if not repo or _is_default_repo(project, repo):
+            path = resolve_repo_path(project)
+            manifest = load_manifest(project, repo_root=path)
+        else:
+            path, manifest = _worker_checkout(project, repo)[:2]
+        return decided_with(manifest, project_dir=path)
+    except Exception as exc:  # noqa: BLE001 — unread is "not said", never a change
+        activity.logger.warning("BEEVERFORGE_DECLARATION_UNREAD — what %s declares could not be "
+                                "read (%s)", project_name, str(exc)[:160])
+        return ""
+
+
+#: WHAT EACH PROJECT DECLARED WHEN IT WAS LAST READ FOR A LOOK, and when. Every waiting job looks
+#: every few minutes and a read of it may reach the forge, so it is read once in `_DECLARED_FOR`
+#: seconds for all of them and by one thread at a time; and a look waits `_DECLARED_IN` seconds for
+#: it and no longer, since the same look reads the checks a merge waits for.
+_DECLARED: dict[tuple[str, str], tuple[str, float]] = {}
+_DECLARED_FOR = 300.0
+_DECLARED_IN = 15.0
+_DECLARATIONS_BEING_READ: set[tuple[str, str]] = set()
+_DECLARED_LOCK = threading.Lock()
+
+
+async def _the_declaration_at_a_look(project_name: str, pr_url: str) -> str:
+    """`_the_declaration_now` for a look of the merge watch, which it never holds up: the last read
+    of it while that is recent, and "" (not said, so nothing is decided on it) while a read is
+    under way or takes longer than a look waits. What a look is not told, the next one is."""
+    key = (project_name, pr_url.rsplit("/", 1)[0])
+    with _DECLARED_LOCK:
+        said, at = _DECLARED.get(key, ("", 0.0))
+        if said and time.monotonic() - at < _DECLARED_FOR:
+            return said
+        if key in _DECLARATIONS_BEING_READ:
+            return ""
+        _DECLARATIONS_BEING_READ.add(key)
+
+    begun = threading.Event()
+
+    def read() -> str:
+        begun.set()
+        try:
+            now = _the_declaration_now(project_name, pr_url)
+            if now:
+                with _DECLARED_LOCK:
+                    _DECLARED[key] = (now, time.monotonic())
+            return now
+        finally:
+            with _DECLARED_LOCK:
+                _DECLARATIONS_BEING_READ.discard(key)
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(read), _DECLARED_IN)
+    except TimeoutError:
+        return ""
+    finally:
+        # A READ GIVEN UP WHILE IT STILL WAITED FOR A THREAD NEVER RUNS — the wait's end, or the
+        # look's own cancellation, takes it out of the queue — so nothing would take its mark
+        # away, and every later look of the project would be told nothing until the worker
+        # restarted. One that began takes its own mark away when it ends
+        if not begun.is_set():
+            with _DECLARED_LOCK:
+                _DECLARATIONS_BEING_READ.discard(key)
 
 
 def _manifest_of_the_change(project, pr_url: str):
@@ -6813,7 +6901,9 @@ async def say_the_re_review(inp: ReReviewSaidInput) -> bool:
 
         project = ProjectRegistry().get(inp.project)
         language = getattr(project, "language", None)
-        if inp.review is not None and (inp.left is not None or inp.sent_back):
+        if inp.decided_again:
+            text = say(NARRATION, "job.decided-again", language, pr=inp.pr_url)
+        elif inp.review is not None and (inp.left is not None or inp.sent_back):
             # A CHANGE THE FACTORY CORRECTED: who decides now, and why, in one paragraph
             text = say(NARRATION, "job.re-reviewed", language, pr=inp.pr_url,
                        review=_review_sentence(SimpleNamespace(review=inp.review)))
@@ -7026,7 +7116,11 @@ async def read_ci_checks(inp: MergeCheckInput) -> CiDecision:
             return made.model_copy(update={"head": head_sha_of(forge, inp.pr_url)})
         return made
 
-    return await asyncio.to_thread(decided)
+    made = await asyncio.to_thread(decided)
+    # ASKED OF EVERY LOOK AND NOT BY A FIELD OF THE INPUT: what a job's watch hands this stays what
+    # it always was
+    return made.model_copy(update={
+        "decided_with": await _the_declaration_at_a_look(inp.project, inp.pr_url)})
 
 
 @activity.defn
@@ -7799,6 +7893,11 @@ async def _record_outcome(inp: HoldSyncInput) -> str:
 
     await asyncio.to_thread(_the_row)     # never raises: telemetry is additive
     await asyncio.to_thread(_the_checks)  # nor this
+    if await _a_hold_after_the_delivery(inp):
+        activity.logger.info(
+            "BEEVERFORGE_WATCH_ENDED_AFTER_THE_DELIVERY %s#%s — its record says delivered, so the "
+            "watch's %s is not written in its journal", inp.project, inp.issue, inp.state)
+        return inp.state
     try:
         recorded = await asyncio.to_thread(_write)
     except Exception as exc:  # noqa: BLE001 — the job ended; the record failing must not undo it
@@ -7808,6 +7907,32 @@ async def _record_outcome(inp: HoldSyncInput) -> str:
             inp.project, inp.issue, inp.state, str(exc)[:160])
         recorded = "unrecorded"
     return recorded
+
+
+async def _a_hold_after_the_delivery(inp: HoldSyncInput) -> bool:
+    """Whether this is a deploy watch's hold of a card whose record says it is delivered already:
+    a later green run delivered it while the watch was still counting, and an `on_hold` written now
+    would stand over the delivery for good, for nothing reads a delivered card again. THE RECORD,
+    NOT THE DOOR'S REFUSAL of the park, which a board that cannot be read refuses too. A record
+    that cannot be read is not "delivered"."""
+    if inp.state != JobState.ON_HOLD.value or not activity.in_activity() \
+            or activity.info().workflow_type != "DeployWatchWorkflow":
+        return False
+
+    def _delivered() -> bool:
+        from beeverforge.contracts.refs import canonical_ref
+        from beeverforge.lifecycle import CardEvent, record
+
+        try:
+            history = record.read(record.keyed_sink(), inp.project, canonical_ref(inp.issue))
+        except Exception as exc:  # noqa: BLE001 — unread: the line is written as ever
+            activity.logger.warning("BEEVERFORGE_CARD_RECORD_UNREAD project=%s card=%s — %s",
+                                    inp.project, inp.issue, str(exc)[:160])
+            return False
+        latest = history.latest_move
+        return latest is not None and latest.event == CardEvent.DELIVERED
+
+    return await asyncio.to_thread(_delivered)
 
 
 @activity.defn
@@ -7982,9 +8107,11 @@ async def card_adjusted(inp: AdjustedInput) -> str:
         from beeverforge.product.voice import card_note
 
         project = ProjectRegistry().get(inp.project)
+        # THE CARD QUOTES A PERSON WHOLE: it is what they asked for. The factory's own stays short
+        asked = inp.instruction[:280] if inp.by == THE_TECH_LEAD else inp.instruction
         said = card_note("adjusted_unchanged" if inp.unchanged else "adjusted",
                          who=inp.by or "a person",
-                         why=inp.answer if inp.unchanged else inp.instruction[:280],
+                         why=inp.answer if inp.unchanged else asked,
                          language=getattr(project, "language", None))
         moved = transition(project, inp.issue, CardEvent.ADJUSTED, by=inp.by or "a person",
                            why=inp.instruction[:280],

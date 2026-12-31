@@ -77,7 +77,7 @@ PROMOTED, MERGED, PARKED = "promoted", "merged", "parked"
 
 #: What ends a conflict with the base (`contracts.ConflictRecord.ended`), as the table reads them
 CONFLICT, ENDINGS = "conflict", ("merge", "derived", "pass", "repair", "again", "stopped", "person",
-                                   "failed")
+                                   "over", "failed")
 
 #: The repair-depth buckets, in the order the table reads.
 DEPTHS = ("0", "1", "2", "3+")

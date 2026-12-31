@@ -190,6 +190,11 @@ ADJUST_PASSES = 2
 #: and "an unbounded loop spends without a person noticing" (#448, *Not the fix*): a mistyped
 #: `adjust_passes: 100` is clamped here, said in the log, and is never a budget nobody chose.
 ADJUST_PASSES_CEILING = 10
+#: THE LONGEST INSTRUCTION A PERSON GIVES A PASS, one number for every door and for the workflow's
+#: cut, so what reaches the pass is never shorter than what was confirmed. It is free text that
+#: lands in an agent's context at the card's trust level, so it is bounded; the bound is the one the
+#: review comments of a pass have (`review.threads.MAX_CHARS`).
+ADJUST_INSTRUCTION_CHARS = 12_000
 
 #: HOW MANY DAYS A STOPPED JOB WAITS FOR AN ANSWER, when the project says nothing, and the most a
 #: registry may ask for: a job ends at 21 days whatever it does, and says so before that.

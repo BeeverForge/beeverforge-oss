@@ -575,6 +575,24 @@ was read again — a refusal included — which also stays in the gate's note un
 The workflow's arm is behind a marker of each pass (`RE_REVIEW_DECIDES-<n>`), so a job whose
 re-review ran before it replays that pass as it was and takes the new arm on its next one.
 
+**Amended 2026-12-31:** a merge that waits for a person on what the platform computed itself is also
+decided again WITHOUT ANYBODY ASKING, when what it was decided with changes: the project's
+declaration (its manifest and the profile it resolves to) or the platform's version
+(`merge_policy.decided_with`, said by every look of the wait and by every result a merge was decided
+on). Seen live: jobs held because a named test was "there, and no gate that passed runs it",
+computed from a declared `test_inventory` that did not list it, went on waiting after the list was
+corrected and after a version that read it correctly was installed, and each needed a person to ask
+for a re-review. The review that stands is kept and no model is called
+(`JobRunner._the_merge_is_decided_again`): `setup:` and the project's list of its tests run again,
+what the head is is read again, and the same `should_auto_merge` is asked. A merge it allows goes
+through the gate's own merge arm, of the commit that review read and no other, and is said on the
+card; one it still holds says nothing. Once for each thing it is decided with. It lifts nothing that
+is the project's rule for its people (`holds.THE_PEOPLES`), no review that rejects or could not be
+read, nothing after a pass or a correction (ADR-0003), and no merge a person took up at its gate.
+Behind `workflow.patched`, keyed by the time it is decided again
+(`a-held-merge-is-decided-again-<n>`), and asked only on a look that says `decided_with`, which no
+earlier history carries.
+
 ## Amended 2026-12-12 — the review and the merge decision are about the current head
 
 Seen live: a pull request of documents and the tests tying them to a configuration waited at its
@@ -839,6 +857,16 @@ files change" broken by that fourth file. Three rules:
   is proven by its gates alone (`plan.no_room_for_one`): no repair pass is sent to add a file the card
   does not allow, and the builder is told so. A test it does name is still looked for.
   The plan a rehearsal hands it creates no test file there either (`rehearsal.verify`).
+
+**Amended 2026-12-31 — a test a later pass renamed.** The hand-over names a test at the head it was
+made on. A later pass may rename that test to the name the card asks for and name nothing in its own
+hand-over: the name handed over before is then not at the head, and the criterion was held as having
+no test while the test its card names was there. Where a test the builder named is not at the head
+and the card itself names ONE test for that criterion (`new test: <file>::<test>`, also written
+`<file>#<test>`) that is at the head, the card's test stands for the missing name and is checked the
+same way: it exists, and a gate that passed runs it. A card that names only a file stands for no
+missing name, because a file would prove every criterion that names it. With neither at the head the
+criterion is held as before, and both names are said.
 
 ## Amended 2026-12-13 (second) — "after the merge" can look inside the run
 

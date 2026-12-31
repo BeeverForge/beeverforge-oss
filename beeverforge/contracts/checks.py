@@ -272,6 +272,10 @@ class CiDecision(BaseModel):
     #: and remedy, WITHOUT evidence: a line each in the history, never a log. Filled beside a
     #: repair only; empty on every decision recorded before it.
     unrepaired: list[Check] = Field(default_factory=list)
+    #: What the project declares, and the product's version, as they stand at this look
+    #: (`merge_policy.decided_with`). "" where it was not asked for or could not be read, and in
+    #: every older history, which replays as it recorded.
+    decided_with: str = ""
 
 
 #: How many failing checks a decision carries, typed: the history stores them.
