@@ -12,7 +12,9 @@ cap is reached by calling what its timer calls, from inside the run: no test wai
 
 from __future__ import annotations
 
+import os
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -354,6 +356,34 @@ def test_a_run_past_its_cap_whose_stderr_is_a_full_pipe_nobody_reads_is_ended(se
         "test_0.py": f"{TIME_IS_UP}def test_it():\n    _time_is_up()\n"})
 
     assert "it exited 124 and the pipe waits: True" in out, out
+
+
+def test_a_reader_that_is_only_behind_still_gets_the_last_sentence():
+    """The pipe is full when the sentence is written, and its reader takes up again only then:
+    it waits for the pipe's setting to change, which is how the write begins, and not on the clock."""
+    from beeverforge.orchestrator import session_guard
+
+    r, w = os.pipe()
+    os.set_blocking(w, False)
+    try:
+        while True:
+            os.write(w, b"x" * 4096)
+    except BlockingIOError:
+        os.set_blocking(w, True)
+    read = []
+
+    def reader():
+        while os.get_blocking(w):
+            os.sched_yield()
+        while b"the last sentence" not in b"".join(read[-2:]):
+            read.append(os.read(r, 65536))
+
+    behind = threading.Thread(target=reader, daemon=True)
+    behind.start()
+    session_guard._say(w, b"the last sentence")
+    behind.join(timeout=30)
+    assert not behind.is_alive() and os.get_blocking(w)
+    os.close(r), os.close(w)
 
 
 def test_a_run_that_is_killed_leaves_no_lock_with_a_child_it_forked(session):

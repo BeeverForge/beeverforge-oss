@@ -24,6 +24,7 @@ file (`scoped_tests.py`, copied beside this one).
 from __future__ import annotations
 
 import os
+import select
 import signal
 import sys
 import threading
@@ -173,6 +174,21 @@ def _descendants() -> list[int]:
     return found
 
 
+def _say(stderr: int, words: bytes) -> None:
+    """Write the last sentence. A pipe that is full has a second for its reader to catch up; one
+    nobody reads does not hold the run up. The setting belongs to the open file, which others write
+    to as well, so it is put back."""
+    waits = os.get_blocking(stderr)
+    os.set_blocking(stderr, False)
+    try:
+        room = select.poll()
+        room.register(stderr, select.POLLOUT)
+        room.poll(1000)
+        os.write(stderr, words)
+    finally:
+        os.set_blocking(stderr, waits)
+
+
 def _end(held, seconds: float, stderr: int) -> None:
     """This run has had its time. By the process on itself: the main thread may be inside a test
     that never returns, so nothing can be asked of it. Its workers end by themselves when it is
@@ -180,16 +196,9 @@ def _end(held, seconds: float, stderr: int) -> None:
     try:
         _let_go(held)
         try:
-            # A full pipe nobody reads must not hold the run up: the write gives up at once. The
-            # setting belongs to the open file, which others write to as well, so it is put back.
-            waits = os.get_blocking(stderr)
-            os.set_blocking(stderr, False)
-            try:
-                os.write(stderr, (f"\nbeeverforge: this test run was ended at its cap of "
-                                  f"{seconds:g} seconds. Run fewer tests at a time: name the test "
-                                  f"files your change touches.\n").encode())
-            finally:
-                os.set_blocking(stderr, waits)
+            _say(stderr, (f"\nbeeverforge: this test run was ended at its cap of {seconds:g} "
+                          f"seconds. Run fewer tests at a time: name the test files your "
+                          f"change touches.\n").encode())
         except OSError:
             pass  # nobody reads the terminal any more: the run is ended all the same
         for pid in _descendants():
