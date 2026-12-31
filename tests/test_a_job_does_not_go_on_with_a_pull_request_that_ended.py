@@ -1,5 +1,5 @@
 """A job does not validate, repair, publish or call a builder for a pull request a person already
-ended (BOSS-141).
+ended.
 
 WHAT A DEPLOYMENT SAW. A person merged the pull request of a job that was bringing its branch onto
 the new base. The job went on: it validated, repaired, pushed the branch of a merged pull request
@@ -85,6 +85,35 @@ def test_a_pull_request_merged_by_a_person_while_the_checks_run_gets_no_repair_p
     assert result.state is JobState.DONE, result.note
     assert _the_card_goes_to(result) is JobState.DONE, "the card is not handed back as done"
     assert len(box.pushed_tips) == 1
+
+
+@pytest.mark.parametrize("follows", [
+    {"post_merge_deploy": {"workflow": "deploy.yml"}},
+    {"environments": {"staging": {"health_url": "https://staging.example/health"}}},
+], ids=["deploy", "environments"])
+def test_where_a_deploy_follows_the_job_ends_as_merged_and_not_as_done(tmp_path, world, follows):
+    """The workflow watches the deploy, or promotes, from MERGED: a card settled as done here would
+    be done before its change was delivered."""
+    runner, box, forge, tracker, origin = the_job(
+        tmp_path, world, base_files={"shared.py": THE_BASES}, builder=Builder([]), **follows)
+    _ended_when(runner, "merged")
+
+    result = runner.run("#41")
+
+    assert result.state is JobState.MERGED, result.note
+    assert _the_card_goes_to(result) is JobState.MERGED, "the card is done before its deploy"
+    assert len(box.pushed_tips) == 1
+
+
+def test_the_note_does_not_say_who_merged_it(tmp_path, world):
+    """An automatic merge the factory armed earlier may have landed: the forge's one word does not
+    say whose merge it was, so the note does not either."""
+    runner, *_ = the_job(tmp_path, world, base_files={"shared.py": THE_BASES}, builder=Builder([]))
+    _ended_when(runner, "merged")
+
+    note = runner.run("#41").note
+
+    assert "was merged while the job worked on it" in note and "somebody" not in note, note
 
 
 # ── 2. merged while the checks run: nothing is pushed ─────────────────────────────────────────

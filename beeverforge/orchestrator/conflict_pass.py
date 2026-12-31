@@ -37,6 +37,9 @@ log = logging.getLogger("beeverforge.orchestrator")
 #: How many times one turn puts the change on a base that moved again under it.
 _BASES = 3
 
+#: How the job ends when a person merged or closed its pull request before the pass got to it.
+_THE_PULL_REQUEST_IS_OVER = (JobState.MERGED, JobState.DONE, JobState.SKIPPED)
+
 
 def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, auto: bool,
                             decided_from: dict | None, may_start_over: bool,
@@ -107,6 +110,12 @@ def on_an_open_pull_request(job: JobRunner, ticket_ref: str, pr_url: str, *, aut
                 stop=stops.of(stops.REBASE_FAILED, base=base, tried={"update": _BASES}))
         if held is None and auto and (pushed or in_turn):
             held = job._merge_it(ticket, ws, pr_url, base, branch, result, owner)
+        if held is not None and held.state in _THE_PULL_REQUEST_IS_OVER:
+            # NO MERGE WAS REFUSED, and nothing is written on a pull request that is over. What was
+            # pushed is left unsaid, which the watch answers by reading the pull request again: it
+            # ends the job there, with what follows a merge, where "nothing was pushed" would have
+            # it ask a person about a conflict that no longer matters
+            return held.model_copy(update={"code_changed": None, "merge_refused": False})
         if held is not None:
             job._republish_review(pr_url)  # its `Cost:` line counts what this pass spent
             return held.model_copy(update={"code_changed": pushed, "merge_refused": True})

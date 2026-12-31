@@ -8758,7 +8758,7 @@ class JobRunner:
                         _withheld(str(exc), self._in_the_gates_reach())[:120])
             return None
         if status == "merged":
-            note = (f"{pr} was merged by somebody else while the job worked on it, so the job "
+            note = (f"{pr} was merged while the job worked on it, so the job "
                     f"ended before {before}: nothing is rebased, repaired or pushed again on a "
                     f"pull request already merged, and its lane is free.")
             self._emit(ticket, "pr", note, url=pr)
