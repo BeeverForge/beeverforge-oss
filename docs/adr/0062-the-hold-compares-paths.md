@@ -52,7 +52,8 @@ paths.
 5. **Directories meet directories, never files beneath them.** A path ending in `/` is a directory:
    it meets another directory that names the same directory or one under the other, and never a
    file beneath it. A prediction that is unsure and names `tests/` or `migrations/versions/` does not
-   hold every card that names a file inside. Two other paths meet when equal, or when either is a
+   hold every card that names a file inside. Two directories do not meet when both are `changes/`,
+   or both `tests/`: each card writes files of its own there (amended 2026-12-31). Two other paths meet when equal, or when either is a
    glob and some path falls under both.
 6. **No prediction overlaps everything.** A card with no predicted path, no person's areas and no
    branch changes is `unknown`, and overlaps every card both ways, as #1163 decided.
