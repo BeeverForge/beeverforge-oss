@@ -339,6 +339,32 @@ def _scan() -> list[str]:
                                                pickup_status=QUEUE)))
 
 
+def test_the_pollers_scan_asks_for_the_paths_of_a_card_that_names_none(monkeypatch, tmp_path):
+    """The door itself is driven in `test_a_card_with_no_predicted_path_is_predicted_before_it_is_
+    held.py`; here, that the shipped scan asks it, and that the next scan starts the card (#134)."""
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.runtime import endings, ready
+
+    act._PREDICTED.clear()
+    refs = _a_board(monkeypatch, tmp_path, running={"X": "a"}, in_todo={"Y": None})
+    asked: list[tuple[str, str]] = []
+
+    def door(project, ref, *, by="the workflow"):
+        asked.append((ref, by))
+        ready.record(project, ready.Verdict(
+            card=ref, digest=endings.digest(build_tracker(project).get_ticket(ref)), ready=True,
+            touches=("docs/guide.md",)))
+        return ready.Ready(ok=True, card=ref)
+
+    monkeypatch.setattr(ready, "before_the_lane", door)
+
+    assert _scan() == []
+    for key in list(act._PREDICTED._data):
+        act._PREDICTED[key].thread.join(30)
+    assert _scan() == [refs["Y"]]
+    assert asked == [(refs["Y"], "the scan")]
+
+
 def test_the_scan_starts_the_disjoint_card_and_leaves_the_overlapping_one_waiting(monkeypatch,
                                                                                 tmp_path):
     refs = _a_board(monkeypatch, tmp_path, running={"X": "a"}, in_todo={"Y": "a", "Z": "b"})
