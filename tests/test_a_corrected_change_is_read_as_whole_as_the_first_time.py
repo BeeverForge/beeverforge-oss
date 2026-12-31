@@ -195,11 +195,13 @@ def test_the_reading_of_a_correction_names_the_head_it_read_for_the_tech_leads_m
 
 
 def test_a_reading_nobody_told_that_the_change_was_corrected_decides_as_it_did(bed):
-    """The re-review a person asks for: no setup, no gates, nothing left by name."""
+    """The re-review a person asks for: no gates, nothing counted, nothing left by name. The
+    declared list is read, for the tests named for the criteria."""
     bed.write({"rates.py": "R = 3\n"})
     got = bed.read(first="", test_inventory=INVENTORY)
     assert got.left_to_a_person is None and got.validations == []
-    assert not any(INVENTORY in c or c == "true" for c in bed.box.ran)
+    assert got.test_census_before is None and got.test_census_after is None
+    assert any(INVENTORY in c for c in bed.box.ran) and "true" not in bed.box.ran
 
 
 def test_the_gates_are_run_on_this_commit_and_not_taken_from_the_one_before(bed):
