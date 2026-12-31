@@ -48,6 +48,12 @@ def _counting(tmp_path: Path) -> dict:
     return {"test": f"echo x >> {tmp_path}/validations"}
 
 
+def _the_card_goes_to(result) -> JobState:
+    """The last state the job hands back for its card: the worker applies it through the card's
+    door, and a job that ended (`DONE`, `SKIPPED`) holds its lane no longer."""
+    return result.handed_back[-1].state
+
+
 # ── 1. merged by a person: no conflict pass, no repair pass ────────────────────────────────────
 
 def test_a_pull_request_merged_by_a_person_gets_no_conflict_pass(tmp_path, world):
@@ -59,7 +65,8 @@ def test_a_pull_request_merged_by_a_person_gets_no_conflict_pass(tmp_path, world
     result = runner.run("#41")
 
     assert builder.briefs == [], "a builder was called to resolve a conflict with a merged change"
-    assert result.state in (JobState.MERGED, JobState.DONE), result.note
+    assert result.state is JobState.DONE, result.note
+    assert _the_card_goes_to(result) is JobState.DONE, "the card is not handed back as done"
     assert "merged" in result.note
     assert len(box.pushed_tips) == 1, "the branch was pushed after the merge"
 
@@ -75,7 +82,8 @@ def test_a_pull_request_merged_by_a_person_while_the_checks_run_gets_no_repair_p
     result = runner.run("#41")
 
     assert builder.briefs == [], "a repair pass was made for a merged pull request"
-    assert result.state in (JobState.MERGED, JobState.DONE), result.note
+    assert result.state is JobState.DONE, result.note
+    assert _the_card_goes_to(result) is JobState.DONE, "the card is not handed back as done"
     assert len(box.pushed_tips) == 1
 
 
@@ -89,7 +97,8 @@ def test_a_pull_request_merged_while_the_checks_run_gets_nothing_pushed(tmp_path
 
     result = runner.run("#41")
 
-    assert result.state in (JobState.MERGED, JobState.DONE), result.note
+    assert result.state is JobState.DONE, result.note
+    assert _the_card_goes_to(result) is JobState.DONE, "the card is not handed back as done"
     assert len(box.pushed_tips) == 1, "the rebased branch was published under a merged pull request"
     assert _branch_tip(origin) == box.tip_before_the_merge
 
@@ -109,6 +118,35 @@ def test_a_pull_request_closed_without_a_merge_ends_the_job_skipped_with_its_own
     assert "closed without merging" in result.note
     assert result.stop is not None and result.stop.code == "closed-outside"
     assert builder.briefs == [] and len(box.pushed_tips) == 1
+
+
+def test_a_pull_request_closed_while_the_checks_run_gets_no_repair_pass(tmp_path, world):
+    builder = Builder([mends_the_gate])
+    runner, box, forge, tracker, origin = the_job(
+        tmp_path, world, base_files={"poison.txt": "BAD\n"}, builder=builder,
+        validate={"test": f"echo x >> {tmp_path}/validations; ! test -f poison.txt"})
+    _ended_when(runner, "closed", after_validations=2, tmp_path=tmp_path)
+
+    result = runner.run("#41")
+
+    assert result.state is JobState.SKIPPED, result.note
+    assert result.stop is not None and result.stop.code == "closed-outside"
+    assert builder.briefs == [], "a repair pass was made for a closed pull request"
+    assert len(box.pushed_tips) == 1 and _the_card_goes_to(result) is JobState.SKIPPED
+
+
+def test_a_pull_request_closed_while_the_checks_run_gets_nothing_pushed(tmp_path, world):
+    runner, box, forge, tracker, origin = the_job(
+        tmp_path, world, base_files={"shared.py": "ALPHA = 1\nBETA = 2\nGAMMA = 30\n"},
+        builder=Builder([]), validate=_counting(tmp_path))
+    _ended_when(runner, "closed", after_validations=2, tmp_path=tmp_path)
+
+    result = runner.run("#41")
+
+    assert result.state is JobState.SKIPPED, result.note
+    assert result.stop is not None and result.stop.code == "closed-outside"
+    assert len(box.pushed_tips) == 1, "the rebased branch was published under a closed pull request"
+    assert _branch_tip(origin) == box.tip_before_the_merge
 
 
 # ── 4. the forge does not answer ───────────────────────────────────────────────────────────────
