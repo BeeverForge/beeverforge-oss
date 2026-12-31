@@ -7,6 +7,44 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.4.7 (2026-12-31)
+
+### Fixes
+
+- **A notice to the operators reaches a channel outside the panel.** A deployment can now name, with `BEEVERFORGE_OPERATORS_NOTIFIER`, one notifier kind for its operators, whatever the project: `telegram`, or any `notifier.<kind>` add-on that can post without a project's own channel. Each new notice that needs a person is sent there once, with the project, the card and what was seen, with credentials removed as before; one the Tech Lead's session had first is sent when it passes it on. A notice raised again the same day is not sent again. A deployment that names nothing, or `panel`, keeps the inbox, the log and the card comment as before; so does one that names a kind that is not installed or cannot post, and the log says what is missing (#71).
+- **A card refused for its title leaves a record, and the title limit is the same at every door.** A refusal by a tool that writes a card is kept in the audit as `role_tool_refused`: who, which tool, why, when, and the length of each title, never the card's text (the card as it was given stays whole in the turn's own sealed record). A breakdown no longer writes a title over 80 characters with a warning: it is refused like a small change or a fault, correcting a card's title applies the same limit (the Tech Lead's correction too, and the mark the platform adds to a part of a split card does not count), and the answer says how long the title was and what the limit is. The page of limits says that rule (#72).
+- **A review made right after a correction is handed the checks that just ran on that commit.** When a correction was asked for at the merge of a card whose merge stays a person's, the new reading ran no check of its own and handed the reviewer none, though the correction's checks had passed on that very commit; the review said it was given no gate results and its score fell. It is now handed the results recorded for the commit it reads, and no check is run a second time. A reading of any other commit is still given none, and says so (#73).
+- **The ports the product recommends for a preview are no longer among those Linux gives to outgoing connections, so a preview no longer sometimes fails to open.** The recommended range was 42000-42999, inside 32768-60999 (`net.ipv4.ip_local_port_range`), where any open connection may hold a preview's port. Every place that names a range now names 28000-28999, and the tests that open a real preview use it. The doctor says in one sentence when the configured range overlaps this machine's own, and names a range that does not. A deployment that already set 42000-42999 keeps working unchanged (#74).
+- **A second lane no longer stays empty because a waiting card names no path.** A TO-DO card held only because nothing predicted which paths it touches overlapped every running card, and started only once something else had. With a place free, the scan now has that card's paths predicted beside it, once for the same text and one card at a time; the next scan compares the card by them and starts it when they do not overlap. A card whose paths cannot be predicted is still held, and the lane reading says the prediction is under way or was tried; a prediction that fails or times out leaves it held with that cause said, a failed one is asked for again half an hour later, and nothing starts on a guess (#134).
+- **Two cards that name only the release notes folder, or only the tests folder, no longer hold each other.** The second one waited until the first ended, although each card writes files of its own there; two cards that name the same file in either folder still wait for each other, and so do two cards that name any other folder (#135).
+- **A file's name in the data of a test's row no longer makes a project's list of its tests read as a list of files.** A runner that lists tests by their names lists a test run once per row of data with that row after its name (`Class.Method(file: "Other.cs")`), and one such line made every other test of that kind "not listed": the plan said "no gate that passed runs the test named for it" of tests that had just run and passed, ordered repair passes that had nothing to repair, and held the merge for a person. A list now names a file only where a path begins a line; a list that names no file says nothing about a named test, and its criterion is proven by the gate that ran (#1774).
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.6
+
+No pull request merged since v0.4.6 closes an issue of this repository.
+
+### Merged since v0.4.6
+
+- #1767 A review made right after a correction is handed none of the check results that just ran on that commit
+- #1769 A card refused for its title leaves no record, and the title limit differs from door to door
+- #1771 A notice to the operators reaches nobody outside the panel
+- #1770 The second lane stays empty while cards wait: a card not yet sized is taken to touch everything (a) [auto-split of #BOSS-131]
+- #1772 The recommended preview ports are among those Linux gives to outgoing connections, so a preview sometimes fails to open
+- #1774 A file's name in the data of a test's row makes every other named test of that kind "no gate that passed runs it"
+- #1775 The second lane stays empty while cards wait: a card not yet sized is taken to touch everything (b) [auto-split of #BOSS-131]
+
 ## 0.4.6 (2026-12-31)
 
 ### Fixes
