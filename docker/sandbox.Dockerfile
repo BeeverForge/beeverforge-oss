@@ -98,12 +98,6 @@ COPY docker/install-addons.sh ./docker/install-addons.sh
 COPY addon[s] ./addons
 RUN sh docker/install-addons.sh .
 
-# THE PYTHON PACKAGES THE IMAGE INHERITS OR PULLS IN, AT A FLOOR THAT HAS THE FIXES, AND NEWER WHEN THERE IS ONE (BOSS-140): setuptools comes
-# with the python base image, and certifi, urllib3 and msgpack with the packages above, at whatever
-# was newest when a layer was last cached. Upgrading them here makes the next build take the fixes.
-RUN python -m pip install --no-cache-dir --upgrade \
-    'setuptools>=84.2.1' 'certifi>=2026.11.20' 'urllib3>=2.8.1' 'msgpack>=1.2.4'
-
 # git operates on a clone the task makes under /tmp (consistent ownership, no mount);
 # allow any dir to avoid dubious-ownership refusals.
 RUN git config --global --add safe.directory '*'

@@ -135,7 +135,7 @@ RUN set -eu; \
       echo "apt fetches from Debian's own mirror over http (set DEBIAN_MIRROR to change it)"; \
     fi
 
-# `apt-get upgrade` TAKES THE SECURITY UPDATES PUBLISHED WHEN THE IMAGE IS BUILT (BOSS-140): the
+# `apt-get upgrade` TAKES THE SECURITY UPDATES PUBLISHED WHEN THE IMAGE IS BUILT: the
 # python:3.12-slim base is only as new as its own last build, so the packages it carries (util-linux,
 # libsqlite3, libexpat, krb5…) fell behind with every release. `tests/test_the_sandbox_image_takes_
 # the_security_updates.py` fails when this step is removed.
@@ -155,7 +155,9 @@ COPY docker/install-node.sh /tmp/install-node.sh
 RUN sh /tmp/install-node.sh /usr/local && rm /tmp/install-node.sh
 
 # Upgrade the inherited installer before it handles uv or sandbox dependencies (GHSA-qwm4-qh6w-59xr).
-RUN python -m pip install --no-cache-dir pip==26.2
+# 26.3.1 also vendors the fixed certifi (a CRITICAL), urllib3 and msgpack: those copies
+# are pip's own, so installing newer ones beside it changes nothing.
+RUN python -m pip install --no-cache-dir pip==26.3.1
 
 # THE PACKAGE-MANAGER FLOOR (pilot, 2026-08-13). The rule that decides what belongs here: if
 # `beeverforge env read`/`onboard` can PROPOSE a command, the stock box must be able to RUN it —

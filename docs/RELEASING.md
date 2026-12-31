@@ -907,6 +907,8 @@ release manager decides so.
 
 ### When a release goes wrong
 
+- **A tag the scan stopped** (job `sandbox_image` red): nothing was published, so see
+  [When the scan stops a release](#when-the-scan-stops-a-release).
 - **A tag whose run failed half way** (images pushed, the wheel not, or the reverse): the version
   is burned. Never re-push the tag or re-publish under it. Fix on `main` and release the next
   version.
@@ -914,6 +916,28 @@ release manager decides so.
   stops being chosen), and release the next patch. PyPI never replaces a published file.
 - **A release that ships a defect:** the next release fixes it, a hotfix or the night's patch
   (rule 1).
+
+### When the scan stops a release
+
+`release.yml` builds the sandbox image, scans it on each architecture and starts its tools **before
+it publishes anything**, on a tag (the night's too) and on every push to `main`. A fixable CRITICAL
+stops it, and so does a fixable HIGH that `docker/accepted-findings.txt` does not list, or a tool
+that does not start at its pinned version. No image, tag of an image, wheel or release page exists
+then. The run's annotation names the finding, its package and the remedy, and the report is the
+run's artifact `sandbox-image-scan-<arch>`.
+
+- **A Debian or `gh` package:** the next build takes the fix. Re-run the run's failed jobs; for a
+  tag that is enough, and it is not a second publication, because there was no first.
+- **A pinned tool or a Python package:** move its pin under `docker/` on `main`. The tag's commit
+  cannot change, so the fix ships as the next version.
+- **A HIGH that cannot be taken:** list it in `docker/accepted-findings.txt` on `main`, for that
+  package and version, with the reason. A CRITICAL is never accepted.
+- **"trivy produced no report":** the scan could not run (its database did not download, for one).
+  Unknown is not a pass: re-run the failed jobs.
+
+`main` is scanned on every push, so a new finding usually shows there before the night. To look
+before a release: `python3 scripts/scan_sandbox_image.py <image> <report directory>`, with Trivy
+installed (`sh scripts/install-trivy.sh <directory>`).
 
 ## One-time setup (done once per repository, by an admin)
 
