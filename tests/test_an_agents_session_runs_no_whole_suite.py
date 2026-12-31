@@ -335,7 +335,8 @@ def test_a_run_past_its_cap_whose_stderr_reader_has_gone_is_ended_and_the_next_o
 
 def test_a_run_past_its_cap_whose_stderr_is_a_full_pipe_nobody_reads_is_ended(session, tmp_path):
     """stderr is a pipe filled to the brim, and the reader never reads: the sentence cannot be
-    written, and the write must not hold the run up. It exits 124 all the same."""
+    written, and the write must not hold the run up. It exits 124 all the same, and leaves the
+    pipe waiting as it was for whoever else writes to it."""
     rc, out = session(
         f"python3 - <<'EOF'\n"
         "import os, subprocess, sys\n"
@@ -348,11 +349,11 @@ def test_a_run_past_its_cap_whose_stderr_is_a_full_pipe_nobody_reads_is_ended(se
         "    pass\n"
         "os.set_blocking(w, True)\n"
         f"done = subprocess.run({PYTEST!r} + ' test_0.py', shell=True, stderr=w, timeout=60)\n"
-        "print('it exited', done.returncode)\n"
+        "print('it exited', done.returncode, 'and the pipe waits:', os.get_blocking(w))\n"
         "EOF", {
         "test_0.py": f"{TIME_IS_UP}def test_it():\n    _time_is_up()\n"})
 
-    assert "it exited 124" in out, out
+    assert "it exited 124 and the pipe waits: True" in out, out
 
 
 def test_a_run_that_is_killed_leaves_no_lock_with_a_child_it_forked(session):

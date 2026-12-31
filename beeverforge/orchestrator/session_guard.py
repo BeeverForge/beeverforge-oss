@@ -180,11 +180,16 @@ def _end(held, seconds: float, stderr: int) -> None:
     try:
         _let_go(held)
         try:
-            # a full pipe nobody reads must not hold the run up: the write gives up at once
+            # A full pipe nobody reads must not hold the run up: the write gives up at once. The
+            # setting belongs to the open file, which others write to as well, so it is put back.
+            waits = os.get_blocking(stderr)
             os.set_blocking(stderr, False)
-            os.write(stderr, (f"\nbeeverforge: this test run was ended at its cap of {seconds:g} "
-                              f"seconds. Run fewer tests at a time: name the test files your "
-                              f"change touches.\n").encode())
+            try:
+                os.write(stderr, (f"\nbeeverforge: this test run was ended at its cap of "
+                                  f"{seconds:g} seconds. Run fewer tests at a time: name the test "
+                                  f"files your change touches.\n").encode())
+            finally:
+                os.set_blocking(stderr, waits)
         except OSError:
             pass  # nobody reads the terminal any more: the run is ended all the same
         for pid in _descendants():
