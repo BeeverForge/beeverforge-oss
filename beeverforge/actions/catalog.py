@@ -8959,11 +8959,10 @@ async def _product_correct_split(*, project: str, number: str, by: Actor, criter
                                 f"verified or what it waits for — a correction with none changes "
                                 f"nothing.")
     why = " ".join(str(reason or "").split())
-    from beeverforge.product.engine import DICTATED_LIMIT
-
-    if len(why) > DICTATED_LIMIT:
+    if len(why) > ADJUST_INSTRUCTION_CHARS:
         return refused(INVALID, f"nothing was changed: the reason is {len(why)} characters and "
-                                f"at most {DICTATED_LIMIT} are recorded — say it shorter.")
+                                f"at most {ADJUST_INSTRUCTION_CHARS} are recorded — say it "
+                                f"shorter.")
     result = await asyncio.to_thread(lambda: module.correct_split(
         ref, actor=by.id, criteria=bar or None,
         depends_on=waits if (waits or clears) else None,
