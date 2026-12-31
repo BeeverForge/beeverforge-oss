@@ -2615,7 +2615,8 @@ def _named_by(rows) -> tuple[bool, dict[int, list[str]]]:
     names: dict[int, list[str]] = {}
     for row in rows or ():
         one = NamedTest.model_validate(row)
-        names.setdefault(one.criterion, []).append(one.test)
+        if not one.by_the_card:     # the card's own is looked for again from the card
+            names.setdefault(one.criterion, []).append(one.test)
     return rows is not None, names
 
 
@@ -5508,9 +5509,13 @@ class JobRunner:
             if n > CRITERIA_KEPT or d is None or d.proof is None or d.proof.kind != TEST:
                 continue
             what = d.proof.what.strip()
+            # `file#test` IS ONE TEST OF THE FILE only where what precedes the mark is a file's
+            # whole name, extension and all: a `#` in a folder's name or in the file's own
+            # (`test_c#.py`) is part of the path
             file, _, name = what.rpartition("#")
-            if "::" not in what and file and name and "/" not in name:
-                what = f"{file}::{name}"    # `file#test`: one test of the file, not a file's name
+            if ("::" not in what and name and "/" not in name and not name.startswith(".")
+                    and "." in file.rpartition("/")[2].strip(".")):
+                what = f"{file}::{name}"
             out[n] = what if is_a_test_path(in_the_file(what)[0]) else ""
         return out
 
@@ -5523,11 +5528,14 @@ class JobRunner:
         would prove every criterion that names it. Only a criterion whose proof is `test` has
         any."""
         handed = getattr(self, "_handed", {})
-        return [NamedTest(criterion=n, test=name)
-                for n, own in self._the_cards_tests().items()
-                for name in dict.fromkeys([
-                    *(handed.get(n) or ()),
-                    *([own] if own and (not handed.get(n) or "::" in own) else [])])]
+        out: list[NamedTest] = []
+        for n, own in self._the_cards_tests().items():
+            names = list(dict.fromkeys(handed.get(n) or ()))
+            out += [NamedTest(criterion=n, test=name) for name in names]
+            # A NAME THE BUILDER HANDED OVER IS A HANDED NAME, also when it is the card's
+            if own and own not in names and (not names or "::" in own):
+                out.append(NamedTest(criterion=n, test=own, by_the_card=True))
+        return out
 
     def _the_named_tests(self, ws: Workspace | None,
                          inventory: tuple[str, ...] | None = None) -> list[NamedTest] | None:
@@ -5563,12 +5571,13 @@ class JobRunner:
         # for and hand over nothing. So the ONE test the card itself names, found at this head,
         # stands for the handed names that are not there. While every handed name is there the
         # card's is not asked for, and with neither there both are said
-        own, handed = self._the_cards_tests(), getattr(self, "_handed", {})
+        # WHICH ROW IS THE CARD'S IS SAID BY THE ROW, so that a later reading, which starts
+        # from this one's rows, does not take the card's test for one the builder handed over
         out: list[NamedTest] = []
         for n in dict.fromkeys(r.criterion for r in rows):
             mine = [r for r in rows if r.criterion == n]
-            named = [r for r in mine if r.test in (handed.get(n) or ())]
-            cards = [r for r in mine if r.test == own.get(n) and r not in named]
+            named = [r for r in mine if not r.by_the_card]
+            cards = [r for r in mine if r.by_the_card]
             if not named or not cards:      # one of the two only: as it always was
                 out += mine
             elif all(r.found is not False for r in named):

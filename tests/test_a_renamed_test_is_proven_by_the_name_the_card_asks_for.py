@@ -72,35 +72,46 @@ class _Agent(spine.FakeAgent):
         return AgentRunResult(ok=True, summary="renamed it", actions=["Write: a test"])
 
 
-def _runner(repo, tmp_path, shape: _Shape, agent: _Agent):
+def _runner(repo, tmp_path, shape: _Shape, agent: _Agent, mark: str = "#"):
+    """`mark`: how the card writes one test of a file, `file#test` or `file::test`."""
     ticket = Ticket(id="#9", title="totals", objective="round the totals", repo="o/app",
                     acceptance_criteria=[AcceptanceCriterion(
                         text="the feature exists",
-                        verified_by=f"new test: {shape.file}#{shape.asked}")])
+                        verified_by=f"new test: {shape.file}{mark}{shape.asked}")])
     return spine._runner(repo, spine.FakeTracker(ticket), Manifest(validate={"test": "true"}),
                          tmp_path, agent=agent, reviewer=spine.FakeReviewer())
 
 
-def _read_after_a_pass(repo, tmp_path, shape: _Shape, renamed: str) -> RunResult:
-    agent = _Agent(shape, wrote=shape.first, handed=shape.first, renamed=renamed)
-    first = _runner(repo, tmp_path, shape, agent).run("#9")
+def _read_after_a_pass(repo, tmp_path, shape: _Shape, renamed: str, *, mark: str = "#",
+                       agent: _Agent | None = None) -> RunResult:
+    agent = agent or _Agent(shape, wrote=shape.first, handed=shape.first, renamed=renamed)
+    first = _runner(repo, tmp_path, shape, agent, mark).run("#9")
     assert plan_of(first).proven, first.note
-    passed = _runner(repo, tmp_path, shape, agent).repair_ci("#9", "rename it", pr_url=PR,
-                                                            human=True)
+    return _read_after_one_more_pass(repo, tmp_path, shape, agent, first, mark)
+
+
+def _read_after_one_more_pass(repo, tmp_path, shape: _Shape, agent: _Agent, before: RunResult,
+                              mark: str = "#") -> RunResult:
+    """One pass that hands over nothing, then the head read again from the decision before it."""
+    passed = _runner(repo, tmp_path, shape, agent, mark).repair_ci("#9", "rename it", pr_url=PR,
+                                                                  human=True)
     assert passed.named_tests is None, "the pass handed over nothing"
-    # as the workflow reads the new head: the pass's gates, and the first decision's names
+    # as the workflow reads the new head: the pass's gates, and the names of the decision before
     decided = {**passed.decision_inputs(),
-               "named_tests": first.decision_inputs()["named_tests"]}
-    return _runner(repo, tmp_path, shape, agent).review_pr("#9", pr_url=PR, decided_from=decided)
+               "named_tests": before.decision_inputs()["named_tests"]}
+    return _runner(repo, tmp_path, shape, agent, mark).review_pr("#9", pr_url=PR,
+                                                                decided_from=decided)
 
 
 def _looked_for(result: RunResult) -> list[tuple[str, bool | None]]:
     return [(n.test.partition("::")[2], n.found) for n in result.named_tests or ()]
 
 
+@pytest.mark.parametrize("mark", ["#", "::"], ids=["file#test", "file::test"])
 @pytest.mark.parametrize("shape", SHAPES, ids=["python", "javascript"])
-def test_a_criterion_is_proven_by_the_name_the_card_asks_for_after_a_rename(repo, tmp_path, shape):
-    read = _read_after_a_pass(repo, tmp_path, shape, renamed=shape.asked)
+def test_a_criterion_is_proven_by_the_name_the_card_asks_for_after_a_rename(repo, tmp_path, shape,
+                                                                            mark):
+    read = _read_after_a_pass(repo, tmp_path, shape, renamed=shape.asked, mark=mark)
 
     assert _looked_for(read) == [(shape.asked, True)]
     assert [i for i, _how in plan_of(read).proven] == [0]
@@ -115,6 +126,23 @@ def test_with_neither_name_there_the_criterion_is_held_and_both_are_said(repo, t
     assert _looked_for(read) == [(shape.first, False), (shape.asked, False)]
     said = "\n".join(_plan_lines(read)).replace("\\", "")   # its markup is escaped
     assert shape.first in said and shape.asked in said
+
+
+@pytest.mark.parametrize("shape", SHAPES, ids=["python", "javascript"])
+def test_after_a_reading_that_found_neither_the_cards_name_written_later_proves_it(
+        repo, tmp_path, shape):
+    """A later reading starts from the rows of the one before it. The card's own name, said there
+    beside the handed one, is still the card's: a pass that then writes it proves the criterion."""
+    agent = _Agent(shape, wrote=shape.first, handed=shape.first, renamed=shape.other)
+    held = _read_after_a_pass(repo, tmp_path, shape, renamed=shape.other, agent=agent)
+    assert plan_of(held).not_proven == ((0, "named-missing"),)
+
+    agent.renamed = shape.asked
+    read = _read_after_one_more_pass(repo, tmp_path, shape, agent, held)
+
+    assert _looked_for(read) == [(shape.asked, True)]
+    assert [i for i, _how in plan_of(read).proven] == [0]
+    assert not plan_of(read).not_proven
 
 
 @pytest.mark.parametrize("shape", SHAPES, ids=["python", "javascript"])
@@ -168,9 +196,21 @@ def test_the_cards_one_test_stands_only_for_the_handed_names_that_are_gone(repo,
     assert [i for i, _how in plan_of(got).proven] == [0]
 
 
-def test_a_folder_with_a_hash_in_its_name_is_still_a_file_of_the_card(repo, tmp_path):
-    shape = _Shape("tests/c#/test_totals.py", "def {}():\n    assert True\n",
-                   "test_sum_is_whole", "", "")
+@pytest.mark.parametrize("shape", SHAPES, ids=["python", "javascript"])
+def test_a_handed_name_that_is_the_cards_own_is_still_a_handed_name(repo, tmp_path, shape):
+    """The builder handed over the card's test and one more, and the card's is not there: it was
+    handed over, so nothing stands for it."""
+    got = _named_after_a_pass(repo, tmp_path, shape, card=f"{shape.file}#{shape.asked}",
+                              handed=[shape.asked, shape.other], wrote=[shape.other])
+
+    assert _looked_for(got) == [(shape.asked, False), (shape.other, True)]
+    assert plan_of(got).not_proven == ((0, "named-missing"),)
+
+
+@pytest.mark.parametrize("file", ["tests/c#/test_totals.py", "tests/test_c#.py"],
+                         ids=["in a folder's name", "in the file's own name"])
+def test_a_hash_in_the_path_is_still_a_file_of_the_card(repo, tmp_path, file):
+    shape = _Shape(file, "def {}():\n    assert True\n", "test_sum_is_whole", "", "")
     class Agent(spine.FakeAgent):
         def execute(self, *, sandbox, workspace, context) -> AgentRunResult:
             at = workspace.path / shape.file
