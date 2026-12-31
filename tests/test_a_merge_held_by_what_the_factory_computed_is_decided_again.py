@@ -33,7 +33,7 @@ from temporalio import activity
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 import beeverforge
 from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
@@ -53,6 +53,7 @@ from beeverforge.orchestrator.merge_policy import decided_with, hold_of, plan_of
 from beeverforge.review.plan import NAMED_NOT_RUN
 from beeverforge.runtime.temporal import activities
 from beeverforge.runtime.temporal.io import (
+    CiRepairInput,
     MergeCheckInput,
     PrEndingInput,
     PrSeen,
@@ -127,6 +128,14 @@ class Builder:
         return self._write(workspace)   # the one proof repair finds nothing to add
 
 
+class Mends(Builder):
+    """Its repair pass writes one more file, so the pull request moves."""
+
+    def repair(self, *, sandbox, workspace, context, failure_log):
+        (workspace.path / "mended.txt").write_text("the build is mended\n")
+        return AgentRunResult(ok=True, summary="mended the build", cost_usd=0.0)
+
+
 class Approves:
     def review(self, *, sandbox, workspace, review_input):
         return ReviewResult(decision="approved", score=90, summary="read", acceptance=[
@@ -136,6 +145,12 @@ class Approves:
 class Rejects:
     def review(self, *, sandbox, workspace, review_input):
         return ReviewResult(decision="rejected", score=20, summary="not this")
+
+
+class JudgesNothing:
+    def review(self, *, sandbox, workspace, review_input):
+        return ReviewResult(decision="rejected", score=0, summary="the review did not complete",
+                            did_not_complete=True)
 
 
 class Project:
@@ -149,19 +164,23 @@ class Project:
                      ("-C", str(self.repo), "remote", "add", "origin", str(tmp / "origin.git"))):
             subprocess.run(["git", *args], check=True, capture_output=True)
         self.inventory = shape.short_list
+        self.setup: list[str] = []
         self.policy, self.mode, self.reviewer = "auto", "blocking", Approves()
         #: what the end of the run records it was decided with, when a test unsays it
         self.from_before = False
+        #: …and a job from before a run recorded the commit its review read
+        self.names_no_commit = False
         self.meanwhile = None       # done between the run and its wait
         self.older_box = False      # its re-reads answer as a box built before this would
         self.reviews = 0
         self.ran: list[str] = []
         self.first: RunResult | None = None
         self.again: list[RunResult] = []
+        self.repairs: list[RunResult] = []
 
     def manifest(self) -> Manifest:
         """Its declaration as it stands now."""
-        return Manifest(merge_policy=self.policy, review_mode=self.mode,
+        return Manifest(merge_policy=self.policy, review_mode=self.mode, setup=self.setup,
                         validate=self.shape.gates, test_inventory=self.inventory)
 
     def runner(self):
@@ -199,6 +218,8 @@ async def real_run_job(inp: RunJobInput) -> RunResult:
                                             names_tests=inp.names_tests)
     if project.from_before:
         project.first = project.first.model_copy(update={"decided_with": ""})
+    if project.names_no_commit:
+        project.first = project.first.model_copy(update={"read_commit": None})
     if project.meanwhile:
         project.meanwhile()
     return project.first
@@ -226,6 +247,31 @@ async def real_review_pr(inp: ReviewPassInput) -> RunResult:
     return got
 
 
+GREEN = CiDecision(verdict="success", verified_on_the_forge=True)
+
+
+@activity.defn(name="repair_ci")
+async def real_repair_ci(inp: CiRepairInput) -> RunResult:
+    """A repair pass of the factory's own on the waiting pull request: the real runner, whose
+    builder writes one more file and pushes it. The checks are green from there."""
+    project = _PROJECT[0]
+    runner = project.runner()
+    runner.agent = Mends(project.shape)
+    got = await asyncio.to_thread(runner.repair_ci, "#12", gate.RED.evidence, pr_url=inp.pr_url)
+    gate._CI[0] = GREEN
+    project.repairs.append(got)
+    return got
+
+
+_MERGE_ASKED: list[MergeCheckInput] = []
+
+
+@activity.defn(name="merge_pr_saying_why")
+async def a_merge_that_keeps_what_it_was_asked(inp: MergeCheckInput) -> str:
+    _MERGE_ASKED.append(inp)
+    return await gate.mock_merge(inp)
+
+
 _SAID_WHO_ACTS: list = []
 
 
@@ -248,11 +294,11 @@ async def mock_metrics(inp) -> None:
     return None
 
 
-_OURS = {"run_job", "review_pr", "read_ci_checks"}
+_OURS = {"run_job", "review_pr", "read_ci_checks", "repair_ci", "merge_pr_saying_why"}
 MOCKS = [*(m for m in head.MOCKS
            if getattr(m, "__temporal_activity_definition").name not in _OURS),
-         real_run_job, real_review_pr, checks_that_say_the_declaration, mock_who_acts,
-         mock_still_open, mock_metrics]
+         real_run_job, real_review_pr, checks_that_say_the_declaration, real_repair_ci,
+         a_merge_that_keeps_what_it_was_asked, mock_who_acts, mock_still_open, mock_metrics]
 
 
 @pytest.fixture
@@ -270,8 +316,9 @@ def project(request, tmp_path, git_bed):  # noqa: F811 — the fixture's name
     gate._HOLD_REPAIR.clear(), gate._HOLD_READ.clear(), gate._UPDATES.clear(), gate._AT.clear()
     gate._READS[0], gate._AUTO[0] = 0, False
     # nothing outside the job holds it: the checks are green and the forge would take the merge
-    gate._CI[0] = CiDecision(verdict="success", verified_on_the_forge=True)
+    gate._CI[0] = GREEN
     gate._MSTATE[0] = "clean"
+    _MERGE_ASKED.clear()
     head._ADJUSTS.clear(), head._SAID.clear(), head._PUSHED.__setitem__(0, False)
     _PROJECT[:] = [Project(SHAPES[request.param], tmp_path, git_bed)]
     yield _PROJECT[0]
@@ -440,6 +487,70 @@ async def test_a_list_that_cannot_be_read_lifts_nothing(env, project):
         await _discarded(h)
 
 
+async def test_a_setup_that_fails_now_lifts_nothing(env, project):
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _held_for_a_person(h)
+        project.setup, project.inventory = ["false"], project.shape.full_list
+        await _woken_over_hours(env, h)
+
+        [again] = project.again
+        assert again.auto_merge is False and gate._MERGED == [] and head._SAID == []
+        assert project.shape.full_list not in project.ran, "the list was read past a failed setup"
+        await _discarded(h)
+
+
+async def test_a_merge_held_after_a_pass_of_the_factory_is_never_decided_again(env, project):
+    """A red check gave the waiting pull request a repair pass, which pushed. From there its merge
+    is a person's, whatever the project corrects afterwards."""
+    gate._CI[0] = gate.RED
+    async with _worker(env):
+        h = await gate._start(env.client)
+        for _ in range(400):    # the watch rests after a pass: the engine's clock is let run
+            g = await h.query(JobWorkflow.awaiting_merge)
+            if project.again and g and g.get("gate_live") and not g.get("working"):
+                break
+            await env.sleep(timedelta(seconds=30))
+        [repair], [read] = project.repairs, project.again
+        assert repair.code_changed and read.read_commit != project.first.read_commit
+        held = (await h.query(JobWorkflow.verdict) or {}).get("held_by") or {}
+        assert held.get("kind") == "after-a-pass"
+        project.inventory = project.shape.full_list
+        ran_before = len(project.ran)
+
+        assert await _woken_over_hours(env, h) >= 10
+
+        assert project.ran[ran_before:] == [] and len(project.again) == 1 and gate._MERGED == []
+        await _discarded(h)
+
+
+async def test_a_merge_decided_again_names_the_commit_its_review_read(env, project):
+    """Where the forge's merge takes the branch as it stands, a push made after the decision would
+    go in unread: the merge is asked for at the commit that was looked at, and at no other."""
+    project.from_before = project.names_no_commit = True
+    project.meanwhile = lambda: setattr(project, "inventory", project.shape.full_list)
+    async with _worker(env):
+        h = await gate._start(env.client)
+        done = await asyncio.wait_for(h.result(), timeout=60)
+
+    [again] = project.again
+    assert done.state is JobState.MERGED and again.read_commit
+    assert [(asked.pr_url, asked.head) for asked in _MERGE_ASKED] == [(PR, again.read_commit)]
+
+
+async def test_a_job_that_decided_again_replays_its_own_history(env, project):
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _held_for_a_person(h)
+        project.inventory = project.shape.full_list
+        done = await asyncio.wait_for(h.result(), timeout=60)
+    history = await h.fetch_history()
+
+    assert done.state is JobState.MERGED and len(project.again) == 1
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+
+
 async def test_the_answer_of_a_box_from_before_this_is_not_believed(env, project):
     """A remote box built before this ignores the review it is handed and says nothing of what it
     decided with. Whatever it answers, nothing is merged on it."""
@@ -495,6 +606,30 @@ async def test_a_merge_a_person_took_up_at_its_gate_is_not_decided_again(env, pr
         assert await _woken_over_hours(env, h) >= 10
 
         assert len(project.again) == 1 and gate._MERGED == []
+        await _discarded(h)
+
+
+async def test_a_review_at_the_gate_that_judged_nothing_is_never_decided_again(env, project):
+    """A review asked for at the gate that did not complete is no verdict to keep: the merge stays
+    held on it, and a change of the declaration decides nothing."""
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _held_for_a_person(h)
+        project.reviewer = JudgesNothing()
+        await answer_merge_gate(h, "review", "", "ana")
+
+        async def read_again():
+            return len(project.again) == 1
+
+        await gate._until("the review a person asked for", read_again, tries=1200)
+        await _held_for_a_person(h)
+        assert project.again[0].review.did_not_complete and not project.again[0].auto_merge
+        project.inventory = project.shape.full_list
+        ran_before = len(project.ran)
+
+        assert await _woken_over_hours(env, h) >= 10
+
+        assert project.ran[ran_before:] == [] and len(project.again) == 1 and gate._MERGED == []
         await _discarded(h)
 
 
