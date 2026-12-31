@@ -1229,11 +1229,12 @@ def test_the_read_of_the_folder_waits_for_the_publication_to_close_the_store(tmp
         """The publication's worker, which says when something was queued behind the publication."""
 
         def submit(self, work):
-            queued.append(worker.submit(work))
+            its_own = worker.submit(work)   # returned as it is: the publication submits meanwhile
+            queued.append(its_own)
             read_waits.set()
             if len(queued) == 3:    # the read's wait, the second publication, the read's next wait
                 waits_again.set()
-            return queued[-1]
+            return its_own
 
     board_publication.schedule("held-back", publish)
     worker = board_publication._worker
