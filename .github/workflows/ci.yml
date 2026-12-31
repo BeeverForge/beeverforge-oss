@@ -132,7 +132,8 @@ jobs:
       - name: scan the sandbox image, when this pull request changes it
         run: |
           git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-          sh scripts/scan-changed-sandbox.sh beeverforge-ci-sandbox:local "$RUNNER_TEMP/scan-report" "$RUNNER_TEMP/bin" < "$RUNNER_TEMP/changed"
+          git show HEAD^1:pyproject.toml > "$RUNNER_TEMP/pyproject.base.toml"
+          sh scripts/scan-changed-sandbox.sh beeverforge-ci-sandbox:local "$RUNNER_TEMP/scan-report" "$RUNNER_TEMP/bin" "$RUNNER_TEMP/pyproject.base.toml" < "$RUNNER_TEMP/changed"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

@@ -936,10 +936,10 @@ run's artifact `sandbox-image-scan-<arch>`.
   Unknown is not a pass: re-run the failed jobs.
 
 `main` is scanned on every push, so a new finding usually shows there before the night. A pull
-request is scanned only when it changes `docker/` or the scan itself, so a bad pin shows on its own
-pull request and a newly published flaw holds up no other. To look
-before a release: `python3 scripts/scan_sandbox_image.py <image> <report directory>`, with Trivy
-installed (`sh scripts/install-trivy.sh <directory>`).
+request is scanned only when it changes `docker/`, the scan itself, or anything in `pyproject.toml`
+but its version, so a bad pin shows on its own pull request and a newly published flaw holds up no
+other. To look before a release: `python3 scripts/scan_sandbox_image.py <image> <report directory>`,
+with Trivy installed (on Linux, `sh scripts/install-trivy.sh <directory>`).
 
 ## One-time setup (done once per repository, by an admin)
 

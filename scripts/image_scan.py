@@ -66,6 +66,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         report = json.loads(pathlib.Path(args.report).read_text())
+        # Trivy exits 0 with `Results: null` for an image it recognised nothing in; a clean one still
+        # lists what it read
+        if not report.get("Results"):
+            raise ValueError("Trivy read nothing in the image: its report has no results, not even "
+                             "the distribution's packages. Check that the image named is the sandbox")
         accepted = parse_accepted(pathlib.Path(args.accepted).read_text())
     except (OSError, ValueError) as error:
         print(f"image_scan: cannot judge the image: {error}", file=sys.stderr)

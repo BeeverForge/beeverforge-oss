@@ -13,6 +13,11 @@ TRIVY_SHA256_AMD64=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089f
 TRIVY_SHA256_ARM64=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
 
 into=${1:?usage: install-trivy.sh <directory>}
+system=$(uname -s)
+if [ "$system" != Linux ]; then
+  echo "install-trivy.sh: this is Trivy's Linux program, and this machine runs $system: install Trivy $TRIVY_VERSION as https://trivy.dev says, or run this on Linux" >&2
+  exit 1
+fi
 case "$(uname -m)" in
   x86_64|amd64) platform=64bit; pinned=$TRIVY_SHA256_AMD64 ;;
   aarch64|arm64) platform=ARM64; pinned=$TRIVY_SHA256_ARM64 ;;
