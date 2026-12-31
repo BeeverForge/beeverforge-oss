@@ -728,6 +728,9 @@ _BY_THE_POLICY = "the merge policy, on a fresh review"
 #: THE MARKER OF A NEW HEAD AT A PERSON'S GATE BEING READ (the stop of 2026-12-12), suffixed with
 #: the read it is (`-1`, `-2`, …): a job whose pass pushed before it replays as it recorded.
 A_NEW_HEAD_IS_READ = "a-new-head-at-the-gate-is-read"
+#: A merge a person holds on what the factory computed is decided again when what it was decided
+#: with changes, keyed by the time it is (`_a_held_merge_is_decided_again`).
+A_HELD_MERGE_IS_DECIDED_AGAIN = "a-held-merge-is-decided-again"
 #: THE MARKER OF A PASS AFTER WHICH THE MERGE IS A PERSON'S (`_a_pass_may_push`), suffixed with the
 #: pass it is, or with `on-the-walk` for one the walk itself reports. A family of its own, so the
 #: numbering of the reads above does not move in a history already recorded: a job whose pass
@@ -780,6 +783,11 @@ _NOTHING_REVIEWED_IT = "nothing has reviewed this pull request yet, so there is 
 _HEAD_READS_FROM = 1000
 #: …and the one more reading of a corrected change whose first one broke, or judged nothing
 _READ_ONCE_MORE_FROM = 2000
+#: …and the decisions made again on the review that stands
+_DECIDED_AGAIN_FROM = 3000
+#: what holds a merge that no new computation lifts: the project's rules for its people, and what a
+#: review judged or could not judge
+_NEVER_DECIDED_AGAIN = holds.THE_PEOPLES | {"rejected", "review-unread", holds.AFTER_A_PASS}
 #: THE MARKERS OF WHAT A JOB OF a read-commit merge DID NOT DO: a person's "merge it now" on
 #: a branch that keeps falling behind names the commit they ordered; checks nobody can read are
 #: counted, and become a person's; a merge that could not be read back is still a merge; and a
@@ -2469,6 +2477,12 @@ class JobWorkflow:
     #: How many changes were asked for there (the key of each one's marker), and whether one of
     #: them is read as a correction of the factory's is.
     _a_person_holds_it: bool = False
+    #: what the last reading of this job was decided with (`RunResult.decided_with`); None: no
+    #: reading since the run, whose result says it
+    _read_with: str | None = None
+    #: …what a merge was already decided again with: once each, whatever came of it
+    _decided_again_with: tuple[str, ...] = ()
+    _decided_again_looks: int = 0
     _changes_asked: int = 0
     _an_asked_change_decides: bool = False
     #: A CHANGE ASKED FOR THERE IS NOT MADE: from the asking until its pass comes back having made
@@ -6140,6 +6154,14 @@ class JobWorkflow:
                         result.auto_but_for_the_look and still_admits_the_merge(
                             self._verdict, judged=getattr(result.review, "decision", "") or ""))
                     if gate_live and not auto and self._gate is None:
+                        # A HOLD THE FACTORY COMPUTED IS COMPUTED AGAIN FIRST, where what it was
+                        # computed with changed: it costs no model pass
+                        ordered, answered = await self._a_held_merge_is_decided_again(
+                            params, result, pr_url, asked)
+                        if answered is not None:
+                            return answered
+                        if ordered:
+                            continue
                         # THE TECH LEAD FIRST: what the review found unmet and a pass can settle
                         # is sent back once, before anybody is asked to merge it or not
                         sent, answered = await self._the_tech_leads_pass(params, result, pr_url)
@@ -7260,8 +7282,92 @@ class JobWorkflow:
             return None
         return self._by_a_pass(result)
 
+    async def _a_held_merge_is_decided_again(self, params: JobParams, result: RunResult,
+                                             pr_url: str, asked: CiDecision | None,
+                                             ) -> tuple[bool, RunResult | None]:
+        """A MERGE A PERSON HOLDS ON WHAT THE FACTORY ITSELF COMPUTED IS COMPUTED AGAIN when what
+        it was computed with changed: the project corrects what it declares, or a new version of
+        the product computes it differently, and the pull request does not move. The review that
+        stands is kept and no model is called. Nothing of the people's and no judgement is lifted,
+        nor anything after a pass or a correction, nor a merge a person took up at its gate. ONCE
+        FOR EACH THING IT IS DECIDED WITH.
+
+        ASKED ONLY ON A LOOK THAT SAYS `decided_with`, a field no older history carries, so a job
+        in flight replays as it recorded; and PATCHED by the time it is decided again. Returns
+        whether THIS ordered the merge, and the job's ending or None (the watch goes on). A merge
+        ordered before it is not its own: the watch that reads `result.auto_merge` for that goes
+        round with no rest wherever a merge the machine had is handed to a person."""
+        now = asked.decided_with if asked is not None else ""
+        made_with = result.decided_with if self._read_with is None else self._read_with
+        if not now or now == made_with or now in self._decided_again_with or result.auto_merge:
+            return False, None     # "" made with is unknown, which counts as changed
+        held = (self.verdict() or {}).get("held_by") or {}
+        review = self._as_it_was_last_read(result).review
+        if result.read_commit is not None:
+            at = result.read_commit
+        else:
+            at = ((self._as_read.read_commit if self._as_read is not None else "")
+                  or result.validated_head)
+        if (not params.review or not held.get("kind") or held["kind"] in _NEVER_DECIDED_AGAIN
+                or review is None or rejects(review) or not_a_verdict(review) or not at
+                or self._after_a_pass or self._was_corrected or self._unread
+                or self._a_person_holds_it or self._asked_and_not_made
+                or not result.decision_inputs()):
+            return False, None  # …and what a person did at its gate keeps it theirs (ADR-0003)
+        self._decided_again_looks += 1
+        if not workflow.patched(
+                f"{A_HELD_MERGE_IS_DECIDED_AGAIN}-{self._decided_again_looks}"):
+            return False, None
+        go, ended = await self._its_turn(params, result)
+        if not go:
+            return False, ended
+        if self._gate is not None or self._pr_end:
+            return False, None  # a person answered while it waited: theirs goes first
+        self._decided_again_with += (now,)
+        try:
+            got = await workflow.execute_activity(
+                review_pr,
+                ReviewPassInput(project=params.project, issue=params.issue, pr_url=pr_url,
+                                sandbox=params.sandbox,
+                                attempt=_DECIDED_AGAIN_FROM + self._decided_again_looks,
+                                done_again=self._done_again, change=params.change,
+                                branch_prefix=params.branch_prefix,
+                                correlation_id=params.correlation_id,
+                                decided_from=self._what_a_reading_decides_from(result),
+                                kept=review, kept_commit=at, asked=list(self._people_asked)),
+                start_to_close_timeout=timedelta(seconds=ACTIVITY_CEILING),
+                heartbeat_timeout=timedelta(seconds=120),
+                retry_policy=(_RETRY_REATTACHING if params.traits().idempotent
+                              else once(review_pr)),
+            )
+        except ActivityError as exc:
+            if _the_job_lost_its_worker(exc) and workflow.patched(_A_JOB_GOES_ON):
+                self._decided_again_with = self._decided_again_with[:-1]    # nothing was decided
+                raise
+            workflow.logger.warning("#%s: the held merge could not be decided again (%s) — what "
+                                    "holds it stands", params.issue, exc)
+            return False, None
+        # A BOX FROM BEFORE THIS says nothing of what it decided with, and is not believed
+        if not got.decided_with or self._gate is not None or self._pr_end:
+            return False, None
+        if got.decided_with not in self._decided_again_with:
+            # the pass read the declaration itself, and a look may be told of it a little later
+            self._decided_again_with += (got.decided_with,)
+        if not (got.auto_merge and got.read_commit == at):
+            if got.held_by is not None and self._verdict:
+                # STILL HELD, and nobody is told: the gate shows what holds it now
+                result.held_by = got.held_by
+                self._verdict = {**self._verdict, "held_by": got.held_by.model_dump()}
+            return False, None
+        answered = await self._the_reading_is_in(
+            params, result, pr_url,
+            got.model_copy(update={"validations": list(result.validations)}),
+            decides=True, again=True)
+        return bool(result.auto_merge), answered
+
     async def _the_reading_is_in(self, params: JobParams, result: RunResult, pr_url: str,
-                                 read: RunResult, *, decides: bool) -> RunResult | None:
+                                 read: RunResult, *, decides: bool,
+                                 again: bool = False) -> RunResult | None:
         """A READING OF THE HEAD CAME BACK — a person's re-review, or the platform's own after a
         pass pushed a new head (`_a_new_head_is_read`). It REPLACES THE STALE VERDICT, not sitting
         beside it: two verdicts about two diffs on one screen is the ambiguity #149 was opened to
@@ -7290,6 +7396,7 @@ class JobWorkflow:
                                                        requester="requester" in self._owed)
             return None
         self._unread = False  # a reading of what is on the pull request came back (state)
+        self._read_with = read.decided_with
         was_of = result.read_commit
         if result.read_commit is not None:
             result.read_commit = read.read_commit or ""     # …and this is the commit it read
@@ -7344,6 +7451,7 @@ class JobWorkflow:
             read.left_to_a_person or [LeftToAPerson(why="part")])
         await self._say_the_re_review(params, pr_url, review=read.review, merges=merges, left=left,
                                       commit=result.read_commit or "", sent_back=back,
+                                      decided_again=again and merges,
                                       after_a_pass="" if back or left else self._after_a_pass)
         if back:
             self._pass_goes_back = waited
@@ -7366,7 +7474,10 @@ class JobWorkflow:
         for field in _WHAT_A_HEAD_IS:
             setattr(result, field, getattr(read, field))
         return await self._answer_merge_gate(params, result, pr_url, held={
-            "answer": "merge", "instruction": "", "by": _BY_THE_POLICY, "seal": ""})
+            "answer": "merge", "instruction": "", "by": _BY_THE_POLICY, "seal": "",
+            # decided on a review made earlier: where the merge takes the branch, it is pinned
+            # to the commit that was just looked at
+            **({"head": read.read_commit} if again and result.read_commit is None else {})})
 
     async def _whoever_is_owed_hears_it(self, params: JobParams, result: RunResult,
                                         pr_url: str) -> None:
@@ -7542,7 +7653,7 @@ class JobWorkflow:
                                  not_pushed: str = "", not_merged: str = "",
                                  taken_back: list[str] | None = None,
                                  left: list[LeftToAPerson] | None = None, commit: str = "",
-                                 sent_back: bool = False) -> None:
+                                 sent_back: bool = False, decided_again: bool = False) -> None:
         """What a re-review came to, on the card (`say_the_re_review`, K8): the verdict and whether
         the policy merges it, or the reason nothing was read again. Best-effort: the gate re-opens
         whatever is said, and a card that could not be told is the activity's log line."""
@@ -7559,7 +7670,8 @@ class JobWorkflow:
                                              and self._the_lead_is_first()
                                              and not self._the_merge_is_the_peoples()),
                                   no_verdict=not (self._verdict or {}).get("decision"),
-                                  left=left, commit=commit, sent_back=sent_back),
+                                  left=left, commit=commit, sent_back=sent_back,
+                                  decided_again=decided_again),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=once(say_the_re_review))
         except ActivityError:
             workflow.logger.warning("#%s: what the re-review came to was not said on the card",

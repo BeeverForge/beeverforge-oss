@@ -735,6 +735,10 @@ class ReviewPassInput(BaseModel):
     #: WHAT PEOPLE ASKED FOR ON THE PULL REQUEST, in their words, by the passes that made it: the
     #: reviewer is told, so it does not find unasked what a person asked for
     asked: list[str] = Field(default_factory=list)
+    #: THE REVIEW THAT STANDS, where only the merge is to be decided again: no reviewer is called.
+    #: With `kept_commit`, the commit it is of; another one at the tip decides nothing.
+    kept: ReviewResult | None = None
+    kept_commit: str = ""
 
 
 class ReReviewSaidInput(BaseModel):
@@ -746,6 +750,8 @@ class ReReviewSaidInput(BaseModel):
     pr_url: str
     review: ReviewResult | None = None
     merges: bool = False
+    #: the merge was decided again by the factory on the review that stood, and is made
+    decided_again: bool = False
     reason: str = ""
     #: WHY THE MERGE IS A PERSON'S FROM HERE, one of `contracts.run.WHY_A_PERSON_MERGES`: with no
     #: `review`, the one telling a card gets; with one, the reading says what it did not look at.

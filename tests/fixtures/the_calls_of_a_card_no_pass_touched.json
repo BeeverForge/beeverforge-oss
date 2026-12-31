@@ -234,8 +234,20 @@
     }
    ],
    [
+    "pr_status",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
     "push_remote",
     {}
+   ],
+   [
+    "pr_status",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
    ],
    [
     "push_remote",
@@ -414,8 +426,20 @@
     }
    ],
    [
+    "pr_status",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
     "push_remote",
     {}
+   ],
+   [
+    "pr_status",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
    ],
    [
     "push_remote",
@@ -578,6 +602,12 @@
     }
    ],
    [
+    "pr_status",
+    {
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
     "push_remote",
     {}
    ],
@@ -724,6 +754,12 @@
     {
      "body": "<body>",
      "event": "comment",
+     "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
+    }
+   ],
+   [
+    "pr_status",
+    {
      "pr": "https://dev.azure.com/o/p/_git/repo/pullrequest/7"
     }
    ],

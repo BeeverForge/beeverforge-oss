@@ -4,10 +4,15 @@ Pure logic — the orchestrator applies the decision via the forge/tracker."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import time
 from dataclasses import dataclass, replace
+from enum import Enum
+from pathlib import Path
 
+import beeverforge
 from beeverforge.adapters.abilities import FORGE
 from beeverforge.adapters.forge.base import GatesNotListed, ReviewEvent, merge_gates_of
 from beeverforge.contracts import Manifest, ReviewResult, RunResult
@@ -15,7 +20,7 @@ from beeverforge.contracts.checks import verifies
 from beeverforge.contracts.forge_capabilities import can, cannot
 from beeverforge.contracts.review import not_a_verdict, unread_words
 from beeverforge.contracts.run import MergeHold
-from beeverforge.policy.profiles import ResolvedProfile
+from beeverforge.policy.profiles import ProfileError, ResolvedProfile, resolve_profile
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +81,28 @@ def takes_the_commit_that_was_read(manifest: Manifest, forge: object, base: str,
             time.sleep(pause)
     raise TheBaseWasNotRead(f"the forge did not answer in time with what it requires of a merge "
                             f"into {base}")
+
+
+def decided_with(manifest: Manifest, project_dir: Path | None = None) -> str:
+    """A SHORT DIGEST OF WHAT A MERGE DECISION READS THAT IS NEITHER THE PULL REQUEST NOR ITS
+    REVIEW: the product's version and the project's declaration, its manifest as loaded and the
+    profile it resolves to. A merge held on what was computed from these is computed again when the
+    digest changes (`JobWorkflow._a_held_merge_is_decided_again`). A profile that does not resolve
+    is its name alone, which the manifest says."""
+    try:
+        profile = resolve_profile(manifest.profile, project_dir=project_dir)
+    except ProfileError:
+        profile = None
+
+    def in_order(value):
+        if isinstance(value, (set, frozenset)):
+            return sorted(value, key=repr)      # the same digest in every process
+        return value.value if isinstance(value, Enum) else str(value)
+
+    read = [beeverforge.__version__, manifest.model_dump(),
+            [one.model_dump() for one in profile.chain] if profile else []]
+    said = json.dumps(read, sort_keys=True, default=in_order)
+    return hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
 def rejects(review: ReviewResult | None) -> bool:

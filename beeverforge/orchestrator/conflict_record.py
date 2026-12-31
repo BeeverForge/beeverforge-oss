@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: How the job ends when a person merged or closed its pull request while the step was at work.
+THE_PULL_REQUEST_IS_OVER = (JobState.MERGED, JobState.DONE, JobState.SKIPPED)
+
 
 def opened(job: JobRunner, kind: str, files: list[str] | None = None) -> ConflictRecord:
     """A record of this conflict, kept on the job from here on."""
@@ -60,6 +63,8 @@ def _ended(met: ConflictRecord, held: RunResult | None) -> str:
         return met.steps[-1] if met.steps else "merge"
     if held.state == JobState.PAUSED:
         return "stopped"
+    if held.state in THE_PULL_REQUEST_IS_OVER:
+        return "over"
     return "again" if held.starts_over else "person"
 
 
