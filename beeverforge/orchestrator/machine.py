@@ -80,7 +80,13 @@ from beeverforge.contracts import (
 from beeverforge.contracts import stop as stops
 from beeverforge.contracts.bot import BotIdentity
 from beeverforge.contracts.checks import carries_findings
-from beeverforge.contracts.handover import look, looked, may_be_a_test, without_proven_by
+from beeverforge.contracts.handover import (
+    in_the_file,
+    look,
+    looked,
+    may_be_a_test,
+    without_proven_by,
+)
 from beeverforge.contracts.item_space import (
     closing_keyword,
     forge_owns_the_card,
@@ -2610,7 +2616,8 @@ def _named_by(rows) -> tuple[bool, dict[int, list[str]]]:
     names: dict[int, list[str]] = {}
     for row in rows or ():
         one = NamedTest.model_validate(row)
-        names.setdefault(one.criterion, []).append(one.test)
+        if not one.by_the_card:     # the card's own is looked for again from the card
+            names.setdefault(one.criterion, []).append(one.test)
     return rows is not None, names
 
 
@@ -5492,20 +5499,44 @@ class JobRunner:
             self._handed = {**getattr(self, "_handed", {}), **named}
         return res
 
-    def _tests_to_look_for(self) -> list[NamedTest]:
-        """The tests named for this card's criteria, one row each: the builder's hand-over, or the
-        test file the card itself names in that criterion's proof (`new test: <path>`) where the
-        builder named none. Only a criterion whose proof is `test` has any."""
+    def _the_cards_tests(self) -> dict[int, str]:
+        """For each criterion (from 1) whose proof is `test`, the test the card itself names in it
+        (`new test: <path>`, with `::name` or `#name` after it for one test of the file), spelled
+        as a named test is looked for — "" where it names no test file."""
         from beeverforge.contracts.criteria import TEST, fixed_at_the_start, is_a_test_path
 
         card = getattr(self, "_proof_card", None)
-        handed = getattr(self, "_handed", {})
-        out: list[NamedTest] = []
+        out: dict[int, str] = {}
         for n, d in enumerate(fixed_at_the_start(card) if card is not None else (), start=1):
             if n > CRITERIA_KEPT or d is None or d.proof is None or d.proof.kind != TEST:
                 continue
-            names = handed.get(n) or ([d.proof.what] if is_a_test_path(d.proof.what) else [])
+            what = d.proof.what.strip()
+            # `file#test` IS ONE TEST OF THE FILE only where what precedes the mark is a file's
+            # whole name, extension and all: a `#` in a folder's name or in the file's own
+            # (`test_c#.py`) is part of the path
+            file, _, name = what.rpartition("#")
+            if ("::" not in what and name and "/" not in name and not name.startswith(".")
+                    and "." in file.rpartition("/")[2].strip(".")):
+                what = f"{file}::{name}"
+            out[n] = what if is_a_test_path(in_the_file(what)[0]) else ""
+        return out
+
+    def _tests_to_look_for(self) -> list[NamedTest]:
+        """The tests named for this card's criteria, one row each: the builder's hand-over, or the
+        test file the card itself names in that criterion's proof (`new test: <path>`) where the
+        builder named none. Beside a hand-over, the card's own is looked for too where it names
+        ONE TEST of its file: it may stand for a handed name a later pass renamed
+        (`_the_named_tests`). A card that names only a file stands for no handed name — a file
+        would prove every criterion that names it. Only a criterion whose proof is `test` has
+        any."""
+        handed = getattr(self, "_handed", {})
+        out: list[NamedTest] = []
+        for n, own in self._the_cards_tests().items():
+            names = list(dict.fromkeys(handed.get(n) or ()))
             out += [NamedTest(criterion=n, test=name) for name in names]
+            # A NAME THE BUILDER HANDED OVER IS A HANDED NAME, also when it is the card's
+            if own and own not in names and (not names or "::" in own):
+                out.append(NamedTest(criterion=n, test=own, by_the_card=True))
         return out
 
     def _the_named_tests(self, ws: Workspace | None,
@@ -5534,10 +5565,30 @@ class JobRunner:
                         "card's criteria exist could not be read", len(names))
             answers = None
         there = dict(zip(names, answers, strict=True)) if answers is not None else {}
-        return [r.model_copy(update={
+        rows = [r.model_copy(update={
             "found": (False if not may_be_a_test(r.test) else
                       None if answers is None else there[r.test]),
             "collected": _listed_in(inventory, r.test)}) for r in rows]
+        # A HANDED NAME OUTLIVES A RENAME: a later pass may move a test to the name the card asks
+        # for and hand over nothing. So the ONE test the card itself names, found at this head,
+        # stands for the handed names that are not there. While every handed name is there the
+        # card's is not asked for, and with neither there both are said
+        # WHICH ROW IS THE CARD'S IS SAID BY THE ROW, so that a later reading, which starts
+        # from this one's rows, does not take the card's test for one the builder handed over
+        out: list[NamedTest] = []
+        for n in dict.fromkeys(r.criterion for r in rows):
+            mine = [r for r in rows if r.criterion == n]
+            named = [r for r in mine if not r.by_the_card]
+            cards = [r for r in mine if r.by_the_card]
+            if not named or not cards:      # one of the two only: as it always was
+                out += mine
+            elif all(r.found is not False for r in named):
+                out += named
+            elif cards[0].found is True:
+                out += [r for r in named if r.found is not False] + cards
+            else:
+                out += mine
+        return out
 
     def repair_ci(self, ticket_ref: str, ci_log: str, pr_url: str = "", *,
                   human: bool = False, conflict: bool = False,

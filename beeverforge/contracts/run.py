@@ -452,6 +452,9 @@ class NamedTest(BaseModel):
     found: bool | None = None
     #: the project's own inventory of its tests lists it; None: it declares none that could say
     collected: bool | None = None
+    #: the card itself names it, beside what the builder handed over: it may stand for a handed
+    #: name that is gone, and it is never read back as a name the builder handed over
+    by_the_card: bool = False
 
 
 class ExpectedArtefact(BaseModel):
