@@ -132,6 +132,20 @@ def test_a_pull_request_merged_while_the_checks_run_gets_nothing_pushed(tmp_path
     assert _branch_tip(origin) == box.tip_before_the_merge
 
 
+@pytest.mark.parametrize("status", ["merged", "closed"])
+def test_a_conflict_settled_when_the_pull_request_ended_is_not_counted_as_a_persons(
+        tmp_path, world, status):
+    runner, box, forge, tracker, origin = the_job(
+        tmp_path, world, base_files={"shared.py": THE_BASES}, builder=Builder([bed.resolves]),
+        validate=_counting(tmp_path))
+    _ended_when(runner, status, after_validations=2, tmp_path=tmp_path)
+
+    result = runner.run("#41")
+
+    assert [met.ended for met in result.conflicts] == ["over"], result.note
+    assert len(box.pushed_tips) == 1
+
+
 # ── 3. closed without a merge ──────────────────────────────────────────────────────────────────
 
 def test_a_pull_request_closed_without_a_merge_ends_the_job_skipped_with_its_own_reason(
