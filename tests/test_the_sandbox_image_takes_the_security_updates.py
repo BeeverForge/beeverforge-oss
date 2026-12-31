@@ -355,6 +355,13 @@ def test_the_layouts_that_were_scanned_are_published_byte_for_byte_and_tagged_la
     assert subprocess.run(command, capture_output=True, env=env).returncode != 0
     assert "imagetools" not in (tmp_path / "calls").read_text(), "a failed copy was tagged"
 
+    (tmp_path / "calls").unlink()
+    (tmp_path / "arm64" / "index.json").unlink()
+    gone = subprocess.run(command, capture_output=True, text=True, env=env)
+    assert gone.returncode == 1 and not (tmp_path / "calls").exists(), "one was copied all the same"
+    assert f"no scanned image at {tmp_path / 'arm64'}" in gone.stderr
+    assert "re-run all of its jobs" in gone.stderr
+
 
 # ── the release workflow, parsed ─────────────────────────────────────────────────────────────────
 
@@ -453,6 +460,8 @@ def test_the_published_sandbox_is_the_scanned_one_and_not_a_second_build():
     handed, = [s for name, s in names.items() if name.startswith("scanned-images-")]
     steps = jobs[SCAN]["steps"]
     assert steps.index(handed) > steps.index(built) and "if" not in handed
+    # as long as a tag's run can be started again, for one whose other architecture failed
+    assert handed["with"]["retention-days"] == "${{ startsWith(github.ref, 'refs/tags/') && 30 || 3 }}"
 
     assert _step(jobs["base_image"], "build-push-action") is None
     rows = {row["image"]: row for row in jobs["images"]["strategy"]["matrix"]["include"]}
@@ -462,6 +471,27 @@ def test_the_published_sandbox_is_the_scanned_one_and_not_a_second_build():
         assert _step(jobs[job], "download-artifact")["with"]["pattern"] == "scanned-images-*"
         command = _step(jobs[job], "publish-scanned-image.sh")["run"].split()
         assert {f"scanned-images/scanned-images-{arch}/{layout}" for arch in ARCHITECTURES} <= set(command)
+
+
+def _the_base_it_stands_on(job: dict) -> bool:
+    """The sandbox is built on the base this same job built: the name the Dockerfile is given is
+    mapped to that base's layout, by its digest. Without it BuildKit takes the one published last."""
+    builds = {s["with"]["file"]: s for s in job["steps"] if "build-push-action" in s.get("uses", "")}
+    base, sandbox = builds["docker/base-python.Dockerfile"], builds["docker/sandbox.Dockerfile"]
+    layout = base["with"]["outputs"].partition("dest=")[2]
+    name = sandbox["with"]["build-args"].strip().removeprefix("BEEVERFORGE_BASE_IMAGE=")
+    given = sandbox["with"].get("build-contexts", "").strip()
+    return given == f"{name}=oci-layout://{layout}@${{{{ steps.{base['id']}.outputs.digest }}}}"
+
+
+def test_the_sandbox_stands_on_the_base_of_the_same_run():
+    job = _release()["jobs"][SCAN]
+    assert _the_base_it_stands_on(job)
+    sandbox, = [s for s in job["steps"] if s.get("with", {}).get("file") == "docker/sandbox.Dockerfile"]
+    given = sandbox["with"].pop("build-contexts")
+    assert not _the_base_it_stands_on(job)
+    sandbox["with"]["build-contexts"] = given.replace("beeverforge-base", "beeverforge-bose")
+    assert not _the_base_it_stands_on(job)
 
 
 def test_the_release_builds_the_sandbox_with_no_cached_layer():

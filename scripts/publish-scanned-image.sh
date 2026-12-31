@@ -15,6 +15,16 @@ shift
 [ "$#" -gt 0 ] || { echo "publish-scanned-image.sh: no layout to publish" >&2; exit 2; }
 [ -n "${TAGS:-}" ] || { echo "publish-scanned-image.sh: TAGS names no tag to publish" >&2; exit 2; }
 
+# ALL OF THEM BEFORE THE FIRST COPY: a layout that is not here was handed on by a run too long ago.
+for layout in "$@"; do
+  [ -f "$layout/index.json" ] || {
+    echo "publish-scanned-image.sh: there is no scanned image at $layout. The run keeps what it" \
+         "scanned for some days only (release.yml, retention-days): re-run all of its jobs, not" \
+         "the failed ones alone" >&2
+    exit 1
+  }
+done
+
 sources=""
 for layout in "$@"; do
   digest=$(python3 -c '
