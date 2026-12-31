@@ -6,7 +6,6 @@ warned, while a small change or a fault refused it. Now every door refuses it, s
 title was and what the limit is, and the audit keeps who, which tool, why and when — never the
 card's text.
 """
-# ruff: noqa: F811 — `session` and `git_bed` are fixtures, imported by name
 
 from __future__ import annotations
 
@@ -16,7 +15,9 @@ import pytest
 
 from beeverforge.observability import audit
 from beeverforge.product.cards import TITLE_LIMIT
-from tests.a_product_session import ADMIN, git_bed, session  # noqa: F401
+from tests.a_product_session import ADMIN, git_bed, session
+
+__all__ = ["git_bed", "session"]  # the fixtures, imported by name
 
 AGREED = 1
 SECRET = ("Closing pack: collect every ledger line of the salary of Maria Souza " * 2).strip()
