@@ -272,6 +272,7 @@ def notify(project, *, seen: str, words: str = "", card: str = "", conversation:
                                   or TECHNICAL)
             if inbox:
                 _FILED[token] = notice_id
+            _to_the_operators_outside(project, notice_id, seen=seen, card=card, language=lang)
         elif again:
             _FILED[token] = _FILED.get(token, notice_id)
         else:
@@ -970,6 +971,31 @@ def _on_the_channel(project, where: str, text: str) -> None:
     except Exception as exc:  # noqa: BLE001 — the inbox and the log line hold it
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNSAID project=%s (%s) — the inbox and the log "
                     "hold it", getattr(project, "name", "?"), str(exc)[:160])
+
+
+def _to_the_operators_outside(project, notice_id: str, *, seen: str, card: str, language) -> None:
+    """A NEW notice, once, on the channel the deployment named for its operators (`registry.
+    OPERATORS_ENV`) — the project, the card and what was seen, every part already through
+    `_clean`'s credential scrub. The caller holds `_LOCK` and calls this only for a notice not
+    filed before today, so a repeat is never sent twice. Never raises: the inbox and the log line
+    hold the notice when the channel does not take it."""
+    from beeverforge.adapters.notify.registry import operators_notifier
+    from beeverforge.contracts.refs import ref_label
+    from beeverforge.product.model import scrub_credentials
+
+    name = getattr(project, "name", "") or ""
+    try:
+        notifier = operators_notifier(project)
+        if notifier is None:
+            return
+        label = ref_label(card)
+        text = scrub_credentials(
+            f"{notice_id} — project {name or '?'}" + (f", card {label}" if label else "")
+            + f" — {seen}")
+        notifier.notify(message=text, level="action_required", about=label)
+    except Exception as exc:  # noqa: BLE001 — the inbox and the log line hold it
+        log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNSENT project=%s id=%s (%s) — the inbox and the "
+                    "log hold it", name or "?", notice_id, str(exc)[:160])
 
 
 def _role(by: str) -> str:
