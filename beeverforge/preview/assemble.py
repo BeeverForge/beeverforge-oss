@@ -382,7 +382,7 @@ def assemble(doc: dict, *, cfg: PreviewConfig, unit: Unit, layout: Layout,
 
     if reach == "loopback" and cfg.expose and not loopback_range:
         refused.append("this deployment reaches previews on this machine's loopback and names no "
-                       "ports for them — set `BEEVERFORGE_PREVIEW_PORTS` (e.g. 42000-42999), or no "
+                       "ports for them — set `BEEVERFORGE_PREVIEW_PORTS` (e.g. 28000-28999), or no "
                        "service could be opened.")
     if ports:
         # WHAT THE LOOPBACK REACH GIVES UP, said on the card of every preview that uses it: the key

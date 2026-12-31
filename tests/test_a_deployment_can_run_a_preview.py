@@ -101,7 +101,7 @@ def test_one_machine_runs_none_and_writes_the_opt_in_commented():
     assert rows["BEEVERFORGE_PREVIEW_RUNTIME"] == "none"
     assert rows["BEEVERFORGE_PREVIEW_SECRET"] == "K3Y", "the key was left for somebody to fill"
     for line in ("# BEEVERFORGE_PREVIEW_RUNTIME=compose", "# BEEVERFORGE_PREVIEW_REACH=loopback",
-                 "# BEEVERFORGE_PREVIEW_PORTS=42000-42999",
+                 "# BEEVERFORGE_PREVIEW_PORTS=28000-28999",
                  "# BEEVERFORGE_PREVIEW_DOMAIN=preview.localhost"):
         assert line in out.text
     assert len(out.remaining) == 1, "a preview added a to-do to the one-machine install"
@@ -240,7 +240,7 @@ def test_preflight_refuses_a_loopback_reach_with_no_ports():
                            "BEEVERFORGE_PREVIEW_REACH": "loopback"}).ok
     assert _preflight({"BEEVERFORGE_PREVIEW_RUNTIME": "compose",
                        "BEEVERFORGE_PREVIEW_REACH": "loopback",
-                       "BEEVERFORGE_PREVIEW_PORTS": "42000-42999"}).ok
+                       "BEEVERFORGE_PREVIEW_PORTS": "28000-28999"}).ok
 
 
 # ── the two doors ────────────────────────────────────────────────────────────────────────────────
@@ -304,3 +304,58 @@ def test_login_reads_the_password_from_stdin_and_never_echoes_it(monkeypatch):
     assert result.exit_code == 0, result.output
     assert seen == {"registry": "ghcr.io", "username": "bot", "password": "t0ken-v4lue"}
     assert "t0ken-v4lue" not in result.output
+
+
+# ── the ports are not the ones Linux gives to outgoing connections (BOSS-87) ─────────────────────
+
+LINUX_DEFAULT = (32768, 60999)
+
+
+def _places_naming_a_range():
+    root = pathlib.Path(__file__).resolve().parents[1]
+    files = [".env.compose.example", "docs/setup/previews.md",
+             "beeverforge/adapters/preview/compose.py", "beeverforge/adapters/preview/none.py",
+             "beeverforge/onboarding/deployment.py", "beeverforge/preview/assemble.py"]
+    pat = re.compile(r"BEEVERFORGE_PREVIEW_PORTS=?\s*(\d{4,5})-(\d{4,5})|\(e\.g\. (\d{4,5})-(\d{4,5})\)")
+    for f in files:
+        for m in pat.finditer((root / f).read_text()):
+            nums = [int(g) for g in m.groups() if g]
+            yield f, (nums[0], nums[1])
+
+
+def test_every_range_the_product_recommends_lies_outside_what_linux_gives_connections():
+    found = list(_places_naming_a_range())
+    assert len(found) >= 5, found
+    lo, hi = (int(x) for x in preview.RECOMMENDED_PORTS.split("-"))
+    found.append(("preview.RECOMMENDED_PORTS", (lo, hi)))
+    for where, span in found:
+        assert not preview.ports_overlap(span, LINUX_DEFAULT), f"{where} names {span}"
+
+
+def _loopback_state(ports, local):
+    return doctor.PreviewState(kind="compose", reach="loopback", ports=ports, domain="x.test",
+                               local_ports=local)
+
+
+def test_the_doctor_says_when_the_ports_overlap_the_machines_own_range_and_names_another():
+    report = _report(_loopback_state("42000-42999", LINUX_DEFAULT))
+    said = next(f for f in report.findings if f.check == "preview_ports")
+    assert "42000-42999" in said.message and "32768-60999" in said.message
+    assert preview.RECOMMENDED_PORTS in said.message and said.message.count(".") <= 1
+
+
+def test_the_doctor_is_silent_when_the_ports_are_outside_or_the_range_is_unknown():
+    for state in (_loopback_state("28000-28999", LINUX_DEFAULT),
+                  _loopback_state("42000-42999", None)):
+        assert not [f for f in _report(state).findings if f.check == "preview_ports"]
+
+
+def test_a_deployment_that_set_42000_42999_keeps_working(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PREVIEW_PORTS", "42000-42999")
+    assert preview.ports() == (42000, 42999)
+    assert 42000 <= preview.loopback_port("web-1-acme", preview.ports()) <= 42999
+    assert _preflight({"BEEVERFORGE_PREVIEW_RUNTIME": "compose",
+                       "BEEVERFORGE_PREVIEW_REACH": "loopback",
+                       "BEEVERFORGE_PREVIEW_PORTS": "42000-42999"}).ok
+    report = _report(_loopback_state("42000-42999", LINUX_DEFAULT))
+    assert all(f.ok for f in report.findings if f.check.startswith("preview"))
