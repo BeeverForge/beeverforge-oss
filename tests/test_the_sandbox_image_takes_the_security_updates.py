@@ -572,7 +572,10 @@ def test_ci_hands_that_script_the_image_it_built_and_the_files_the_pull_request_
     steps = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]["integration"]["steps"]
     built, scan = (next(i for i, s in enumerate(steps) if words in str(s.get("run", "")))
                    for words in ("docker/sandbox.Dockerfile", "scan-changed-sandbox.sh"))
-    assert built < scan and not {"if", "continue-on-error"} & set(steps[scan])
+    tests = next(i for i, s in enumerate(steps) if s.get("run") == "make test-integration")
+    # after the tests and whatever they said: neither result hides the other
+    assert built < tests < scan and "if" not in steps[tests]
+    assert steps[scan]["if"] == "${{ !cancelled() }}" and "continue-on-error" not in steps[scan]
     diff, base, command = steps[scan]["run"].strip().splitlines()
     assert base == 'git show HEAD^1:pyproject.toml > "$RUNNER_TEMP/pyproject.base.toml"'
     assert '"$RUNNER_TEMP/pyproject.base.toml" <' in command

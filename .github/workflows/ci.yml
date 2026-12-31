@@ -127,19 +127,6 @@ jobs:
           docker build -t beeverforge-ci-base:local -f docker/base-python.Dockerfile .
           docker build -t beeverforge-ci-worker:local --build-arg EMBED_MODEL=none -f docker/worker.Dockerfile .
           docker build -t beeverforge-ci-sandbox:local --build-arg BEEVERFORGE_BASE_IMAGE=beeverforge-ci-base:local -f docker/sandbox.Dockerfile .
-      # THE RELEASE'S SCAN, ON THE SANDBOX BUILT ABOVE, for a pull request that changes the image. The
-      # step always runs and the script decides, so no condition here can skip it unseen.
-      - name: scan the sandbox image, when this pull request changes it
-        run: |
-          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-          git show HEAD^1:pyproject.toml > "$RUNNER_TEMP/pyproject.base.toml"
-          sh scripts/scan-changed-sandbox.sh beeverforge-ci-sandbox:local "$RUNNER_TEMP/scan-report" "$RUNNER_TEMP/bin" "$RUNNER_TEMP/pyproject.base.toml" < "$RUNNER_TEMP/changed"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: sandbox-image-scan-${{ matrix.python }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/scan-report
-          if-no-files-found: ignore  # nothing was scanned
       # twenty minutes when it is well. A test that waits for ever held `main`'s CI for an hour and
       # stopped a night (2026-12-25); at the limit the step fails, which the night runs once more
       - run: make test-integration
@@ -163,6 +150,21 @@ jobs:
         with:
           name: test-ids-integration-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/beeverforge-test-ids/
+      # THE RELEASE'S SCAN, ON THE SANDBOX BUILT ABOVE, for a pull request that changes the image. The
+      # script decides that, and no condition here. AFTER THE TESTS, and also when they failed: a
+      # flaw published today says nothing of them, and the author reads both in one run.
+      - name: scan the sandbox image, when this pull request changes it
+        if: ${{ !cancelled() }}
+        run: |
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          git show HEAD^1:pyproject.toml > "$RUNNER_TEMP/pyproject.base.toml"
+          sh scripts/scan-changed-sandbox.sh beeverforge-ci-sandbox:local "$RUNNER_TEMP/scan-report" "$RUNNER_TEMP/bin" "$RUNNER_TEMP/pyproject.base.toml" < "$RUNNER_TEMP/changed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: sandbox-image-scan-${{ matrix.python }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/scan-report
+          if-no-files-found: ignore  # nothing was scanned
 
   journey:
     runs-on: ubuntu-latest
