@@ -27,11 +27,6 @@ import test_a_new_head_at_the_gate_is_read_and_decided as head
 import test_after_a_pass_the_merge_is_a_persons_and_they_are_told_once as after
 import test_the_merge_gate_is_heard_on_every_path as gate
 from temporalio import activity
-from test_a_new_head_at_the_gate_is_read_and_decided import _fresh  # noqa: F401
-from test_after_a_pass_the_merge_is_a_persons_and_they_are_told_once import (  # noqa: F401
-    _ours,
-    env,
-)
 
 from beeverforge.adapters.forge.base import ChangeRefs, CommitHand
 from beeverforge.contracts.checks import CiDecision
@@ -186,11 +181,19 @@ PERSON = OutsideCommit(commit=THEIRS, author="Jane Human <jane@example.com>")
 
 
 @pytest.fixture(autouse=True)
-def _a_card_a_person_decides(_fresh, _ours):
+def _a_card_a_person_decides():
+    head._fresh.__wrapped__()
+    after._ours.__wrapped__()
     _ASKED.clear(), _SAYS.clear()
     _ANSWER[0] = None
     gate._CI[0], gate._MSTATE[0], head._AUTO[0] = GREEN, "blocked", False
     after._FIRST.update(read_commit=READ_AT, read_at=READ_AT)
+
+
+@pytest.fixture
+async def env():
+    async for e in after.env.__wrapped__():
+        yield e
 
 
 async def _rounds(env, n: int = 8) -> None:

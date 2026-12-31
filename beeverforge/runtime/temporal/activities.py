@@ -6428,7 +6428,7 @@ async def a_commit_from_outside(inp: WhoseCommitsInput) -> OutsideCommit | None:
         if not commits or refs.head not in shas or inp.first_read not in shas:
             return None
         ours = await asyncio.to_thread(whoami_of, forge) or ""
-    except Exception as exc:  # noqa: BLE001 — cannot tell is not a push; say why, go on
+    except Exception as exc:  # cannot tell is not a push: say why, go on
         activity.logger.warning("whose head %s is could not be read (%s)", inp.pr_url,
                                 str(exc)[:200])
         return None
