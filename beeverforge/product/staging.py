@@ -476,20 +476,32 @@ def waiting_in(project, conversation: str, person: str = "", *,
     is None, because buttons nobody can confirm are the defect this exists to end."""
     try:
         from beeverforge.product.voice import confirm_labels
-        from beeverforge.product.waiting import PROPOSAL, in_conversation
 
-        for wait in in_conversation(project, conversation, person, now=now):
-            if wait.kind != PROPOSAL:
-                continue
-            # THE LABELS IT WAS ASKED WITH (`remember` mirrors them), the language's own when a
-            # row predates them
-            default = confirm_labels(language=getattr(project, "language", None))
-            return {"token": wait.token,
-                    "approve": wait.approve if wait.approve not in ("", "Approve") else default[0],
-                    "reject": wait.reject if wait.reject not in ("", "Reject") else default[1]}
+        wait = first_waiting(project, conversation, person, now=now)
+        if wait is None:
+            return None
+        # THE LABELS IT WAS ASKED WITH (`remember` mirrors them), the language's own when a row
+        # predates them
+        default = confirm_labels(language=getattr(project, "language", None))
+        return {"token": wait.token,
+                "approve": wait.approve if wait.approve not in ("", "Approve") else default[0],
+                "reject": wait.reject if wait.reject not in ("", "Reject") else default[1]}
     except Exception:  # noqa: BLE001 — no buttons is the safe reading of a store nobody can read
         log.info("could not read what waits in %s", conversation, exc_info=True)
     return None
+
+
+def first_waiting(project, conversation: str, person: str = "", *, now: float | None = None):
+    """The proposal `waiting_in` speaks of, as the store holds its ask (`waiting.Wait`) — with the
+    moment it was put — or None. Never raises, for the same reason as `waiting_in`."""
+    try:
+        from beeverforge.product.waiting import PROPOSAL, in_conversation
+
+        return next((wait for wait in in_conversation(project, conversation, person, now=now)
+                     if wait.kind == PROPOSAL), None)
+    except Exception:  # noqa: BLE001 — a store nobody can read says nothing waits
+        log.info("could not read what waits in %s", conversation, exc_info=True)
+        return None
 
 
 def _reset_for_tests() -> None:

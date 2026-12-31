@@ -3181,6 +3181,18 @@
             }
           ],
           "default": null
+        },
+        "asked": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asked"
         }
       },
       "required": [
