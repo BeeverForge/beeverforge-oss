@@ -288,6 +288,9 @@ def deployment(monkeypatch, tmp_path):
         headline="it stopped", what_happened=f"{asked['note']} {json.dumps(asked['stop'])}"))
 
     def written() -> str:
+        from beeverforge.observability import board_publication
+
+        board_publication.drain()  # the publication after a door's answer has closed the store
         try:
             kept = [p.read_bytes().decode("utf-8", "replace") for p in tmp_path.rglob("*")
                     if p.is_file()]

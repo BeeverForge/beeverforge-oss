@@ -46,6 +46,9 @@ def books(monkeypatch, tmp_path) -> Project:
 
 def _on_disk(tmp_path, needle: str) -> list[str]:
     """Every file under the deployment's state that holds `needle` as bytes."""
+    from beeverforge.observability import board_publication
+
+    board_publication.drain()  # the publication after a door's answer has closed the store
     return sorted(p.name for p in tmp_path.rglob("*")
                   if p.is_file() and needle.encode() in p.read_bytes())
 

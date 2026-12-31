@@ -25,6 +25,7 @@ from beeverforge.identity import oidc
 from beeverforge.identity.base import LOGIN_PATH, SATISFIED, StepUp, Subject
 from beeverforge.identity.local import LocalIdentity
 from beeverforge.identity.people import Person, Snapshot
+from beeverforge.observability import board_publication
 from tests.the_card_at_its_last_gate import at_its_last_gate
 from tests.the_tree_read_once import parsed
 
@@ -1111,6 +1112,10 @@ def test_a_step_up_login_asks_five_minutes_by_default_none_at_zero_and_names_a_b
 # ── what a person presented stays theirs ────────────────────────────────────────────────────────
 
 def _everything_written_under(root: Path) -> str:
+    """Every file under `root`, read once the board's publication — which opens the same metrics
+    store after an answer through the card's door, and closes it a moment later, taking -shm and
+    -wal with it — has ended."""
+    board_publication.drain()
     return "\n".join(path.read_bytes().decode("utf-8", "replace")
                      for path in sorted(root.rglob("*")) if path.is_file())
 
@@ -1199,3 +1204,37 @@ def test_a_presented_credential_is_read_in_one_place_the_step_up():
                       and isinstance(node.ctx, ast.Load) and id(node) not in inner]
 
     assert reads == [("beeverforge/actions/catalog.py", "_after_the_step_up")]
+
+
+def test_the_read_of_the_folder_waits_for_the_publication_to_close_the_store(tmp_path):
+    """The publication holds the store's side file open and removes it when it ends. A read made
+    while it runs would list the file and then fail to open it; the read waits for the publication,
+    so it finds the folder at rest. The publication is held until the read asks to wait: no real
+    time is waited on."""
+    import threading
+
+    side = tmp_path / "metrics.db-shm"
+    opened, read_asks = threading.Event(), threading.Event()
+    real_drain = board_publication.drain
+
+    def publish() -> None:
+        side.write_text("open")
+        opened.set()
+        read_asks.wait(timeout=10)
+        side.unlink()
+
+    def drain_after_telling(timeout: float = 10.0) -> None:
+        read_asks.set()
+        real_drain(timeout)
+
+    board_publication.schedule("held-back", publish)
+    assert opened.wait(timeout=10)
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(board_publication, "drain", drain_after_telling)
+            written = _everything_written_under(tmp_path)
+    finally:
+        read_asks.set()
+        real_drain()
+
+    assert read_asks.is_set() and not side.exists() and written == ""
