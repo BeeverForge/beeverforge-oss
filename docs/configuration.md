@@ -457,7 +457,7 @@ post_merge_deploy:
 > the commit being read, so the tests named for the criteria are looked up as at the end of the run.
 > The re-review therefore takes as long as `setup:` does, on top of the reviewer. If either command
 > fails, the new verdict is still published, no named test counts as run, and the merge stays with a
-> person. A project that declares no list runs neither.
+> person. A project with no list, neither its own nor one its stack's preset ships, runs neither.
 
 **`forecast_field:` — where an expected date is written.** A project whose board is GitHub
 Projects can name one of its DATE fields here, e.g. `forecast_field: "Expected finish"`. The

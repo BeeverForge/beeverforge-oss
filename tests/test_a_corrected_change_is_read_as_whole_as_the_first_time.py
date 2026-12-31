@@ -751,16 +751,29 @@ def _boxes(monkeypatch, *, remote: bool, asked: dict, launched: list) -> SimpleN
 
 
 @pytest.mark.parametrize("declared, more_than_a_diffs", [
-    ("no list", False), ("a list of its tests", True), ("cannot be read", True)])
+    ("no list", False), ("a list of its tests", True), ("its stack's preset ships one", True),
+    ("two stacks each ship one", False), ("cannot be read", True)])
 def test_a_re_review_that_runs_the_setup_is_given_the_time_of_a_setup(monkeypatch, declared,
                                                                       more_than_a_diffs):
-    """A re-review of a project that declares a list of its tests prepares the checkout first, so
-    its box is waited for as long as a box that runs the setup. A declaration that cannot be read
-    before the box starts takes the longer wait, which cuts nothing short."""
+    """A re-review of a project that has a list of its tests, its own or the one its stack's preset
+    ships, prepares the checkout first, so its box is waited for as long as a box that runs the
+    setup: the runner and the wait ask the same question. A declaration that cannot be read before
+    the box starts takes the longer wait, which cuts nothing short."""
+    from beeverforge.contracts.manifest import Component
+    from beeverforge.policy import presets
+
+    ships = {"heron": {"test_inventory": "ls spec"}, "wren": {"test_inventory": "ls checks"}}
+    monkeypatch.setattr(presets, "load_preset", lambda stack: ships.get(stack, {}))
+    stacks = {"its stack's preset ships one": ["heron", "plain"],
+              "two stacks each ship one": ["heron", "wren"]}.get(declared, ["plain"])
+
     def declares(project, **kw):
         if declared == "cannot be read":
             raise FileNotFoundError("no checkout of it here")
-        return Manifest(test_inventory="ls tests" if declared == "a list of its tests" else None)
+        return Manifest(
+            test_inventory="ls tests" if declared == "a list of its tests" else None,
+            components={f"part{n}": Component(path=f"part{n}", stack=stack)
+                        for n, stack in enumerate(stacks)})
 
     monkeypatch.setattr("beeverforge.loader.load_manifest", declares)
     launched: list = []

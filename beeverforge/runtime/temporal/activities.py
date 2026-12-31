@@ -6629,15 +6629,17 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
 
 def _a_reading_runs_the_setup(project) -> bool:
     """Whether a re-review of this project prepares its checkout before it reads: it does where
-    the project declares a list of its tests (`test_inventory`), which is read at the commit
-    under review after the project's `setup:`. Such a box needs the time of a box that runs the
-    setup, not a diff's half hour. A DECLARATION THAT CANNOT BE READ HERE IS TAKEN AS ONE THAT
-    DECLARES A LIST: the box reads its own checkout and may well find one, and the longer wait
-    cuts nothing short."""
+    the project has a list of its tests, its own (`test_inventory`) or the one its stack's preset
+    ships, which is read at the commit under review after the project's `setup:`. THE SAME
+    QUESTION THE RUNNER ASKS (`census.inventory_command`), so the two cannot disagree. Such a box
+    needs the time of a box that runs the setup, not a diff's half hour. A DECLARATION THAT CANNOT
+    BE READ HERE IS TAKEN AS ONE THAT HAS A LIST: the box reads its own checkout and may well find
+    one, and the longer wait cuts nothing short."""
     try:
         from beeverforge.loader import load_manifest  # local: the tests' patch seam
+        from beeverforge.policy.census import inventory_command
 
-        return bool(load_manifest(project).test_inventory)
+        return inventory_command(load_manifest(project)) is not None
     except Exception as exc:  # noqa: BLE001 — said, and the longer wait is taken
         activity.logger.info("the declaration of %s could not be read before its re-review (%s)",
                              getattr(project, "name", "?"), str(exc)[:120])
