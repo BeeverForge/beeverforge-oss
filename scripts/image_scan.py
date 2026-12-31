@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         print(problem)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             line = problem.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-            print(f"::error title=The sandbox image is not published::{line}")
+            print(f"::error title=The sandbox image has a flaw that has a fix::{line}")
     print(f"image_scan: {len(problems)} finding(s) stop the release")
     return 1 if problems else 0
 

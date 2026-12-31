@@ -935,7 +935,9 @@ run's artifact `sandbox-image-scan-<arch>`.
 - **"trivy produced no report":** the scan could not run (its database did not download, for one).
   Unknown is not a pass: re-run the failed jobs.
 
-`main` is scanned on every push, so a new finding usually shows there before the night. To look
+`main` is scanned on every push, so a new finding usually shows there before the night. A pull
+request is scanned only when it changes `docker/` or the scan itself, so a bad pin shows on its own
+pull request and a newly published flaw holds up no other. To look
 before a release: `python3 scripts/scan_sandbox_image.py <image> <report directory>`, with Trivy
 installed (`sh scripts/install-trivy.sh <directory>`).
 

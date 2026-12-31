@@ -440,3 +440,49 @@ def test_the_release_builds_the_sandbox_with_no_cached_layer():
     for dockerfile in ("docker/base-python.Dockerfile", "docker/sandbox.Dockerfile"):
         assert builds[dockerfile]["no-cache"] is True and "cache-from" not in builds[dockerfile]
     assert builds["docker/base-python.Dockerfile"]["pull"] is True
+
+
+# ── the pull requests that change the image ──────────────────────────────────────────────────────
+
+def _scan_in_ci(tmp_path, changed: list[str], *, event="pull_request", found=()):
+    env = _tools(tmp_path, trivy_json=json.dumps(_report(*found)), versions=_answers())
+    env["GITHUB_EVENT_NAME"] = event
+    run = subprocess.run(["sh", str(ROOT / "scripts" / "scan-changed-sandbox.sh"), "ci-sandbox:local",
+                          str(tmp_path / "kept"), str(tmp_path / "bin")],
+                         input="".join(f"{path}\n" for path in changed),
+                         capture_output=True, text=True, env=env)
+    calls = tmp_path / "calls"
+    return run, calls.is_file() and "trivy image" in calls.read_text()
+
+
+@pytest.mark.parametrize("changed", [
+    ["docker/sandbox.Dockerfile"], ["docs/README.md", "docker/accepted-findings.txt"],
+    ["scripts/scan_sandbox_image.py"], ["scripts/image_scan.py"], ["scripts/install-trivy.sh"]])
+def test_a_pull_request_that_changes_the_image_is_scanned_and_a_finding_fails_it(tmp_path, changed):
+    run, scanned = _scan_in_ci(tmp_path, changed, found=[_v("CVE-7", "CRITICAL")])
+    assert scanned and run.returncode == 1 and "CVE-7" in run.stdout, run.stdout + run.stderr
+    assert "CVE-7" in (tmp_path / "kept" / "sandbox-image-trivy.json").read_text()
+
+
+@pytest.mark.parametrize("changed, event", [
+    (["beeverforge/api/app.py", "docs/docker/notes.md", "scripts/release_notes.py"], "pull_request"),
+    ([], "pull_request"),
+    (["docker/sandbox.Dockerfile"], "push")])
+def test_a_new_flaw_holds_up_no_change_that_leaves_the_image_alone(tmp_path, changed, event):
+    run, scanned = _scan_in_ci(tmp_path, changed, event=event, found=[_v("CVE-7", "CRITICAL")])
+    assert run.returncode == 0 and not scanned and "not scanned: " in run.stdout
+
+
+def test_ci_hands_that_script_the_image_it_built_and_the_files_the_pull_request_changes():
+    steps = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]["integration"]["steps"]
+    built, scan = (next(i for i, s in enumerate(steps) if words in str(s.get("run", "")))
+                   for words in ("docker/sandbox.Dockerfile", "scan-changed-sandbox.sh"))
+    assert built < scan and not {"if", "continue-on-error"} & set(steps[scan])
+    diff, command = steps[scan]["run"].strip().splitlines()
+    assert diff == 'git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"'
+    assert command.endswith('< "$RUNNER_TEMP/changed"')
+    checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["fetch-depth"] == 2, "without the base, HEAD^1 is not there to compare with"
+    assert f"docker build -t {command.split()[2]} " in steps[built]["run"], "it scans another image"
+    kept, = [s for s in steps if "scan-report" in str((s.get("with") or {}).get("path", ""))]
+    assert kept["if"] == "always()"
