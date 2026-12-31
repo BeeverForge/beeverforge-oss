@@ -1204,34 +1204,48 @@ def test_a_presented_credential_is_read_in_one_place_the_step_up():
 
 
 def test_the_read_of_the_folder_waits_for_the_publication_to_close_the_store(tmp_path):
-    """The publication holds the store's side file open and removes it when it ends. A read made
-    while it runs would list the file and then fail to open it; the read waits for the publication,
-    so it finds the folder at rest. The publication is held until the read asks to wait: no real
-    time is waited on."""
+    """The publication holds the store's side file open, and the one it schedules as it ends removes
+    it. A read made while either runs would list the file and then fail to open it; the read waits
+    for both, so it finds the folder at rest. Each is held until a wait of the read is queued behind
+    it: no real time is waited on."""
     import threading
 
     side = tmp_path / "metrics.db-shm"
-    opened, read_asks = threading.Event(), threading.Event()
-    real_drain = board_publication.drain
+    opened, read_waits, waits_again = (threading.Event() for _ in range(3))
+    queued: list = []
 
     def publish() -> None:
         side.write_text("open")
         opened.set()
-        read_asks.wait(timeout=10)
+        read_waits.wait(timeout=10)
+        # as `publish_board` does, whose end schedules the requirements' publication
+        board_publication.schedule("held-back", close, key="requirements:held-back")
+
+    def close() -> None:
+        waits_again.wait(timeout=10)
         side.unlink()
 
-    def drain_after_telling(timeout: float = 10.0) -> None:
-        read_asks.set()
-        real_drain(timeout)
+    class TellsOfTheWait:
+        """The publication's worker, which says when something was queued behind the publication."""
+
+        def submit(self, work):
+            queued.append(worker.submit(work))
+            read_waits.set()
+            if len(queued) == 3:    # the read's wait, the second publication, the read's next wait
+                waits_again.set()
+            return queued[-1]
 
     board_publication.schedule("held-back", publish)
+    worker = board_publication._worker
     assert opened.wait(timeout=10)
     try:
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(board_publication, "drain", drain_after_telling)
+            mp.setattr(board_publication, "_worker", TellsOfTheWait())
             written = _everything_written_under(tmp_path)
     finally:
-        read_asks.set()
-        real_drain()
+        read_waits.set()
+        waits_again.set()
+        board_publication.drain()
+        board_publication.drain()
 
-    assert read_asks.is_set() and not side.exists() and written == ""
+    assert not side.exists() and written == ""

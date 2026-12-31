@@ -14,6 +14,8 @@ from beeverforge.observability import board_publication
 
 
 def files_at_rest(*roots: Path) -> list[Path]:
-    """Every file under `roots`, listed once the board's publication has ended."""
+    """Every file under `roots`, listed once the board's publication has ended, and the one of the
+    requirements that it schedules behind itself as it ends: hence twice."""
+    board_publication.drain()
     board_publication.drain()
     return sorted(path for root in roots for path in root.rglob("*") if path.is_file())
