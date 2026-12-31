@@ -638,6 +638,32 @@ def test_the_last_release_is_the_highest_final_not_the_newest_or_a_candidate():
     assert NIGHT.next_patch(tags) == ("v0.10.0", "v0.10.1")
 
 
+def _releases(*listed):
+    return lambda command: json.dumps(
+        [{"tag_name": tag, "draft": draft, "prerelease": candidate}
+         for tag, draft, candidate in listed])
+
+
+def test_the_upgrade_is_rehearsed_from_the_last_release_that_was_published():
+    """A release the scan stopped leaves its tag and no release page: a rehearsal from it finds no
+    installer, that night and every night after."""
+    published = _releases(("v0.11.0-rc.1", False, True), ("v0.10.1", True, False),
+                          ("v0.9.4", False, False), ("v0.10.0", False, False))
+    assert NIGHT.rehearse_from(repo="o/r", run=published) == "v0.10.0"
+    with pytest.raises(NIGHT.Stop, match="published no final release"):
+        NIGHT.rehearse_from(repo="o/r", run=_releases(("v0.1.0", True, False)))
+
+
+@pytest.mark.parametrize("name", ["nightly-release.yml", "upgrade-rehearsal.yml"])
+def test_every_workflow_rehearses_from_the_published_release(name):
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text())
+    steps = [step["run"] for step in workflow["jobs"]["rehearse"]["steps"]
+             if "rehearse-upgrade.sh" in step.get("run", "")]
+    assert len(steps) == 1
+    assert 'from="$(python3 scripts/nightly_release.py rehearse-from)"' in steps[0]
+    assert '--from "$from"' in steps[0]
+
+
 def test_a_hotfix_is_the_next_patch_when_main_carries_nothing_but_fixes():
     fragments = ["70876.fix.md", "GHSA-aaaa-bbbb-cccc.security.md", "70876.upgrade.md",
                  "70876.limitation.md"]

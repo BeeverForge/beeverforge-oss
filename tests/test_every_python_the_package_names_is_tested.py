@@ -124,4 +124,6 @@ def test_a_version_that_fails_or_has_no_runner_is_red_and_is_named(name):
     assert "if" not in job and "continue-on-error" not in job, job
     for step in job["steps"]:
         assert "continue-on-error" not in step, step
-        assert "if" not in step or step["uses"].startswith("actions/upload-artifact@"), step
+        # `!cancelled()` skips nothing: it runs a step also when one before it failed
+        assert step.get("if", "${{ !cancelled() }}") == "${{ !cancelled() }}" \
+            or step.get("uses", "").startswith("actions/upload-artifact@"), step
