@@ -208,18 +208,20 @@ class Hands:
         from types import SimpleNamespace
 
         from beeverforge.observability import audit
+        from beeverforge.roles.product_tools import title_as_written
 
         try:
             many = given.get("cards")
-            cards: list = many if isinstance(many, list) else [given]
-            lengths = [len(str(c.get("title") or "").strip()) for c in cards if isinstance(c, dict)]
+            # A CORRECTION'S LENGTH IS THE ONE ITS REFUSAL SAYS: without the platform's split mark
+            lengths = ([len(str(c.get("title") or "").strip()) for c in many if isinstance(c, dict)]
+                       if isinstance(many, list) else [len(title_as_written(given.get("title")))])
             who = str(self.desk.person)
             audit.emit(audit.make_record(
                 action="role_tool_refused",
                 by=SimpleNamespace(id=who, display=who, via="role"),
                 params={"tool": tool.name, "project": str(getattr(self.desk.project, "name", "")),
                         "title_lengths": lengths, "cards": len(lengths)},
-                ok=False, code="refused", reason=scrub_credentials(_without_the_text(why))))
+                ok=False, code="refused", reason=scrub_credentials(_without_the_text(why, given))))
         except Exception as exc:  # noqa: BLE001 — the answer to the writer stands; this is said
             log.warning("BEEVERFORGE_ROLE_REFUSAL_NOT_KEPT tool=%s: %s", tool.name, str(exc)[:160])
 
@@ -245,13 +247,40 @@ class Hands:
 
 
 #: the tools that write a card, whose refusals the audit keeps
-WRITES_A_CARD = frozenset({"write_cards", "change_card"})
+WRITES_A_CARD = frozenset({"write_cards", "change_card", "correct_card"})
 
 
-def _without_the_text(why: str) -> str:
-    """A refusal's words as the audit keeps them: what is quoted from the card (its title, in “ ”)
-    is left out, and so is anything past a bound."""
-    return re.sub(r"“[^”]*”", "“…”", " ".join(why.split()))[:600]
+#: the start of a given text this long is taken for that text: a refusal quotes a title cut short
+_A_START = 12
+
+
+def _texts_in(given: object) -> set[str]:
+    """Every text a call was given, at any depth, as a refusal may repeat it: as it is, and as a
+    list of it prints. A card's number is not text, nor is the kind of a proof."""
+    if isinstance(given, dict):
+        return {t for key, value in given.items() if key != "proof" for t in _texts_in(value)}
+    if isinstance(given, list | tuple):
+        return {t for value in given for t in _texts_in(value)}
+    if not isinstance(given, str) or re.fullmatch(r"\s*#?\d*\s*", given):
+        return set()
+    return {" ".join(form.split()) for form in (given, repr(given)[1:-1])}
+
+
+def _without_the_text(why: str, given: dict) -> str:
+    """A refusal's words as the audit keeps them: what the call was given (a title, a label, a
+    wait) is left out, quoted or not, whole or cut short; then anything else in “ ”, and anything
+    past a bound."""
+    said = " ".join(why.split())
+    for text in sorted(_texts_in(given), key=len, reverse=True):
+        said = re.sub(rf"(?<!\w){re.escape(text)}(?!\w)", "…", said)
+        while text[:_A_START] in said and len(text) >= _A_START:
+            # THE LONGEST START OF IT THAT IS THERE, by halves: when one is, every shorter one is
+            low, high = _A_START, len(text)
+            while low < high:
+                half = (low + high + 1) // 2
+                low, high = (half, high) if text[:half] in said else (low, half - 1)
+            said = said.replace(text[:low], "…")
+    return re.sub(r"“[^”]*”", "“…”", said)[:600]
 
 
 # ── who may call ───────────────────────────────────

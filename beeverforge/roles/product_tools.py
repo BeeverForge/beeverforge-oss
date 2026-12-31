@@ -1432,12 +1432,7 @@ def _its_text(desk: Desk, module, card, title: str, objective: str, context: str
             or repository):
         return None
     _each_with_its_proof(criteria)
-    from beeverforge.product.cards import TITLE_LIMIT
-
-    if len(str(title).strip()) > TITLE_LIMIT:       # THE RULE OF EVERY DOOR THAT WRITES A TITLE
-        raise Refused(f"The title has {len(str(title).strip())} characters; the limit is "
-                      f"{TITLE_LIMIT} — write a shorter one, never a cut one. Nothing was "
-                      f"changed.")
+    a_title_within_the_limit(title)
     # A FIELD IS TEXT UNDER ITS OWN HEADING, never a heading of its own: one that carried a
     # `## Acceptance criteria` of its own would put its words where the builder reads what is
     # promised
@@ -1484,6 +1479,25 @@ def _its_requirement(desk: Desk, module, card, number: int) -> dict:
     if no:
         raise Refused(f"{_ref(ref)} was not changed: {no}")
     return {"entry": entry, "on": _ref(ref)}
+
+
+def title_as_written(title: object) -> str:
+    """A title without the platform's own mark of a split (`[auto-split of #N]`): what its writer
+    wrote, which is what the limit measures. The mark is not theirs to shorten."""
+    from beeverforge.contracts.refs import SPLIT_CHILD_MARK
+
+    written, _mark, tail = str(title or "").partition(SPLIT_CHILD_MARK)
+    return " ".join(x for x in (written.strip(), tail.partition("]")[2].strip()) if x)
+
+
+def a_title_within_the_limit(title: object) -> None:
+    """Refuse a corrected title over the limit, with both lengths: the rule of every door that
+    writes one, the product role's (`change_card`) and the Tech Lead's (`correct_card`)."""
+    from beeverforge.product.cards import TITLE_LIMIT
+
+    if (length := len(title_as_written(title))) > TITLE_LIMIT:
+        raise Refused(f"The title has {length} characters; the limit is {TITLE_LIMIT} — write a "
+                      f"shorter one, never a cut one. Nothing was changed.")
 
 
 def _keeps_its_split(was: str, title: str) -> str:
