@@ -272,3 +272,75 @@ def test_a_leftover_that_will_not_go_parks_the_job_with_the_sentence(git_bed, tm
     _says_the_remedy(held[0])
     assert "resume" in held[0]
     assert len(waits) == 1
+
+
+# ── a removal the daemon is still doing ─────────────────────────────────────────────────────────
+
+class _Going(_Daemon):
+    """The first `docker rm -f` times out; the second is answered `answer`; the box is gone after
+    `looks` inspections (None: never)."""
+
+    def __init__(self, answer: str, looks: int | None = 2) -> None:
+        super().__init__(leftover=True, slow=1)
+        self.answer, self.looks, self.seen = answer, looks, 0
+
+    def __call__(self, args, timeout=120, env=None):
+        if args[:3] == ["docker", "rm", "-f"] and self.rm_tries == 1:
+            self.calls.append(list(args))
+            self.rm_tries += 1
+            return 1, self.answer
+        if args[:2] == ["docker", "inspect"] and self.rm_tries >= 2:
+            self.calls.append(list(args))
+            self.seen += 1
+            gone = self.looks is not None and self.seen > self.looks
+            return (1, "No such object") if gone else (0, "cid\n")
+        return super().__call__(args, timeout, env)
+
+
+_IN_PROGRESS = f"Error response from daemon: removal of container {NAME} is already in progress"
+
+
+def _ticking(box, waits):
+    now = [0.0]
+
+    def sleep(s):
+        waits.append(s)
+        now[0] += s
+
+    box.sleep = sleep
+    box.clock = lambda: now[0]
+
+
+def test_a_removal_still_in_progress_is_waited_for_and_the_box_starts(monkeypatch):
+    daemon = _Going(_IN_PROGRESS, looks=2)
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    _start(box)
+
+    assert daemon.ran() and box._container == NAME
+    assert daemon.seen == 3, daemon.seen
+
+
+def test_a_removal_still_in_progress_when_the_limit_passes_refuses_without_docker_run(monkeypatch):
+    daemon = _Going(_IN_PROGRESS, looks=None)
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    with pytest.raises(DaemonTimedOut) as refused:
+        _start(box)
+
+    said = str(refused.value)
+    assert NAME in said and f"`docker rm -f {NAME}`" in said and "\n" not in said, said
+    assert not daemon.ran(), "docker run was made on a name that is taken"
+    assert sum(waits) >= box_mod.REMOVE_PROGRESS_LIMIT
+
+
+def test_a_container_already_gone_at_the_second_removal_lets_the_box_start(monkeypatch):
+    daemon = _Going(f"Error response from daemon: No such container: {NAME}")
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    _start(box)
+
+    assert daemon.ran() and daemon.seen == 0
