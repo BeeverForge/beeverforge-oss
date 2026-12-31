@@ -153,6 +153,7 @@ class Project:
         #: what the end of the run records it was decided with, when a test unsays it
         self.from_before = False
         self.meanwhile = None       # done between the run and its wait
+        self.older_box = False      # its re-reads answer as a box built before this would
         self.reviews = 0
         self.ran: list[str] = []
         self.first: RunResult | None = None
@@ -219,6 +220,8 @@ async def real_review_pr(inp: ReviewPassInput) -> RunResult:
         project.runner().review_pr, "#12", pr_url=inp.pr_url, decided_from=inp.decided_from,
         asked=inp.asked,
         **({"kept": inp.kept, "kept_commit": inp.kept_commit} if inp.kept else {}))
+    if project.older_box:
+        got = got.model_copy(update={"decided_with": ""})
     project.again.append(got)
     return got
 
@@ -437,6 +440,23 @@ async def test_a_list_that_cannot_be_read_lifts_nothing(env, project):
         await _discarded(h)
 
 
+async def test_the_answer_of_a_box_from_before_this_is_not_believed(env, project):
+    """A remote box built before this ignores the review it is handed and says nothing of what it
+    decided with. Whatever it answers, nothing is merged on it."""
+    project.older_box = True
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _held_for_a_person(h)
+        project.inventory = project.shape.full_list
+        await _woken_over_hours(env, h)
+
+        [again] = project.again
+        assert again.auto_merge is True and not again.decided_with
+        assert gate._MERGED == [] and head._SAID == []
+        await _held_for_a_person(h)
+        await _discarded(h)
+
+
 async def test_a_push_nobody_read_is_not_merged(env, project):
     async with _worker(env):
         h = await gate._start(env.client)
@@ -521,6 +541,63 @@ async def test_the_looks_of_a_project_share_one_read_until_it_is_old(monkeypatch
     assert [await look(), await look()] == ["one", "one"]
     monkeypatch.setattr(activities, "_DECLARED_FOR", 0.0)
     assert await look() == "two"
+
+
+async def test_a_read_given_up_before_it_began_does_not_silence_the_looks_after_it(monkeypatch):
+    """With every thread of the worker busy, the read is still waiting for one when the look stops
+    waiting: it is taken out of the queue and never runs. The next look reads."""
+    reads = []
+
+    async def never_given_a_thread(read, *args):
+        await asyncio.sleep(3600)
+
+    def declared(project, pr):
+        reads.append(project)
+        return "as declared"
+
+    _no_declaration_read_yet(monkeypatch)
+    monkeypatch.setattr(activities, "_the_declaration_now", declared)
+    monkeypatch.setattr(activities, "_DECLARED_IN", 0.05)
+    with monkeypatch.context() as busy:
+        busy.setattr(activities.asyncio, "to_thread", never_given_a_thread)
+        assert await activities._the_declaration_at_a_look("rooms", PR) == ""
+        assert reads == []
+
+    assert await activities._the_declaration_at_a_look("rooms", PR) == "as declared"
+    assert reads == ["rooms"]
+
+
+async def test_a_look_that_is_cancelled_before_its_read_began_leaves_no_mark(monkeypatch):
+    async def never_given_a_thread(read, *args):
+        await asyncio.sleep(3600)
+
+    _no_declaration_read_yet(monkeypatch)
+    monkeypatch.setattr(activities, "_the_declaration_now", lambda project, pr: "as declared")
+    with monkeypatch.context() as busy:
+        busy.setattr(activities.asyncio, "to_thread", never_given_a_thread)
+        look = asyncio.ensure_future(activities._the_declaration_at_a_look("rooms", PR))
+        await asyncio.sleep(0.05)
+        look.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await look
+
+    assert await activities._the_declaration_at_a_look("rooms", PR) == "as declared"
+
+
+async def test_the_real_look_says_what_the_project_declares_now(tmp_path, monkeypatch):
+    """THE ACTIVITY ITSELF, on a forge that is a directory: every look carries the digest of the
+    declaration, which is what a waiting job is decided again on."""
+    from beeverforge.adapters.forge.local import LocalForge
+
+    local = LocalForge("rooms", str(tmp_path), db_path=tmp_path / "board.db")
+    _no_declaration_read_yet(monkeypatch)
+    monkeypatch.setattr(activities, "ProjectRegistry", lambda: SimpleNamespace(get=lambda n: n))
+    monkeypatch.setattr(activities, "_forge_for", lambda project: local)
+    monkeypatch.setattr(activities, "_the_declaration_now", lambda project, pr: "as declared")
+
+    got = await activities.read_ci_checks(MergeCheckInput(project="rooms", pr_url="1"))
+
+    assert got.decided_with == "as declared" and got.verdict == "none"
 
 
 async def test_the_look_reads_the_manifest_as_it_is_on_disk_now(tmp_path, monkeypatch):

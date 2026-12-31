@@ -732,6 +732,74 @@ def test_the_commit_first_read_reaches_a_local_box_and_a_remote_one(monkeypatch)
     assert seen["first"] == "b" * 40 and seen["asked"] == ["é mais nova primeiro"]
 
 
+def _boxes(monkeypatch, *, remote: bool, asked: dict, launched: list) -> SimpleNamespace:
+    project = SimpleNamespace(name="p", tracker=SimpleNamespace(kind="github", options={}),
+                              forge=None)
+    monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda n: project))
+    monkeypatch.setattr(acts, "_ref_repo", lambda p, i: ("o/app", i))
+    monkeypatch.setattr(acts, "_runner_view", lambda p, i: (p, ""))
+    monkeypatch.setattr(acts, "_resolved_image", lambda p, sandbox: "")
+    monkeypatch.setattr(acts, "build_runner", lambda *a, **k: SimpleNamespace(
+        review_pr=lambda ref, **kw: asked.update(kw)))
+    monkeypatch.setattr(acts, "installed_box_traits",
+                        lambda kind: SimpleNamespace(remote=remote))
+    monkeypatch.setattr(acts, "_remote_launch", lambda p, s, b, **kw: launched.append(kw))
+    return project
+
+
+def test_the_review_that_stands_reaches_a_local_box_and_a_remote_one(monkeypatch):
+    """A merge decided again is decided on the review that stands, and no reviewer is called: the
+    review and the commit it read are handed to the runner where it runs, here or in a box."""
+    from beeverforge.runtime import boxed_job
+
+    stands = ReviewResult(decision="approved", score=90, summary="lido às três")
+    handed = ReviewPassInput(project="p", issue="9", pr_url=PR, sandbox="x", kept=stands,
+                             kept_commit="c" * 40)
+    asked, launched = {}, []
+    _boxes(monkeypatch, remote=False, asked=asked, launched=launched)
+    acts._run_review_pass(handed)
+    assert (asked["kept"], asked["kept_commit"]) == (stands, "c" * 40) and launched == []
+
+    project = _boxes(monkeypatch, remote=True, asked=asked, launched=launched)
+    acts._run_review_pass(handed)
+    [box] = launched
+    carried = box["extra_env"]["BEEVERFORGE_KEPT_REVIEW"]
+    assert box["timeout"] > 1800, "the project's setup does not fit in a diff's half hour"
+    acts._run_review_pass(ReviewPassInput(project="p", issue="9", pr_url=PR, sandbox="x"))
+    assert "BEEVERFORGE_KEPT_REVIEW" not in launched[-1]["extra_env"]
+
+    seen = {}
+    monkeypatch.setattr(boxed_job, "_register", lambda *a: project)
+    monkeypatch.setattr("beeverforge.factory.build_runner", lambda *a, **k: SimpleNamespace(
+        review_pr=lambda ref, **kw: seen.update(kw)))
+    monkeypatch.setattr("beeverforge.observability.registry.journal_for", lambda *a, **k: None)
+    monkeypatch.setattr("beeverforge.paths.events_file", lambda *a: None)
+    monkeypatch.setenv("BEEVERFORGE_KEPT_REVIEW", carried)
+    boxed_job.run_review_pass(SimpleNamespace(issue="9", change=0, another_pass=""),
+                              workdir=Path("/nowhere"), token=None)
+    assert (seen["kept"], seen["kept_commit"]) == (stands, "c" * 40)
+
+    seen.clear()
+    monkeypatch.delenv("BEEVERFORGE_KEPT_REVIEW")
+    boxed_job.run_review_pass(SimpleNamespace(issue="9", change=0, another_pass=""),
+                              workdir=Path("/nowhere"), token=None)
+    assert "kept" not in seen, "a review a person asks for is read by the reviewer"
+
+
+def test_a_review_longer_than_a_box_is_handed_starts_no_box(monkeypatch):
+    """A box handed no review would call the reviewer: none is started, and the answer says
+    nothing of a decision, so the job believes nothing of it."""
+    asked, launched = {}, []
+    _boxes(monkeypatch, remote=True, asked=asked, launched=launched)
+    long = ReviewResult(decision="approved", score=90, summary="x" * (acts.DECIDED_ENV_MAX + 1))
+
+    got = acts._run_review_pass(ReviewPassInput(project="p", issue="9", pr_url=PR, sandbox="x",
+                                                kept=long, kept_commit="c" * 40))
+
+    assert launched == [] and asked == {}
+    assert not got.auto_merge and not got.decided_with and got.review is None
+
+
 LANGUAGES = pytest.mark.parametrize("language", ["en", "pt-BR"])
 
 
@@ -788,6 +856,17 @@ async def test_the_card_says_who_decides_and_why(monkeypatch, language):
     # what a whole reading says is never that it did not look, nor the same thing twice
     assert not any(x in said for x in old for said in (merges, yours, back))
     assert json.dumps(merges) != json.dumps(yours)
+
+
+@LANGUAGES
+async def test_a_merge_decided_again_says_that_and_not_that_it_was_read_again(monkeypatch,
+                                                                             language):
+    said = await _on_the_card(monkeypatch, language, decided_again=True, merges=True)
+
+    assert NARRATION["job.decided-again"][language].format(pr=PR) in said
+    assert not any(NARRATION[key][language].split("{")[0] in said
+                   for key in ("job.re-reviewed", "job.re-reviewed.after-a-pass",
+                               "job.re-reviewed.merges", "job.corrected.merges"))
 
 
 @LANGUAGES

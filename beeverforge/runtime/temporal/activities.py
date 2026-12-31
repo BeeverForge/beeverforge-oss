@@ -6672,7 +6672,10 @@ async def _the_declaration_at_a_look(project_name: str, pr_url: str) -> str:
             return ""
         _DECLARATIONS_BEING_READ.add(key)
 
+    begun = threading.Event()
+
     def read() -> str:
+        begun.set()
         try:
             now = _the_declaration_now(project_name, pr_url)
             if now:
@@ -6687,6 +6690,14 @@ async def _the_declaration_at_a_look(project_name: str, pr_url: str) -> str:
         return await asyncio.wait_for(asyncio.to_thread(read), _DECLARED_IN)
     except TimeoutError:
         return ""
+    finally:
+        # A READ GIVEN UP WHILE IT STILL WAITED FOR A THREAD NEVER RUNS — the wait's end, or the
+        # look's own cancellation, takes it out of the queue — so nothing would take its mark
+        # away, and every later look of the project would be told nothing until the worker
+        # restarted. One that began takes its own mark away when it ends
+        if not begun.is_set():
+            with _DECLARED_LOCK:
+                _DECLARATIONS_BEING_READ.discard(key)
 
 
 def _manifest_of_the_change(project, pr_url: str):
