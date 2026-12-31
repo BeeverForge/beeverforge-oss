@@ -8655,6 +8655,9 @@ class JobRunner:
         # whether what stands here is still what was read: only then is its clean rebase
         as_read = result.read_commit is not None and self._head(ws) == result.read_commit
         read_before = result.read_commit
+        if (ended := self._its_pull_request_ended(
+                ticket, pr, branch, result, before="it was rebased onto the base")) is not None:
+            return ended
         try:
             status = check_base.rebase(self.sandbox, ws, base=base,
                                        remote_url=self.forge.push_remote())
@@ -8688,12 +8691,15 @@ class JobRunner:
             self._emit(ticket, "pr", f"{base} advanced — rebased, re-validating", url=pr)
             self._set_state(ticket, JobState.VALIDATING)
             _, result.validations = self._validate(ws, ticket)
-        if status in ("rebased", "merged") and not _all_passed(result.validations) and (
-                held := self._repair_a_rebase_that_validated_red(
-                    ticket, owner, ws, pr, base, branch, result)
-        ) is not None:
-            return self._a_wait_keeps_what_a_pass_wrote(
-                ticket, owner, ws, pr, branch, result, held, read, read_before)
+        if status in ("rebased", "merged") and not _all_passed(result.validations):
+            # THE CHECKS TOOK A WHILE: the pull request is read again before a repair is paid for
+            if (ended := self._its_pull_request_ended(
+                    ticket, pr, branch, result, before="a repair pass was made")) is not None:
+                return ended
+            if (held := self._repair_a_rebase_that_validated_red(
+                    ticket, owner, ws, pr, base, branch, result)) is not None:
+                return self._a_wait_keeps_what_a_pass_wrote(
+                    ticket, owner, ws, pr, branch, result, held, read, read_before)
         # THE ONE PLACE EVERY ROAD TO A MERGE PASSES (`_never_over_a_red_gate`)
         if (held := self._never_over_a_red_gate(
                 ticket, owner, pr, base, branch, result, ws=ws)) is not None:
@@ -8704,6 +8710,11 @@ class JobRunner:
                 return self._hold(ticket, owner, f"PR {pr} {said}", JobState.ON_HOLD,
                                   branch=branch, pr_url=pr,
                                   stop=stops.of(stops.PUSH_HELD_BACK, pull_request=pr))
+            # A PULL REQUEST MERGED WHILE THE CHECKS RAN GETS NOTHING PUSHED: its branch is read
+            # last, just before it would be published
+            if (ended := self._its_pull_request_ended(
+                    ticket, pr, branch, result, before="the branch was published")) is not None:
+                return ended
             self._unless_stopped("publish_branch after a rebase")
             # the lease is the tip this run pushed for the pull request: only somebody else's
             # push since then refuses it, and `_publish` keeps that before replacing it (#11)
@@ -8723,6 +8734,51 @@ class JobRunner:
         if (watched and (written or unread)) or (self._derived_rebuilt and not written):
             return self._decided_again(ticket, owner, ws, pr, base, branch, result, written,
                                        watched=watched, asks=bool(written) or unread)
+        return None
+
+    def _its_pull_request_ended(
+        self, ticket: Ticket, pr: str, branch: str, result: RunResult, *, before: str,
+    ) -> RunResult | None:
+        """THE JOB'S ENDING WHEN A PERSON ALREADY MERGED OR CLOSED ITS PULL REQUEST, read where the
+        job is about to spend something on it (`before`: what it was about to do). Only the
+        workflow read the pull request, between passes, so a job bringing its branch onto the new
+        base validated, repaired, pushed to the branch of a merged pull request and called a
+        builder to resolve a conflict with the change it had landed, holding its lane for an hour.
+
+        A MERGE ENDS AS MERGED (what follows it — the watched deploy, the promotion — is the
+        workflow's, as after any merge); A CLOSE WITHOUT A MERGE ENDS AS SKIPPED, with its own
+        stop, and the card goes back to the backlog. Nothing is rebased, repaired or pushed.
+
+        A FORGE THAT DOES NOT ANSWER IS NOT AN ENDING: the job goes on as it did. Only the forge's
+        own word `merged` or `closed` ends it; anything else, an error included, is open."""
+        try:
+            status = str(self.forge.pr_status(pr=pr) or "").strip().lower()
+        except Exception as exc:  # noqa: BLE001 — a read that failed is not an ending
+            log.warning("could not read whether %s ended before %s (%s) — going on", pr, before,
+                        _withheld(str(exc), self._in_the_gates_reach())[:120])
+            return None
+        if status == "merged":
+            note = (f"{pr} was merged by somebody else while the job worked on it, so the job "
+                    f"ended before {before}: nothing is rebased, repaired or pushed again on a "
+                    f"pull request already merged, and its lane is free.")
+            self._emit(ticket, "pr", note, url=pr)
+            result.state, result.note = JobState.MERGED, note
+            self._set_state(ticket, JobState.MERGED)
+            if after_merge.nothing_follows(deploy=result.post_merge_deploy,
+                                           environments=result.environments):
+                result.state = JobState.DONE
+                self._set_state(ticket, JobState.DONE)
+            return self._charged(result)
+        if status == "closed":
+            note = (f"{pr} was closed without merging while the job worked on it, so the job "
+                    f"ended before {before} and its lane is free. Nothing was delivered: the "
+                    f"card goes back to the backlog, and the branch and its commits are "
+                    f"untouched.")
+            self._emit(ticket, "pr", note, url=pr)
+            self._set_state(ticket, JobState.SKIPPED)
+            return self._charged(RunResult(
+                ticket_id=ticket.id, state=JobState.SKIPPED, note=note, branch=branch, pr_url=pr,
+                stop=stops.of(stops.CLOSED_OUTSIDE, pull_request=pr)))
         return None
 
     def _withdrew_the_merge(self, pr: str) -> str:
