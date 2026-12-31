@@ -63,7 +63,7 @@ def test_the_file_a_row_is_handed_is_not_listed_by_that_row_either():
     ("tests/test_other.py::test_works", "<Module test_sheet.py>"),
     # a dotted name with a part spelled as the extension
     ("src/test/java/com/acme/OtherTest.java", "com.acme.java.SheetTest"),
-    (NAMED, "Acme.cs.Tests.SheetTests.Reads"),
+    (NAMED, "Ledger.cs.Tests.Reads"),
 ])
 def test_a_file_name_that_is_not_where_a_list_names_one_says_nothing(named, line):
     assert _listed_in((line,), named) is None
