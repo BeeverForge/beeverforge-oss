@@ -13,9 +13,11 @@ cap is reached by calling what its timer calls, from inside the run: no test wai
 from __future__ import annotations
 
 import os
+import select
 import subprocess
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -358,11 +360,24 @@ def test_a_run_past_its_cap_whose_stderr_is_a_full_pipe_nobody_reads_is_ended(se
     assert "it exited 124 and the pipe waits: True" in out, out
 
 
-def test_a_reader_that_is_only_behind_still_gets_the_last_sentence():
-    """The pipe is full when the sentence is written, and its reader takes up again only then:
-    it waits for the pipe's setting to change, which is how the write begins, and not on the clock."""
+def test_a_reader_that_is_only_behind_still_gets_the_last_sentence(monkeypatch):
+    """The pipe is full, and its reader takes up again only once the guard waits for room: ordered
+    by that event and not by the clock. While it waits the pipe is as it was for who else writes."""
     from beeverforge.orchestrator import session_guard
 
+    waiting, during = threading.Event(), []
+
+    class Poll:
+        def __init__(self):
+            self.real = select.poll()
+            self.register = self.real.register
+
+        def poll(self, most):
+            during.append(os.get_blocking(w))
+            waiting.set()
+            return self.real.poll(most)
+
+    monkeypatch.setattr(session_guard, "select", SimpleNamespace(poll=Poll, POLLOUT=select.POLLOUT))
     r, w = os.pipe()
     os.set_blocking(w, False)
     try:
@@ -373,8 +388,7 @@ def test_a_reader_that_is_only_behind_still_gets_the_last_sentence():
     read = []
 
     def reader():
-        while os.get_blocking(w):
-            os.sched_yield()
+        waiting.wait(timeout=30)
         while b"the last sentence" not in b"".join(read[-2:]):
             read.append(os.read(r, 65536))
 
@@ -382,7 +396,7 @@ def test_a_reader_that_is_only_behind_still_gets_the_last_sentence():
     behind.start()
     session_guard._say(w, b"the last sentence")
     behind.join(timeout=30)
-    assert not behind.is_alive() and os.get_blocking(w)
+    assert not behind.is_alive() and os.get_blocking(w) and during == [True]
     os.close(r), os.close(w)
 
 

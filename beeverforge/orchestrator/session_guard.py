@@ -177,13 +177,13 @@ def _descendants() -> list[int]:
 def _say(stderr: int, words: bytes) -> None:
     """Write the last sentence. A pipe that is full has a second for its reader to catch up; one
     nobody reads does not hold the run up. The setting belongs to the open file, which others write
-    to as well, so it is put back."""
+    to as well: it is changed for the write alone, after the wait, and put back."""
+    room = select.poll()
+    room.register(stderr, select.POLLOUT)
+    room.poll(1000)
     waits = os.get_blocking(stderr)
     os.set_blocking(stderr, False)
     try:
-        room = select.poll()
-        room.register(stderr, select.POLLOUT)
-        room.poll(1000)
         os.write(stderr, words)
     finally:
         os.set_blocking(stderr, waits)
