@@ -610,6 +610,7 @@ def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     answer a pressed button with silence."""
     import json
 
+    from beeverforge.contracts import ReviewResult
     from beeverforge.factory import build_runner
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
@@ -619,6 +620,7 @@ def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     pr = os.environ.get("BEEVERFORGE_PR", "")
     first = os.environ.get("BEEVERFORGE_FIRST_READ", "")    # the factory corrected it since
     asked = json.loads(os.environ.get("BEEVERFORGE_ASKED_SINCE") or "[]")   # by people, since
+    kept = json.loads(os.environ.get("BEEVERFORGE_KEPT_REVIEW") or "null")   # decide only
     print("BEEVERFORGE_PHASE: review", flush=True)
     return build_runner(
         project, cfg.issue, sandbox="worktree", image="", review=True, events=events,
@@ -626,7 +628,9 @@ def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
     ).review_pr(cfg.issue, pr_url=pr,
                 decided_from=_decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM")),
                 **({"first": first} if first else {}),
-                **({"asked": asked} if asked else {}))
+                **({"asked": asked} if asked else {}),
+                **({"kept": ReviewResult.model_validate(kept["review"]),
+                    "kept_commit": kept["commit"]} if kept else {}))
 
 
 def _decided_from(raw: str | None) -> dict | None:

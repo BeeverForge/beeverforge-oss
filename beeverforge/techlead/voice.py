@@ -1699,6 +1699,11 @@ NARRATION: dict[str, dict[str, str]] = {
     "job.re-reviewed.merges": {
         "en": "With this reading the project's merge policy merges it.",
         "pt-BR": "Com esta leitura, a política de merge do projeto faz o merge."},
+    "job.decided-again": {
+        "en": "What the merge of {pr} was decided on has changed, so it was decided again: the "
+              "project's merge policy merges it.",
+        "pt-BR": "O que decidiu o merge de {pr} mudou, por isso foi decidido de novo: a política "
+                 "de merge do projeto faz o merge."},
     "job.re-reviewed.lead-next": {
         "en": "The Tech Lead looks at the merge next, before anybody is asked.",
         "pt-BR": "O Tech Lead olha agora para o merge, antes de alguém ser chamado."},

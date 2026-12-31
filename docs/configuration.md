@@ -437,6 +437,20 @@ post_merge_deploy:
 > its meaning for findings that are not criteria: those stay a comment and trigger no repair.
 > Under `review_mode: blocking`, a rejected review with actionable findings gets the loop as
 > before.
+>
+> **When a merge that waits for a person is decided again.** A merge left to a person by something
+> the platform computed itself (a named test the declared `test_inventory` does not list, for
+> example) is decided again without anybody asking, when the project's declaration (this manifest
+> or its profile) or the platform's version changes. The review that stands is kept and no model is
+> called; `setup:` and `test_inventory` run again, and if the policy now merges, the card says so.
+> Each change is tried once, and nothing is said while the merge is still held. It never lifts a
+> hold that is the project's rule for its people (`merge_policy: human`, a check by hand, a risky,
+> protected or undescribed part, a look before the merge), a review that rejects or could not be
+> read, the hold on a change a pass or a correction wrote, or a merge a person already took up at
+> its gate (a review they asked for there, for example); and it merges no commit other than the
+> one that review read. A change of the declaration is noticed within a few minutes. A remote box
+> whose image is older than the worker does not know this and reads the change with the reviewer
+> instead; its answer is not used, so keep the box image at the worker's version.
 
 **`forecast_field:` — where an expected date is written.** A project whose board is GitHub
 Projects can name one of its DATE fields here, e.g. `forecast_field: "Expected finish"`. The
