@@ -4399,15 +4399,20 @@ class JobRunner:
                 # commit, no gate, no pull request — read against its criteria, then handed back
                 return self._deliver_documents(ticket, owner, ws, base, branch, agent_result,
                                                account, passes, total_cost)
-            self._commit(ws, ticket)
-            # A FINISHED PASS THAT SAYS WHAT WAS MISSING AND CHANGED NOTHING ENDS HERE,
-            # before the gates and their repair passes are
-            # spent on a tree the builder left as it found it. A pass that wrote something is
-            # judged by its diff, as a finished pass with a stray decision block is: a document
-            # written with its open points is a delivery.
+            committed = self._commit(ws, ticket)
+            # A FINISHED PASS THAT CHANGED NOTHING ENDS HERE, whether or not it says what was
+            # missing, before the gates and their repair passes are spent on a tree the builder
+            # left as it found it. A pass that wrote something is judged by its diff, as a finished
+            # pass with a stray decision block is: a document written with its open points is a
+            # delivery.
             lacking = _finding_of(agent_result)
             if lacking is not None and self._unchanged(ws, base):
                 return self._lacking(ticket, owner, branch, lacking)
+            # A WORKFLOW FILE THE COMMIT DROPPED IS WORK: the gates say whether to hand it over
+            if (lacking is None and not committed and self._unchanged(ws, base)
+                    and not getattr(self, "_stripped_workflows", None)):
+                return self._nothing_to_commit(ticket, owner, ws, base, branch, None,
+                                               agent_result, account, passes, total_cost)
             touched, validations = self._validate(ws, ticket)
             self._account_for_gates_that_could_not_run(validations)
 
@@ -10057,9 +10062,10 @@ class JobRunner:
         return tip if re.fullmatch(r"[0-9a-f]{40,64}", tip) else ""
 
     def _commit(self, ws: Workspace, ticket: Ticket, *,
-                merging: merge_conflict.Started | None = None) -> None:
+                merging: merge_conflict.Started | None = None) -> bool:
         """Commit the working tree authored as the bot (D-12). `merging` is the merge of the base
-        this commit finishes, whose workflow files stay as git merged them.
+        this commit finishes, whose workflow files stay as git merged them. False when there was
+        nothing to commit.
 
         The message names the card the way the forge can read it (#167, `card_reference`): the
         forge's own `#12` where it owns the card, and otherwise the title with a `Card:` trailer.
@@ -10118,11 +10124,12 @@ class JobRunner:
             command=f"{strip_workflows}{add} && {author}git commit -m {msg}",
             timeout=120,
         )
+        nothing_staged = False
         if rc == 1:
             staged_rc, _ = self.sandbox.run(
                 workspace=ws, command="git diff --cached --quiet", timeout=60)
             if staged_rc == 0:
-                rc = 0
+                rc, nothing_staged = 0, True
         if rc == 0:
             _note_left_out(self, ticket, left_out)
             said: set[str] = vars(self).setdefault("_stores_said", set())
@@ -10130,7 +10137,7 @@ class JobRunner:
                 said |= set(new)
                 self._emit(ticket, "note", "Left out of the commit, as the box's own package store "
                                            "or cache: " + ", ".join(new))
-            return
+            return not nothing_staged
         # THE END OF WHAT GIT SAID, NOT THE FRONT: its reason comes last, after any list of paths
         said = " ".join((out or "").split())
         words = (("…" + said[-1500:]) if len(said) > 1500 else said) or "no output"
