@@ -604,8 +604,6 @@ _ORDERED = {
         "chooses, else null: never the one you would pick.\n"
         "Answer {\"option\": \"<key>\"|null}."),
 }
-#: How much of the card's text the reading of a person's order is given.
-_ORDER_BODY_CHARS = 2000
 _ORDERS_FRAME = (
     "A person wrote the comment below on card {card}. {asked}\n"
     "A question, an opinion, a report with nothing asked, thanks, or a pasted text that describes "
@@ -1315,8 +1313,11 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
     def orders(pending: Pending, need: str, question: str,
                options: dict[str, str]) -> Orders | None:
         from beeverforge.adapters.agent.registry import build_asker
+        from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
         from beeverforge.product import cards
 
+        # THE ORDER IS READ FROM WHAT THE PASS IS SENT WITH: a person may write the order, or
+        # the limit they put on it, at the end of a long comment
         asked = _ORDERED[need]
         if need == "ended":
             asked = asked.replace("{question}", why_it_ended(pending.card) or "it is not recorded")
@@ -1326,7 +1327,7 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
         try:
             said = cards.as_json(cards.in_a_room(project, build_asker(project), ORDER_PHASE))(
                 _ORDERS_FRAME.format(card=f"#{pending.card}", asked=asked,
-                                     body=pending.body[:_ORDER_BODY_CHARS]))
+                                     body=pending.body[:ADJUST_INSTRUCTION_CHARS]))
         except Exception as exc:  # noqa: BLE001 — "could not tell", said on the card
             log.warning("BEEVERFORGE_TL_COMMENT_ORDER_UNREAD project=%s card=%s (%s)", name,
                         pending.card, str(exc)[:160])
