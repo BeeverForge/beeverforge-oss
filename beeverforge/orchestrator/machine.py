@@ -8753,7 +8753,7 @@ class JobRunner:
         own word `merged` or `closed` ends it; anything else, an error included, is open."""
         try:
             status = str(self.forge.pr_status(pr=pr) or "").strip().lower()
-        except Exception as exc:  # noqa: BLE001 — a read that failed is not an ending
+        except Exception as exc:  # a read that failed is not an ending
             log.warning("could not read whether %s ended before %s (%s) — going on", pr, before,
                         _withheld(str(exc), self._in_the_gates_reach())[:120])
             return None
