@@ -16,10 +16,15 @@ of `load_dotenv`, and nothing about that change would look dangerous in review.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shutil
+import signal
 import tempfile
+import threading
+import time
+import traceback
 import uuid
 from pathlib import Path
 
@@ -965,6 +970,9 @@ def pytest_addoption(parser) -> None:
     group.addoption("--record-ids", default="", metavar="PATH",
                     help="append to PATH the node id of every test this run starts (with "
                          "--collect-only: every test it collects), one per line")
+    group.addoption("--test-limit", type=float, default=TEST_LIMIT_SECONDS, metavar="SECONDS",
+                    help="fail by name a test whose set-up, call or tear-down runs longer than "
+                         "this, and go on with the rest (default: %(default)s; 0: no limit)")
 
 
 #: Beside this file, so a copied conftest reads the table beside the copy (or none at all).
@@ -1123,6 +1131,96 @@ def pytest_configure(config) -> None:
                 f"tree reads the file while this run is still writing it")
         config.pluginmanager.register(_RecordIds(record), "beeverforge-suite-record-ids")
     _the_shard(config)
+
+
+#: A TEST THAT NEVER ENDS FAILS BY NAME, AND THE OTHERS STILL RUN. An await with no limit (a
+#: workflow's result that never comes) held the whole run until CI's job was cut, which names no
+#: test. The limit is on every run and counts each of set-up, call and tear-down by itself. It is ten
+#: times what the slowest honest test takes, and well inside what a CI job has left. Once a phase was
+#: cut, what follows of that test gets a tenth: a clean-up behind a hung call often hangs too, and the
+#: names are printed only when the run ends. A debugger entered through pytest turns the limit off for
+#: the phase; one attached from outside needs `--test-limit=0`.
+TEST_LIMIT_SECONDS = 600
+_WAS_CUT = pytest.StashKey[bool]()
+
+
+def _where_the_tasks_wait(test_file: str) -> list[str]:
+    """The await chain of each task of the running loop. An async test that waits leaves nothing of
+    itself on the thread's stack, only the event loop, so this is what says where it waited."""
+    loop = asyncio._get_running_loop()
+    if loop is None:
+        return []
+    tasks = []
+    for task in asyncio.all_tasks(loop):
+        said, coroutine = [f"task {task.get_name()}:"], task.get_coro()
+        while (frame := getattr(coroutine, "cr_frame", None)) is not None:
+            said.append(f"  {frame.f_code.co_filename}:{frame.f_lineno} in {frame.f_code.co_name}")
+            coroutine = coroutine.cr_await
+        tasks.append(said)
+    # the test's own first: an engine and its worker bring a handful of their own
+    tasks.sort(key=lambda said: not any(test_file in line for line in said))
+    return [line for said in tasks for line in said]
+
+
+def _within_the_limit(item, phase: str):
+    """One phase of one test under `--test-limit`, by `SIGALRM`: it wakes a main thread that sits
+    in the event loop's `select`, a sleep, a lock or a child process. Where there is no such signal
+    (Windows) there is no limit."""
+    limit = item.config.getoption("--test-limit", default=0)
+    if not (limit > 0 and hasattr(signal, "SIGALRM")
+            and threading.current_thread() is threading.main_thread()):
+        return (yield)
+    if item.stash.get(_WAS_CUT, False):
+        limit /= 10
+    started = time.monotonic()
+    failure: list[str] = []
+
+    def over(_signum, frame) -> None:
+        if not failure:
+            item.stash[_WAS_CUT] = True
+            failure.append("\n".join([
+                f"{item.nodeid} did not end: its {phase} was still running after "
+                f"{time.monotonic() - started:.0f}s (limit {limit:g}s, set by --test-limit).",
+                *_where_the_tasks_wait(str(item.path)),
+                "the main thread stood at:",
+                "".join(traceback.format_stack(frame, limit=8)).rstrip(),
+            ]))
+        pytest.fail(failure[0], pytrace=False)
+
+    before = signal.signal(signal.SIGALRM, over)
+    # AND AGAIN, until the phase ends: the event loop logs and drops what is raised inside one of
+    # its callbacks, and a clean-up can wait for ever too
+    signal.setitimer(signal.ITIMER_REAL, limit, min(limit, 10))
+    try:
+        result = yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+    if failure:  # something caught it and went on; the test still did not end in time
+        pytest.fail(failure[0], pytrace=False)
+    return result
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item):
+    item.stash[_WAS_CUT] = False  # a test run again starts with its whole limit
+    return (yield from _within_the_limit(item, "set-up"))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    return (yield from _within_the_limit(item, "call"))
+
+
+@pytest.hookimpl(wrapper=True, specname="pytest_runtest_teardown")
+def pytest_runtest_teardown_within_the_limit(item):
+    return (yield from _within_the_limit(item, "tear-down"))
+
+
+def pytest_enter_pdb() -> None:
+    """A person at a `breakpoint()` or `--pdb` is not a test that hangs."""
+    if hasattr(signal, "SIGALRM"):
+        signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 @pytest.hookimpl(trylast=True)
