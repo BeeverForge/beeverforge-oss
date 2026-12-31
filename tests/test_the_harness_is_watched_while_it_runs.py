@@ -221,6 +221,31 @@ def test_a_stall_lands_in_the_job_s_own_journal():
         "the same classifier that reads a park note — one brain, not two")
 
 
+def test_the_warning_is_the_catalogs_sentence_in_the_projects_language():
+    """What a person reads is the catalog's `job.harness-stuck`, in the language the project
+    declares, around what the reading found."""
+    import time
+    from types import SimpleNamespace
+
+    from beeverforge.techlead import voice
+
+    said = {}
+    for language in ("en", "pt-BR", "pt-PT"):
+        journal = _Journal()
+        runner = _Runner(_Box([[_assistant()]]), journal)
+        runner.project = SimpleNamespace(language=language)
+        watch = HarnessWatch(harness="claude_code", project="acme", issue="12")
+        watch.attach(runner)
+        watch.read(now=time.time() - 40 * 60)
+
+        watch.tick()
+
+        said[language] = journal.events[0].message
+        assert said[language] == voice.say(voice.NARRATION, "job.harness-stuck", language,
+                                           note=watch.read(now=time.time()).note)
+    assert len(set(said.values())) == 3, "each language reads its own sentence"
+
+
 def test_the_same_stall_is_not_repeated_every_thirty_seconds():
     """Four hours of ticks is 480 identical panel lines, which is how a feed stops being read on
     the tick that matters (`techlead.watch.worth_saying` argues the same for the hourly rounds)."""
@@ -591,3 +616,21 @@ def test_a_new_pass_is_not_measured_from_the_last_one_s_events():
     runner.harness_at_work = 2
 
     assert watch.read(now=T0 + 40 * 60).stalls == ()
+
+
+
+def test_what_a_pass_left_unread_is_not_the_next_one_s():
+    """An agent's last lines can arrive after the last look at its pass. They are read between
+    passes and dropped, so the pass that follows starts from its own events alone."""
+    box = _Box([[_assistant()], [_assistant()]])
+    runner = _Runner(box, _Journal())
+    runner.harness_at_work = 1
+    watch = HarnessWatch(harness="claude_code", project="acme", issue="12")
+    watch.attach(runner)
+    watch.read(now=T0)
+
+    runner.harness_at_work = 0
+    assert watch.read(now=T0 + 30) is None
+
+    runner.harness_at_work = 2
+    assert watch.read(now=T0 + 60).events == 0

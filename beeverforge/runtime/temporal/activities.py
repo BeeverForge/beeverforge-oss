@@ -926,7 +926,9 @@ class HarnessWatch:
 
         ONLY AN AGENT AT WORK CAN BE STUCK. One box runs `setup:`, then the harness, then
         `validate:`, and `tail()` does not say which of them wrote; the runner knows
-        (`harness_at_work`), so nothing is read between passes and each pass starts from no events.
+        (`harness_at_work`), so nothing is concluded between passes and each pass starts from no
+        events. What the box wrote between passes is still read, and dropped: lines an agent wrote
+        after the last look at its pass would otherwise wait there and be read as the next pass's.
         A runner that does not say is read as it streams."""
         from beeverforge.adapters.agent.stream import pulses_of
         from beeverforge.techlead.watch import read_harness
@@ -934,19 +936,19 @@ class HarnessWatch:
         if self._box is None:
             return None
         at_work = getattr(self._runner, "harness_at_work", None)
-        if at_work is not None:
-            if not at_work:
-                return None
-            if at_work != self._pass:
-                self._pass, self._pulses, self._last_line = at_work, [], None
+        between = at_work is not None and not at_work
+        if at_work and at_work != self._pass:
+            self._pass, self._pulses, self._last_line = at_work, [], None
         try:
             new = self._box.tail()
         except Exception as exc:  # noqa: BLE001 — advisory; a box that cannot answer is not a job
             activity.logger.warning("could not read the box for %s#%s (%s)",
                                     self.project, self.issue, str(exc)[:120])
             return None
-        if new is None:
-            return None  # the box says it cannot read itself — never "the agent said nothing"
+        if new is None or between:
+            # the box says it cannot read itself — never "the agent said nothing" — or what it
+            # wrote is no pass's
+            return None
         if new:
             self._last_line = now
         fresh = pulses_of(self.harness, "".join(new))
