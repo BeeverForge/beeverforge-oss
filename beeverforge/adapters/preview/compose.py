@@ -1014,7 +1014,7 @@ class ComposeRuntime:
         elif self.reach == "loopback":
             if loopback_range() is None:
                 out.append("BEEVERFORGE_PREVIEW_PORTS is not set as `lo-hi` — a loopback preview "
-                           "needs the ports its services may be published on (e.g. 42000-42999)")
+                           "needs the ports its services may be published on (e.g. 28000-28999)")
         else:
             out.append(f"BEEVERFORGE_PREVIEW_REACH={self.reach!r} is neither `network` nor "
                        f"`loopback`")

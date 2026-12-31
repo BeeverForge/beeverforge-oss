@@ -149,7 +149,7 @@ commented. With Docker installed, replace the `none` line with them:
 ```bash
 BEEVERFORGE_PREVIEW_RUNTIME=compose
 BEEVERFORGE_PREVIEW_REACH=loopback
-BEEVERFORGE_PREVIEW_PORTS=42000-42999
+BEEVERFORGE_PREVIEW_PORTS=28000-28999
 BEEVERFORGE_PREVIEW_DOMAIN=preview.localhost
 ```
 

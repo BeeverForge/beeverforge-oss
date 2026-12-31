@@ -22,7 +22,7 @@ REFUSAL = ("this deployment names no preview runtime (BEEVERFORGE_PREVIEW_RUNTIM
 #: lines `beeverforge init` wrote commented, so the way in is on the card that has no preview.
 ONE_MACHINE = ("No preview on this deployment — the one-machine runtime names no preview "
                "runtime; with Docker installed, set BEEVERFORGE_PREVIEW_RUNTIME=compose, "
-               "BEEVERFORGE_PREVIEW_REACH=loopback, BEEVERFORGE_PREVIEW_PORTS=42000-42999 and "
+               "BEEVERFORGE_PREVIEW_REACH=loopback, BEEVERFORGE_PREVIEW_PORTS=28000-28999 and "
                "BEEVERFORGE_PREVIEW_DOMAIN=preview.localhost")
 
 
