@@ -35,7 +35,7 @@ def room_left(fixed: int, *, what: str, shares: int = 1) -> int | None:
         from beeverforge.orchestrator.context import prompt_budget
 
         budget = prompt_budget()
-    except Exception as exc:  # noqa: BLE001 — logged with its cause; the reader's own ceiling stands
+    except Exception as exc:
         log.warning("%s — the prompt budget could not be read for %s (%s); its ceiling of before "
                     "stands", UNREAD, what, str(exc)[:200])
         return None

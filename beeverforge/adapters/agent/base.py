@@ -1194,7 +1194,7 @@ def said_room(context: AgentContext, *, failures: str = "", this_pass: str = "re
     try:
         fixed = _fixed_bytes(context, failures=failures, this_pass=this_pass,
                              nonce=nonce or _brief_nonce(context, failures))
-    except Exception as exc:  # noqa: BLE001 — logged with its cause; the ceiling of before stands
+    except Exception as exc:
         _log.warning("%s — what the prompt budget leaves for the card's comments could not be "
                      "measured (%s); each is cut at %s characters as before", UNREAD,
                      str(exc)[:200], f"{SAID_ONE_MAX_CHARS:,}")

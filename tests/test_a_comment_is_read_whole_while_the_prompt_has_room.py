@@ -14,7 +14,6 @@ WHAT IS HELD HERE, with the real brief rendering and a fake tracker and model:
   next try reads the budget again;
 - a workflow begun before the change replays on the new code.
 """
-# ruff: noqa: F811 — `engine` is a fixture, imported by name
 from __future__ import annotations
 
 import logging
@@ -33,9 +32,11 @@ from beeverforge.runtime.temporal import activities, card_comments
 from beeverforge.runtime.temporal.io import CardComment as CardCommentInput
 from beeverforge.techlead import comments, conversation
 from beeverforge.util import room
+from tests import test_waiting_comments_get_the_room_in_turn as _the_engine_owner
 from tests.test_a_persons_comment_on_a_card_is_answered_on_the_card import SINCE, said
 from tests.test_a_question_on_a_card_is_answered_never_carried_out import _Recorded
-from tests.test_waiting_comments_get_the_room_in_turn import engine  # noqa: F401
+
+engine = _the_engine_owner.engine  # the fixture, shared by name
 
 BODY = "Please keep the export a CSV. " + "x" * 5_951 + " END-OF-THE-COMMENT"
 assert len(BODY) == 6_000
