@@ -414,24 +414,32 @@ def test_a_test_that_runs_pytest_itself_is_not_refused_when_the_conftest_clears_
 
 def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(project, tmp_path):
     """A test starts a pytest that never ends, in a project whose conftest cleared the variables,
-    and has the cap fire at once, by what its timer calls: no test waits for the clock, and the
-    inner pytest may not have got as far as its first test. It is the process the test started,
-    and it must be gone when the run is."""
+    and has the cap fire by what its timer calls, so no test waits for the clock. It fires once the
+    inner pytest says it is in its own test: it was let in, not refused. The inner pytest is the
+    process the test started, and it must be gone when the run is."""
     (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
     (project / "test_hang.py").write_text(
         "import os, time\n"
         "def test_hang():\n"
         "    if not os.environ.get('HANG'):  # the gate's run, after the agent's: nothing to wait for\n"
         "        return\n"
+        "    print('in the inner test', flush=True)\n"
         "    time.sleep(60)\n")
     (project / "test_0.py").write_text(
         "import os, subprocess, sys, threading\n"
         "def test_it():\n"
         "    if not os.environ.get('HANG'):  # the gate's run, after the agent's: nothing to end\n"
         "        return\n"
-        "    inner = subprocess.Popen([sys.executable, '-m', 'pytest', '-q', 'test_hang.py'],\n"
-        "                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "    inner = subprocess.Popen([sys.executable, '-m', 'pytest', '-q', '-s', 'test_hang.py'],\n"
+        "                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
         f"    open({str(tmp_path / 'inner-pid')!r}, 'w').write(str(inner.pid))\n"
+        "    said = []\n"
+        "    for line in inner.stdout:  # ends at the line, or when the inner run does\n"
+        "        said.append(line)\n"
+        "        if 'in the inner test' in line:\n"
+        "            break\n"
+        "    else:\n"
+        "        raise AssertionError('the inner run was not let in: ' + ''.join(said))\n"
         "    timer, = (t for t in threading.enumerate() if isinstance(t, threading.Timer))\n"
         "    timer.function(*timer.args)\n"
         "    inner.wait(timeout=100)\n")
