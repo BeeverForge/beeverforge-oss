@@ -54,6 +54,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -270,10 +271,32 @@ def git_bed(request, tmp_path_factory, _git_asks_this_suite_who_it_is) -> Bed:
 
 # ── the shapes ──────────────────────────────────────────────────────────────────────────────────
 
-def _git(repo: Path, *args: str, env: dict | None = None) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
-                          check=True, env=env)
+#: How much of what git said an error carries: the end of it, where git puts the reason.
+SAID_AT_MOST = 4000
+
+
+class GitFailed(subprocess.CalledProcessError):
+    """A `CalledProcessError` whose text carries what git said: the standard one keeps the captured
+    output and prints only the exit code, so a failure that does not repeat cannot be explained."""
+
+    def __str__(self) -> str:
+        said = (self.stderr or "").strip() or (self.output or "").strip() or "(nothing)"
+        if len(said) > SAID_AT_MOST:
+            said = f"[...]{said[-SAID_AT_MOST:]}"
+        return f"{shlex.join(self.cmd)}\nexit code {self.returncode}; git said:\n{said}"
+
+
+def _run_git(*args: str, env: dict | None = None) -> str:
+    """Every git command the bed runs: its output, or `GitFailed`."""
+    cmd = ["git", *args]
+    done = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if done.returncode:
+        raise GitFailed(done.returncode, cmd, done.stdout, done.stderr)
     return done.stdout
+
+
+def _git(repo: Path, *args: str, env: dict | None = None) -> str:
+    return _run_git("-C", str(repo), *args, env=env)
 
 
 def _served_tree(src: Path) -> Build:
@@ -303,8 +326,7 @@ def _bare_origin(src: Path) -> Build:
         lazy = os.environ | {"GIT_NO_LAZY_FETCH": "1"}
         where.mkdir()
         origin, seed = where / "origin.git", where / "seed"
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)],
-                       capture_output=True, check=True, env=lazy)
+        _run_git("init", "-q", "--bare", "-b", "main", str(origin), env=lazy)
         _served_tree(src)(seed, env)
         _git(seed, "push", "-q", str(origin), "HEAD:main", env=lazy)
     return build
@@ -330,7 +352,7 @@ def _card_commit(repo: Path, name: str, text: str, message: str) -> None:
 
 
 def _card_repository(where: Path, work: str) -> Path:
-    subprocess.run(["git", "init", "-q", "-b", "main", str(where)], capture_output=True, check=True)
+    _run_git("init", "-q", "-b", "main", str(where))
     _card_commit(where, "README.md", "# app\n", "base")
     _git(where, "switch", "-q", "-c", CARD_BRANCH)
     _card_commit(where, "work.py", work, "the job's work")
@@ -347,12 +369,10 @@ def a_card_repository(bed: Bed, dest: Path, work: str = WORK) -> Path:
 def _hosted_door(where: Path, _env: pytest.MonkeyPatch) -> None:
     where.mkdir()
     origin = where / "forge.git"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)],
-                   capture_output=True, check=True)
+    _run_git("init", "-q", "--bare", "-b", "main", str(origin))
     seed = _card_repository(where / "seed", WORK)
     _git(seed, "push", "-q", str(origin), "main", CARD_BRANCH)
-    subprocess.run(["git", "clone", "-q", str(origin), str(where / "myapp")], capture_output=True,
-                   check=True)
+    _run_git("clone", "-q", str(origin), str(where / "myapp"))
     _git(seed, "switch", "-q", CARD_BRANCH)
     _card_commit(seed, "work.py", "WORK = 2\n", "the factory's second pass")
     _git(seed, "push", "-q", str(origin), CARD_BRANCH)
@@ -367,9 +387,8 @@ def a_hosted_door(bed: Bed, dest: Path) -> Path:
 def _with_an_origin(where: Path, _env: pytest.MonkeyPatch) -> None:
     where.mkdir()
     origin, repo = where / "origin.git", where / "repo"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)],
-                   capture_output=True, check=True)
-    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], capture_output=True, check=True)
+    _run_git("init", "-q", "--bare", "-b", "main", str(origin))
+    _run_git("init", "-q", "-b", "main", str(repo))
     _git(repo, "config", "user.email", "t@t.dev")
     _git(repo, "config", "user.name", "t")
     _git(repo, "config", "commit.gpgsign", "false")
@@ -389,8 +408,7 @@ def a_repository_with_an_origin(bed: Bed, dest: Path) -> Path:
 
 def _files_repository(files: dict[str, str]) -> Build:
     def build(where: Path, _env: pytest.MonkeyPatch) -> None:
-        subprocess.run(["git", "init", "-q", "-b", "main", str(where)], capture_output=True,
-                       check=True)
+        _run_git("init", "-q", "-b", "main", str(where))
         for name, text in files.items():
             (where / name).parent.mkdir(parents=True, exist_ok=True)
             (where / name).write_text(text)
@@ -423,7 +441,7 @@ def a_repository_with_a_submodule(bed: Bed, dest: Path) -> Path:
 
 
 def _unborn(where: Path, _env: pytest.MonkeyPatch) -> None:
-    subprocess.run(["git", "init", "-q", "-b", "main", str(where)], capture_output=True, check=True)
+    _run_git("init", "-q", "-b", "main", str(where))
     (where / "README.md").write_text("# app\n")
 
 
@@ -435,7 +453,7 @@ def an_unborn_repository(bed: Bed, dest: Path) -> Path:
 def _lane_history(where: Path, _env: pytest.MonkeyPatch) -> None:
     """Forty regular changes, a bot's, a change of forty-one files, an empty commit and a merge:
     the shapes a lane's history reading has to tell apart."""
-    subprocess.run(["git", "init", "-q", "-b", "main", str(where)], capture_output=True, check=True)
+    _run_git("init", "-q", "-b", "main", str(where))
     for key, value in (("user.name", "the git bed"), ("user.email", "bed@beeverforge.invalid"),
                        ("commit.gpgsign", "false"), ("gc.auto", "0")):
         _git(where, "config", key, value)
