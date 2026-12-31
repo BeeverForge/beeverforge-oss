@@ -542,9 +542,12 @@ jobs:
           ref: ${{ needs.version.outputs.sha }}
       - name: from the last release to the commit to be tagged
         env:
-          PREVIOUS: ${{ needs.plan.outputs.previous }}
           TAG: ${{ needs.plan.outputs.tag }}
-        run: sh scripts/rehearse-upgrade.sh --from "$PREVIOUS" --to "$TAG" --report "$RUNNER_TEMP/rehearsal.md"
+        # From the last release that was PUBLISHED, which is not the last tag after a night whose
+        # release was stopped: that version has no installer to download.
+        run: |
+          from="$(python3 scripts/nightly_release.py rehearse-from)"
+          sh scripts/rehearse-upgrade.sh --from "$from" --to "$TAG" --report "$RUNNER_TEMP/rehearsal.md"
       - name: write it in the tracking issue
         if: always()
         run: |

@@ -549,7 +549,8 @@ tracking issue.
   Write the commit and the image's digest, or the built image's id, in the tracking issue.
 - **The upgrade rehearsal** (rule 2), with that CLI, from the release an installation would
   upgrade from:
-  - for a release from `main`, the last final release;
+  - for a release from `main`, the last final release that was published, which is not the last
+    tag when that tag's release was stopped (`nightly_release.py rehearse-from` names it);
   - for a patch on a release branch, that line's last release (`0.5.3` is rehearsed from `0.5.2`).
 
   `sh scripts/rehearse-upgrade.sh --from v<previous> --to vx.y.z` runs it, from a checkout of the
@@ -932,6 +933,8 @@ run's artifact `sandbox-image-scan-<arch>`.
   cannot change, so the fix ships as the next version.
 - **A HIGH that cannot be taken:** list it in `docker/accepted-findings.txt` on `main`, for that
   package and version, with the reason. A CRITICAL is never accepted.
+- **The tag that stays behind** needs nothing: leave it. The next release takes the number after
+  it, and its upgrade is rehearsed from the last version that was published.
 - **"trivy produced no report":** the scan could not run (its database did not download, for one).
   Unknown is not a pass: re-run the failed jobs.
 

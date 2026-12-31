@@ -977,6 +977,22 @@ def next_patch(tags: list[str]) -> tuple[str, str]:
     return "v{}.{}.{}".format(*last), f"v{last[0]}.{last[1]}.{last[2] + 1}"
 
 
+def rehearse_from(*, repo: str, run: Callable[[list[str]], str] | None = None) -> str:
+    """The release the upgrade is rehearsed from: the highest final one that was PUBLISHED.
+
+    NOT THE LAST TAG. A tag whose release the scan stopped, or that failed half way, has no
+    release page: nobody runs that version, and there is no installer of it to download. A night
+    that rehearsed from it would stop, and so would every night after it."""
+    run = run or _command
+    listed = json.loads(run(["gh", "api", f"repos/{repo}/releases?per_page=100"]))
+    last = last_final([one["tag_name"] for one in listed
+                       if not one["draft"] and not one["prerelease"]])
+    if last is None:
+        raise Stop("the repository has published no final release (vX.Y.Z), so there is none to "
+                   "rehearse the upgrade from")
+    return "v{}.{}.{}".format(*last)
+
+
 def next_development(version: str) -> str:
     """The version `main` declares after `version` is tagged from it: the next night's patch, the
     one it would be released as (#917)."""
@@ -1797,6 +1813,7 @@ def main(argv: list[str] | None = None) -> int:
     following = commands.add_parser("next-dev", help="the development version after a release")
     following.add_argument("version")
     commands.add_parser("versions", help="the last release and the next patch, as `key=value`")
+    commands.add_parser("rehearse-from", help="the last published release, by its tag")
     opening = commands.add_parser("pull-request", help="a release's pull request, to its merge")
     opening.add_argument("version")
     opening.add_argument("--issue", default="", help="the release's tracking issue")
@@ -1833,7 +1850,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         needs_repo = ("due", "plan", "go", "rerun", "labelled", "ci", "left", "published",
                       "pull-request", "hotfix", "missed", "not-started", "track", "lists",
-                      "merged")
+                      "merged", "rehearse-from")
         if args.command in needs_repo and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "kind":
@@ -1918,6 +1935,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             previous, following_patch = next_patch(listed.stdout.split())
             print(f"previous={previous}\nnext={following_patch}")
+        elif args.command == "rehearse-from":
+            print(rehearse_from(repo=repo))
         elif args.command == "ci":
             print(ci_green(args.sha, repo=repo, retry=args.retry))
         elif args.command == "left":
