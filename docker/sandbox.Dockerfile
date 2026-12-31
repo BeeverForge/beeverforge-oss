@@ -58,7 +58,8 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
     && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
        > /etc/apt/sources.list.d/github-cli.list \
-    && apt-get update && apt-get install -y --no-install-recommends gh tini procps \
+    && apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends gh tini procps \
     && rm -rf /var/lib/apt/lists/*
 
 # NO BUNDLED `tar` WITH A KNOWN HIGH FLAW THAT HAS A FIX npm CAN USE (#905). The base replaced its
@@ -96,6 +97,11 @@ COPY openfactory ./openfactory
 COPY docker/install-addons.sh ./docker/install-addons.sh
 COPY addon[s] ./addons
 RUN sh docker/install-addons.sh .
+
+# THE PYTHON PACKAGES THE IMAGE INHERITS OR PULLS IN, AT THEIR LATEST (BOSS-140): setuptools comes
+# with the python base image, and certifi, urllib3 and msgpack with the packages above, at whatever
+# was newest when a layer was last cached. Upgrading them here makes the next build take the fixes.
+RUN python -m pip install --no-cache-dir --upgrade setuptools certifi urllib3 msgpack
 
 # git operates on a clone the task makes under /tmp (consistent ownership, no mount);
 # allow any dir to avoid dubious-ownership refusals.

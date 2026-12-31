@@ -1,0 +1,3 @@
+# Findings the release scan of the sandbox image accepts, one per line: `<id>  <reason>`.
+# A fixable CRITICAL is never accepted, whatever this file says. A fixable HIGH that is not listed
+# here, with its reason, stops the release (BOSS-140). Remove an entry when its fix is taken.
