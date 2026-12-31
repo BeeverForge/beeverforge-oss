@@ -18,7 +18,8 @@ WHAT COUNTS, each said as one sentence that names the file and exactly what move
   * an ignore, skip, exclude or disable list gains an entry, in a lint, type, test or coverage
     configuration — `ignore`, `extend-ignore`, `per-file-ignores`, `exclude`, `omit`, `skip`,
     `disable`, `deselect`, and the like — or a test is skipped (`--ignore` in the test options, a
-    skip marker in a test file);
+    skip marker in the code of a test file, not one a line shows in a comment or a one-line
+    string);
   * a rule leaves a `select` or `enable` list, or a rule's severity is turned off;
   * a threshold moves the lenient way: a minimum lowered (`fail_under`, `--cov-fail-under`), a
     maximum raised (`max-complexity`, `line-length`), a strict switch turned off, a lenient one on;
@@ -129,6 +130,37 @@ _SKIP_MARK = re.compile(
     r"@pytest\.mark\.skip(?:if)?\b|\bpytest\.skip\(|@unittest\.skip\w*|\b(?:it|test|describe)\."
     r"skip\(|\bx(?:it|describe|test)\(|@Disabled\b|@Ignore\b|\[(?:Fact|Theory)\([^\]]*Skip\s*=|"
     r"\bt\.Skip(?:Now|f)?\(")
+#: What a line of a test file is read with, to tell its code from its text: `text` a string that
+#: opens and closes on the line, `comment`, `unsure` a quote or a comment's end left alone. No two
+#: branches of a repetition take the same character, so the reading is linear on any line.
+_TEXT = r"""(?P<text>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+_SLASHES = r"""(?P<comment>//.*|/\*.*?(?:\*/|$))|(?P<unsure>["']|\*/)"""
+_HASH_COMMENTED = re.compile(_TEXT + r"""|(?P<comment>#.*)|(?P<unsure>["'])""")
+_SLASH_COMMENTED = re.compile(f"{_TEXT}|{_SLASHES}")
+#: …and JavaScript, where a character is also escaped outside a string (in a regular expression)
+_SCRIPT = re.compile(rf"{_TEXT}|\\[^*]|{_SLASHES}")
+
+
+@dataclass(frozen=True)
+class _Language:
+    reading: re.Pattern[str]
+    #: what opens or closes a text that can span lines: a line holding one is not read
+    spanning: tuple[str, ...]
+    #: a backslash at the end of a line carries a string on to the next
+    continues: bool = False
+    #: a string begun on an earlier line can end on this one with none of the marks above
+    may_end_here: bool = False
+
+
+_JS = _Language(_SCRIPT, ("`",), continues=True, may_end_here=True)
+_LANGUAGES = {
+    "py": _Language(_HASH_COMMENTED, ('"""', "\'\'\'"), continues=True, may_end_here=True),
+    "cs": _Language(_SLASH_COMMENTED, ('@"', '@$"', '"""'), may_end_here=True),
+    "java": _Language(_SLASH_COMMENTED, ('"""',)),
+    "kt": _Language(_SLASH_COMMENTED, ('"""',)),
+    "go": _Language(_SLASH_COMMENTED, ("`",)),
+    **dict.fromkeys(("js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"), _JS),
+}
 #: `key = value` or `key: value`, as TOML, INI, YAML and JSON write one.
 _KEY = re.compile(r"""^\s*["']?([\w.@/*-]+)["']?\s*[=:](?!:)\s*(.*)$""")
 _SECTION = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+\s*$")
@@ -410,10 +442,61 @@ def _pipeline(f: _File) -> list[Loosened]:
     return out + _left_out(f)
 
 
+def _runs_code(extension: str, before: str, token: str) -> bool:
+    """Whether a string has a hole, so that part of what it holds is code."""
+    if extension == "py":
+        prefix = re.search(r"[A-Za-z]*$", before).group()
+        return "{" in token and any(letter in "fFtT" for letter in prefix)
+    if extension == "cs":
+        return "{" in token and before.endswith("$")
+    return extension == "kt" and "$" in token
+
+
+def _code(text: str, path: str) -> str:
+    """A line of `path` with what its comments and one-line strings say blanked, their marks kept.
+
+    ONE LINE IS ALL THAT IS READ, so the line comes back WHOLE, everything in it taken for code,
+    wherever it could be part of something that spans lines: it holds the mark of such a text
+    (triple-quoted, template, verbatim, raw) anywhere, it ends with a backslash that carries it on,
+    a quote or a comment's end is left alone on it, or a string has code inside it. So a marker
+    that is only data in one of those strings is still counted and a person decides, even when the
+    string opens and closes on the line. A language not read here comes back whole too."""
+    extension = path.rsplit(".", 1)[-1]
+    language = _LANGUAGES.get(extension)
+    if (language is None or any(mark in text for mark in language.spanning)
+            or (language.continues and text.endswith("\\"))):
+        return text
+    out, done = [], 0
+    for found in language.reading.finditer(text):
+        kind, token, start = found.lastgroup, found.group(), found.start()
+        if kind is None:            # an escaped character outside a string
+            continue
+        if kind == "unsure" or ("*/" in token and (kind == "text" or token.startswith("//"))):
+            return text
+        if kind == "comment":
+            # `/*/` closes a comment already open; a lone `"` may close a string already open
+            if token.startswith("/*/") or (language.may_end_here and token.count('"') % 2):
+                return text
+            # in JavaScript, `[/*]` and `[//]` are a regular expression's and open no comment
+            opened = text.count("[", 0, start) - text.count("]", 0, start)
+            if language.reading is _SCRIPT and opened > 0:
+                return text
+            keep = 1 if token.startswith("#") else 2
+            tail = "*/" if token.startswith("/*") and token.endswith("*/") else ""
+        elif _runs_code(extension, text[max(0, start - 3):start], token):
+            return text
+        else:
+            keep, tail = 1, token[-1]
+        out += [text[done:start], token[:keep], " " * (len(token) - keep - len(tail)), tail]
+        done = found.end()
+    return "".join(out) + text[done:]
+
+
 def _skipped(f: _File) -> list[Loosened]:
-    """A test told not to run, in a test file."""
-    before = sum(1 for text in f.lines("-") if _SKIP_MARK.search(text))
-    after = [text.strip() for text in f.lines("+") if _SKIP_MARK.search(text)]
+    """A test told not to run, in a test file: a skip marker in the code (`_code`), not one that
+    is test data in a string or words in a comment."""
+    before = sum(1 for text in f.lines("-") if _SKIP_MARK.search(_code(text, f.path)))
+    after = [text.strip() for text in f.lines("+") if _SKIP_MARK.search(_code(text, f.path))]
     if len(after) <= before:
         return []
     return [Loosened(f.path, f"{len(after) - before} test(s) told not to run "
