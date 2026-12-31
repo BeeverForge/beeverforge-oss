@@ -32,6 +32,7 @@ from beeverforge.adapters.sandbox import container
 from beeverforge.contracts import HandOff, JobState, RunResult
 from beeverforge.contracts import stop as stops
 from beeverforge.contracts.run import FAILURE_MAX, HandedBack
+from beeverforge.observability import board_publication
 from beeverforge.runtime import told_note
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal import view as tv
@@ -288,8 +289,6 @@ def deployment(monkeypatch, tmp_path):
         headline="it stopped", what_happened=f"{asked['note']} {json.dumps(asked['stop'])}"))
 
     def written() -> str:
-        from beeverforge.observability import board_publication
-
         board_publication.drain()  # the publication after a door's answer has closed the store
         try:
             kept = [p.read_bytes().decode("utf-8", "replace") for p in tmp_path.rglob("*")

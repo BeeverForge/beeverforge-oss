@@ -18,6 +18,7 @@ from beeverforge.adapters.credential import foundry
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.memory import sealed, thread, transcript
+from beeverforge.observability import board_publication
 from beeverforge.product import attachments, sessions
 from beeverforge.product.key import product_key
 
@@ -46,8 +47,6 @@ def books(monkeypatch, tmp_path) -> Project:
 
 def _on_disk(tmp_path, needle: str) -> list[str]:
     """Every file under the deployment's state that holds `needle` as bytes."""
-    from beeverforge.observability import board_publication
-
     board_publication.drain()  # the publication after a door's answer has closed the store
     return sorted(p.name for p in tmp_path.rglob("*")
                   if p.is_file() and needle.encode() in p.read_bytes())

@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from beeverforge.memory import sealed
+from beeverforge.observability import board_publication
 from beeverforge.roles import places
 from tests.test_a_conversation_is_one_session_that_goes_on import World
 
@@ -39,8 +40,6 @@ def world(tmp_path, monkeypatch) -> World:
 
 def _holding(world: World, phrase: str = PHRASE) -> list[str]:
     """Every file of the installation, the ground and the turn's folders that says `phrase`."""
-    from beeverforge.observability import board_publication
-
     board_publication.drain()  # the publication after a door's answer has closed the store
     where = [world.tmp] + [Path(run["env"]["HOME"]).parent for run in world.runs()]
     return sorted({str(one) for root in where for one in root.rglob("*")
