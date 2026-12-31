@@ -17,7 +17,7 @@ import shlex
 import subprocess
 import time
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -3202,6 +3202,10 @@ class JobRunner:
     #: the job was launched with ("" when nobody said): what `_names_its_box` writes (#694).
     box_image: str = ""
     launched_with: str = ""
+    #: THE AGENT PASS UNDER WAY, by its number; 0 while none is (setup, the gates, publishing). The
+    #: live watcher reads it (`activities.HarnessWatch`): a silent gate is not a silent agent.
+    harness_at_work: int = field(default=0, repr=False)
+    harness_passes_begun: int = field(default=0, repr=False)
     #: A PERSON'S STOP, AS THE THREAD RUNNING THIS HEARS IT (#44). The activity's heartbeat loop
     #: requests it when the job's workflow is ended; `_unless_stopped` asks it before each step
     #: that reaches the forge or the board. None — every runner but a job's — asks nothing.
@@ -3465,8 +3469,9 @@ class JobRunner:
 
     def _one_reading(self, sandbox, workspace, review_input: ReviewInput) -> ReviewResult:
         """One question to the reviewer: the only place one is asked."""
-        review = self.reviewer.review(sandbox=sandbox, workspace=workspace,
-                                      review_input=review_input)
+        with self._at_the_harness():
+            review = self.reviewer.review(sandbox=sandbox, workspace=workspace,
+                                          review_input=review_input)
         # whatever the reviewer's own JSON says of it: this is the platform's to know (#818)
         review = review.model_copy(update={"read_without_gates": not review_input.validations})
         from beeverforge.review import rubric
@@ -4129,7 +4134,9 @@ class JobRunner:
                                       "ran"), JobState.ON_HOLD, branch=branch,
                                       hold_cause=ENVIRONMENT,
                                       stop=stops.of(stops.WORKSPACE_UNREAD, exit=before.rc))
-                plan_result = self.agent.plan(sandbox=self._agents_box(), workspace=ws, context=ctx)
+                with self._at_the_harness():
+                    plan_result = self.agent.plan(sandbox=self._agents_box(), workspace=ws,
+                                                  context=ctx)
                 for action in plan_result.actions:
                     self._emit(ticket, "agent_action", _without_credentials(action), role="planner")
                 self._emit_credential(ticket, plan_result)
@@ -4257,7 +4264,7 @@ class JobRunner:
             ctx.size_rule = ""
             self._set_state(ticket, JobState.IMPLEMENTING)
             building = True
-            with check_base.told(self.sandbox, ws):
+            with check_base.told(self.sandbox, ws), self._at_the_harness():
                 agent_result = self.agent.execute(sandbox=self._agents_box(), workspace=ws,
                                                   context=ctx)
             for action in agent_result.actions:
@@ -5417,6 +5424,17 @@ class JobRunner:
             self._emit(ticket, "note", "a preview of this change can be started from its card — "
                                        "it takes minutes, and runs until the pull request merges")
 
+    @contextmanager
+    def _at_the_harness(self):
+        """Around every question this runner puts to a harness: the one fact of whether an agent
+        is at work (`harness_at_work`)."""
+        self.harness_passes_begun += 1
+        self.harness_at_work = self.harness_passes_begun
+        try:
+            yield
+        finally:
+            self.harness_at_work = 0
+
     def _repair(self, ws: Workspace, context: AgentContext, brief: _Brief) -> AgentRunResult:
         """THE ONE DOOR TO THE HARNESS'S `repair`: every pass leaves through here (#205).
 
@@ -5425,7 +5443,7 @@ class JobRunner:
         double — is handed ONE text, the instruction first, which is what every harness was
         handed until now. It keeps working; what it loses is the boundary, and if it still closes
         with a sentence of its own about failed validations, that sentence is its row's to fix."""
-        with check_base.told(self.sandbox, ws):
+        with check_base.told(self.sandbox, ws), self._at_the_harness():
             if takes_instruction(self.agent):
                 res = self.agent.repair(sandbox=self._agents_box(), workspace=ws, context=context,
                                         failure_log=brief.words, instruction=brief.instruction)
@@ -5444,7 +5462,7 @@ class JobRunner:
         resume, handed no words, is the order alone, byte for byte what it was handed before.
         `_repair` is not folded in here only because its keyword is `failure_log`, not `brief`."""
         ask = getattr(self.agent, door)
-        with check_base.told(self.sandbox, ws):
+        with check_base.told(self.sandbox, ws), self._at_the_harness():
             if takes_instruction(self.agent, door):
                 return self._take_the_names(ask(
                     sandbox=self._agents_box(), workspace=ws, context=context,

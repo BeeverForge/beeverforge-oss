@@ -33,9 +33,12 @@ import json
 import logging
 
 import pytest
+import test_walking_skeleton as spine
 
 from beeverforge.runtime.temporal.activities import HarnessWatch, _heartbeat_while, _watch_for
 from beeverforge.runtime.temporal.io import RunJobInput
+
+repo = spine.repo
 
 T0 = 1_800_000_000.0  # a real epoch second, so the stream's own clock reads as a clock
 
@@ -213,10 +216,34 @@ def test_a_stall_lands_in_the_job_s_own_journal():
     assert event.job_id == "12" and event.ticket_id == "12", (
         "keyed like every other event of this job, or the one line that says 'stuck' sits in a "
         "stream of its own")
-    assert "travado" in event.message
     assert event.data["stalls"] == ["harness-silent"]
     assert event.data["cause"] and event.data["remedy"], (
         "the same classifier that reads a park note — one brain, not two")
+
+
+def test_the_warning_is_the_catalogs_sentence_in_the_projects_language():
+    """What a person reads is the catalog's `job.harness-stuck`, in the language the project
+    declares, around what the reading found."""
+    import time
+    from types import SimpleNamespace
+
+    from beeverforge.techlead import voice
+
+    said = {}
+    for language in ("en", "pt-BR", "pt-PT"):
+        journal = _Journal()
+        runner = _Runner(_Box([[_assistant()]]), journal)
+        runner.project = SimpleNamespace(language=language)
+        watch = HarnessWatch(harness="claude_code", project="acme", issue="12")
+        watch.attach(runner)
+        watch.read(now=time.time() - 40 * 60)
+
+        watch.tick()
+
+        said[language] = journal.events[0].message
+        assert said[language] == voice.say(voice.NARRATION, "job.harness-stuck", language,
+                                           note=watch.read(now=time.time()).note)
+    assert len(set(said.values())) == 3, "each language reads its own sentence"
 
 
 def test_the_same_stall_is_not_repeated_every_thirty_seconds():
@@ -442,3 +469,168 @@ def test_a_real_box_running_a_real_harness_is_read_while_it_runs(tmp_path):
         read_once.touch()
         done.touch()
         thread.join(timeout=15)
+
+
+# ── only an agent at work can be stuck: the runner says when one is ───────────────────────────────
+
+class _Watched:
+    """A real `JobRunner` as the watcher is handed it, over a box whose lines the case writes."""
+
+    def __init__(self, runner, box, journal):
+        self._real, self.sandbox, self.events = runner, box, journal
+
+    @property
+    def harness_at_work(self):
+        return self._real.harness_at_work
+
+
+class _Agent:
+    """Every door a runner puts to a harness: each calls `asked(door)` while it is at work."""
+
+    def __init__(self, asked):
+        self.asked = asked
+
+    def _answer(self, door, workspace, name=None, ok=True):
+        from beeverforge.contracts import AgentRunResult
+
+        self.asked(door)
+        if name:
+            (workspace.path / name).write_text("VALUE = 1\n")
+        return AgentRunResult(ok=ok, summary=door)
+
+    def plan(self, *, sandbox, workspace, context):
+        return self._answer("plan", workspace)
+
+    def execute(self, *, sandbox, workspace, context):
+        return self._answer("execute", workspace, "feature.py", ok=False)
+
+    def recover(self, *, sandbox, workspace, context, brief):
+        return self._answer("recover", workspace, "done.py")
+
+    def repair(self, *, sandbox, workspace, context, failure_log):
+        return self._answer("repair", workspace, "fixed.txt")
+
+    def review(self, *, sandbox, workspace, review_input):
+        from beeverforge.contracts import ReviewResult
+
+        self.asked("review")
+        return ReviewResult(decision="approved", score=95, summary="ok")
+
+
+def _job(tmp_path, repo, asked, outside, **manifest):
+    """One whole job through the real runner; `outside(step)` is called at its setup and gates."""
+    from beeverforge.contracts import Manifest
+    from beeverforge.observability import InMemoryEventSink
+
+    agent = _Agent(lambda door: asked(door))
+    runner = spine._runner(repo, spine.FakeTracker(spine._sizing_ticket_id("#9")),
+                           Manifest(**manifest), tmp_path, agent=agent, reviewer=agent,
+                           events=InMemoryEventSink())
+    for step in ("_run_setup", "_validate"):
+        real = getattr(runner, step)
+
+        def around(*a, _real=real, _step=step, **k):
+            outside(_step)
+            return _real(*a, **k)
+
+        setattr(runner, step, around)
+    return runner
+
+
+def test_the_runner_says_an_agent_is_at_work_at_every_door_and_never_between(tmp_path, repo):
+    seen = []
+    runner = _job(tmp_path, repo,
+                  asked=lambda door: seen.append((door, runner.harness_at_work)),
+                  outside=lambda step: seen.append((step, runner.harness_at_work)),
+                  planner_stage=True, validate={"test": "test ! -e feature.py || test -f fixed.txt"})
+
+    runner.run("#9")
+
+    doors = {name: n for name, n in seen if not name.startswith("_")}
+    assert set(doors) == {"plan", "execute", "recover", "repair", "review"}, seen
+    assert all(doors.values()) and len(set(doors.values())) == len(doors), seen
+    between = [(name, n) for name, n in seen if name.startswith("_")]
+    assert {name for name, _ in between} == {"_run_setup", "_validate"}, seen
+    assert not any(n for _, n in between) and runner.harness_at_work == 0, seen
+
+
+def test_a_gate_that_prints_nothing_after_the_agent_raises_no_warning(tmp_path, repo):
+    """The agent's last event is long past and the box writes no line: a test run that reports at
+    its end. The pass is over, so nothing about the harness is said, before it or after it."""
+    import time
+
+    box, journal, gates = _Box([]), _Journal(), []
+    watch = HarnessWatch(harness="claude_code", project="acme", issue="12")
+
+    def asked(door):
+        if door == "execute":
+            box._chunks.append([_assistant()])
+            watch.read(now=time.time() - 40 * 60)
+
+    def outside(step):
+        gates.append((step, watch.tick()))
+
+    runner = _job(tmp_path, repo, asked, outside, validate={"test": "true"})
+    watch.attach(_Watched(runner, box, journal))
+
+    runner.run("#9")
+
+    assert ("_validate", "") in gates and not any(said for _, said in gates), gates
+    assert journal.events == []
+
+
+def test_the_same_silence_inside_the_agents_pass_is_said_once(tmp_path, repo):
+    import time
+
+    box, journal, said = _Box([]), _Journal(), []
+    watch = HarnessWatch(harness="claude_code", project="acme", issue="12")
+
+    def asked(door):
+        if door != "execute":
+            return
+        box._chunks.append([_assistant()])
+        watch.read(now=time.time() - 40 * 60)
+        box._chunks.append(["a line that is no event\n"])
+        said.append(watch.tick())       # lines arriving: the box is not silent
+        watch._last_line -= 40 * 60     # …and then they stop
+        said.extend([watch.tick(), watch.tick()])
+
+    runner = _job(tmp_path, repo, asked, lambda _step: None, validate={"test": "true"})
+    watch.attach(_Watched(runner, box, journal))
+
+    runner.run("#9")
+
+    assert said == ["", "harness-silent", ""]
+    assert [e.data["stalls"] for e in journal.events] == [["harness-silent"]]
+
+
+def test_a_new_pass_is_not_measured_from_the_last_one_s_events():
+    """A repair or a review begins after the gates: the earlier pass's events are not its own."""
+    box = _Box([[_assistant()]])
+    runner = _Runner(box, _Journal())
+    runner.harness_at_work = 1
+    watch = HarnessWatch(harness="claude_code", project="acme", issue="12")
+    watch.attach(runner)
+    watch.read(now=T0)
+
+    runner.harness_at_work = 2
+
+    assert watch.read(now=T0 + 40 * 60).stalls == ()
+
+
+
+def test_what_a_pass_left_unread_is_not_the_next_one_s():
+    """An agent's last lines can arrive after the last look at its pass. They are read between
+    passes and dropped, so the pass that follows starts from its own events alone."""
+    box = _Box([[_assistant()], [_assistant()]])
+    runner = _Runner(box, _Journal())
+    runner.harness_at_work = 1
+    watch = HarnessWatch(harness="claude_code", project="acme", issue="12")
+    watch.attach(runner)
+    watch.read(now=T0)
+
+    runner.harness_at_work = 0
+    assert watch.read(now=T0 + 30) is None
+
+    runner.harness_at_work = 2
+    assert watch.read(now=T0 + 60).events == 0
