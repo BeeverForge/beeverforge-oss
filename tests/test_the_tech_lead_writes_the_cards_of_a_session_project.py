@@ -175,8 +175,8 @@ def test_cards_in_a_proposal_are_refused_before_anything_is_kept(world):
 
 def test_what_the_role_hands_over_has_a_bound(world):
     desk = world.session.desk(turn="p1")
-    text, refused = call(world, desk, "propose_requirement", **TERMS, for_the_tech_lead="x" * 7000)
-    assert refused and "is over 6000 characters" in text and not desk.proposals()
+    text, refused = call(world, desk, "propose_requirement", **TERMS, for_the_tech_lead="x" * 12_001)
+    assert refused and "12001" in text and "12000" in text and not desk.proposals()
 
 
 # ── 2. AFTER THE YES: through the one door, never inside the person's turn ──────────────────────
