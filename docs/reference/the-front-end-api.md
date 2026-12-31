@@ -476,6 +476,8 @@ change them: hold them no higher than you hold the card's body.
 `adjust` carries `limit`, the most characters `product_adjust` (and the floor's `adjust`) takes as
 `instruction`. A page's box takes that number and none of its own; a longer one is refused, with both
 sizes.
+The card's `parked`, where it is offered, carries `limit` too: the most characters
+`product_resume_parked` takes as `instruction` for the next attempt of a stopped card.
 
 **One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
 drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's

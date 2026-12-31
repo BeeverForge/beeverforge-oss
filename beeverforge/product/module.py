@@ -7635,6 +7635,8 @@ class ProductModule:
         body = self._card_body(number) or ""
         return {**where, "offered": True,
                 "may": parked_said("may_here", ref=number, language=lang),
+                # THE PAGE'S BOX TAKES WHAT `resume_parked` TAKES, and no number of its own
+                "limit": ADJUST_INSTRUCTION_CHARS,
                 "corrects": may_narrow(body),
                 "criteria": [c.text for c in parse_ticket_body(id="", title="", body=body,
                                                                repo="").acceptance_criteria],
