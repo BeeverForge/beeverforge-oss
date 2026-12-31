@@ -1918,7 +1918,7 @@ async def _predict_before_holding(project, ref: str, card) -> tuple[str, str]:
 
     try:
         key = (project.name, canonical_ref(ref), endings.digest(card))
-    except Exception as exc:  # noqa: BLE001 — a text that cannot be digested is not asked
+    except Exception as exc:  # a text that cannot be digested is not asked
         return "predict_failed", str(exc)[:120]
     if key in _PREDICTED:
         return _PREDICTED[key]
@@ -1927,7 +1927,7 @@ async def _predict_before_holding(project, ref: str, card) -> tuple[str, str]:
         got = ("", "")
     except TimeoutError as exc:
         got = ("predict_timeout", str(exc)[:120])
-    except Exception as exc:  # noqa: BLE001 — the cause is said on the hold, nothing starts
+    except Exception as exc:  # the cause is said on the hold, nothing starts
         activity.logger.warning("BEEVERFORGE_PREDICT_FAILED #%s: its paths could not be predicted "
                                 "(%s) — it stays held", str(ref).lstrip("#"), str(exc)[:120])
         got = ("predict_failed", str(exc)[:120])
@@ -9948,7 +9948,7 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                 try:
                     tried = _PREDICTED.get((project.name, canonical_ref(ref),
                                             _endings.digest(card)))
-                except Exception:  # noqa: BLE001 — a digest unread is a card not asked
+                except Exception:  # a digest unread is a card not asked
                     tried = None
                 if tried and tried[0]:
                     got = _areas.Prediction("unknown", cause=tried[0], detail=tried[1])
