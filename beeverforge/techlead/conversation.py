@@ -65,7 +65,7 @@ from beeverforge.runtime.temporal.vocabulary import MERGE_WAIT as _MERGE_WAIT
 from beeverforge.techlead import pack
 from beeverforge.util import scratch
 from beeverforge.util.cut import at_a_word
-from beeverforge.util.room import chars_within
+from beeverforge.util.room import chars_within, room_left, size
 
 log = logging.getLogger("beeverforge.techlead")
 
@@ -268,7 +268,7 @@ def answer(project, question: str, *, cap: int | None = None,
     project's.
 
     `whole` is for a caller that began under the rule that a person's comment is read whole while
-    the prompt has room (BOSS-118): each comment of a parked card is handed up to its share of what
+    the prompt has room: each comment of a parked card is handed up to its share of what
     the prompt's budget leaves, not cut at `_COMMENT_BODY_CHARS`.
     """
     if in_its_own_room:
@@ -631,7 +631,7 @@ def _comment_files(jobs: list[dict], *, room: int | None = None) -> dict[str, st
             continue
         ref = str(job.get("issue") or "")
         rows = job.get("comments")
-        if not ref or ref in out or rows is None or not rows:
+        if not ref or ref in out or not isinstance(rows, list) or not rows:
             continue
         out[ref] = f"# What has been said on {ref}\n\n" + render_comments(rows, room=room)
     return out
@@ -679,7 +679,7 @@ def _gaps(jobs: list[dict]) -> list[str]:
     gaps: list[str] = []
     for job in (jobs or []):
         ref = str(job.get("issue") or "?")
-        if parked(job) and job.get("comments") is None:
+        if parked(job) and not isinstance(job.get("comments"), list):
             gaps.append(f"the ticket thread for {ref} could not be read")
         if job.get("verdict_unread"):
             gaps.append(f"the review verdict for {ref} could not be read")
@@ -1301,14 +1301,16 @@ _PROMPT_AROUND = 6_000
 
 
 def _comment_room(jobs, question: str, snapshot: str, thread: str, can) -> int | None:
-    """How many bytes each comment of a parked card may take of the prompt's budget (BOSS-118): what
+    """How many bytes each comment of a parked card may take of the prompt's budget: what
     the question, the factory's snapshot, the thread and the guidance leave of it, shared by the
     comments that are rendered. `None` — each is cut at `_COMMENT_BODY_CHARS` — when no budget
-    bounds the pass or it could not be read (`util.room`, logged)."""
-    from beeverforge.util.room import room_left, size
+    bounds the pass or it could not be read (`util.room`, logged).
 
-    shared = sum(len(j["comments"]) for j in {str(j.get("issue")): j for j in jobs or []
-                                              if parked(j) and j.get("comments")}.values())
+    TOTAL, like the rendering it serves (`comment_digest`): it runs outside the guard that catches
+    agent trouble, so a thread that is no list could not be read, and counts for none."""
+    threads = {str(j.get("issue")): j["comments"] for j in jobs or []
+               if parked(j) and isinstance(j.get("comments"), list)}
+    shared = sum(len(said) for said in threads.values())
     fixed = size(question) + size(snapshot) + size(thread) + size(_guidance(can)) + _PROMPT_AROUND
     return room_left(fixed, what="the comments of the parked cards", shares=max(shared, 1))
 
@@ -1336,7 +1338,7 @@ def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS,
         who = author_as_read(c)
         when = str(getattr(c, "created_at", "") or "").strip() or "(undated)"
         body = str(getattr(c, "body", "") or "").strip()
-        shown = body_chars if room is None else chars_within(body, room)
+        shown = body_chars if room is None else max(body_chars, chars_within(body, room))
         if len(body) > shown:
             body = body[:shown].rstrip() + " …(comment truncated)"
         lines = "\n".join(f"  {line}" for line in body.splitlines()) if body else "  (empty)"

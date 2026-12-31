@@ -1,4 +1,4 @@
-"""How much of a person's words a prompt has room for, under its one budget (ADR-0056, BOSS-118).
+"""How much of a person's words a prompt has room for, under its one budget (ADR-0056).
 
 A comment used to be cut at a ceiling of its own (3,000, 1,500, 400 characters), chosen when the
 reader was written and never measured, while the prompt it went into was far from the one budget

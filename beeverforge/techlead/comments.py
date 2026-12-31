@@ -1086,13 +1086,14 @@ def _merged_now(world: World, pending: Pending, gate: dict | None, read: str,
 def _quoted_of(body: str, whole: bool, shown: str, language: str, at: str, rest: str) -> int:
     """How many characters of the comment the prompt quotes: `QUOTED` as it always was, or — when
     it is read under the rule (`whole`) — as many as the prompt's budget leaves once the rest of
-    the prompt is counted (`util.room`; a budget that cannot be read leaves `QUOTED`, logged)."""
+    the prompt is counted, never below `QUOTED` (`util.room`; a budget that cannot be read leaves
+    `QUOTED`, logged)."""
     if not whole or len(body) <= QUOTED:
         return QUOTED
     fixed = size(_ASKED.format(card=shown, at=at or "an unknown time", body="",
                                language=language)) + size(_READ_IN_PART) + size(rest) + 200
     room = room_left(fixed, what=f"the comment on {shown}")
-    return QUOTED if room is None else max(chars_within(body, room), 0)
+    return QUOTED if room is None else max(chars_within(body, room), QUOTED)
 
 
 def reply_to(project, world: World, pending: Pending, *, whole: bool = False) -> Reply:

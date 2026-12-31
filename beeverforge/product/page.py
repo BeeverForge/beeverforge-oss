@@ -56,9 +56,9 @@ _REF_MAX = 64
 #: where the factory says why a job stopped; the rest is room for a person's reply to it.
 #: A person's words are handed whole up to COMMENT_CHARS; past it the line says how many characters
 #: were left out and where to read them whole. The comments left out are counted the same way.
-#: THE CEILING IS NOW THE FALLBACK (BOSS-118): each comment is handed whole within its share of
-#: what the prompt's one budget leaves (ADR-0056), and cut at COMMENT_CHARS only when that cannot
-#: be read.
+#: THE CEILING IS NOW THE FALLBACK: each comment is handed whole within its share of
+#: what the prompt's one budget leaves (ADR-0056), and cut at COMMENT_CHARS only when that is less
+#: or cannot be read.
 COMMENTS = 4
 COMMENT_CHARS = 3000
 #: Bytes of the role's prompt that this page does not measure (its instructions, the person's
@@ -185,13 +185,14 @@ def _the_card(project, ref: str) -> str:
             lines.append(f"- ({older} older comment{'s' if older != 1 else ''} left out here — "
                          f"read {'them' if older != 1 else 'it'} on card #{ref} on the board.)")
         shown = list(thread)[-COMMENTS:]
-        # EACH COMMENT TAKES ITS SHARE OF WHAT THE PROMPT'S ONE BUDGET LEAVES (BOSS-118), and is cut
+        # EACH COMMENT TAKES ITS SHARE OF WHAT THE PROMPT'S ONE BUDGET LEAVES, and is cut
         # at `COMMENT_CHARS` only where that cannot be read
         share = room_left(size("\n".join(lines)) + _PROMPT_AROUND, what=f"the comments of #{ref}",
                           shares=len(shown))
         for c in shown:
             whole = " ".join(str(getattr(c, "body", "") or "").split())
-            most = COMMENT_CHARS if share is None else chars_within(whole, share)
+            most = COMMENT_CHARS if share is None else max(COMMENT_CHARS,
+                                                           chars_within(whole, share))
             said = whole[:most]
             if len(whole) > most:
                 said += (f" [… {len(whole) - most} more characters left out — "

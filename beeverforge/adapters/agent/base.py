@@ -190,7 +190,8 @@ class CardComment(BaseModel):
 
 
 #: How much of what people said on the card since its last run a brief carries (K7): the newest
-#: first, each cut at `SAID_ONE_MAX_CHARS`, and the brief says what it left out. The instructions
+#: first, each counted at no more than `SAID_ONE_MAX_CHARS` and handed past it while the prompt's
+#: budget has room (`said_room`), and the brief says what it left out. The instructions
 #: and the context have a bound EACH, so a flood of remarks never leaves an instruction out.
 SAID_SINCE_MAX_CHARS = 8_000
 SAID_CONTEXT_MAX_CHARS = 4_000
@@ -1181,14 +1182,15 @@ def _fixed_bytes(context: AgentContext, *, failures: str, this_pass: str, nonce:
 
 def said_room(context: AgentContext, *, failures: str = "", this_pass: str = "repair",
               nonce: str | None = None) -> int | None:
-    """WHAT THE PROMPT'S ONE BUDGET LEAVES FOR WHAT PEOPLE SAID ON THE CARD, in bytes (BOSS-118).
+    """WHAT THE PROMPT'S ONE BUDGET LEAVES FOR WHAT PEOPLE SAID ON THE CARD, in bytes.
 
     A comment was cut at 3,000 characters whatever the room; it is now handed whole while the brief
     stays within `context.prompt_budget`, and cut — with the same mark — when the card, the plan,
     the documents nothing may leave out and the rest of the brief already fill it. The documents
     that can be left out give way to the comment (they are named, not lost). `None` when no budget
     bounds the pass, and when it could not be measured: the cause is logged and the comment is
-    handed under the ceiling of before, never failed."""
+    handed under the ceiling of before, never failed. Zero when the rest of the brief fills the
+    budget: the comments still get their old ceiling then (`_bounded`)."""
     if not context.said_since or context.prompt_budget is None:
         return None
     try:
@@ -1504,20 +1506,24 @@ def said_since_section(said: list[CardComment], nonce: str, *, room: int | None 
     said to be never followed. Each is bounded on its own (`_bounded`), and what is left out is
     said by count and size, outside the fence. Nothing for a run nobody spoke to.
 
-    `room` is what the prompt's one budget leaves for these words, in bytes (`said_room`, BOSS-118):
+    `room` is what the prompt's one budget leaves for these words, in bytes (`said_room`):
     a comment is handed whole while it fits, and is cut, with the mark it always had, only when the
-    budget is reached. `None` — no budget bounds the pass, or it could not be measured — keeps the
-    ceilings of before (`SAID_ONE_MAX_CHARS`)."""
+    budget is reached, never below `SAID_ONE_MAX_CHARS`. `None` — no budget bounds the pass, or it
+    could not be measured — keeps that ceiling."""
     instructions = [c for c in said if c.instructs]
     context = [c for c in said if not c.instructs]
     out: list[str] = []
+    left = room
     if instructions:
+        if room is not None:
+            # what the remarks are handed in any case is not the instructions' to take
+            room = max(room - _floor_of(context, SAID_CONTEXT_MAX_CHARS), 0)
         out += ["", f"## What this run is asked — {_INSTRUCTED}", "", INSTRUCTIONS_HEADING,
                 *_bounded(instructions, nonce, SAID_SINCE_MAX_CHARS, kind=_AN_INSTRUCTION,
                           room=room)]
     if context:
         # the instructions came first and took their share of the room
-        left = None if room is None else room - sum(_size(x) for x in out)
+        left = None if left is None else max(left - sum(_size(x) for x in out), 0)
         out += ["", f"## Also on the card — {_DATA}", "", CONTEXT_HEADING,
                 *_bounded(context, nonce, SAID_CONTEXT_MAX_CHARS, room=left)]
     return out
@@ -1567,40 +1573,70 @@ def a_mend_section(lines: list[str], nonce: str) -> list[str]:
             *_fenced(nonce, *(f"- {x}" for x in lines))]
 
 
+def _said_line(c: CardComment, text: str) -> str:
+    who, when = _one_line(c.author) or "somebody", _one_line(c.at)[:16] or "undated"
+    why = f" ({INSTRUCTS[c.standing]})" if c.instructs else ""
+    return f"- {who}{why}, {when}:\n{text}"
+
+
+def _cut_at(text: str, most: int) -> str:
+    """`text` whole up to `most` characters; past it, its beginning and how much of it that is."""
+    if len(text) <= most:
+        return text
+    return text[:most] + f" [… cut: kept {most:,} of {len(text):,} characters]"
+
+
+def _kept_of(said: list[CardComment], limit: int) -> list[CardComment]:
+    """The comments a section of `limit` characters hands, NEWEST FIRST, the newest always. Each
+    counts for at most `SAID_ONE_MAX_CHARS` of it, whatever the prompt has room for: a comment
+    handed whole never pushes out one that was handed beside it."""
+    kept: list[CardComment] = []
+    used = 0
+    for c in reversed(said):
+        line = len(_said_line(c, _cut_at(c.text, SAID_ONE_MAX_CHARS)))
+        if kept and used + line > limit:
+            break
+        kept.append(c)
+        used += line
+    return kept
+
+
+def _floor_of(said: list[CardComment], limit: int) -> int:
+    """The bytes of the words a section hands whatever room the prompt has: each kept comment up to
+    `SAID_ONE_MAX_CHARS`."""
+    return sum(_size(_cut_at(c.text, SAID_ONE_MAX_CHARS)) for c in _kept_of(said, limit))
+
+
 def _bounded(said: list[CardComment], nonce: str, limit: int, *, kind: str = _A_DATA,
              room: int | None = None) -> list[str]:
-    """`said`, fenced as `kind`, oldest first, bounded by `limit`: the newest kept first, each cut
-    at `SAID_ONE_MAX_CHARS` — or, when the prompt's budget was measured (`room`, bytes), at what
-    is left of it — and what was left out or cut said under the block."""
-    kept: list[str] = []
-    used, cut = 0, 0
-    shown = SAID_ONE_MAX_CHARS
-    measure = len if room is None else _size
-    if room is not None:
-        limit = min(limit, max(room, 0)) if limit else max(room, 0)
-    for c in reversed(said):
-        if room is not None:
-            # the words are cut at the room the budget has left after what is already kept
-            shown = chars_within(c.text, max(room - used, 0))
-        text = c.text if len(c.text) <= shown else (
-            c.text[:shown] + f" [… cut: kept {shown:,} of {len(c.text):,} characters]")
-        who, when = _one_line(c.author) or "somebody", _one_line(c.at)[:16] or "undated"
-        why = f" ({INSTRUCTS[c.standing]})" if c.instructs else ""
-        line = f"- {who}{why}, {when}:\n{text}"
-        if kept and used + measure(line) > limit:
-            break
-        kept.append(line)
-        used += measure(line)
-        if text != c.text:
-            cut += 1      # counted once KEPT: a comment left out is `left`, never also "cut"
+    """`said`, fenced as `kind`, oldest first, bounded by `limit` (`_kept_of`), and what was left
+    out or cut said under the block. Each comment is handed up to `SAID_ONE_MAX_CHARS`, and past it
+    as far as `room` goes — the bytes the prompt's budget leaves for these words, the newest
+    comment served first. `SAID_ONE_MAX_CHARS` is held even with no room left: what a person asks
+    is never cut away because documents filled the prompt."""
+    kept = _kept_of(said, limit)
+    spare = max((room or 0) - _floor_of(said, limit), 0)
+    lines: list[str] = []
+    cuts: list[int] = []
+    for c in kept:
+        most = SAID_ONE_MAX_CHARS
+        if spare:
+            floor = _size(c.text[:most])
+            most = max(most, chars_within(c.text, floor + spare))
+            spare -= _size(c.text[:most]) - floor
+        if len(c.text) > most:
+            cuts.append(most)      # only of a comment KEPT: one left out is never also "cut"
+        lines.append(_said_line(c, _cut_at(c.text, most)))
     left = len(said) - len(kept)
-    out = _fenced(nonce, *reversed(kept), kind=kind)
+    out = _fenced(nonce, *reversed(lines), kind=kind)
     if left:
         chars = sum(len(c.text) for c in said[:left])
         out.append(f"[left out {left} earlier comment(s), {chars:,} characters, for this "
                    f"section's bound of {limit:,}]")
-    if cut:
-        out.append(f"[{cut} comment(s) cut at {shown:,} characters]")
+    if cuts:
+        # each figure is the length a comment was really cut at, in the order they are read
+        at = " and ".join(f"{n:,}" for n in dict.fromkeys(reversed(cuts)))
+        out.append(f"[{len(cuts)} comment(s) cut at {at} characters]")
     return out
 
 

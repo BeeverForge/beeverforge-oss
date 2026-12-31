@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import math
 from datetime import timedelta
+from typing import Any
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
@@ -50,7 +51,7 @@ with workflow.unsafe.imports_passed_through():
 #: The answer is paid for and written down: posting it is tried for long.
 _REPLY = RetryPolicy(maximum_attempts=20, initial_interval=timedelta(seconds=5),
                      maximum_interval=timedelta(minutes=5))
-#: THE MARKER OF THE COMMENT QUOTED TO THE TECH LEAD WHOLE (BOSS-118): `QUOTED` cut it at 1,500
+#: THE MARKER OF THE COMMENT QUOTED TO THE TECH LEAD WHOLE: `QUOTED` cut it at 1,500
 #: characters whatever room the prompt had. A comment begun before it replays as it was.
 A_COMMENT_IS_QUOTED_WHOLE = "a-comment-is-quoted-whole-1"
 #: A read or a write of the tracker that blinked is asked again within these.
@@ -78,7 +79,7 @@ LOOKED_FOR = timedelta(hours=48)
 
 # ── the steps ──────────────────────────────────────────────────────────────────────────────────
 
-def _of(inp: CardComment):
+def _of(inp: CardComment) -> tuple[Any, Any]:
     """`(the project, its tracker)`."""
     from beeverforge.registry import ProjectRegistry
     from beeverforge.techlead.conversation import tracker_for

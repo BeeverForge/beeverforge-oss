@@ -43,7 +43,9 @@ def test_a_fifth_and_older_comment_is_counted(monkeypatch):
 
 def test_the_total_stays_inside_the_prompt_budget(monkeypatch):
     out = _card(monkeypatch, [NS(author="a", body="z" * 9000) for _ in range(9)])
-    assert len(out.encode()) < 160000
+    # the four newest whole, and what is said around them
+    assert out.count("z" * 9000) == page.COMMENTS and "left out here" in out
+    assert len(out.encode()) < page.COMMENTS * 9000 + 1000
 
 
 def test_the_total_stays_inside_a_smaller_prompt_budget(monkeypatch):

@@ -1,4 +1,4 @@
-"""A person's comment reaches the role whole while the prompt has room (BOSS-118, ADR-0056).
+"""A person's comment reaches the role whole while the prompt has room (ADR-0056).
 
 THE DEFECT. The prompt of a pass has one budget (160,000 bytes by default), and below it each reader
 cut a comment at a ceiling of its own: 3,000 characters for the builder, 1,500 for the Tech Lead,
@@ -9,14 +9,18 @@ WHAT IS HELD HERE, with the real brief rendering and a fake tracker and model:
 - a comment of 6,000 characters reaches the builder (and a remote box's builder, through the
   variable it travels in), the Tech Lead's reply and its answer, and the product role whole, the
   prompt within its budget;
-- with the prompt at its budget each reader cuts it with the mark it had;
+- with the prompt at its budget each reader cuts it with the mark it had, at the length it is
+  really cut at, and never shorter than before the rule;
 - a read of the budget that fails hands the comment under the ceiling of before, logs why, and the
   next try reads the budget again;
+- a job row whose comments are no list costs that thread, never the answer;
 - a workflow begun before the change replays on the new code.
 """
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -29,6 +33,7 @@ from beeverforge.orchestrator import context as orchestrator_context
 from beeverforge.product import page
 from beeverforge.runtime import boxed_job, card_state
 from beeverforge.runtime.temporal import activities, card_comments
+from beeverforge.runtime.temporal.io import AskInput
 from beeverforge.runtime.temporal.io import CardComment as CardCommentInput
 from beeverforge.techlead import comments, conversation
 from beeverforge.util import room
@@ -83,7 +88,7 @@ def test_a_comment_of_6000_characters_reaches_a_remote_boxs_builder_whole():
 def test_a_comment_too_long_for_a_variable_is_cut_on_its_way_with_the_words_of_the_brief():
     env = activities._the_said_env([{"author": "ana", "body": "y" * 40_000, "standing": REQUESTER}])
 
-    [handed] = __import__("json").loads(env["BEEVERFORGE_SAID_SINCE"])
+    [handed] = json.loads(env["BEEVERFORGE_SAID_SINCE"])
 
     assert handed["body"].endswith(" [… cut: kept 16,000 of 40,000 characters]")
 
@@ -91,14 +96,75 @@ def test_a_comment_too_long_for_a_variable_is_cut_on_its_way_with_the_words_of_t
 def test_with_the_prompt_at_its_budget_the_builders_comment_is_cut_with_its_mark():
     fixed = base._fixed_bytes(_context(), failures="", this_pass="repair",
                               nonce=base._brief_nonce(_context(), ""))
-    context = _context(budget=fixed + base._SAID_MARKS + 2_500)
+    context = _context(budget=fixed + base._SAID_MARKS + 4_500)
 
     brief = base.ticket_brief(context)
 
-    assert "[… cut: kept 2" in brief and f"of {len(BODY):,} characters]" in brief
+    assert "[… cut: kept 4," in brief and f"of {len(BODY):,} characters]" in brief
     assert "END-OF-THE-COMMENT" not in brief
     assert "[1 comment(s) cut at" in brief
     assert _within(brief, context)
+
+
+def _as_before(text: str) -> str:
+    """The words a comment was handed as before the rule: 3,000 characters, and the mark."""
+    return text if len(text) <= 3_000 else (
+        text[:3_000] + f" [… cut: kept 3,000 of {len(text):,} characters]")
+
+
+def _at_budget(said: list[CardComment], beyond: int) -> str:
+    """The section of `said` with `beyond` bytes of room past what it was handed before."""
+    before = sum(base._size(_as_before(c.text)) for c in said)
+    return "\n".join(base.said_since_section(said, "n", room=before + beyond))
+
+
+def test_an_instruction_is_never_cut_below_what_it_was_handed_before_when_documents_fill_the_prompt():
+    context = _context(budget=1_000)
+    context = context.model_copy(update={"documents": [base.InlinedDocument(
+        source="baseline", path="rules.md", text="r" * 4_000, chars_on_disk=4_000)]})
+    assert base.said_room(context) == 0
+
+    brief = base.ticket_brief(context)
+
+    assert f"[… cut: kept {base.SAID_ONE_MAX_CHARS:,} of {len(BODY):,} characters]" in brief
+    assert BODY[:base.SAID_ONE_MAX_CHARS] in brief
+
+
+def test_two_long_instructions_are_both_handed_whole_where_there_is_room():
+    """Before the rule both were handed, 3,000 characters each: handing the newest whole must not
+    push the older one out."""
+    older = CardComment(author="ana", text=BODY.replace("CSV", "PDF"), standing=REQUESTER)
+    newer = CardComment(author="ana", text=BODY, standing=REQUESTER)
+    context = _context().model_copy(update={"said_since": [older, newer]})
+
+    brief = base.ticket_brief(context)
+
+    assert older.text in brief and newer.text in brief
+    assert "left out" not in brief and _within(brief, context)
+
+
+def test_the_line_under_the_comments_gives_the_length_each_was_really_cut_at():
+    """The newest is served first, so two comments are cut at two lengths: both are said, and the
+    figure of one that was handed whole is not."""
+    text = "z" * 9_000
+    said = [CardComment(author="ana", text=text, standing=REQUESTER) for _ in range(2)]
+
+    both = _at_budget(said, 1_000)
+
+    assert "[… cut: kept 3,000 of" in both and "[… cut: kept 4,000 of" in both
+    assert "[2 comment(s) cut at 3,000 and 4,000 characters]" in both
+
+    short = CardComment(author="ana", text="Keep it short.", standing=REQUESTER)
+    assert "[1 comment(s) cut at 4,000 characters]" in _at_budget([short, said[0]], 1_000)
+
+
+def test_a_long_instruction_leaves_the_remarks_what_they_were_handed_before():
+    asked = CardComment(author="ana", text="a" * 50_000, standing=REQUESTER)
+    remark = CardComment(author="bob", text="b" * 2_900)
+
+    section = _at_budget([remark, asked], 10_000)
+
+    assert remark.text in section and "[… cut: kept 13,000 of 50,000 characters]" in section
 
 
 def test_with_no_budget_the_builders_comment_keeps_the_ceiling_of_before():
@@ -158,6 +224,12 @@ def test_with_the_prompt_at_its_budget_the_tech_leads_comment_is_cut_with_its_ma
     assert room.size(prompt) <= around + 2_000 + 400    # the mark and the sentence it adds
 
 
+def test_a_prompt_with_no_room_left_quotes_the_tech_lead_no_less_than_before(monkeypatch):
+    monkeypatch.setenv(orchestrator_context.ENV_VAR_PROMPT_BUDGET, "1")
+
+    assert f"the first {comments.QUOTED:,} shown" in _reply(BODY)
+
+
 def test_a_budget_nobody_can_read_hands_the_tech_lead_the_old_quote_and_the_next_try_reads_it(
         monkeypatch, caplog):
     monkeypatch.setenv(orchestrator_context.ENV_VAR_PROMPT_BUDGET, "lots")
@@ -198,6 +270,71 @@ def test_with_the_prompt_at_its_budget_the_tech_leads_answer_cuts_the_comment_wi
         jobs, room=conversation._comment_room(jobs, "why?", "snapshot", "", ()))
 
     assert "…(comment truncated)" in digest and "END-OF-THE-COMMENT" not in digest
+
+
+def test_a_prompt_with_no_room_left_shows_the_answers_comment_no_less_than_before(monkeypatch):
+    monkeypatch.setenv(orchestrator_context.ENV_VAR_PROMPT_BUDGET, "1")
+    jobs = _jobs(BODY)
+    shared = conversation._comment_room(jobs, "why?", "snapshot", "", ())
+
+    assert shared == 0
+    assert conversation.comment_digest(jobs, room=shared) == conversation.comment_digest(jobs)
+
+
+@pytest.fixture
+def handed(monkeypatch, tmp_path):
+    """Runs the real `conversation.answer` over the job rows given, with a fake model: what the
+    model was handed is kept."""
+    seen: dict = {}
+
+    class _Model:
+        def chat(self, **kw):
+            seen.update(kw)
+            return SimpleNamespace(summary="It waits for you.", raw_output="")
+
+    monkeypatch.setattr("beeverforge.adapters.agent.build_techlead", lambda project: _Model())
+    monkeypatch.setattr("beeverforge.adapters.sandbox.registry.judging_worktree",
+                        lambda project, root: None)
+
+    def over(jobs, *, cloned: bool = False) -> dict:
+        checkout = tmp_path / "checkout"
+        checkout.mkdir(exist_ok=True)
+        monkeypatch.setattr(conversation, "jobs_read", lambda project: jobs)
+        monkeypatch.setattr(conversation, "clone_repo", lambda project: (checkout, cloned))
+        monkeypatch.setattr(conversation.scratch, "discard", lambda path: None)
+        return seen
+    return over
+
+
+_PROJECT = SimpleNamespace(name="acme", language="en")
+
+
+@pytest.mark.parametrize("odd", [7, True, "unreadable", {"error": "timeout"}, object()])
+def test_a_job_row_whose_comments_are_no_list_costs_that_thread_and_not_the_answer(handed, odd):
+    rows = [*_jobs(BODY), {"issue": "8", "state": "failed", "title": "u", "comments": odd}]
+    seen = handed(rows)
+
+    answer = conversation.answer(_PROJECT, "why?", whole=True)
+
+    assert answer.text == "It waits for you." and not answer.failed
+    assert "END-OF-THE-COMMENT" in seen["context"]
+    assert "UNREADABLE" in seen["context"].split("--- #8")[1]
+    # and as files: no file for it, and the gap said
+    assert set(conversation._comment_files(rows, room=9_000)) == {"7"}
+    assert "the ticket thread for 8 could not be read" in conversation._gaps(rows)
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_the_live_reply_carries_the_rule_to_the_real_answer(handed, whole):
+    """`live_world` → `conversation.answer`, no step of it faked but the model: the comments of the
+    card reach it whole under the rule, and at 400 characters for a comment begun before it."""
+    seen = handed(_jobs(BODY))
+
+    text, _ = comments.live_world(_PROJECT, None, whole=whole).reply("why did it stop?", ())
+
+    assert text == "It waits for you." and seen["question"] == "why did it stop?"
+    assert ("END-OF-THE-COMMENT" in seen["context"]) is whole
+    assert ("comment truncated" in seen["context"]) is not whole
 
 
 def test_an_answer_begun_before_the_change_cuts_a_comment_at_400_as_it_did():
@@ -256,6 +393,15 @@ def test_with_the_prompt_at_its_budget_the_product_role_cuts_the_comment_with_it
 
     assert "more characters left out — read the whole comment on card #7 on the board]" in text
     assert "END-OF-THE-COMMENT" not in text
+
+
+def test_a_prompt_with_no_room_left_hands_the_product_role_no_less_than_before(board, monkeypatch):
+    board(BODY)
+    monkeypatch.setenv(orchestrator_context.ENV_VAR_PROMPT_BUDGET, "1")
+
+    text = page._the_card(SimpleNamespace(name="acme"), "7")
+
+    assert f"[… {len(BODY) - page.COMMENT_CHARS} more characters left out" in text
 
 
 def test_a_budget_nobody_can_read_leaves_the_product_roles_comment_at_its_old_ceiling(
@@ -318,3 +464,71 @@ async def test_a_comment_begun_before_the_change_replays_and_one_begun_after_it_
     assert seen == [not old]
     await Replayer(workflows=[card_comments.CardCommentWorkflow],
                    data_converter=pydantic_data_converter).replay_workflow(history)
+
+
+def _markers_of(history) -> str:
+    """What the markers of a history say, as one text."""
+    return " ".join(payload.data.decode() for event in history.events
+                    for details in event.marker_recorded_event_attributes.details.values()
+                    for payload in details.payloads)
+
+
+@pytest.mark.owns_its_engine
+@pytest.mark.parametrize("old", [True, False])
+async def test_a_question_begun_before_the_change_replays_and_one_begun_after_it_is_read_whole(
+        engine, monkeypatch, old):
+    """The same for `AskWorkflow`, which has the marker of its own."""
+    import uuid
+
+    from temporalio import activity, workflow
+    from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.worker import Replayer, Worker
+
+    from beeverforge.runtime.temporal import TASK_QUEUE
+    from beeverforge.runtime.temporal import workflow as workflows
+
+    real = workflow.patched
+    seen: list[bool] = []
+
+    @activity.defn(name="techlead_ask")
+    async def ask(inp: AskInput) -> dict:
+        seen.append(inp.whole)
+        return {"text": "It waits.", "suggestion": [], "spend": {}}
+
+    marker = workflows._A_COMMENT_IS_QUOTED_WHOLE
+    with monkeypatch.context() as m:
+        if old:
+            m.setattr(workflow, "patched", lambda name: False if name == marker else real(name))
+        async with Worker(engine.client, task_queue=TASK_QUEUE,
+                          workflows=[workflows.AskWorkflow], activities=[ask]):
+            handle = await engine.client.start_workflow(
+                workflows.AskWorkflow.run, AskInput(project="p", question="why?"),
+                id=f"q-{uuid.uuid4()}", task_queue=TASK_QUEUE)
+            assert (await handle.result())["text"] == "It waits."
+    history = await handle.fetch_history()
+
+    assert seen == [not old]
+    assert (marker in _markers_of(history)) is not old
+    await Replayer(workflows=[workflows.AskWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+
+
+#: Recorded by the code before the marker, with its activities stood in for: one question to the
+#: Tech Lead and one comment on a card, each from its start to its answer.
+RECORDED = Path(__file__).parent / "fixtures" / "histories_before_a_comment_was_quoted_whole"
+
+
+@pytest.mark.parametrize("name", ["a_question", "a_comment"])
+async def test_a_history_recorded_by_the_code_before_the_marker_replays_unchanged(name):
+    """No engine is started here, so the default gate runs it too."""
+    from temporalio.client import WorkflowHistory
+    from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.worker import Replayer
+
+    from beeverforge.runtime.temporal.workflow import AskWorkflow
+
+    recorded = WorkflowHistory.from_json(name, (RECORDED / f"{name}.json").read_text())
+    assert card_comments.A_COMMENT_IS_QUOTED_WHOLE not in _markers_of(recorded)
+
+    await Replayer(workflows=[AskWorkflow, card_comments.CardCommentWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(recorded)
