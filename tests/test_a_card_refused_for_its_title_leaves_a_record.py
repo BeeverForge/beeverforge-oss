@@ -118,6 +118,18 @@ def test_the_tech_leads_correction_writes_a_title_at_the_limit(floor):
     assert _title(floor.session, ref) == "t" * TITLE_LIMIT
 
 
+@pytest.mark.parametrize("language", ["en", "pt-BR"])
+def test_a_card_filed_directly_is_told_both_lengths_too(session, language):
+    module = session.desk().module()
+    module.project = module.project.model_copy(update={"language": language})
+    for made in (module.file_ticket(title=SECRET, described="What it does.", reported_by=ADMIN),
+                 module.file_defect(title=SECRET, restated="It fails.", reported_by=ADMIN,
+                                    violates=None)):
+        assert not made.ok
+        assert str(len(SECRET)) in made.detail and str(TITLE_LIMIT) in made.detail
+    assert session.board() == []
+
+
 def test_the_page_of_limits_says_the_rule_every_door_applies():
     page = open("docs/reference/limits.md", encoding="utf-8").read()
     row = next(line for line in page.splitlines() if "product/cards.py::TITLE_LIMIT" in line
@@ -154,7 +166,8 @@ def test_a_refused_correction_is_kept_the_same(session):
     {"title": "short", "labels": ["Maria"]},
     {"title": "short", "waits_for": ["the salary of\nMaria Souza"]},
     {"title": "Collect ” the salary of Maria Souza, and every ledger line of the month after it"},
-], ids=["label", "short label", "wait", "a closing quote in the title"])
+    {"title": "short", "criteria": [{"must": "it adds up", "proof": "Maria reads her salary"}]},
+], ids=["label", "short label", "wait", "a closing quote in the title", "a proof in words"])
 def test_no_text_of_the_card_reaches_the_audit_quoted_or_not(session, more):
     text, refused = session.call(session.desk(), "write_cards", requirement_number=AGREED,
                                  cards=[{**CARD, **more, "repository": "nobody/declared-this"}])

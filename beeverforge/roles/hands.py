@@ -252,13 +252,16 @@ WRITES_A_CARD = frozenset({"write_cards", "change_card", "correct_card"})
 
 #: the start of a given text this long is taken for that text: a refusal quotes a title cut short
 _A_START = 12
+#: the kinds of proof that are one plain word of a refusal's own; any other proof is the card's text
+_PROOF_KINDS = ("test", "reading")
 
 
 def _texts_in(given: object) -> set[str]:
     """Every text a call was given, at any depth, as a refusal may repeat it: as it is, and as a
-    list of it prints. A card's number is not text, nor is the kind of a proof."""
+    list of it prints. A card's number is not text, nor is the kind of a proof that is one."""
     if isinstance(given, dict):
-        return {t for key, value in given.items() if key != "proof" for t in _texts_in(value)}
+        return {t for key, value in given.items()
+                if not (key == "proof" and value in _PROOF_KINDS) for t in _texts_in(value)}
     if isinstance(given, list | tuple):
         return {t for value in given for t in _texts_in(value)}
     if not isinstance(given, str) or re.fullmatch(r"\s*#?\d*\s*", given):
