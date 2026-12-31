@@ -961,9 +961,10 @@ _UNSET = object()
 _FILING = {
     "pt-BR": {
         "no_title": "preciso de um título para abrir o cartão.",
-        "title_too_long_ticket": ("o título passa de {limit} caracteres — escreva um mais curto; "
-                                  "nada foi aberto."),
-        "title_too_long_defect": "o título passa de {limit} caracteres — nada foi registrado.",
+        "title_too_long_ticket": ("o título tem {length} caracteres e o limite é {limit} — "
+                                  "escreva um mais curto; nada foi aberto."),
+        "title_too_long_defect": ("o título tem {length} caracteres e o limite é {limit} — "
+                                  "nada foi registrado."),
         "ticket_exists": "já existe um cartão com esse título",
         "defect_exists": "já registrei esse problema antes",
         "ticket_failed": ("não consegui abrir o cartão agora. Nada foi escrito — o time foi "
@@ -987,10 +988,10 @@ _FILING = {
     },
     "en": {
         "no_title": "I need a title to open the card.",
-        "title_too_long_ticket": ("the title is longer than {limit} characters — write a shorter "
-                                  "one; nothing was opened."),
-        "title_too_long_defect": ("the title is longer than {limit} characters — nothing was "
-                                  "registered."),
+        "title_too_long_ticket": ("the title has {length} characters; the limit is {limit} — write "
+                                  "a shorter one; nothing was opened."),
+        "title_too_long_defect": ("the title has {length} characters; the limit is {limit} — "
+                                  "nothing was registered."),
         "ticket_exists": "a card with that title already exists",
         "defect_exists": "I registered that problem before",
         "ticket_failed": ("I could not open the card just now. Nothing was written — the team has "
@@ -3750,7 +3751,8 @@ class ProductModule:
             # checked against the bound before it is staged, so this refuses only a caller that
             # wrote a title by hand — and says so, rather than filing the first 80 characters.
             return WriteResult(ok=False, refusal=NOT_VALID,
-                               detail=said["title_too_long_ticket"].format(limit=TITLE_LIMIT))
+                               detail=said["title_too_long_ticket"].format(length=len(name),
+                                                                           limit=TITLE_LIMIT))
         # A CARD FOR AN ACCEPTED REQUIREMENT IS ITS BREAKDOWN'S (#563 slice 18c, ADR-0051 D18 item
         # 4): asked before anything is written, and never filed here — BUT FOR THE RECORD OF ONE OF
         # ITS DECISIONS, which is no part of building it: a design record about an accepted
@@ -4130,7 +4132,8 @@ class ProductModule:
             if len(title) > TITLE_LIMIT:
                 # the person's to mend, as `file_ticket`'s (#908): `NOT_VALID`, never a failure
                 return WriteResult(ok=False, refusal=NOT_VALID,
-                                   detail=said["title_too_long_defect"].format(limit=TITLE_LIMIT))
+                                   detail=said["title_too_long_defect"].format(
+                                       length=len(title), limit=TITLE_LIMIT))
         else:
             title = restated.strip().rstrip(".")[:80]
         tracker = tracker or self._tracker()

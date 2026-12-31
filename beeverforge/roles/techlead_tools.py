@@ -798,6 +798,7 @@ def _corrected(desk: Desk, card, title: str, objective: str, context: str, crite
     if not (title or objective or context or criteria is not None or out_of_scope is not None
             or repository):
         raise Refused("Say what changes on the card. Nothing was changed.")
+    product.a_title_within_the_limit(title)      # BEFORE any of the text is written
     product._each_with_its_proof(criteria)
     module, ref = desk.module(fresh=True), str(card.number)
     if repository and (no := module._not_declared_said(repository)):
