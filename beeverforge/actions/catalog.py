@@ -56,8 +56,11 @@ from beeverforge.actions.base import (
     KEY_STORE_FULL,
     MEMORY_PRESENT,
     NOT_FOUND,
+    NOT_ROLE,
+    PASSWORD_NEEDED,
     PRODUCT,
     REQUESTER_UNKNOWN,
+    SIGN_IN_AGAIN,
     STEP_ALREADY,
     STEP_DONE,
     STEP_FAILED,
@@ -2464,6 +2467,8 @@ class _Approval:
     step_up: StepUp | None = None
     #: How this person makes a step-up again, for the refusal when it has gone stale.
     again: str = ""
+    #: The reason word of that refusal (`_what_a_step_up_wants`).
+    wants: str = ""
     #: How the approver was established when it was not by signing in: `APPROVERS_STORE` for a
     #: name and a password from the approver store. Empty for a signed-in person.
     via: str = ""
@@ -2501,7 +2506,7 @@ def _gone_stale(who: _Approval) -> Outcome | None:
     return refused(DENIED, f"production needs you to have proved who you are within the last "
                            f"{within} seconds, and by the time the release was sent your proof "
                            f"was more than {within} seconds old — nothing was released; "
-                           f"{who.again}")
+                           f"{who.again}", reason=who.wants)
 
 
 def _signs_in_by_redirect(provider: object) -> bool:
@@ -2552,6 +2557,15 @@ def _how_to_step_up(provider: object, *, has_password: bool) -> str:
             f"or type your own approver login and its password from the approver store, in this "
             f"release only; or whoever runs this deployment sets {STEP_UP_WINDOW_ENV}=0 to "
             f"approve with no step-up (tell the operator)")
+
+
+def _what_a_step_up_wants(provider: object, *, has_password: bool) -> str:
+    """The word of a step-up refusal, which a front end reads in place of the sentence: the same
+    three cases as `_how_to_prove_it`. Empty for a person with neither way, so the refusal is
+    `denied` and only its sentence says what they can do."""
+    if _signs_in_by_redirect(provider):
+        return SIGN_IN_AGAIN
+    return PASSWORD_NEEDED if has_password else ""
 
 
 #: The remedy of an approval the old way when this deployment's provider cannot step anybody up.
@@ -2611,7 +2625,8 @@ def _after_the_step_up(by: Actor, subject: Subject, allowed: list[str], *, proof
     notice = _read_as_step_up(subject.id) if typed else _not_used(subject.id) if sent else ""
     if answer is not None and answer.status == SATISFIED:
         _say_the_words(subject.id, sent=sent, read_as_proof=bool(typed))
-        return _Approval(subject.id, notice, answer, _how_to_step_up(provider, has_password=True))
+        return _Approval(subject.id, notice, answer, _how_to_step_up(provider, has_password=True),
+                         _what_a_step_up_wants(provider, has_password=True))
     has_password = _has_a_password(provider, subject)
     if login and password:
         from beeverforge.approvals import verify_approver
@@ -2634,13 +2649,15 @@ def _after_the_step_up(by: Actor, subject: Subject, allowed: list[str], *, proof
                                     f"{STEP_UP_WINDOW_ENV}=0 to approve with no step-up (tell "
                                     f"the operator){_after(notice)}")
     again = _how_to_step_up(provider, has_password=has_password)
+    wants = _what_a_step_up_wants(provider, has_password=has_password)
     if answer.status == EXPIRED:
         return refused(DENIED, f"production needs you to have proved who you are within the last "
                                f"{window} seconds, and your last proof is more than {window} "
-                               f"seconds old ({answer.reason}) — {again}{_after(notice)}")
+                               f"seconds old ({answer.reason}) — {again}{_after(notice)}",
+                       reason=wants)
     return refused(DENIED, f"production needs you to prove who you are again within the last "
                            f"{window} seconds, and that was refused: {answer.reason} — "
-                           f"{again}{_after(notice)}")
+                           f"{again}{_after(notice)}", reason=wants)
 
 
 def _after(notice: str) -> str:
@@ -2749,7 +2766,8 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
             words = (", and the approver name and password that were sent were not used: they do "
                      "not approve for somebody signed in as somebody else" if sent else "")
             return refused(DENIED, f"{subject.id} is not an approver of this project{words} — "
-                                   f"ask whoever owns the host to grant the role")
+                                   f"ask whoever owns the host to grant the role",
+                           reason=NOT_ROLE, role="approver")
         # the dialog's password is the person's own, as a proof or the old way, only under their
         # own name, or none
         own = approver in ("", subject.id)
@@ -17924,8 +17942,8 @@ CATALOG: dict[str, ActionSpec] = {
             name="approve_prod",
             summary="answer a job's production-release gate — the parked workflow is waiting on it",
             run=_approve_prod,
-            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, CONFLICT, UNAVAILABLE,
-                     FAILED),
+            refuses=(DENIED, SIGN_IN_AGAIN, PASSWORD_NEEDED, FOUR_EYES, REQUESTER_UNKNOWN,
+                     NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
             step_up=True,
@@ -17934,7 +17952,8 @@ CATALOG: dict[str, ActionSpec] = {
             name="promote",
             summary="run the staging→production promotion for a ticket in this process",
             run=_promote,
-            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, UNAVAILABLE),
+            refuses=(DENIED, SIGN_IN_AGAIN, PASSWORD_NEEDED, FOUR_EYES, REQUESTER_UNKNOWN,
+                     NOT_FOUND, UNAVAILABLE),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
             step_up=True,
