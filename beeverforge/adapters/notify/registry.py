@@ -77,6 +77,11 @@ AXIS = "notifier"
 #: project (or `None`) like any other. Unset means: the panel is the last resort.
 FALLBACK_ENV = "BEEVERFORGE_NOTIFIER_FALLBACK"
 
+#: The variable that names where a deployment's OPERATORS are told of a notice (`ops/notice.py`),
+#: outside the panel: a KIND on this axis, built like any row. Unset — or `panel`, which is the
+#: inbox the notice is kept in already — means nobody is told outside it.
+OPERATORS_ENV = "BEEVERFORGE_OPERATORS_NOTIFIER"
+
 
 @dataclass(frozen=True)
 class CannotPost:
@@ -299,3 +304,27 @@ def build_notifier(project=None):
         return built
     # An inferred default: the declared fallback first, then what the row built (the panel).
     return _declared_fallback(project) or built
+
+
+def operators_notifier():
+    """The notifier a deployment named for its operators (`OPERATORS_ENV`). None, and nothing said,
+    when it named none or the panel; None with a WARNING when it named a kind nobody installed or a
+    row that cannot post, naming what it lacks. ONE CHANNEL FOR THE DEPLOYMENT: the row is asked
+    for no project, so one that posts only to a project's own channel answers that it cannot post
+    rather than telling that project's people. Never raises: the inbox and the log hold the notice
+    whatever this answers."""
+    kind = (os.environ.get(OPERATORS_ENV) or "").strip().lower()
+    if not kind or kind == "panel":
+        return None
+    builder = NOTIFIERS.get(kind) or plugins.builder(AXIS, kind, builtin=NOTIFIERS)
+    if builder is None:
+        log.warning("%s names %r, which no notifier row implements (known: %s)%s; the operators "
+                    "are told in the inbox only", OPERATORS_ENV, kind,
+                    ", ".join(plugins.known(AXIS, NOTIFIERS)), plugins.install_hint(AXIS, kind))
+        return None
+    answer = _row_answer(kind, None, builder)
+    if isinstance(answer, CannotPost):
+        log.warning("%s names %r, but that notifier cannot post — missing %s; the operators are "
+                    "told in the inbox only", OPERATORS_ENV, kind, _lacked(answer))
+        return None
+    return answer

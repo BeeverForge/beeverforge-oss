@@ -118,6 +118,9 @@ SAME_MESSAGE_WORDS = 6
 
 #: The notices this process filed, `token -> id`, so a repeat costs no read of the store.
 _FILED: BoundedDict[str, str] = BoundedDict(512)
+#: The notices this process sent to the operators' own channel, by token: one the inbox does not
+#: take reads as new each time it is raised.
+_SENT: BoundedDict[str, bool] = BoundedDict(512)
 #: One filing at a time per project: the check and the write of one token are one step.
 _LOCK = threading.Lock()
 
@@ -293,6 +296,8 @@ def notify(project, *, seen: str, words: str = "", card: str = "", conversation:
     # look, and the one the person can open
     if card and not again and on_the_card:
         _on_the_card(project, card, notice_id, seen, by=by, language=lang)
+    if not again:
+        _to_the_operators_outside(project, token, notice_id, seen=seen, card=card)
     if again and words:
         there = under(project, notice_id, words=seen, theirs=words, who=who,
                       conversation=conversation, language=lang)
@@ -581,6 +586,7 @@ def _to_the_session(project, token: str, notice_id: str, *, seen: str, words: st
         inbox = _to_the_inbox(project, token, notice_id, seen=seen, words=words, card=card,
                               conversation=conversation, by=by, language=language, state=state,
                               rests_on=rests_on, kind=kind or TECHNICAL)
+        _to_the_operators_outside(project, token, notice_id, seen=seen, card=card)
         from beeverforge.product.voice import operators_told
 
         return Notice(id=notice_id, token=token, inbox=inbox, card=card, said=operators_told(
@@ -676,6 +682,8 @@ def to_people(project, notice_id: str, *, tried: str) -> dict | None:
     if one.get("card"):
         _on_the_card(project, str(one["card"]), one["id"], str(one.get("seen") or ""),
                      by=str(one.get("by") or PRODUCT), language=lang)
+    _to_the_operators_outside(project, one["token"], one["id"], seen=str(one.get("seen") or ""),
+                              card=str(one.get("card") or ""))
     return one
 
 
@@ -967,9 +975,40 @@ def _on_the_channel(project, where: str, text: str) -> None:
                         "it; the inbox and the log hold it", getattr(project, "name", "?"))
             return
         _wrote()
-    except Exception as exc:  # noqa: BLE001 — the inbox and the log line hold it
+    except Exception as exc:  # the inbox and the log line hold it
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNSAID project=%s (%s) — the inbox and the log "
                     "hold it", getattr(project, "name", "?"), str(exc)[:160])
+
+
+def _to_the_operators_outside(project, token: str, notice_id: str, *, seen: str,
+                              card: str) -> None:
+    """A notice that is now a person's, sent ONCE to the channel the deployment named for its
+    operators (`registry.OPERATORS_ENV`): the project, the card and what was seen, without a
+    credential. EVERY PLACE THAT HANDS PEOPLE A NEW NOTICE CALLS THIS (`notify`, `to_people`, and
+    `_to_the_session` when it could not keep one), after `_LOCK` is let go: a channel that is slow
+    keeps no other notice waiting. Never raises: the inbox and the log line hold the notice when
+    the channel does not take it."""
+    from beeverforge.adapters.notify.registry import operators_notifier
+    from beeverforge.contracts.refs import ref_label
+    from beeverforge.product.model import scrub_credentials
+
+    name = getattr(project, "name", "") or ""
+    with _LOCK:
+        if token in _SENT:
+            return
+        _SENT[token] = True
+    try:
+        notifier = operators_notifier()
+        if notifier is None:
+            return
+        label = ref_label(card)
+        text = scrub_credentials(
+            f"{notice_id} — project {name or '?'}" + (f", card {label}" if label else "")
+            + f" — {seen}")
+        notifier.notify(message=text, level="action_required", about=label)
+    except Exception as exc:  # the inbox and the log line hold it
+        log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNSENT project=%s id=%s (%s) — the inbox and the "
+                    "log hold it", name or "?", notice_id, str(exc)[:160])
 
 
 def _role(by: str) -> str:
@@ -1203,6 +1242,7 @@ def _told_who_added(project, token: str, record: dict, how: str, text) -> None:
 
 def _reset_for_tests() -> None:
     _FILED.clear()
+    _SENT.clear()
 
 
 __all__ = [

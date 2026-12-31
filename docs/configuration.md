@@ -1291,6 +1291,18 @@ missing — the package to `pip install`, or the variable — and the speech goe
 until it is filled in. On the reference cloud deployment the terraform sets the three from
 `telegram_bot_token` / `telegram_chat_id` in `deployment.tfvars`.
 
+**The operators' own channel.** A notice for whoever runs the deployment is kept in the project's
+inbox on the panel, in the log and on the card. To have each new one sent somewhere people look,
+name a kind of the same axis:
+
+```bash
+BEEVERFORGE_OPERATORS_NOTIFIER=telegram    # one channel, for the notices of every project
+```
+
+It is sent once, with the project, the card and what was seen, without a credential. The kind must
+be able to post without a project's own channel; one that cannot, or that nobody installed, is a
+warning in the log naming what is missing, and the inbox holds the notice either way.
+
 ---
 
 ## 9. Alerting & budget (already on)
