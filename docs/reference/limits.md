@@ -84,14 +84,15 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
 | `adapters/agent/base.py::FAILURES_MAX_CHARS` | `12000` | what a repair pass must fix, on codex, kimi and opencode | a log is cut around its `##[error]` lines, anything else in its middle, with a mark | `said` | — |
-| `contracts/project.py::ADJUST_PASSES` | `2` | passes a change may be sent back for at the merge gate | the gate offers no other pass, and says so | `said` | `adjust_passes` of the project |
-| `contracts/project.py::ADJUST_PASSES_CEILING` | `10` | the most that setting may ask for | a larger number is lowered to it | `logged` | — |
+| `contracts/project.py::ADJUST_PASSES` | `2` | passes a change may be sent back for at the merge gate | the gate offers no other pass until a product admin grants one (`product_grant_pass`), and says so | `said` | `adjust_passes` of the project |
+| `contracts/project.py::ADJUST_PASSES_CEILING` | `10` | the most that setting may ask for, and the most passes a card may have with its grants | a larger number is lowered to it; a grant past it is refused, with both numbers | `said` | — |
 | `runtime/temporal/workflow.py::_CI_REPAIR_MAX` | `2` | repair passes on a red build | the job stops for a person, with the count | `said` | — |
 | `runtime/temporal/workflow.py::_REBASE_MAX` | `6` | updates of a branch that fell behind | the job stops for a person | `said` | — |
 | `runtime/temporal/workflow.py::_MAX_PAUSE_RESUMES` | `48` | resumes after a usage limit | the job is put on hold | `said` | — |
 | `runtime/temporal/workflow.py::_MAX_SPLIT_RATE_WAITS` | `3` | waits for the forge's rate limit in a split | the split parks | `said` | — |
 | `runtime/temporal/workflow.py::_FINDINGS_WAIT` | `timedelta(minutes=45)` | the wait for a declared review to speak of a head | a person is asked | `said` | — |
 | `contracts/project.py::ADJUST_INSTRUCTION_CHARS` | `12000` | the words given to a card's next run, the person's own or the product role's for them (one more pass, a stopped card, a card not started); what is handed to the Tech Lead (a person's words, what the product role found, with a hand-over or a proposal); the reason of a corrected wait | every door (the conversation, the panel, the API, the command line) refuses a longer one, with both sizes; the workflow cuts at the same number | `refused` | — |
+| `ops/modes.py::WHY_CHARS` | `300` | the reason of a grant of one more pass, and why a mode is changed | a longer one is refused | `refused` | — |
 | `runtime/temporal/workflow.py::_FACTORY_PASS_CHARS` | `2000` | what the factory itself writes for a pass | its end is cut | `silent` | — |
 | `runtime/temporal/workflow.py::_STOPPED_ON_CHARS` | `2000` | why a job stopped, as its next job is told | its end is cut | `silent` | — |
 | `runtime/temporal/workflow.py::_TURNS_SAID` | `40` | times a job tells that its forge stopped answering | only the ending is told to the wait; the log goes on saying each look | `logged` | — |

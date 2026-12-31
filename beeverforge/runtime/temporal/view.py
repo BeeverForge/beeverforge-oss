@@ -39,6 +39,7 @@ from datetime import UTC
 from temporalio.api.enums.v1 import PendingActivityState
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 
+from beeverforge.contracts.project import ADJUST_PASSES_CEILING
 from beeverforge.contracts.state import JobState
 from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
 from beeverforge.listeners import ENGINE, ENGINE_UI
@@ -56,9 +57,12 @@ from beeverforge.runtime.temporal.job_life import job_ends_by
 # here — and DEFINED in `vocabulary.py`, which the panel's page can import without `temporalio`.
 from beeverforge.runtime.temporal.vocabulary import (
     ATTENTION_STATES,
+    CANNOT_HEAR,
     MERGE_WAIT,
+    UNCONFIRMED,
     EngineUnreachable,
     the_lead_has_it,
+    why_no_grant,
 )
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 from beeverforge.runtime.told_note import park_told, told
@@ -2278,8 +2282,11 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
         # the workflow's own cap and the caller had already been told "sent back for one pass" —
         # the requester's "not yet" confirmed, then dropped. `adjusts_left` absent is a job whose
         # binary predates the number: delivered, as before, and its own branch decides.
+        # a merge gate says whether it merges by itself; a park never does, and takes no grant
         raise AdjustsSpent(int(gate.get("adjust_passes") or 0),
-                           int(gate.get("factory_passes") or 0))
+                           int(gate.get("factory_passes") or 0),
+                           granted=int(gate.get("granted_passes") or 0),
+                           grantable="auto" in gate)
     if answer == "merge" and (red := [str(g) for g in gate.get("red_gates") or []]):
         if not override:
             raise GatesAreRed(red)
@@ -2507,9 +2514,59 @@ class AdjustsSpent(RuntimeError):
     of `RuntimeError` like `GateDeaf`, so a caller that knows neither still refuses; one that
     folds it into "not waiting on a merge" is wrong in the same way, and catches it first."""
 
-    def __init__(self, passes: int, factory: int = 0) -> None:
+    def __init__(self, passes: int, factory: int = 0, *, granted: int = 0,
+                 grantable: bool = False) -> None:
         self.passes, self.factory = passes, factory
+        self.granted, self.grantable = granted, grantable
         super().__init__(f"the {passes} extra passes this project allows for one change are spent")
+
+
+class NoGrant(RuntimeError):
+    """One more pass was not granted: `why` is one of `vocabulary.why_no_grant`'s reasons,
+    `total` the passes the card has and `ceiling` the most it may have."""
+
+    def __init__(self, why: str, total: int = 0) -> None:
+        self.why, self.total, self.ceiling = why, total, ADJUST_PASSES_CEILING
+        super().__init__(why)
+
+
+#: How long the job is given to say what became of a grant: it checks one seal and answers
+_GRANT_ASKS, _GRANT_PAUSE = 60, 0.25
+
+
+@_a_write
+async def grant_pass(client: Client, project: str, issue: str, *, reason: str, by: str) -> dict:
+    """Grant ONE more pass to the job waiting at its merge gate with none left. Returns the gate's
+    pass numbers afterwards, and nothing else of the gate; raises `NoGrant`,
+    `gate_seal.KeyRefused` for a key that cannot be read, and as `merge_gate` for a card no job
+    ever ran for.
+
+    WHAT THE JOB SAID IS WHAT IS ANSWERED: the grant is signalled, then asked for by its seal, so
+    nothing is reported, or recorded by the caller, that the job did not take."""
+    from beeverforge import gate_seal
+
+    gate = await merge_gate(client, project, issue)
+    total = int((gate or {}).get("adjust_passes") or 0)
+    if why := why_no_grant(gate):
+        raise NoGrant(why, total)
+    handle = job_handle(client, project, issue)
+    try:
+        await handle.query(JobWorkflow.pass_grant, "")
+    except Exception as exc:  # a worker from before grants: it would never read the signal
+        raise NoGrant(CANNOT_HEAR, total) from exc
+    seal = gate_seal.seal(gate_seal.GRANT_PASS, handle.id, reason, by)
+    await handle.signal(JobWorkflow.grant_pass, args=[reason, by, seal])
+    for _ in range(_GRANT_ASKS):
+        came = await handle.query(JobWorkflow.pass_grant, seal)
+        if came is not None:
+            break
+        await asyncio.sleep(_GRANT_PAUSE)
+    else:
+        raise NoGrant(UNCONFIRMED, total)
+    if came:
+        raise NoGrant(came, total)
+    now = await handle.query(JobWorkflow.awaiting_merge) or {}
+    return {name: now.get(name) for name in ("adjust_passes", "granted_passes")}
 
 
 class GatesAreRed(RuntimeError):

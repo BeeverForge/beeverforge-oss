@@ -64,7 +64,11 @@ with workflow.unsafe.imports_passed_through():
         nothing_ran_note,
     )
     from beeverforge.contracts.decision import SKIP
-    from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS, ADJUST_PASSES
+    from beeverforge.contracts.project import (
+        ADJUST_INSTRUCTION_CHARS,
+        ADJUST_PASSES,
+        ADJUST_PASSES_CEILING,
+    )
     from beeverforge.contracts.review import not_a_verdict
     from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
@@ -103,6 +107,7 @@ with workflow.unsafe.imports_passed_through():
         REFINEMENT_ENDED,
     )
     from beeverforge.contracts.tech_lead import answers_for_itself
+    from beeverforge.gate_seal import GRANT_PASS
 
     # a refresh of the code map's own limit, beside the round it bounds: plain `timedelta`s
     from beeverforge.knowledge.rounds import ROUND_CEILING as KNOWLEDGE_ROUND_CEILING
@@ -335,6 +340,8 @@ with workflow.unsafe.imports_passed_through():
         LEAD_UNHEARD,
         LOOKED,
         LOOKING,
+        NOT_AT_THE_GATE,
+        SEAL_REFUSED,
         SILENT,
         TURN_IS_WAITED,
         WAITING,
@@ -342,6 +349,7 @@ with workflow.unsafe.imports_passed_through():
         merge_wait_note,
         pr_unverified_note,
         release_passes_spent_note,
+        why_no_grant,
     )
     from beeverforge.techlead import CODE as CAUSE_CODE
     from beeverforge.techlead import ENVIRONMENT as CAUSE_ENVIRONMENT
@@ -645,6 +653,8 @@ _THE_LEAD_HEARS_FIRST = "the-tech-lead-hears-first"
 _A_PERSONS = "a-persons"
 #: How long the job waits for the look that wakes the session; the round looks again by itself.
 _A_LOOK_ENDS_WITHIN = timedelta(minutes=2)
+#: A product admin's grant of one more pass at the merge gate (`JobWorkflow.grant_pass`)
+_A_PASS_IS_GRANTED_AT_THE_GATE = "a-pass-is-granted-at-the-gate"
 #: THE MARKER OF THE ONE PASS THAT BRINGS A MOVED BASE INTO A PULL REQUEST before a person is asked
 #: about the conflict, suffixed with the look that found it: a job that asked before this replays
 #: its question.
@@ -2621,6 +2631,10 @@ class JobWorkflow:
         #: number of a pass, unique for a change. A job begun before the split counts as it did:
         #: every pass against the person's (`_apart` False)
         self._person_passes = self._factory_passes = 0
+        #: passes a product admin granted beyond the project's number (`grant_pass`), and what
+        #: became of each grant sent, by its seal: "" granted, else why not (`pass_grant`)
+        self._granted = 0
+        self._grant_answers: dict[str, str] = {}
         self._apart = False
         #: the review threads a pass answered whose reply or resolve is still to be made (#1273)
         self._threads_left: list[ThreadAnswer] = []
@@ -2891,6 +2905,46 @@ class JobWorkflow:
         return (self._hand is not None or bool(self._aside) or (
             stop is not None and stop["over"] is not None
             and stop["told"] in ("", LEAD_ASKED)))
+
+    @workflow.signal
+    async def grant_pass(self, reason: str, by: str = "", seal: str = "") -> None:
+        """ONE MORE PASS FOR THIS CARD, past the project's number, from a person who administers
+        the product (`view.grant_pass`). Without it, a card whose passes are spent could only be
+        merged as it is or discarded, and the number its job was started with could not be changed.
+
+        ONLY AT THE MERGE GATE WITH NONE LEFT, and never past the ceiling of `adjust_passes`: the
+        seam asks the same before it sends, and this is what holds when two were sent at once.
+        `seal` is checked as every answer of a gate is (`_gate_sealed`).
+
+        PATCHED although only a grant reaches here: a signal the engine already holds must not
+        make a history recorded without this handler issue a command it never recorded."""
+        if self._merge_wait is None or self._params is None:
+            self._grant_answers[seal] = NOT_AT_THE_GATE
+            return
+        if not workflow.patched(_A_PASS_IS_GRANTED_AT_THE_GATE):
+            return
+        if not await self._gate_sealed(GRANT_PASS, [reason, by], seal):
+            self._grant_answers[seal] = SEAL_REFUSED
+            return
+        params = self._params
+        why = why_no_grant(self.awaiting_merge(), turn=bool(self._place_turn))
+        self._grant_answers[seal] = why
+        if why:
+            return
+        spent = adjusts_spent_note(self._passes_allowed(params), self._factory_passes,
+                                   granted=self._granted)
+        self._granted += 1
+        # SAID AT ONCE: the next look at the checks rebuilds this, up to a quarter of an hour on
+        note = str(self._merge_wait.get("note") or "").replace(spent, "").strip(" —")
+        self._merge_wait = {**self._merge_wait, **self._what_the_gate_says_of_passes(params),
+                            "note": " — ".join(filter(None, [
+                                note, f"{by} granted one more pass"]))}
+
+    @workflow.query
+    def pass_grant(self, seal: str) -> str | None:
+        """What became of the grant sealed `seal`: "" granted, why not otherwise, None while the
+        job has not said. Asked by the seam, so nothing is recorded for a grant not taken."""
+        return self._grant_answers.get(seal)
 
     def _hears(self, answer: str) -> bool:
         """Whether `human_merge_gate` stores this answer: any of the gate's while the gate is
@@ -4339,7 +4393,8 @@ class JobWorkflow:
             delivers=stop.delivers or self._delivers, spent_turns=self._spent_turns,
             decision=stop.decision, change=params.change, another_pass=params.another_pass,
             passes_spent=self._adjust_passes,
-            passes_asked=self._person_passes if self._apart else None)
+            passes_asked=self._person_passes if self._apart else None,
+            passes_granted=self._granted)
 
     @workflow.query
     def what_it_did(self) -> dict:
@@ -6084,8 +6139,10 @@ class JobWorkflow:
                     # PAST THE PROJECT'S PASSES, THE STANDING WAIT SAYS WHO DECIDES (#448) — on
                     # every look, not only in the one answer refused: this dict is rebuilt each
                     # round, and a note set by a refusal lasted until the next read of the checks
-                    if not auto and self._person_passes >= params.adjust_passes:
-                        said.append(adjusts_spent_note(params.adjust_passes, self._factory_passes))
+                    if not auto and self._person_passes >= self._passes_allowed(params):
+                        said.append(adjusts_spent_note(self._passes_allowed(params),
+                                                       self._factory_passes,
+                                                       granted=self._granted))
                     if self._re_review_said:
                         # WHY THE LAST RE-REVIEW READ NOTHING, until the next answer (K8)
                         said.append(self._re_review_said)
@@ -6970,15 +7027,16 @@ class JobWorkflow:
         # project's number (#448).
         threads = answer == "address"
         by_the_factory = (held or {}).get("factory") is True and self._apart
-        if self._person_passes >= params.adjust_passes and not by_the_factory:
+        if self._person_passes >= self._passes_allowed(params) and not by_the_factory:
             # NEVER A BARE REFUSAL (#448). "2 adjust passes already spent" told the person what
             # they could not do and nothing about what happens instead; the wall is the project's
             # number, and past it the change is a person's to decide. Reached only by an answer
             # that raced the seam's own refusal (`view.answer_merge_gate`), which says the same.
             self._merge_wait = {"pr_url": pr_url, "auto": False,
                                 **self._what_the_gate_says_of_passes(params),
-                                "note": adjusts_spent_note(params.adjust_passes,
-                                                           self._factory_passes)}
+                                "note": adjusts_spent_note(self._passes_allowed(params),
+                                                           self._factory_passes,
+                                                           granted=self._granted)}
             return None
         go, ended = await self._its_turn(params, result)
         if not go:
@@ -7149,8 +7207,15 @@ class JobWorkflow:
         else:
             self._factory_passes -= 1
 
+    def _passes_allowed(self, params: JobParams) -> int:
+        """The passes a person may ask for on this card: the project's number, and each grant,
+        never past the ceiling of that number."""
+        if not self._granted:
+            return params.adjust_passes
+        return min(ADJUST_PASSES_CEILING, params.adjust_passes + self._granted)
+
     def _the_persons_passes_left(self, params: JobParams) -> int:
-        return max(0, params.adjust_passes - self._person_passes)
+        return max(0, self._passes_allowed(params) - self._person_passes)
 
     def _the_factory_may_send_a_pass(self, params: JobParams) -> bool:
         """What stops the Tech Lead's pass besides its own bound: a project that allows none, and
@@ -7160,7 +7225,8 @@ class JobWorkflow:
 
     def _what_the_gate_says_of_passes(self, params: JobParams) -> dict:
         """The person's count, and the factory's own apart (only a job that counts them apart)."""
-        return {"adjust_passes": params.adjust_passes,
+        return {"adjust_passes": self._passes_allowed(params),
+                **({"granted_passes": self._granted} if self._granted else {}),
                 "adjusts_left": self._the_persons_passes_left(params),
                 **({"factory_passes": self._factory_passes} if self._apart else {})}
 
@@ -7527,7 +7593,9 @@ class JobWorkflow:
             note = f"{what} — waiting for the checks"
             if not passes_left and not result.auto_merge:
                 # WHO DECIDES, from the first moment they may answer: the next look says it too
-                note = f"{note} — {adjusts_spent_note(params.adjust_passes, self._factory_passes)}"
+                spent = adjusts_spent_note(self._passes_allowed(params), self._factory_passes,
+                                           granted=self._granted)
+                note = f"{note} — {spent}"
             self._merge_wait = {
                 "pr_url": pr_url, "auto": bool(result.auto_merge), "note": note,
                 "can_review": not self._re_review_refusal(params),
@@ -8656,6 +8724,7 @@ class JobWorkflow:
             "another_pass": str(asked.get("instruction") or "")[:ADJUST_INSTRUCTION_CHARS],
             "passes_spent": self._adjust_passes, "takes_up": None,
             **({"passes_asked": self._person_passes} if self._apart else {}),
+            **({"passes_granted": self._granted} if self._granted else {}),
             "began": params.began or workflow.info().start_time.isoformat(),
             "change": params.change + 1}))
 
@@ -8688,6 +8757,7 @@ class JobWorkflow:
         self._person_passes = (params.passes_spent if params.passes_asked is None
                                else params.passes_asked)
         self._apart = params.passes_asked is not None
+        self._granted = params.passes_granted
         # THE CLAIM, BEFORE ANYTHING THE JOB SAYS, MOVES OR WRITES (#749): a project whose board
         # another deployment works too (`shared_board`) has its card claimed first, and a job that
         # finds it claimed elsewhere ends here — no narration, no title, no move, no comment.
@@ -9557,6 +9627,10 @@ class JobWorkflow:
         # ONCE, at the gate, so a run that parked here before the code existed replays deaf —
         # and publishes that it is (`release_wait`), so the seam refuses one by name.
         self._hears_not_yet = workflow.patched(_NOT_YET_AT_THE_LAST_GATE)
+        # A GRANT IS FOR THE PULL REQUEST IT WAS GIVEN AT, and that one is merged: what was not
+        # used of it goes, and what was used stays counted
+        self._granted = min(self._granted,
+                            max(0, self._person_passes - params.adjust_passes))
         self._release_wait = self._the_release_wait(params)
         another: dict | None = None
         try:

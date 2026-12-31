@@ -2983,7 +2983,9 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
         # standing note says the same sentence (`vocabulary.adjusts_spent_note`).
         from beeverforge.runtime.temporal.vocabulary import adjusts_spent_note
 
-        return None, refused(CONFLICT, f"#{issue}: {adjusts_spent_note(exc.passes, exc.factory)}.")
+        said = adjusts_spent_note(exc.passes, exc.factory, granted=exc.granted,
+                                  grantable=exc.grantable)
+        return None, refused(CONFLICT, f"#{issue}: {said}.")
     except tv.GatesAreRed as exc:
         # BOTH WAYS OUT, AND WHAT EACH DOES (#574): the failure may have been a passing one
         return None, refused(
@@ -9793,6 +9795,27 @@ async def _product_adjust(*, project: str, number: str, instruction: str, by: Ac
     return done("\n\n".join(filter(None, [said, str(result.detail or "")])), project=project,
                 issue=ref, through="product", pass_number=result.pass_number,
                 passes=result.passes, corrected=result.corrected)
+
+
+async def _product_grant_pass(*, project: str, number: str, reason: str, by: Actor) -> Outcome:
+    """Grant ONE more pass to a card waiting at its merge gate with none left.
+
+    A PRODUCT ADMIN'S, as the row's role says and the module checks again (`may_act`): the number
+    of passes is the operator's and stamped on the job, so without this nobody could give a card
+    in flight one more."""
+    import asyncio
+
+    module, _proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = str(number or "").strip().lstrip("#")
+    if not ref:
+        return refused(INVALID, "say which card.")
+    result = await asyncio.to_thread(
+        lambda: module.grant_pass(ref, actor=by.id, reason=str(reason or "")))
+    return _write_outcome(result, did=f"grant #{ref} one more pass", project=project, issue=ref,
+                          through="product", passes=getattr(result, "passes", None),
+                          granted=getattr(result, "granted", None))
 
 
 async def _product_resume_parked(*, project: str, number: str, by: Actor, instruction: str = "",
@@ -17441,7 +17464,8 @@ _PRODUCT_OWNER_ROWS = frozenset({
     "preview_own_shape", "product_accept", "product_align_card", "product_baseline",
     "product_break_down", "product_close_card", "product_confirm_capability",
     "product_correct", "product_correct_card", "product_correct_split", "product_document_audience",
-    "product_document_delete", "product_drop", "product_file_attachment", "product_import",
+    "product_document_delete", "product_drop", "product_file_attachment", "product_grant_pass",
+    "product_import",
     "product_promote", "product_propose", "product_record_decision", "product_refine_card",
     "product_release", "product_reorder", "product_resume_parked",
     "reopen_acceptance",
@@ -18611,6 +18635,21 @@ CATALOG: dict[str, ActionSpec] = {
                         "is still wrong, from the card on the product view — the conversation "
                         "stages the same act for its yes, and the floor's `adjust` is the "
                         "operator's",
+        ),
+        ActionSpec(
+            name="product_grant_pass",
+            scope=PRODUCT,
+            summary="grant one more pass, past the project's number, to a card waiting at its "
+                    "merge gate with none left",
+            run=_product_grant_pass,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "number", "reason"),
+            per_card=True,
+            params={"reason": "why this card gets one more, in a sentence: written on the card "
+                              "with who granted it"},
+            choose_when="when the passes of a card waiting at its merge gate are spent and a "
+                        "product admin decides it is worth one more — the pass itself is then "
+                        "asked for as usual",
         ),
         ActionSpec(
             name="product_resume_parked",

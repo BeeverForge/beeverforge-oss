@@ -394,6 +394,8 @@ class KeptWork(BaseModel):
     passes_spent: int = 0
     #: of those, the ones a person asked for; None when they were all counted together
     passes_asked: int | None = None
+    #: passes a product admin granted beyond the project's number
+    passes_granted: int = 0
 
 
 #: The handle a hold carries when Resume must start from the forge's copy of the branch and not
