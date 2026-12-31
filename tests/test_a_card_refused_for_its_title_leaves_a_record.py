@@ -16,8 +16,9 @@ import pytest
 from beeverforge.observability import audit
 from beeverforge.product.cards import TITLE_LIMIT
 from tests.a_product_session import ADMIN, git_bed, session
+from tests.a_techlead_session import floor
 
-__all__ = ["git_bed", "session"]  # the fixtures, imported by name
+__all__ = ["floor", "git_bed", "session"]  # the fixtures, imported by name
 
 AGREED = 1
 SECRET = ("Closing pack: collect every ledger line of the salary of Maria Souza " * 2).strip()
@@ -65,6 +66,58 @@ def test_correcting_a_card_to_a_title_over_the_limit_is_refused_the_same(session
     assert f"{len(SECRET)} characters" in text and f"limit is {TITLE_LIMIT}" in text
 
 
+def _a_card(session, title: str = "short") -> str:
+    desk = session.desk(turn="setup")
+    text, refused = session.call(desk, "write_cards", requirement_number=AGREED, fault=True,
+                                 cards=[{**CARD, "title": title}])
+    assert not refused, text
+    return str(next(a.on for a in desk.acts() if a.written)).lstrip("#")
+
+
+def _title(session, ref: str) -> str:
+    return next(t.title for t in session.board() if str(t.number) == ref)
+
+
+@pytest.mark.parametrize("given, length", [
+    ("t" * TITLE_LIMIT, TITLE_LIMIT),
+    ("t" * TITLE_LIMIT + " [auto-split of #7]", TITLE_LIMIT),
+    ("t" * (TITLE_LIMIT + 1), TITLE_LIMIT + 1),
+    ("t" * (TITLE_LIMIT + 1) + " [auto-split of #7]", TITLE_LIMIT + 1)])
+def test_a_part_of_a_split_is_measured_without_the_platforms_mark(session, given, length):
+    ref = _a_card(session, "The first part [auto-split of #7]")
+    text, refused = session.call(session.desk(turn="t2"), "change_card", number=ref, title=given)
+    if length <= TITLE_LIMIT:
+        assert "characters" not in text, text
+        return
+    assert refused and f"The title has {length} characters" in text
+    (kept,) = _refusals()
+    assert list(kept.params["title_lengths"]) == [length]
+
+
+def test_the_tech_leads_correction_refuses_a_title_over_the_limit_and_writes_nothing(floor):
+    ref = _a_card(floor.session)
+    before = next(t for t in floor.session.board() if str(t.number) == ref)
+    floor.call("look", number=ref)
+    text, refused = floor.call("correct_card", number=ref, why="clearer", title=SECRET,
+                               objective="Another objective, which is not written either.")
+    assert refused
+    assert f"The title has {len(SECRET)} characters; the limit is {TITLE_LIMIT}" in text
+    after = next(t for t in floor.session.board() if str(t.number) == ref)
+    assert (after.title, after.body) == (before.title, before.body)
+    (kept,) = _refusals()
+    assert kept.params["tool"] == "correct_card"
+    assert list(kept.params["title_lengths"]) == [len(SECRET)]
+    assert "Maria" not in json.dumps(kept.as_dict(), ensure_ascii=False)
+
+
+def test_the_tech_leads_correction_writes_a_title_at_the_limit(floor):
+    ref = _a_card(floor.session)
+    floor.call("look", number=ref)
+    text, refused = floor.call("correct_card", number=ref, why="clearer", title="t" * TITLE_LIMIT)
+    assert not refused, text
+    assert _title(floor.session, ref) == "t" * TITLE_LIMIT
+
+
 def test_the_page_of_limits_says_the_rule_every_door_applies():
     page = open("docs/reference/limits.md", encoding="utf-8").read()
     row = next(line for line in page.splitlines() if "product/cards.py::TITLE_LIMIT" in line
@@ -84,6 +137,32 @@ def test_a_refusal_is_kept_with_who_which_tool_why_and_when_and_never_the_title(
     assert list(kept.params["title_lengths"]) == [len(SECRET)]
     everything = json.dumps(kept.as_dict(), ensure_ascii=False)
     assert "Maria" not in everything and "ledger" not in everything
+
+
+def test_a_refused_correction_is_kept_the_same(session):
+    ref = _a_card(session)
+    session.call(session.desk(turn="t2", person=ADMIN), "change_card", number=ref, title=SECRET)
+    (kept,) = _refusals()
+    assert kept.actor_id == ADMIN and kept.params["tool"] == "change_card"
+    assert list(kept.params["title_lengths"]) == [len(SECRET)]
+    assert f"{len(SECRET)} characters" in kept.reason
+    assert "Maria" not in json.dumps(kept.as_dict(), ensure_ascii=False)
+
+
+@pytest.mark.parametrize("more", [
+    {"title": "short", "labels": ["Maria Souza's salary"]},
+    {"title": "short", "labels": ["Maria"]},
+    {"title": "short", "waits_for": ["the salary of\nMaria Souza"]},
+    {"title": "Collect ” the salary of Maria Souza, and every ledger line of the month after it"},
+], ids=["label", "short label", "wait", "a closing quote in the title"])
+def test_no_text_of_the_card_reaches_the_audit_quoted_or_not(session, more):
+    text, refused = session.call(session.desk(), "write_cards", requirement_number=AGREED,
+                                 cards=[{**CARD, **more, "repository": "nobody/declared-this"}])
+    assert refused, text
+    (kept,) = _refusals()
+    everything = json.dumps(kept.as_dict(), ensure_ascii=False)
+    assert "Maria" not in everything and "salary" not in everything
+    assert kept.reason.startswith("NOTHING was written.")      # why is still said
 
 
 def test_a_call_that_is_not_refused_leaves_no_refusal(session):
