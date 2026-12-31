@@ -588,8 +588,9 @@ class AnswerRow:
 
 
 def row_for_answer(token: str, payload: str = "") -> AnswerRow:
-    """What the answer to a waiting question is admitted as: `ask` for one that stages nothing (a
-    plain question, a notice), the staged proposal's own row for the others.
+    """What the answer to a waiting question is admitted as: the staged proposal's own row,
+    `notice_answer` for a notice to the operators (the row `/api/act` answers it by, so the two
+    doors ask for the same role), `ask` for any other question that stages nothing.
 
     ONE READING FOR THE QUESTION AND ITS ANSWER: `GET /api/v1/messages/{project}` names this row on
     each question that waits, and `POST /api/messages/{project}/answer` is admitted as it, so a page
@@ -599,7 +600,9 @@ def row_for_answer(token: str, payload: str = "") -> AnswerRow:
     the question and not of each of its options. A proposal that cannot be read is `product_answer`,
     and the gate behind it refuses it."""
     if "|" not in token:
-        return AnswerRow("ask")
+        from beeverforge.ops import notice
+
+        return AnswerRow("notice_answer" if token.startswith(notice.TOKEN) else "ask")
     entry = None
     if payload:
         try:

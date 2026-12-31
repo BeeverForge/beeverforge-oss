@@ -589,7 +589,7 @@ names, so a front end knows which entry of `GET /api/v1/may` governs each contro
 |---|---|---|
 | POST | `/api/act/{name}` | `{name}` — the catalogued action |
 | POST | `/api/jobs` | `start` |
-| POST | `/api/messages/{project}/answer` | the question's row (`action` of that `pending` entry of `GET /api/v1/messages/{project}`): the staged proposal's, or `ask` when the question stages nothing |
+| POST | `/api/messages/{project}/answer` | the question's row (`action` of that `pending` entry of `GET /api/v1/messages/{project}`): the staged proposal's, `notice_answer` for a notice to the operators, or `ask` for any other question that stages nothing |
 | POST | `/api/messages/{project}/suggestion` | the staged suggestion's row (`action` of `GET /api/v1/messages/{project}`) |
 | POST | `/api/preview/{project}/{unit}/own_shape` | `preview_own_shape` |
 | POST | `/api/preview/{project}/{unit}/rebuild` | `preview_rebuild` |
@@ -615,7 +615,8 @@ answer is admitted as, so a page can ask `GET /api/v1/may` before it offers the 
 
 | the question | `action` | `issue` |
 |---|---|---|
-| stages nothing: a plain question, a notice to the operators | `ask` | `""` |
+| stages nothing: a plain question | `ask` | `""` |
+| a notice to the operators | `notice_answer`, as through `/api/act`: an operator's | `""` |
 | stages a proposal whose row does not depend on a card | the proposal's row, such as `product_accept` | `""` |
 | stages a proposal whose row is `per_card` | the proposal's row, such as `product_adjust` | the card, such as `"12"` |
 | the same, over several cards | the proposal's row | `""`: no one card decides it |
