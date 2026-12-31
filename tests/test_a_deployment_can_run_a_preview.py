@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import pathlib
 import re
+import subprocess
 
 import pytest
 import yaml
@@ -312,20 +313,31 @@ LINUX_DEFAULT = (32768, 60999)
 
 
 def _places_naming_a_range():
+    """Every tracked text file that mentions the ports setting, and each range written in it."""
     root = pathlib.Path(__file__).resolve().parents[1]
-    files = [".env.compose.example", "docs/setup/previews.md",
-             "beeverforge/adapters/preview/compose.py", "beeverforge/adapters/preview/none.py",
-             "beeverforge/onboarding/deployment.py", "beeverforge/preview/assemble.py"]
-    pat = re.compile(r"BEEVERFORGE_PREVIEW_PORTS=?\s*(\d{4,5})-(\d{4,5})|\(e\.g\. (\d{4,5})-(\d{4,5})\)")
-    for f in files:
-        for m in pat.finditer((root / f).read_text()):
-            nums = [int(g) for g in m.groups() if g]
-            yield f, (nums[0], nums[1])
+    names = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True,
+                           check=True).stdout.split()
+    span = re.compile(r"(?<![\d.-])(\d{4,5})-(\d{4,5})(?![\d-])")
+    for f in names:
+        path = root / f
+        if f.startswith(("tests/", "changes/")) or path.suffix in {".pyc", ".png", ".ico"}:
+            continue
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        if "PREVIEW_PORTS" not in text:
+            continue
+        for m in span.finditer(text):
+            lo, hi = int(m.group(1)), int(m.group(2))
+            if 1024 <= lo < hi <= 65535 and (lo, hi) != LINUX_DEFAULT:
+                yield f, (lo, hi)
 
 
 def test_every_range_the_product_recommends_lies_outside_what_linux_gives_connections():
     found = list(_places_naming_a_range())
     assert len(found) >= 5, found
+    assert ".env.compose.example" in {f for f, _ in found}, found
     lo, hi = (int(x) for x in preview.RECOMMENDED_PORTS.split("-"))
     found.append(("preview.RECOMMENDED_PORTS", (lo, hi)))
     for where, span in found:
