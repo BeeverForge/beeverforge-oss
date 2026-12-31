@@ -59,10 +59,6 @@ from beeverforge.product.voice import engine_said
 
 log = logging.getLogger("beeverforge.product.engine")
 
-#: The most characters of the reason given with a correction of what a card waits for or is proved
-#: by (`catalog`). A longer one is refused, never shortened. A decision has no limit (#978).
-DICTATED_LIMIT = 4000
-
 
 # ── the contract: a message in, replies out ─────────────────────────────────────────────────────
 

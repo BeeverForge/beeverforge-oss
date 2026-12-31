@@ -14,6 +14,8 @@
 #                      `test_every_image_the_compose_file_names_is_one_the_release_builds` holds
 #                      the two sets equal in BOTH directions — a published image nothing
 #                      references is as wrong as a referenced image nothing publishes.
+#                      The sandbox and its base are built once, scanned, and published from the
+#                      bytes that were scanned (`sandbox_image`), before anything else is.
 #   the assets ....... docker-compose.yml, .env.compose.example and a SHA256SUMS over them,
 #                      attached to the GitHub Release. `install.sh` fetches from
 #                      releases/download/<tag>/ and verifies against SHA256SUMS — never from the
@@ -80,6 +82,122 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: python -m beeverforge.api.contract --check
 
+  # ── the sandbox image, built and scanned BEFORE anything is published ─────────────
+  #
+  # A FINDING STOPS THE RELEASE HERE, with nothing public yet: no image, no tag of one, no wheel.
+  # Every job that can write waits for this one. A fixable CRITICAL stops it, and so does a fixable
+  # HIGH that `docker/accepted-findings.txt` does not list with its reason; the annotation on the run
+  # names the finding and the remedy, and docs/RELEASING.md ("When the scan stops a release") says
+  # what to do. The report of each architecture is kept as `sandbox-image-scan-<arch>`, pass or fail.
+  #
+  # ONE RUNNER PER ARCHITECTURE, each its own: the scan also starts every agent CLI in the image,
+  # and those are native programs that an emulator is no proof of.
+  #
+  # WHAT IS PUBLISHED IS WHAT WAS SCANNED. This job writes each image as an OCI layout and hands it
+  # on once the scan passed; `base_image` and `images` copy those bytes and build nothing. A second
+  # build would run `apt-get upgrade` again and publish an image nobody scanned.
+  #
+  # `no-cache`, AND THAT IS THE POINT: a cached `apt-get upgrade` layer holds the updates of the day
+  # it was made, so a fix published since would never arrive, a re-run after a finding included.
+  #
+  # IT READS THE REPOSITORY AND WRITES NOTHING: the scanner never runs beside a credential that can
+  # publish.
+  sandbox_image:
+    needs: contract
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false  # a finding on one architecture still leaves the other's report
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - id: base_labels
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.ORG }}/beeverforge-base
+      - id: base
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: docker/base-python.Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          pull: true
+          no-cache: true
+          labels: ${{ steps.base_labels.outputs.labels }}
+          outputs: type=oci,tar=false,dest=${{ runner.temp }}/images/base
+
+      - id: sandbox_labels
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.ORG }}/beeverforge-sandbox
+      # THE BASE THE STEP ABOVE BUILT, by its digest, under the name this release publishes it as.
+      # v0.1.0 failed on a base BuildKit could not find (run 33396474816): its builder runs in a
+      # container of its own and does not see the daemon's images. A layout on disk it can read.
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: docker/sandbox.Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          no-cache: true
+          build-args: |
+            BEEVERFORGE_BASE_IMAGE=ghcr.io/beeverforge/beeverforge-base:${{ github.ref_name }}
+          build-contexts: |
+            ghcr.io/beeverforge/beeverforge-base:${{ github.ref_name }}=oci-layout://${{ runner.temp }}/images/base@${{ steps.base.outputs.digest }}
+          labels: ${{ steps.sandbox_labels.outputs.labels }}
+          outputs: type=oci,tar=false,dest=${{ runner.temp }}/images/sandbox
+          sbom: true
+          provenance: mode=max
+
+      # THE AGENT CLIS A BOX MOUNTS: the worker's `toolbox` stage, never published from here.
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: docker/worker.Dockerfile
+          target: toolbox
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          provenance: false
+          tags: localhost/beeverforge-toolbox:under-scan
+          cache-from: type=gha,scope=beeverforge-worker
+
+      - name: install the pinned scanner
+        run: |
+          sh scripts/install-trivy.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          command -v skopeo || { sudo apt-get update && sudo apt-get install -y skopeo; }
+      - name: scan the sandbox image, and start its tools
+        run: sh scripts/scan-sandbox-layout.sh "$RUNNER_TEMP/images/sandbox" localhost/beeverforge-toolbox:under-scan scan-report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: sandbox-image-scan-${{ matrix.arch }}
+          path: scan-report
+          if-no-files-found: warn
+          retention-days: 90
+          overwrite: true  # a re-run's report replaces the first's
+      # AFTER THE SCAN AND ONLY WHEN IT PASSED: a run's artifacts can be downloaded by others.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scanned-images-${{ matrix.arch }}
+          path: ${{ runner.temp }}/images
+          if-no-files-found: error
+          # A tag's for as long as GitHub lets its run be started again (30 days): a re-run of the
+          # failed architecture alone publishes the other's from here.
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 30 || 3 }}
+          compression-level: 0  # the layers are compressed already
+          overwrite: true
+
   # ── the layer the sandbox is built FROM, published because the release itself pulls it ───────
   #
   # THIS JOB EXISTS BECAUSE v0.1.0 FAILED WITHOUT IT (2026-08-31, run 33396474816). The sandbox
@@ -103,15 +221,17 @@ jobs:
   # A REGISTRY IS THE ONLY PLACE TWO BUILDERS AGREE ABOUT AN IMAGE, so the base is published like
   # the other three and the sandbox names it with its registry. It is genuinely a fourth artefact
   # now — ADR-0043's "what would reverse this" clause, fired by a measurement.
+  #
+  # THE SANDBOX IS NOW BUILT ON THE BASE BEFORE EITHER IS PUBLISHED (`sandbox_image`), and this job
+  # publishes that base.
   base_image:
-    needs: contract
+    needs: sandbox_image
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -130,23 +250,21 @@ jobs:
             type=semver,pattern={{major}},enable=${{ !contains(github.ref_name, '-') }}
           flavor: latest=false
 
-      - uses: docker/build-push-action@v6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          context: .
-          file: docker/base-python.Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=beeverforge-base
-          cache-to: type=gha,mode=max,scope=beeverforge-base
+          pattern: scanned-images-*
+          path: scanned-images
+      - name: publish the base the scanned sandbox was built on
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: >-
+          sh scripts/publish-scanned-image.sh "$REGISTRY/$ORG/beeverforge-base"
+          scanned-images/scanned-images-amd64/base scanned-images/scanned-images-arm64/base
 
   images:
-    # THE SANDBOX CANNOT START UNTIL THE BASE IS IN THE REGISTRY. `worker` and `cli` do not need
-    # it and wait anyway: a matrix cannot order one of its own rows after another, and the honest
-    # choices were one shared `needs` or three jobs written out by hand. The cost is that two
-    # images start a couple of minutes late; the alternative costs a half-published release, which
-    # is what a `fail-fast: false` matrix with a missing dependency actually produces.
+    # NONE STARTS UNTIL THE SCANNED BASE IS IN THE REGISTRY. `worker` and `cli` are not built on it
+    # and wait anyway: a finding in the sandbox stops the whole release, and an image already
+    # pushed under its tag would be half of one.
     needs: base_image
     runs-on: ubuntu-latest
     permissions:
@@ -168,16 +286,11 @@ jobs:
           - image: beeverforge-worker
             dockerfile: docker/worker.Dockerfile
             build_args: ""
-          # THE ONLY ROW THAT IS BUILT ON ONE OF OUR OWN IMAGES, so it is the only one that has to
-          # say WHICH. `github.ref_name` is `v0.1.0` on a tag and `main` on a branch push, and the
-          # base job publishes exactly those two tags — so this follows the base built by the same
-          # run rather than whatever `main` happened to be when the Dockerfile's default was
-          # written. An empty string for the other two: a build-arg the Dockerfile never declares
-          # is a warning on every release, and a release log full of warnings is one nobody reads.
+          # NOT BUILT HERE: `sandbox_image` built and scanned it, on the base of the same run, and
+          # this row publishes those bytes.
           - image: beeverforge-sandbox
             dockerfile: docker/sandbox.Dockerfile
-            build_args: |
-              BEEVERFORGE_BASE_IMAGE=ghcr.io/beeverforge/beeverforge-base:${{ github.ref_name }}
+            scanned: true
           - image: beeverforge-cli
             dockerfile: docker/cli.Dockerfile
             build_args: ""
@@ -218,7 +331,22 @@ jobs:
             type=semver,pattern={{major}},enable=${{ !contains(github.ref_name, '-') }}
           flavor: latest=false
 
+      - if: ${{ matrix.scanned }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: scanned-images-*
+          path: scanned-images
+      - id: publish
+        if: ${{ matrix.scanned }}
+        env:
+          IMAGE: ${{ matrix.image }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: >-
+          sh scripts/publish-scanned-image.sh "$REGISTRY/$ORG/$IMAGE"
+          scanned-images/scanned-images-amd64/sandbox scanned-images/scanned-images-arm64/sandbox
+
       - id: build
+        if: ${{ !matrix.scanned }}
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -248,7 +376,7 @@ jobs:
       - uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.ORG }}/${{ matrix.image }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.publish.outputs.digest || steps.build.outputs.digest }}
           push-to-registry: true
 
   # ── the wheel, to PyPI, on the same tag ─────────────────────────────────────────────────────
@@ -302,7 +430,7 @@ jobs:
   # the state invisible to anybody without admin.
   pypi:
     if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_TRUSTED_PUBLISHER == 'true'
-    needs: contract
+    needs: [contract, sandbox_image]
     runs-on: ubuntu-latest
     environment:
       # NAMED, because a PyPI trusted publisher may be scoped to one — and because a GitHub

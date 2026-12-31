@@ -73,6 +73,7 @@ from beeverforge.actions.base import (
 )
 from beeverforge.actions.base import step as _step
 from beeverforge.adapters.abilities import BOARD, TRACKER
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 from beeverforge.product import card_text
 from beeverforge.util.cut import at_a_word, line_of
 from beeverforge.util.joined import Joined
@@ -2920,11 +2921,6 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
 # ONE SEAM, THREE ROWS. All three go through `view.answer_merge_gate`, which queries the gate
 # before signalling so a stale answer is refused rather than swallowed.
 
-#: How long an `adjust` instruction may be. It is free text typed into a panel that lands in an
-#: agent's context at the same trust level as the ticket body, and verbatim in an audit line.
-_ADJUST_MAX_CHARS = 2000
-
-
 async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
                        instruction: str = "", head: str = "",
                        override: bool = False) -> tuple[dict | None, Outcome | None]:
@@ -3127,11 +3123,11 @@ async def _adjust(*, project: str, issue: str, instruction: str, by: Actor) -> O
             INVALID,
             "say what needs changing — 'adjust' is your own words, e.g. 'the button should be on "
             "the right' or 'this needs a test for the empty case'.")
-    if len(text) > _ADJUST_MAX_CHARS:
+    if len(text) > ADJUST_INSTRUCTION_CHARS:
         return refused(
             INVALID,
-            f"that is {len(text)} characters and the limit is {_ADJUST_MAX_CHARS} — it becomes "
-            f"an agent's instruction, so it has to stay a request rather than a document.")
+            f"that is {len(text)} characters and the limit is {ADJUST_INSTRUCTION_CHARS} — it "
+            f"becomes an agent's instruction, so it has to stay a request rather than a document.")
     gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="adjust",
                                   instruction=text)
     if bad:
@@ -6778,6 +6774,8 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     conversation the row RESOLVES to (`product/conversation.py::is_room`), not the `room`
     parameter: a caller with no conversation of its own reaches the project's room whatever it
     passed, and needs a product admin there like anybody else."""
+    import asyncio
+
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
@@ -6794,8 +6792,9 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     mine = files.draft(product_key(proj), conversation=conversation, ident=attachment,
                        owner=files.draft_owner(by))
     if mine is not None:
-        files.drop_draft(product_key(proj), conversation=conversation, ident=mine.id,
-                         owner=mine.owner)
+        # off the loop: the drafts share one lock, and an upload may be holding it
+        await asyncio.to_thread(files.drop_draft, product_key(proj), conversation=conversation,
+                                ident=mine.id, owner=mine.owner)
         return done(f"{mine.name} was discarded from this conversation.", discarded=mine.id)
     if is_room(conversation) and not _a_product_admin(proj, by):
         return refused(DENIED, "a file in the project's room is everybody's — a product admin "
@@ -8960,11 +8959,10 @@ async def _product_correct_split(*, project: str, number: str, by: Actor, criter
                                 f"verified or what it waits for — a correction with none changes "
                                 f"nothing.")
     why = " ".join(str(reason or "").split())
-    from beeverforge.product.engine import DICTATED_LIMIT
-
-    if len(why) > DICTATED_LIMIT:
+    if len(why) > ADJUST_INSTRUCTION_CHARS:
         return refused(INVALID, f"nothing was changed: the reason is {len(why)} characters and "
-                                f"at most {DICTATED_LIMIT} are recorded — say it shorter.")
+                                f"at most {ADJUST_INSTRUCTION_CHARS} are recorded — say it "
+                                f"shorter.")
     result = await asyncio.to_thread(lambda: module.correct_split(
         ref, actor=by.id, criteria=bar or None,
         depends_on=waits if (waits or clears) else None,

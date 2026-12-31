@@ -501,15 +501,15 @@ def test_two_passes_with_different_words_are_two_proposals():
 
 def test_an_instruction_longer_than_a_pass_takes_is_refused_by_its_size(
         deployment, tracker, board, engine):
-    from beeverforge.product.adjust import INSTRUCTION_LIMIT
+    from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 
     ref = _waiting_card(tracker, board)
     job = engine.holds(ref, _Job())
 
     out = _act("product_adjust", who=ASKER, project="acme", number=ref,
-               instruction="x" * (INSTRUCTION_LIMIT + 1))
+               instruction="x" * (ADJUST_INSTRUCTION_CHARS + 1))
 
-    assert not out.ok and f"that is {INSTRUCTION_LIMIT + 1} characters" in out.message
+    assert not out.ok and f"that is {ADJUST_INSTRUCTION_CHARS + 1} characters" in out.message
     assert job.signals == []
 
 
@@ -596,14 +596,6 @@ def test_the_controls_words_are_in_the_projects_language():
     pt = adjust_controls(left=1, passes=2, language="pt-BR")
     assert pt["adjust"] == "Mandar para mais uma passada" and "Restam 1 das 2" in pt["note"]
     assert "decisão de uma pessoa" in adjust_said("spent", ref="7", passes=2, language="pt-BR")
-
-
-def test_the_instruction_limit_is_the_one_the_workflow_cuts_at():
-    from beeverforge.actions import catalog
-    from beeverforge.product.adjust import INSTRUCTION_LIMIT
-    from beeverforge.runtime.temporal import workflow
-
-    assert INSTRUCTION_LIMIT == workflow._ADJUST_CHARS == catalog._ADJUST_MAX_CHARS
 
 
 @pytest.mark.parametrize("left,offered", [(0, ["merge", "discard"]),

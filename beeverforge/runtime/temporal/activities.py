@@ -6527,9 +6527,10 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
     said = (inp.instruction or "").strip()
     if inp.source == THE_BASE_MOVED:    # a conflict is all this pass is for
         return _run_ci_repair(repair, run_id, ci_log=said, conflict=True)
-    # the words reach a remote box in one environment variable, so the threads take what is left
+    # the words reach a remote box in one environment variable, so the threads take what is left:
+    # past the whole, a harness cuts the middle of what the person asked for
     handed = threads.beside(said, lambda: _forge_for(ProjectRegistry().get(inp.project)),
-                            inp.pr_url, room=threads.MAX_CHARS - len(said))
+                            inp.pr_url, whole=threads.MAX_CHARS)
     return _run_ci_repair(repair, run_id, ci_log=handed.words, given=handed.given)
 
 
@@ -6657,9 +6658,31 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **({"BEEVERFORGE_FIRST_READ": inp.first} if inp.first else {}),
                    **({"BEEVERFORGE_ASKED_SINCE": json.dumps(inp.asked)} if inp.asked else {}),
                    **({"BEEVERFORGE_KEPT_REVIEW": kept} if kept else {})},
-        # a reading that decides a corrected change runs the project's setup and gates too
-        journal=journal, timeout=LAUNCHER_TIMEOUT if inp.first or kept else 1800, run_id=run_id,
+        # a reading that decides a corrected change runs the project's setup and gates too,
+        # and any reading of a project that declares a list of its tests runs its setup
+        journal=journal, run_id=run_id,
+        timeout=(LAUNCHER_TIMEOUT if inp.first or kept or _a_reading_runs_the_setup(project)
+                 else 1800),
     )
+
+
+def _a_reading_runs_the_setup(project) -> bool:
+    """Whether a re-review of this project prepares its checkout before it reads: it does where
+    the project has a list of its tests, its own (`test_inventory`) or the one its stack's preset
+    ships, which is read at the commit under review after the project's `setup:`. THE SAME
+    QUESTION THE RUNNER ASKS (`census.inventory_command`), so the two cannot disagree. Such a box
+    needs the time of a box that runs the setup, not a diff's half hour. A DECLARATION THAT CANNOT
+    BE READ HERE IS TAKEN AS ONE THAT HAS A LIST: the box reads its own checkout and may well find
+    one, and the longer wait cuts nothing short."""
+    try:
+        from beeverforge.loader import load_manifest  # local: the tests' patch seam
+        from beeverforge.policy.census import inventory_command
+
+        return inventory_command(load_manifest(project)) is not None
+    except Exception as exc:  # noqa: BLE001 — said, and the longer wait is taken
+        activity.logger.info("the declaration of %s could not be read before its re-review (%s)",
+                             getattr(project, "name", "?"), str(exc)[:120])
+        return True
 
 
 def _the_declaration_now(project_name: str, pr_url: str) -> str:
@@ -8144,9 +8167,11 @@ async def card_adjusted(inp: AdjustedInput) -> str:
         from beeverforge.product.voice import card_note
 
         project = ProjectRegistry().get(inp.project)
+        # THE CARD QUOTES A PERSON WHOLE: it is what they asked for. The factory's own stays short
+        asked = inp.instruction[:280] if inp.by == THE_TECH_LEAD else inp.instruction
         said = card_note("adjusted_unchanged" if inp.unchanged else "adjusted",
                          who=inp.by or "a person",
-                         why=inp.answer if inp.unchanged else inp.instruction[:280],
+                         why=inp.answer if inp.unchanged else asked,
                          language=getattr(project, "language", None))
         moved = transition(project, inp.issue, CardEvent.ADJUSTED, by=inp.by or "a person",
                            why=inp.instruction[:280],

@@ -296,12 +296,6 @@ def answer_gate(project, card: str, *, answer: str, instruction: str = "", by: s
 # ── the pass, drafted from the conversation (ADR-0054 D1: never from the message alone) ─────────
 
 
-#: The longest instruction a pass takes. THE WORKFLOW CUTS AT THIS NUMBER (`workflow._ADJUST_CHARS`)
-#: and the floor's row refuses past it (`catalog._ADJUST_MAX_CHARS`), so a longer one would reach
-#: the pass shorter than the person confirmed it. Held equal to both by a test.
-INSTRUCTION_LIMIT = 2000
-
-
 @dataclass
 class Sent(WriteResult):
     """A pass that was sent: which one of how many, and whether the card's bar moved with it.

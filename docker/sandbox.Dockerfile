@@ -58,7 +58,8 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
     && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
        > /etc/apt/sources.list.d/github-cli.list \
-    && apt-get update && apt-get install -y --no-install-recommends gh tini procps \
+    && apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends gh tini procps \
     && rm -rf /var/lib/apt/lists/*
 
 # NO BUNDLED `tar` WITH A KNOWN HIGH FLAW THAT HAS A FIX npm CAN USE (#905). The base replaced its

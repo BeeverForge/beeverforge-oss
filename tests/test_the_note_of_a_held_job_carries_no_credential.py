@@ -48,6 +48,7 @@ from beeverforge.runtime.temporal.workflow import (
     _the_park_of_a_job_that_keeps_losing_its_worker,
 )
 from tests.test_causes import _activity_error
+from tests.the_folder_at_rest import files_at_rest
 
 PASSWORD = "Sw0rdfish-for-the-forge"
 HELD_HERE = "correct-horse-battery-staple"
@@ -289,8 +290,7 @@ def deployment(monkeypatch, tmp_path):
 
     def written() -> str:
         try:
-            kept = [p.read_bytes().decode("utf-8", "replace") for p in tmp_path.rglob("*")
-                    if p.is_file()]
+            kept = [p.read_bytes().decode("utf-8", "replace") for p in files_at_rest(tmp_path)]
         except FileNotFoundError:
             # SQLite folded a side file into its database, which may have been read before it did
             return written()

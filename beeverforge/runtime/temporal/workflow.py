@@ -64,7 +64,7 @@ with workflow.unsafe.imports_passed_through():
         nothing_ran_note,
     )
     from beeverforge.contracts.decision import SKIP
-    from beeverforge.contracts.project import ADJUST_PASSES
+    from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS, ADJUST_PASSES
     from beeverforge.contracts.review import not_a_verdict
     from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
@@ -587,10 +587,11 @@ _IT_MOVES_SOON = "the-watch-is-quick-again"
 #: has no marker: it replays its old branch (never a self-heal opened by a pass's head, never the
 #: refusal's reads of the pull request and its head) and keeps its old spacing on the next poll.
 _A_MERGE_NAMES_THE_COMMIT = "a-merge-is-of-the-commit-that-was-checked"
-#: How much of a human's `adjust` instruction reaches the agent (#68). It is free text typed into
-#: a panel, and it lands in an agent's context at the same trust level as the ticket body — so it
-#: is bounded here, at the boundary, rather than trusted to be short.
-_ADJUST_CHARS = 2000
+#: How much of why a job stopped is kept for the card's next job (`KeptWork.stopped_on`).
+_STOPPED_ON_CHARS = 2000
+#: How much of what the factory itself writes for a pass — the Tech Lead's, the base brought in —
+#: reaches the builder. What a person typed has the doors' own bound (`ADJUST_INSTRUCTION_CHARS`).
+_FACTORY_PASS_CHARS = 2000
 #: The patch a run's last gate is asked under, once, whether it hears "not yet" (#448 slice 4). A
 #: run parked there before it existed replays without it — deaf, and saying so.
 _NOT_YET_AT_THE_LAST_GATE = "a-not-yet-at-the-last-gate-is-another-change"
@@ -4337,7 +4338,7 @@ class JobWorkflow:
         """What the card's next job goes on from."""
         params = self._params
         return KeptWork(
-            at=workflow.now().isoformat(), stopped_on=(stop.note or "")[:_ADJUST_CHARS],
+            at=workflow.now().isoformat(), stopped_on=(stop.note or "")[:_STOPPED_ON_CHARS],
             branch=job_branch(params.issue, change=params.change, prefix=params.branch_prefix),
             resume_handle=stop.resume_handle or FROM_THE_FORGE,
             documents=list(stop.documents or self._documents),
@@ -7007,13 +7008,16 @@ class JobWorkflow:
         if gate.get("source") == THE_BASE_MOVED:
             why = A_PASS_AT_THE_MERGE       # its review found nothing: the base was brought in
         before = self._a_pass_may_push(result, why)
+        # A PERSON'S WORDS GO AS LONG AS THE DOORS TAKE THEM; the factory's own keep their cut
+        most = (_FACTORY_PASS_CHARS if (held or {}).get("factory") is True
+                else ADJUST_INSTRUCTION_CHARS)
         passed = await workflow.execute_activity(
             adjust_pr,
             AdjustInput(project=params.project, issue=params.issue, pr_url=pr_url,
                         sandbox=params.sandbox, attempt=self._adjust_passes,
                         done_again=self._done_again,
                         instruction=("" if threads else
-                                     str(gate.get("instruction") or "")[:_ADJUST_CHARS]),
+                                     str(gate.get("instruction") or "")[:most]),
                         source=gate.get("source") or (REVIEW_THREAD if threads else ""), by=who,
                         change=params.change, branch_prefix=params.branch_prefix,
                         correlation_id=params.correlation_id,
@@ -7036,7 +7040,7 @@ class JobWorkflow:
         # the pass's own, when the pass had one to give.
         self._reviewed_again(passed)
         self._an_asked_pass_is_listed(passed, who, asked)
-        wanted = str(gate.get("said") or gate.get("instruction") or "")[:_ADJUST_CHARS]
+        wanted = str(gate.get("said") or gate.get("instruction") or "")[:most]
         if (passed.code_changed is True and not passed.not_pushed and wanted.strip() and not threads
                 and who != THE_TECH_LEAD and (held or {}).get("factory") is not True):
             self._people_asked.append(wanted)
@@ -7062,7 +7066,7 @@ class JobWorkflow:
         # it recorded, and its requester hears nothing new — as before.
         if passed.code_changed is True and workflow.patched("an-adjust-pass-ends-like-the-first"):
             await self._the_pass_is_ready(params, pr_url, who, str(
-                gate.get("said") or gate.get("instruction") or ""), passed)
+                gate.get("said") or gate.get("instruction") or "")[:most], passed)
         # …AND ONE THAT CHANGED NOTHING SAYS SO, WITH WHAT THE BUILDER ANSWERED. It ended in
         # silence: a builder that asked which of two things holds was heard by nobody, and the
         # card went on saying that it was being adjusted. Not a pass of the factory's own, whose
@@ -7072,7 +7076,7 @@ class JobWorkflow:
               and (held or {}).get("factory") is not True and who != THE_TECH_LEAD
               and workflow.patched("a-pass-that-changed-nothing-is-said")):
             await self._the_pass_is_ready(params, pr_url, who, str(
-                gate.get("said") or gate.get("instruction") or ""), passed, unchanged=True)
+                gate.get("said") or gate.get("instruction") or "")[:most], passed, unchanged=True)
         # …AND THE NEW HEAD IS READ AND DECIDED ON (the stop of 2026-12-12)
         if passed.code_changed is True:
             pushed = _the_head_a_pass_pushed(passed)
@@ -7749,7 +7753,7 @@ class JobWorkflow:
                 card_adjusted,
                 AdjustedInput(project=params.project, issue=params.issue, pr_url=pr_url,
                               pass_number=self._adjust_passes, by=who,
-                              instruction=instruction[:_ADJUST_CHARS],
+                              instruction=instruction[:ADJUST_INSTRUCTION_CHARS],
                               changed=list(passed.pass_changed) if said else [],
                               restored=list(passed.pass_restored) if said else [],
                               measured=said or unchanged, unchanged=unchanged,
@@ -8696,7 +8700,7 @@ class JobWorkflow:
                          issue=params.issue, n=self._person_passes, of=params.adjust_passes),
             "pickup")
         workflow.continue_as_new(params.model_copy(update={
-            "another_pass": str(asked.get("instruction") or "")[:_ADJUST_CHARS],
+            "another_pass": str(asked.get("instruction") or "")[:ADJUST_INSTRUCTION_CHARS],
             "passes_spent": self._adjust_passes, "takes_up": None,
             **({"passes_asked": self._person_passes} if self._apart else {}),
             "began": params.began or workflow.info().start_time.isoformat(),

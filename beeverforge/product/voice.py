@@ -6219,6 +6219,8 @@ def card_note(event: str, *, who: str, why: str = "", language: str | None = Non
         return card_close_note(who=who, reason=why, language=language)
     if event == "reopened":
         return card_reopen_note(who=who, language=language)
+    if event == "adjusted" and "\n" in why:     # a request of several lines reads as a quotation
+        why = "\n\n" + _quoted(why)
     said = _pick(_CARD_NOTE_WHY, language).format(why=why) if why else ""
     return _pick(_CARD_NOTE, language)[event].format(
         who=actor(who, language=language), by_who=by_actor(who, language=language), why=said,

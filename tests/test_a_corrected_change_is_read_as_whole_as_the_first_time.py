@@ -195,11 +195,13 @@ def test_the_reading_of_a_correction_names_the_head_it_read_for_the_tech_leads_m
 
 
 def test_a_reading_nobody_told_that_the_change_was_corrected_decides_as_it_did(bed):
-    """The re-review a person asks for: no setup, no gates, nothing left by name."""
+    """The re-review a person asks for: no gates, nothing counted, nothing left by name. The
+    declared list is read, for the tests named for the criteria."""
     bed.write({"rates.py": "R = 3\n"})
     got = bed.read(first="", test_inventory=INVENTORY)
     assert got.left_to_a_person is None and got.validations == []
-    assert not any(INVENTORY in c or c == "true" for c in bed.box.ran)
+    assert got.test_census_before is None and got.test_census_after is None
+    assert any(INVENTORY in c for c in bed.box.ran) and "true" not in bed.box.ran
 
 
 def test_the_gates_are_run_on_this_commit_and_not_taken_from_the_one_before(bed):
@@ -715,6 +717,7 @@ def test_the_commit_first_read_reaches_a_local_box_and_a_remote_one(monkeypatch)
     assert launched["timeout"] > 1800, "the project's gates do not fit in a diff's half hour"
 
     launched.clear()
+    monkeypatch.setattr("beeverforge.loader.load_manifest", lambda project, **kw: Manifest())
     acts._run_review_pass(ReviewPassInput(project="p", issue="9", pr_url=PR, sandbox="x"))
     assert "BEEVERFORGE_FIRST_READ" not in launched["extra_env"] and launched["timeout"] == 1800
     assert "BEEVERFORGE_ASKED_SINCE" not in launched["extra_env"]
@@ -745,6 +748,41 @@ def _boxes(monkeypatch, *, remote: bool, asked: dict, launched: list) -> SimpleN
                         lambda kind: SimpleNamespace(remote=remote))
     monkeypatch.setattr(acts, "_remote_launch", lambda p, s, b, **kw: launched.append(kw))
     return project
+
+
+@pytest.mark.parametrize("declared, more_than_a_diffs", [
+    ("no list", False), ("a list of its tests", True), ("its stack's preset ships one", True),
+    ("two stacks each ship one", False), ("cannot be read", True)])
+def test_a_re_review_that_runs_the_setup_is_given_the_time_of_a_setup(monkeypatch, declared,
+                                                                      more_than_a_diffs):
+    """A re-review of a project that has a list of its tests, its own or the one its stack's preset
+    ships, prepares the checkout first, so its box is waited for as long as a box that runs the
+    setup: the runner and the wait ask the same question. A declaration that cannot be read before
+    the box starts takes the longer wait, which cuts nothing short."""
+    from beeverforge.contracts.manifest import Component
+    from beeverforge.policy import presets
+
+    ships = {"heron": {"test_inventory": "ls spec"}, "wren": {"test_inventory": "ls checks"}}
+    monkeypatch.setattr(presets, "load_preset", lambda stack: ships.get(stack, {}))
+    stacks = {"its stack's preset ships one": ["heron", "plain"],
+              "two stacks each ship one": ["heron", "wren"]}.get(declared, ["plain"])
+
+    def declares(project, **kw):
+        if declared == "cannot be read":
+            raise FileNotFoundError("no checkout of it here")
+        return Manifest(
+            test_inventory="ls tests" if declared == "a list of its tests" else None,
+            components={f"part{n}": Component(path=f"part{n}", stack=stack)
+                        for n, stack in enumerate(stacks)})
+
+    monkeypatch.setattr("beeverforge.loader.load_manifest", declares)
+    launched: list = []
+    _boxes(monkeypatch, remote=True, asked={}, launched=launched)
+
+    acts._run_review_pass(ReviewPassInput(project="p", issue="9", pr_url=PR, sandbox="x"))
+
+    [box] = launched
+    assert (box["timeout"] > 1800) is more_than_a_diffs
 
 
 def test_the_review_that_stands_reaches_a_local_box_and_a_remote_one(monkeypatch):

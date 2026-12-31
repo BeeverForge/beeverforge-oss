@@ -10,6 +10,7 @@ place in the queue, stopping it, withdrawing it, what it waits for.
 
 from __future__ import annotations
 
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 from beeverforge.contracts.refs import ref_label
 from beeverforge.observability.limits import cut
 from beeverforge.roles import handing, outbox
@@ -21,8 +22,6 @@ from beeverforge.roles.tool import (
 )
 
 #: How much of what the person said, and of what the role found, is handed over.
-SAID_MOST = 4000
-FOUND_MOST = 6000
 
 
 def hand_to_the_tech_lead(desk: Desk, what_they_said: str, what_you_found: str = "",
@@ -37,10 +36,11 @@ def hand_to_the_tech_lead(desk: Desk, what_they_said: str, what_you_found: str =
     words = str(what_they_said or "").strip()
     if not words:
         raise Refused("Say what they asked for, in their own words. Nothing was handed over.")
-    if len(words) > SAID_MOST or len(str(what_you_found or "")) > FOUND_MOST:
-        raise Refused(f"Too long: their words at most {SAID_MOST} characters and what you found at "
-                      f"most {FOUND_MOST}. Keep what the Tech Lead cannot find itself. Nothing was "
-                      f"handed over.")
+    found = str(what_you_found or "")
+    if max(len(words), len(found)) > ADJUST_INSTRUCTION_CHARS:
+        raise Refused(f"Too long: their words are {len(words)} characters and what you found "
+                      f"{len(found)}, each at most {ADJUST_INSTRUCTION_CHARS}. Keep what the Tech "
+                      f"Lead cannot find itself. Nothing was handed over.")
     number = int(requirement_number or 0)
     # THE FAULT OF A DELIVERY THAT DID NOT WORK IS ITS REQUESTER'S TO REPORT, whoever may agree
     linked = pt._a_delivery_that_did_not_work(desk, number) if fault else None
