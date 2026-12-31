@@ -1889,6 +1889,52 @@ def _the_sizer_paths(verdicts, ref: str, card) -> list[str]:
     return []
 
 
+#: What the scan already asked the paths of: `(project, card, digest)` → `(cause, detail)`, where
+#: cause is "" when the prediction gave paths, `tried` when it gave none, `predict_failed` or
+#: `predict_timeout`. A card is asked at most once for the same text; a new text is a new digest.
+_PREDICTED: BoundedDict = BoundedDict(2048)
+#: The most cards a scan asks the paths of, each a model call.
+_PREDICTIONS_PER_SCAN = 3
+#: Inside the scan's own budget: the card's pre-flight is the one model call it makes.
+_PREDICTION_SECONDS = 300
+
+
+async def _ask_for_the_paths(project, ref: str) -> None:
+    """Have the sizer predict the paths of card `ref`: the pre-flight door runs, and records the
+    verdict with its `touches` for the card's digest (`ready.before_the_lane`, which never raises
+    and is what the card meets at its start anyway). A door that could not run raises, so the scan
+    holds the card with the cause said."""
+    from beeverforge.runtime import ready
+
+    got = await asyncio.to_thread(ready.before_the_lane, project, ref, by="the scan")
+    if getattr(got, "could_not_run", ""):
+        raise RuntimeError(str(got.could_not_run)[:160])
+
+
+async def _predict_before_holding(project, ref: str, card) -> tuple[str, str]:
+    """`(cause, detail)` of asking for `card`'s paths, once per text: "" when it has paths now.
+    NEVER RAISES — a prediction that fails or times out is a cause, and starts nothing."""
+    from beeverforge.runtime import endings
+
+    try:
+        key = (project.name, canonical_ref(ref), endings.digest(card))
+    except Exception as exc:  # noqa: BLE001 — a text that cannot be digested is not asked
+        return "predict_failed", str(exc)[:120]
+    if key in _PREDICTED:
+        return _PREDICTED[key]
+    try:
+        await asyncio.wait_for(_ask_for_the_paths(project, ref), timeout=_PREDICTION_SECONDS)
+        got = ("", "")
+    except TimeoutError as exc:
+        got = ("predict_timeout", str(exc)[:120])
+    except Exception as exc:  # noqa: BLE001 — the cause is said on the hold, nothing starts
+        activity.logger.warning("BEEVERFORGE_PREDICT_FAILED #%s: its paths could not be predicted "
+                                "(%s) — it stays held", str(ref).lstrip("#"), str(exc)[:120])
+        got = ("predict_failed", str(exc)[:120])
+    _PREDICTED[key] = got
+    return got
+
+
 async def _the_paths_running_cards_changed(project, running: list[str], cards: dict[str, object]
         ) -> tuple[dict[str, list[str] | None], dict[str, tuple[str, str]]]:
     """`(changed, causes)` (#1304): for each running card with a card, the files its branch has
@@ -9873,34 +9919,47 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                    and not _areas.has_its_own_areas(cards[ref])]
     verdicts = await _the_recorded_verdicts(project, record_refs)
     predictions: dict[str, object] = {}
+    from beeverforge.runtime import endings as _endings
     from beeverforge.runtime import hot_paths as _hot
-    for ref in all_refs:
+
+    def predict(ref: str, verdicts) -> object:
         card = cards.get(ref)
         if card is None:
-            predictions[ref] = None
-            continue
+            return None
         if _areas.has_its_own_areas(card):
-            predictions[ref] = _areas.prediction_of(card, its_map[ref])
-            continue
+            return _areas.prediction_of(card, its_map[ref])
         if verdicts is None:
-            predictions[ref] = _areas.Prediction(
+            return _areas.Prediction(
                 "unknown", cause="record",
                 detail="the record of its predicted paths could not be read")
-            continue
         sizer = _the_sizer_paths(verdicts, ref, card)
         if ref in theirs:
             running_changed = changed.get(ref)
             changed_unread = None
             if ref in changed_needed and running_changed is None:
                 changed_unread = changed_causes.get(ref, ("forge", ""))
-            predictions[ref] = _areas.prediction_of(
+            got = _areas.prediction_of(
                 card, its_map[ref], sizer_paths=sizer, changed=running_changed,
                 changed_unread=changed_unread, derived=derived)
         else:
-            predictions[ref] = _areas.prediction_of(card, its_map[ref], sizer_paths=sizer,
-                                                    derived=derived)
+            got = _areas.prediction_of(card, its_map[ref], sizer_paths=sizer, derived=derived)
+            if got.kind == "unknown" and not got.cause:
+                # ASKED BEFORE FOR THIS TEXT, and nothing came of it: the hold says so
+                try:
+                    tried = _PREDICTED.get((project.name, canonical_ref(ref),
+                                            _endings.digest(card)))
+                except Exception:  # noqa: BLE001 — a digest unread is a card not asked
+                    tried = None
+                if tried and tried[0]:
+                    got = _areas.Prediction("unknown", cause=tried[0], detail=tried[1])
+                elif tried:
+                    got = _areas.Prediction("unknown", cause="tried")
         if hot:
-            predictions[ref] = _hot.touching(predictions[ref], hot, derived=derived)
+            got = _hot.touching(got, hot, derived=derived)
+        return got
+
+    for ref in all_refs:
+        predictions[ref] = predict(ref, verdicts)
     serials: dict[str, list[str] | None] | None = None
     causes: dict[str, tuple[str, str]] = {}
     if globs and not refused:
@@ -9908,10 +9967,37 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
             globs, area_map or {}, [ref for ref in admitted if its_map[ref] is not None],
             [ref for ref in theirs if its_map[ref] is not None], cards, changed, changed_causes)
         serials = {**{ref: [] for ref in all_refs if its_map[ref] is None}, **serials}
-    kept, held = overlap.decide(admitted, theirs, predictions, depends_on=depends, serials=serials,
-                                serial_cause=causes, serial_refused=refused or None,
-                                repositories=homes)
+    def decide():
+        return overlap.decide(admitted, theirs, predictions, depends_on=depends, serials=serials,
+                              serial_cause=causes, serial_refused=refused or None,
+                              repositories=homes)
+
+    kept, held = decide()
     room = max(0, int(lane) - len(running))
+    # A CARD HELD ONLY FOR HAVING NO PREDICTED PATH, WITH A PLACE FREE: its paths are asked for
+    # (once per text) before it is held again, and it is compared by them. Never on a guess: a
+    # prediction that gave nothing, failed or timed out leaves it held with that said.
+    if len(kept) < room and verdicts is not None:
+        asked = 0
+        for ref, hold in list(held.items()):
+            mine = predictions.get(ref)
+            if (asked >= _PREDICTIONS_PER_SCAN or len(kept) >= room
+                    or hold.area != overlap.UNKNOWN or hold.cause or hold.behind in (None, "")
+                    or getattr(mine, "kind", "") != "unknown" or getattr(mine, "cause", "")
+                    or ref not in record_refs or ref in theirs):
+                continue
+            ahead = predictions.get(hold.behind)
+            if getattr(ahead, "kind", "unknown") in ("unknown", "unread"):
+                continue          # the card ahead is the one nobody can compare with
+            asked += 1
+            cause, detail = await _predict_before_holding(project, ref, cards[ref])
+            fresh = await _the_recorded_verdicts(project, [ref])
+            if fresh is not None:
+                verdicts.update(fresh)
+            predictions[ref] = predict(ref, verdicts)
+            if cause and getattr(predictions[ref], "kind", "") == "unknown":
+                predictions[ref] = _areas.Prediction("unknown", cause=cause, detail=detail)
+            kept, held = decide()
     lane_idle = len(kept) < room
     if hot:
         hot_set = set(hot)
