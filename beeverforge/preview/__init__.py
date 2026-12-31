@@ -264,6 +264,41 @@ def reach() -> str:
     return (os.environ.get("BEEVERFORGE_PREVIEW_REACH") or "").strip().lower() or NETWORK
 
 
+#: The range the product recommends for `BEEVERFORGE_PREVIEW_PORTS`: below 32768, where Linux
+#: starts taking the ports of outgoing connections from (`net.ipv4.ip_local_port_range`), so no
+#: open connection can be holding a preview's port.
+RECOMMENDED_PORTS = "28000-28999"
+LOCAL_PORT_RANGE_FILE = "/proc/sys/net/ipv4/ip_local_port_range"
+
+
+def local_port_range(path: str = "") -> tuple[int, int] | None:
+    """The range this machine gives outgoing connections, or None when it cannot be read (not
+    Linux, or the file is unreadable): unknown is never reported as an overlap."""
+    try:
+        with open(path or LOCAL_PORT_RANGE_FILE, encoding="utf-8") as fh:
+            lo, hi = fh.read().split()[:2]
+        return int(lo), int(hi)
+    except (OSError, ValueError) as exc:
+        log.info("this machine's range for outgoing connections could not be read (%s)", exc)
+        return None
+
+
+def ports_overlap(span: tuple[int, int], other: tuple[int, int]) -> bool:
+    return span[0] <= other[1] and other[0] <= span[1]
+
+
+def ports_outside(local: tuple[int, int]) -> str:
+    """A range for `BEEVERFORGE_PREVIEW_PORTS` that a machine giving `local` to outgoing connections
+    does not take from: the recommended one, or as many ports just below `local`, or just above it.
+    Empty when `local` leaves none of them between 1024 and 65535."""
+    recommended = tuple(int(port) for port in RECOMMENDED_PORTS.split("-"))
+    below, above = (local[0] // 1000 - 1) * 1000, (local[1] // 1000 + 1) * 1000
+    for lo, hi in (recommended, (below, below + 999), (above, above + 999)):
+        if 1024 <= lo and hi <= 65535 and not ports_overlap((lo, hi), local):
+            return f"{lo}-{hi}"
+    return ""
+
+
 def ports() -> tuple[int, int] | None:
     """`BEEVERFORGE_PREVIEW_PORTS=lo-hi` — the loopback ports previews may be published on — or
     None when it is not set as one."""

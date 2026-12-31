@@ -216,6 +216,8 @@ class PreviewState:
     internet: bool | None = None
     loopback: bool | None = None
     unmeasured: str = ""
+    #: this machine's range for outgoing connections (None: not readable here)
+    local_ports: tuple[int, int] | None = None
 
 
 @dataclass
@@ -1133,6 +1135,11 @@ def _preview_findings(p: Probes) -> list[Finding]:
     return out
 
 
+def _preview_span(text: str) -> tuple[int, int] | None:
+    m = re.fullmatch(r"\s*(\d{2,5})\s*-\s*(\d{2,5})\s*", text or "")
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
 def _loopback_findings(state: PreviewState) -> list[Finding]:
     """What a person opted into by reaching previews on this machine's loopback (§7.2), SAID every
     time `doctor` runs rather than once in a file: who can open a preview without the key, what a
@@ -1154,6 +1161,19 @@ def _loopback_findings(state: PreviewState) -> list[Finding]:
                     f"is not sent to it), so Safari needs a line in /etc/hosts for each card you "
                     f"open: `{line}`")
         out.append(Finding("preview_safari", True, said))
+    from beeverforge import preview as pv
+
+    span = _preview_span(state.ports)
+    if span and state.local_ports and pv.ports_overlap(span, state.local_ports):
+        lo, hi = state.local_ports
+        free = pv.ports_outside(state.local_ports)
+        remedy = (f"set BEEVERFORGE_PREVIEW_PORTS={free}, which does not" if free else
+                  f"it leaves no range free for them: narrow net.ipv4.ip_local_port_range so that "
+                  f"it leaves out {pv.RECOMMENDED_PORTS}, and give previews that range")
+        out.append(Finding(
+            "preview_ports", True,
+            f"the preview ports {state.ports} overlap {lo}-{hi}, which this machine gives to "
+            f"outgoing connections, so a preview sometimes cannot bind its port; {remedy}"))
     out.append(Finding(
         "preview_keyless", True,
         f"a preview's services are published on 127.0.0.1, ports {state.ports or '(none set)'}: "
@@ -4310,6 +4330,7 @@ def probes_for(project) -> Probes:
         services = expose or ["<service>"]
         state.reach, state.domain = pv.LOOPBACK, pv.domain()
         state.ports = (os.environ.get("BEEVERFORGE_PREVIEW_PORTS") or "").strip()
+        state.local_ports = pv.local_port_range()
         state.hosts = [pv.host_label(project.name, "<card>", s) for s in services]
         if state.domain == "localhost" or state.domain.endswith(".localhost"):
             state.sample = f"{pv.host_label(project.name, '1', expose[0] if expose else 'web')}" \

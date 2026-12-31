@@ -955,10 +955,10 @@ def test_the_budget_is_the_operators(tmp_path, policy, said):
 def test_loopback_reach_publishes_exposed_services_on_127_0_0_1_only(tmp_path):
     wd = _workdir(tmp_path, "s1")
     plan = _ok(_plan(_canonical("s1", wd), S1_CFG, _layout(wd, _diff("s1")), reach="loopback",
-                     loopback_range=(42000, 42999)))
+                     loopback_range=(28000, 28999)))
     assert set(plan.loopback_ports) == {"web", "api"}
     for name, port in plan.loopback_ports.items():
-        assert 42000 <= port <= 42999
+        assert 28000 <= port <= 28999
         assert plan.doc["services"][name]["ports"] == [
             {"target": S1_CFG.expose[name], "published": str(port), "host_ip": "127.0.0.1",
              "protocol": "tcp"}]

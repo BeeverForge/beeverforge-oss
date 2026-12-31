@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import pathlib
 import re
+import subprocess
 
 import pytest
 import yaml
@@ -101,7 +102,7 @@ def test_one_machine_runs_none_and_writes_the_opt_in_commented():
     assert rows["BEEVERFORGE_PREVIEW_RUNTIME"] == "none"
     assert rows["BEEVERFORGE_PREVIEW_SECRET"] == "K3Y", "the key was left for somebody to fill"
     for line in ("# BEEVERFORGE_PREVIEW_RUNTIME=compose", "# BEEVERFORGE_PREVIEW_REACH=loopback",
-                 "# BEEVERFORGE_PREVIEW_PORTS=42000-42999",
+                 "# BEEVERFORGE_PREVIEW_PORTS=28000-28999",
                  "# BEEVERFORGE_PREVIEW_DOMAIN=preview.localhost"):
         assert line in out.text
     assert len(out.remaining) == 1, "a preview added a to-do to the one-machine install"
@@ -240,7 +241,7 @@ def test_preflight_refuses_a_loopback_reach_with_no_ports():
                            "BEEVERFORGE_PREVIEW_REACH": "loopback"}).ok
     assert _preflight({"BEEVERFORGE_PREVIEW_RUNTIME": "compose",
                        "BEEVERFORGE_PREVIEW_REACH": "loopback",
-                       "BEEVERFORGE_PREVIEW_PORTS": "42000-42999"}).ok
+                       "BEEVERFORGE_PREVIEW_PORTS": "28000-28999"}).ok
 
 
 # ── the two doors ────────────────────────────────────────────────────────────────────────────────
@@ -304,3 +305,118 @@ def test_login_reads_the_password_from_stdin_and_never_echoes_it(monkeypatch):
     assert result.exit_code == 0, result.output
     assert seen == {"registry": "ghcr.io", "username": "bot", "password": "t0ken-v4lue"}
     assert "t0ken-v4lue" not in result.output
+
+
+# ── the ports are not the ones Linux gives to outgoing connections ───────────────────────────────
+
+LINUX_DEFAULT = (32768, 60999)
+
+
+def _places_naming_a_range():
+    """Every tracked text file that mentions the ports setting, and each range written in it."""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    names = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True,
+                           check=True).stdout.split()
+    span = re.compile(r"(?<![\d.-])(\d{4,5})-(\d{4,5})(?![\d-])")
+    for f in names:
+        path = root / f
+        if f.startswith(("tests/", "changes/")) or path.suffix in {".pyc", ".png", ".ico"}:
+            continue
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        if "PREVIEW_PORTS" not in text:
+            continue
+        for m in span.finditer(text):
+            lo, hi = int(m.group(1)), int(m.group(2))
+            if 1024 <= lo < hi <= 65535 and (lo, hi) != LINUX_DEFAULT:
+                yield f, (lo, hi)
+
+
+@pytest.mark.whole_tree
+def test_every_range_the_product_recommends_lies_outside_what_linux_gives_connections():
+    found = list(_places_naming_a_range())
+    assert len(found) >= 5, found
+    assert ".env.compose.example" in {f for f, _ in found}, found
+    lo, hi = (int(x) for x in preview.RECOMMENDED_PORTS.split("-"))
+    found.append(("preview.RECOMMENDED_PORTS", (lo, hi)))
+    for where, span in found:
+        assert not preview.ports_overlap(span, LINUX_DEFAULT), f"{where} names {span}"
+
+
+def _loopback_state(ports, local):
+    return doctor.PreviewState(kind="compose", reach="loopback", ports=ports, domain="x.test",
+                               local_ports=local)
+
+
+def test_the_doctor_says_when_the_ports_overlap_the_machines_own_range_and_names_another():
+    report = _report(_loopback_state("42000-42999", LINUX_DEFAULT))
+    said = next(f for f in report.findings if f.check == "preview_ports")
+    assert "42000-42999" in said.message and "32768-60999" in said.message
+    assert preview.RECOMMENDED_PORTS in said.message and said.message.count(".") <= 1
+
+
+@pytest.mark.parametrize("ports", ["42000-42999", preview.RECOMMENDED_PORTS])
+@pytest.mark.parametrize("local", [(15000, 61000), (1024, 60000), (28500, 60999)])
+def test_the_doctor_names_a_range_outside_this_machines_own_wherever_that_lies(ports, local):
+    said = next(f for f in _report(_loopback_state(ports, local)).findings
+                if f.check == "preview_ports").message
+    lo, hi = map(int, re.search(r"BEEVERFORGE_PREVIEW_PORTS=(\d+)-(\d+)", said).groups())
+
+    assert not preview.ports_overlap((lo, hi), local), said
+    assert 1024 <= lo and hi <= 65535 and hi - lo == 999, said
+
+
+def test_the_doctor_names_no_range_when_this_machine_leaves_none():
+    said = next(f for f in _report(_loopback_state("42000-42999", (1024, 65535))).findings
+                if f.check == "preview_ports").message
+
+    assert "BEEVERFORGE_PREVIEW_PORTS=" not in said
+    assert "net.ipv4.ip_local_port_range" in said and preview.RECOMMENDED_PORTS in said
+
+
+def test_the_range_of_this_machine_is_read_from_the_kernels_file(tmp_path):
+    held = tmp_path / "ip_local_port_range"
+    held.write_text("15000\t61000\n")
+    assert preview.local_port_range(str(held)) == (15000, 61000)
+
+    for unread in ("", "15000", "low high"):
+        held.write_text(unread)
+        assert preview.local_port_range(str(held)) is None
+    assert preview.local_port_range(str(tmp_path / "absent")) is None
+
+
+def test_the_doctor_that_runs_here_reads_this_machines_range(tmp_path, monkeypatch):
+    from beeverforge.contracts.project import Project
+
+    held = tmp_path / "ip_local_port_range"
+    held.write_text("42500\t43000\n")
+    monkeypatch.setattr(preview, "LOCAL_PORT_RANGE_FILE", str(held))
+    monkeypatch.setenv("BEEVERFORGE_PREVIEW_RUNTIME", "compose")
+    monkeypatch.setenv("BEEVERFORGE_PREVIEW_REACH", "loopback")
+    monkeypatch.setenv("BEEVERFORGE_PREVIEW_PORTS", "42000-42999")
+    monkeypatch.setattr("beeverforge.adapters.preview.compose.ComposeRuntime.prerequisites",
+                        lambda self: ["no daemon here"])
+    monkeypatch.setattr("beeverforge.adapters.preview.compose.legacy_network_present",
+                        lambda: False)
+    project = Project(name="acme", repo_path=str(tmp_path))
+
+    assert doctor.probes_for(project).preview().local_ports == (42500, 43000)
+
+
+def test_the_doctor_is_silent_when_the_ports_are_outside_or_the_range_is_unknown():
+    for state in (_loopback_state("28000-28999", LINUX_DEFAULT),
+                  _loopback_state("42000-42999", None)):
+        assert not [f for f in _report(state).findings if f.check == "preview_ports"]
+
+
+def test_a_deployment_that_set_42000_42999_keeps_working(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PREVIEW_PORTS", "42000-42999")
+    assert preview.ports() == (42000, 42999)
+    assert 42000 <= preview.loopback_port("web-1-acme", preview.ports()) <= 42999
+    assert _preflight({"BEEVERFORGE_PREVIEW_RUNTIME": "compose",
+                       "BEEVERFORGE_PREVIEW_REACH": "loopback",
+                       "BEEVERFORGE_PREVIEW_PORTS": "42000-42999"}).ok
+    report = _report(_loopback_state("42000-42999", LINUX_DEFAULT))
+    assert all(f.ok for f in report.findings if f.check.startswith("preview"))

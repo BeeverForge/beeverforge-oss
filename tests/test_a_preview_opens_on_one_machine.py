@@ -43,7 +43,7 @@ ROOT =Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "preview" / "s1" / "tree"
 PR = "https://forge.local/acme/pull/12"
 BRANCH = "beeverforge/12"
-SPAN = (42000, 42999)
+SPAN = (28000, 28999)
 #: The base images S1 builds from or pulls — removed afterwards only if this run brought them.
 BASES = ("node:20-slim", "python:3.12-slim", "postgres:16")
 
