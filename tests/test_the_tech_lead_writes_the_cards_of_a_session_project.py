@@ -978,6 +978,35 @@ def test_a_conversation_longer_than_the_budget_is_handed_with_a_line_saying_what
     assert breakdown.PASSAGE_CHARS == 3500
 
 
+def _passage_after_its_mark(message: str) -> tuple[int, str]:
+    """How many characters the line says were left out, and the text handed after that line."""
+    mark, _, rest = message.partition("[Left out, the earlier part: the first ")[2].partition("\n")
+    return int(mark.split()[0]), rest
+
+
+def test_a_cut_conversation_starts_at_a_line_and_the_line_says_what_was_really_left_out(world):
+    for number in range(12):
+        world.session.wrote(f"word-{number:03d} " + "x" * 700, conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    left_out, handed = _passage_after_its_mark(world.lead.runs[0].message)
+    lines = [line for line in handed.splitlines() if "word-" in line]
+    assert handed.startswith("[20") and lines[-1].endswith("word-011 " + "x" * 700)
+    first = int(lines[0].partition("word-")[2][:3])
+    assert [int(line.partition("word-")[2][:3]) for line in lines] == list(range(first, 12))
+    assert left_out == first * (len(lines[0]) + 1), "the line says another number than was cut"
+
+
+def test_one_long_line_is_cut_inside_it_and_a_short_answer_after_it_does_not_replace_it(world):
+    """The next line's start is taken when it is near. Where it is far, taking it would drop most
+    of what there is room for: the long line is cut inside it instead."""
+    world.session.wrote("a" * 9000 + " THE-END-OF-THE-LONG-LINE", conversation="room-finance")
+    world.session.wrote("yes", conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    left_out, handed = _passage_after_its_mark(world.lead.runs[0].message)
+    assert "a" * 3000 in handed and "THE-END-OF-THE-LONG-LINE" in handed and ": yes" in handed
+    assert left_out > 5000
+
+
 def test_a_conversation_that_fits_is_handed_whole_with_no_line_of_the_kind(world):
     world.session.wrote("short words", conversation="room-finance")
     world.run(writes(card()), conversation="room-finance", room="room-finance")
