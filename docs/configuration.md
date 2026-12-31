@@ -902,8 +902,12 @@ card's predicted paths, a running card's changed paths and the hot paths a card 
 hot or not.
 
 Two cards that both touch a serial path never run together, whatever their areas; the second waits
-behind the first through the same hold, and starts by itself once the first card's pull request is
-merged or closed. A card touches a serial path when some file falls under both the serial path and
+behind the first through the same hold, and starts by itself once the first no longer holds a place
+in a lane. Where the first card merges by itself, that is when its pull request is merged or closed.
+Where its merge is a person's, that is when it starts to wait for that person, with its pull request
+still open: a card that waits for a person holds no place and holds no card back
+([ADR-0065](adr/0065-a-card-that-waits-for-a-person-holds-no-place.md)). A card
+touches a serial path when some file falls under both the serial path and
 a path its text names, one of its areas, or a file of its pull request (the forge's own list, for a
 card that is running), whichever of the two is wider: an area `app/**` touches the serial path
 `app/composition.py`, and a card that names the folder `migrations/` touches
@@ -912,6 +916,19 @@ sizer recorded; a card whose areas were only read from its own text is judged by
 text names. The board shows the waiting card with one sentence naming the other card and the path;
 the card's record (`card_transition`, events `held_behind` and `hold_lifted`) holds the same, once
 when the wait began and once when it ended, with `behind` and `paths` in its facts.
+
+**Two cards that must merge in order.** Serial paths keep two cards from being built at the same
+time; they do not make the second wait for the first one's merge where that merge is a person's. If
+card B must start only after card A is merged, declare it on card B:
+
+```yaml
+depends_on: ["#134"]
+```
+
+`depends_on` holds a card at pickup until every card it names is delivered, whatever the number of
+lanes (see `depends_on` in the operations guide). ADR-0065 names this under "What it costs": a card
+can be built on a base that misses a change still waiting for its merge, and the remedy is to
+declare the dependency.
 
 **When it cannot be read.** A glob the manifest cannot take (absolute, with `..`, with a `[` it
 never closes, not a string) does not stop the manifest from loading, and it does not mean "no
@@ -923,8 +940,9 @@ and in the log. Nothing is parked. A manifest that cannot be read at all leaves 
 areas alone, as before.
 
 **How to turn it off.** Serial paths are part of the overlap hold: `hold_overlap: false` in the
-project's registry entry turns them off with it, and with one lane they have no effect. A manifest
-without `serial_paths:` behaves exactly as the hold did before.
+project's registry entry turns them off with it, and with one lane they have no effect: the hold
+compares a new card with the cards that hold a place in a lane, and with one lane only one card
+does. A manifest without `serial_paths:` behaves exactly as the hold did before.
 
 **What the hold did, measured from the card's record.** Every wait for a lane is a lifecycle
 record with its cause (`overlap` or `lane_full`) and the card it waited behind, plus the paths that
