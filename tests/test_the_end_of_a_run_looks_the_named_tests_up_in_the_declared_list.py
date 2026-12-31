@@ -16,6 +16,7 @@ import pytest
 import test_a_merge_held_by_what_the_factory_computed_is_decided_again as beds
 
 from beeverforge.contracts import AgentRunResult, JobState
+from beeverforge.observability.events import InMemoryEventSink
 from beeverforge.orchestrator.merge_policy import hold_of, plan_of
 from beeverforge.review.plan import NAMED_NOT_RUN, TESTS_UNREAD
 from tests import the_git_bed
@@ -94,6 +95,7 @@ class MendsTheSetup(beds.Builder):
 def _job(project, builder=None, **given):
     """One attempt of the card's job, as `(runner, result)`."""
     runner = project.runner()
+    runner.events = InMemoryEventSink()
     if builder is not None:
         runner.agent = builder
     runner.forge.pr_for_head = lambda head, repo="": ""
@@ -120,6 +122,12 @@ def _seen(project, result) -> tuple:
 
 def _held_as_not_run(project) -> tuple:
     return ([(project.shape.named, True, False)], ((0, NAMED_NOT_RUN),), False, "not-proven")
+
+
+def _warned_of_the_list(runner) -> int:
+    """How many times the card was told that the project's list of its tests could not be read."""
+    return sum(1 for e in runner.events.events
+               if e.kind == "warning" and "list of its tests could not be read" in e.message)
 
 
 def _held_as_unread(project) -> tuple:
@@ -165,6 +173,7 @@ def test_a_list_that_fails_on_the_base_is_read_at_the_end_and_holds_the_merge(pr
     assert _runs_of_the_list(project) == 2, "the baseline, which failed, and the end"
     assert (result.test_census_before, result.test_census_after) == (None, None)
     assert _seen(project, result) == _held_as_not_run(project)
+    assert _warned_of_the_list(runner) == 0, "a list that was read is no warning"
 
 
 def test_an_unreadable_list_with_no_count_from_the_start_leaves_the_merge_to_a_person(project):
@@ -177,6 +186,7 @@ def test_an_unreadable_list_with_no_count_from_the_start_leaves_the_merge_to_a_p
     assert (result.test_census_before, result.test_census_after) == (None, None), \
         "no count is made up for a run that never had one"
     assert _seen(project, result) == _held_as_unread(project)
+    assert _warned_of_the_list(runner) == 1, "the card is told why, once"
 
 
 def test_an_unreadable_list_after_a_count_from_the_start_leaves_the_merge_to_a_person(project):
@@ -190,6 +200,7 @@ def test_an_unreadable_list_after_a_count_from_the_start_leaves_the_merge_to_a_p
     assert result.test_census_before == 1 and result.test_census_after is None
     # the count that could not be taken holds too; the criterion's proof is what is named first
     assert _seen(project, result) == _held_as_unread(project)
+    assert _warned_of_the_list(runner) == 1, "the card is told why, once"
 
 
 def test_a_run_from_a_persons_commits_reads_the_list_and_holds_the_merge(project, tmp_path):
