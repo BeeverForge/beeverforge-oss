@@ -307,7 +307,7 @@ def test_login_reads_the_password_from_stdin_and_never_echoes_it(monkeypatch):
     assert "t0ken-v4lue" not in result.output
 
 
-# ── the ports are not the ones Linux gives to outgoing connections (BOSS-87) ─────────────────────
+# ── the ports are not the ones Linux gives to outgoing connections ───────────────────────────────
 
 LINUX_DEFAULT = (32768, 60999)
 
@@ -334,6 +334,7 @@ def _places_naming_a_range():
                 yield f, (lo, hi)
 
 
+@pytest.mark.whole_tree
 def test_every_range_the_product_recommends_lies_outside_what_linux_gives_connections():
     found = list(_places_naming_a_range())
     assert len(found) >= 5, found
@@ -354,6 +355,54 @@ def test_the_doctor_says_when_the_ports_overlap_the_machines_own_range_and_names
     said = next(f for f in report.findings if f.check == "preview_ports")
     assert "42000-42999" in said.message and "32768-60999" in said.message
     assert preview.RECOMMENDED_PORTS in said.message and said.message.count(".") <= 1
+
+
+@pytest.mark.parametrize("ports", ["42000-42999", preview.RECOMMENDED_PORTS])
+@pytest.mark.parametrize("local", [(15000, 61000), (1024, 60000), (28500, 60999)])
+def test_the_doctor_names_a_range_outside_this_machines_own_wherever_that_lies(ports, local):
+    said = next(f for f in _report(_loopback_state(ports, local)).findings
+                if f.check == "preview_ports").message
+    lo, hi = map(int, re.search(r"BEEVERFORGE_PREVIEW_PORTS=(\d+)-(\d+)", said).groups())
+
+    assert not preview.ports_overlap((lo, hi), local), said
+    assert 1024 <= lo and hi <= 65535 and hi - lo == 999, said
+
+
+def test_the_doctor_names_no_range_when_this_machine_leaves_none():
+    said = next(f for f in _report(_loopback_state("42000-42999", (1024, 65535))).findings
+                if f.check == "preview_ports").message
+
+    assert "BEEVERFORGE_PREVIEW_PORTS=" not in said
+    assert "net.ipv4.ip_local_port_range" in said and preview.RECOMMENDED_PORTS in said
+
+
+def test_the_range_of_this_machine_is_read_from_the_kernels_file(tmp_path):
+    held = tmp_path / "ip_local_port_range"
+    held.write_text("15000\t61000\n")
+    assert preview.local_port_range(str(held)) == (15000, 61000)
+
+    for unread in ("", "15000", "low high"):
+        held.write_text(unread)
+        assert preview.local_port_range(str(held)) is None
+    assert preview.local_port_range(str(tmp_path / "absent")) is None
+
+
+def test_the_doctor_that_runs_here_reads_this_machines_range(tmp_path, monkeypatch):
+    from beeverforge.contracts.project import Project
+
+    held = tmp_path / "ip_local_port_range"
+    held.write_text("42500\t43000\n")
+    monkeypatch.setattr(preview, "LOCAL_PORT_RANGE_FILE", str(held))
+    monkeypatch.setenv("BEEVERFORGE_PREVIEW_RUNTIME", "compose")
+    monkeypatch.setenv("BEEVERFORGE_PREVIEW_REACH", "loopback")
+    monkeypatch.setenv("BEEVERFORGE_PREVIEW_PORTS", "42000-42999")
+    monkeypatch.setattr("beeverforge.adapters.preview.compose.ComposeRuntime.prerequisites",
+                        lambda self: ["no daemon here"])
+    monkeypatch.setattr("beeverforge.adapters.preview.compose.legacy_network_present",
+                        lambda: False)
+    project = Project(name="acme", repo_path=str(tmp_path))
+
+    assert doctor.probes_for(project).preview().local_ports == (42500, 43000)
 
 
 def test_the_doctor_is_silent_when_the_ports_are_outside_or_the_range_is_unknown():
