@@ -505,9 +505,6 @@ def _an_attempt_past_its_limit(exc: BaseException, params: JobParams) -> RunResu
 _RETRY = RetryPolicy(maximum_attempts=4, initial_interval=timedelta(seconds=2))
 _THREE = RetryPolicy(maximum_attempts=3)
 _TWICE = RetryPolicy(maximum_attempts=2)
-#: A look the next round of a watch takes again anyway: tried again at once, it would only hold up
-#: what the round does after it.
-_ONCE = RetryPolicy(maximum_attempts=1)
 # The Fargate job is idempotent by job tag (a retry re-attaches to the running task or
 # reconciles a finished one), so it CAN retry — recovering from a dead/expired worker.
 _RETRY_REATTACHING = RetryPolicy(maximum_attempts=5, initial_interval=timedelta(seconds=10))
@@ -8542,7 +8539,7 @@ class JobWorkflow:
                 a_commit_from_outside,
                 WhoseCommitsInput(project=params.project, pr_url=pr_url, first_read=read,
                                   known=list(self._pushed_heads)),
-                start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=AGAIN)
         except ActivityError as exc:
             workflow.logger.warning("#%s: whether a person pushed onto %s could not be told (%s)",
                                     params.issue, pr_url, describe(exc, limit=200))

@@ -148,13 +148,11 @@ GREEN = CiDecision(verdict="success", verified_on_the_forge=True)
 _ASKED: list[WhoseCommitsInput] = []
 _SAYS: list[WhoActsInput] = []
 _ANSWER: list = [None]
-_TRIES: list[int] = []
 
 
 @activity.defn(name="a_commit_from_outside")
 async def mock_outside(inp: WhoseCommitsInput) -> OutsideCommit | None:
     _ASKED.append(inp)
-    _TRIES.append(activity.info().attempt)
     said = _ANSWER[0]
     if isinstance(said, Exception):
         raise said
@@ -186,7 +184,7 @@ PERSON = OutsideCommit(commit=THEIRS, author="Jane Human <jane@example.com>")
 def _a_card_a_person_decides():
     head._fresh.__wrapped__()
     after._ours.__wrapped__()
-    _ASKED.clear(), _SAYS.clear(), _TRIES.clear()
+    _ASKED.clear(), _SAYS.clear()
     _ANSWER[0] = None
     gate._CI[0], gate._MSTATE[0], head._AUTO[0] = GREEN, "blocked", False
     after._FIRST.update(read_commit=READ_AT, read_at=READ_AT)
@@ -245,7 +243,6 @@ async def test_a_lookup_that_failed_is_logged_writes_nothing_and_the_watch_goes_
         h = await after._start_with(env)
         await _rounds(env)
         assert len(_ASKED) > 1                   # asked again at each round: the watch went on
-        assert set(_TRIES) == {1}                # and once in a round, which it does not hold up
         assert _SAYS == [] and not (await h.query(JobWorkflow.verdict)).get("stale")
         _ANSWER[0] = PERSON                      # and the next lookup that works is heard
         await after._the_clock_runs(env, lambda: _SAYS)
