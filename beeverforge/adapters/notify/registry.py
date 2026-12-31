@@ -306,11 +306,13 @@ def build_notifier(project=None):
     return _declared_fallback(project) or built
 
 
-def operators_notifier(project=None):
-    """The notifier a deployment named for its operators (`OPERATORS_ENV`), or None when it named
-    none, named the panel, or named a row that cannot post — each of the last two with one WARNING
-    naming what it lacked. Never raises: the inbox and the log hold the notice whatever this
-    answers."""
+def operators_notifier():
+    """The notifier a deployment named for its operators (`OPERATORS_ENV`). None, and nothing said,
+    when it named none or the panel; None with a WARNING when it named a kind nobody installed or a
+    row that cannot post, naming what it lacks. ONE CHANNEL FOR THE DEPLOYMENT: the row is asked
+    for no project, so one that posts only to a project's own channel answers that it cannot post
+    rather than telling that project's people. Never raises: the inbox and the log hold the notice
+    whatever this answers."""
     kind = (os.environ.get(OPERATORS_ENV) or "").strip().lower()
     if not kind or kind == "panel":
         return None
@@ -320,7 +322,7 @@ def operators_notifier(project=None):
                     "are told in the inbox only", OPERATORS_ENV, kind,
                     ", ".join(plugins.known(AXIS, NOTIFIERS)), plugins.install_hint(AXIS, kind))
         return None
-    answer = _row_answer(kind, project, builder)
+    answer = _row_answer(kind, None, builder)
     if isinstance(answer, CannotPost):
         log.warning("%s names %r, but that notifier cannot post — missing %s; the operators are "
                     "told in the inbox only", OPERATORS_ENV, kind, _lacked(answer))
