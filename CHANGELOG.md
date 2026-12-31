@@ -7,6 +7,58 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.4.6 (2026-12-31)
+
+### Fixes
+
+- On GitHub, a job can now release its card when GitHub refuses to delete an annotated tag through GraphQL. Another deployment sharing the board can then pick up the reopened card (#1673).
+- After a worker restarts, the Tech Lead separates overdue card comments from those awaiting a reply in one pass, avoiding repeated searches through a large backlog (#1703).
+- Jira cards remain readable when a list, list item or code block contains a scalar instead of an array, or an inline node has an invalid type. The reader keeps the surrounding text and acceptance criteria (#1714).
+- Removed an unused internal helper for card answers. The worker still records replies through the same shared handler, with no change to existing schedules (#1719).
+- Project guidelines are now read from the correct commit path when a directory symlink is followed by `..`. Previously, the API could report a committed guideline as missing (#1728).
+- **Jest tests with comments before their titles are found by full name.** A line comment after the opening parenthesis or on a line before the title could make a handover report an existing test as missing (#1748).
+- **Cold starts use less memory when identifying environment variables.** Workers and image builds now read one module at a time while still recognising calls to readers defined in other files (#1755).
+- **A test run of an agent's session that is ended at its time cap, or killed, no longer leaves the session unable to run any test.** The one-run lock was kept when the cap could not write its sentence because the reader of stderr had gone, and when the run was killed while a process it had forked (and moved to a group of its own) was still alive. The cap now lets the lock go first, writes its sentence if it can, and always ends the run with exit 124. A process forked during a run no longer holds the lock (#1759).
+- **A pull request the project's required review sends back is repaired from the review's findings instead of parking its card.** A review's comment that names the commit it read as the word Commit and the sha, with no colon, is now read, as the one with a colon is. A review published as a check run is told to have reached no verdict by its title, matched on the project's `inconclusive` words, where only a commit status's description was read: no repair is started for a review that said nothing to repair (#1763).
+- **A log printed on the way out of a failing pipeline step no longer holds the change for a person.** The reading of what a change loosens counted every added line of a pipeline holding `|| true` as a step made non-blocking, also `docker logs app || true; exit 1`, where the step fails whatever the log command did. A command told to go on that is followed at once by a failing exit is no longer counted. Every other softness a change writes is named as before: a check told to fail softly, `|| exit 0`, a step's own switch (`continueOnError`, `continue-on-error`, `allow_failure`, `set +e`), and a softened line the change only moves (#1764).
+
+### Security
+
+- The CLI, worker and sandbox images now use pip 26.2, which fixes how pip handles package URLs, archive extraction and installation paths (#1700).
+- The worker and sandbox images now use Node.js 24.24.0 LTS, which includes the December 2026 security fixes for HTTP/2, TLS and public key handling (#1715).
+
+### Upgrade notes
+
+- **Older names and ways are still read**, each until the BeeverForge release named, which no longer reads it:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - OpenFactory 0.7's handoff contract name, `openfactory.handoff/1`, and a handoff's `.openfactory/` folder, read by `beeverforge handoff check`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+  - the approver store (`~/.beeverforge/approvers.json`, `BEEVERFORGE_APPROVERS`, `BEEVERFORGE_APPROVERS_FILE` and `beeverforge approver`), now the `approver` role granted in the registry's `roles:` or by the identity provider's groups: until 1.1
+
+### Issues closed since v0.4.5
+
+- #1673 GitHub: a card's claim is never released, because GitHub refuses the delete of a ref that points at a tag (pull request #1698)
+
+### Merged since v0.4.5
+
+- #1761 The session guard's one-run lock outlives a run whose cap could not write to stderr, or that was killed after it forked
+- #1719 Remove the unused private Temporal card-answer wrapper
+- #1700 Update pip to 26.2 in the CLI, worker and sandbox images
+- #1755 Reduce worker image build time and memory while deriving environment names
+- #1703 Separate waiting and overdue Tech Lead comments in one pass
+- #1728 Follow directory symlinks before resolving parent steps in project guidelines
+- #1731 Synchronize the red-main merge test with the first main-line lookup
+- #1748 Find Jest tests by full name across line comments before the title
+- #1698 Release GitHub card claims when updateRefs rejects annotated tags, issue #1673
+- #1714 Keep Jira cards readable when list, code or inline nodes are malformed
+- #1715 Update worker and sandbox images to Node.js 24.24.0 LTS
+- #1763 A pull request the review BVL OSS Review sends back parks its card, because the project does not say where that review's findings are
+- #1764 A log printed before a failing exit (`docker logs app || true; exit 1`) is read as a step made non-blocking
+
 ## 0.4.5 (2026-12-30)
 
 ### Fixes
