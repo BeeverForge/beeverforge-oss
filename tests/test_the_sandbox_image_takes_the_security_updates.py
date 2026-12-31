@@ -29,6 +29,7 @@ import yaml
 from packaging.version import Version
 
 from tests import dockerfiles
+from tests.test_the_images_bundle_no_tar_below_its_fix import _a_daemon_answers
 
 ROOT = dockerfiles.ROOT
 
@@ -213,6 +214,8 @@ def test_every_tool_starts_in_the_built_sandbox_image():
     sandbox, worker = os.environ.get("TEST_SANDBOX_IMAGE"), os.environ.get("TEST_WORKER_IMAGE")
     if not sandbox or not worker:
         pytest.skip("set TEST_SANDBOX_IMAGE and TEST_WORKER_IMAGE to built images to start their tools")
+    if not _a_daemon_answers():
+        pytest.skip(f"no Docker daemon answers, so {sandbox} cannot be run")
     run = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "check_sandbox_image.py"), sandbox,
                           "--toolbox", worker, "--toolbox-at", str(toolbox.SOURCE)],
                          capture_output=True, text=True)

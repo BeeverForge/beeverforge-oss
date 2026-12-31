@@ -6,9 +6,10 @@
 # WHY A SCRIPT AND NOT A NEWER NPM. npm and pnpm BUNDLE their `tar`: it is part of their own
 # tarballs, so no install option moves it. MEASURED 2026-12-19: the newest npm releases (11.21.3,
 # in Node 24.24.0, and 12.2.3) bundle tar 7.5.22, which has CVE-2026-140242, fixed in 7.5.24. The
-# first pnpm 10 with the fixed one was 10.34.10, and it also stops reading `${NPM_TOKEN}` in a
-# project's own `.npmrc`, which is a change to a client's build and not to this. So each old copy
-# is replaced by the registry's 7.5.24, which asks for the same dependencies as 7.5.22.
+# first pnpm 10 with the fixed one was 10.34.10. So each old copy is replaced by the registry's
+# 7.5.24, which asks for the same dependencies as 7.5.22. (This said that 10.34.10 stops reading
+# `${NPM_TOKEN}` in a project's own `.npmrc`. MEASURED 2026-12-31: 10.34.3 did, so the 10.34.5 the
+# images carried before 10.34.11 already ignored it.)
 #
 # NOT TAR 8, where the other known flaws are fixed: its API is another one, and npm, pacote and
 # node-gyp still ask for `tar@^7`. With it `npm pack`, `npm install` and `node-gyp install` fail.
