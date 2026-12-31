@@ -828,6 +828,25 @@ async def test_a_project_with_no_declared_list_is_read_again_without_its_setup(e
     assert done.state is JobState.MERGED and gate._MERGED == [PR]
 
 
+async def test_a_setup_that_moves_the_checkout_gets_nothing_read_again(env, project):
+    """Preparing the checkout may not move it off the commit a person asked about: a verdict would
+    be published on a commit nobody read. No reviewer is called and nothing is decided."""
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _held_for_a_person(h)
+        project.setup = ["git -c user.name=setup -c user.email=setup@example.invalid "
+                         "commit -q --allow-empty -m moved-by-the-setup"]
+        reviews = project.reviews
+
+        read = await _read_again_by_a_person(env, project, h)
+
+        assert project.reviews == reviews, "the reviewer was called on a commit the setup made"
+        assert read.review is None and read.code_changed is False and not read.auto_merge
+        assert read.named_tests is None and gate._MERGED == []
+        await _held_for_a_person(h)
+        await _discarded(h)
+
+
 @pytest.mark.parametrize("broken", ["the list's command", "the setup"])
 async def test_a_list_a_re_read_cannot_read_holds_and_no_test_counts_as_run(env, project, broken):
     async with _worker(env):

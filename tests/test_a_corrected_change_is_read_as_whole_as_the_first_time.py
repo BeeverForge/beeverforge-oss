@@ -717,6 +717,7 @@ def test_the_commit_first_read_reaches_a_local_box_and_a_remote_one(monkeypatch)
     assert launched["timeout"] > 1800, "the project's gates do not fit in a diff's half hour"
 
     launched.clear()
+    monkeypatch.setattr("beeverforge.loader.load_manifest", lambda project, **kw: Manifest())
     acts._run_review_pass(ReviewPassInput(project="p", issue="9", pr_url=PR, sandbox="x"))
     assert "BEEVERFORGE_FIRST_READ" not in launched["extra_env"] and launched["timeout"] == 1800
     assert "BEEVERFORGE_ASKED_SINCE" not in launched["extra_env"]
@@ -747,6 +748,28 @@ def _boxes(monkeypatch, *, remote: bool, asked: dict, launched: list) -> SimpleN
                         lambda kind: SimpleNamespace(remote=remote))
     monkeypatch.setattr(acts, "_remote_launch", lambda p, s, b, **kw: launched.append(kw))
     return project
+
+
+@pytest.mark.parametrize("declared, more_than_a_diffs", [
+    ("no list", False), ("a list of its tests", True), ("cannot be read", True)])
+def test_a_re_review_that_runs_the_setup_is_given_the_time_of_a_setup(monkeypatch, declared,
+                                                                      more_than_a_diffs):
+    """A re-review of a project that declares a list of its tests prepares the checkout first, so
+    its box is waited for as long as a box that runs the setup. A declaration that cannot be read
+    before the box starts takes the longer wait, which cuts nothing short."""
+    def declares(project, **kw):
+        if declared == "cannot be read":
+            raise FileNotFoundError("no checkout of it here")
+        return Manifest(test_inventory="ls tests" if declared == "a list of its tests" else None)
+
+    monkeypatch.setattr("beeverforge.loader.load_manifest", declares)
+    launched: list = []
+    _boxes(monkeypatch, remote=True, asked={}, launched=launched)
+
+    acts._run_review_pass(ReviewPassInput(project="p", issue="9", pr_url=PR, sandbox="x"))
+
+    [box] = launched
+    assert (box["timeout"] > 1800) is more_than_a_diffs
 
 
 def test_the_review_that_stands_reaches_a_local_box_and_a_remote_one(monkeypatch):
