@@ -333,6 +333,28 @@ def test_a_run_past_its_cap_whose_stderr_reader_has_gone_is_ended_and_the_next_o
     assert rc == 0 and out.splitlines()[0] == "124" and "1 passed" in out, out
 
 
+def test_a_run_past_its_cap_whose_stderr_is_a_full_pipe_nobody_reads_is_ended(session, tmp_path):
+    """stderr is a pipe filled to the brim, and the reader never reads: the sentence cannot be
+    written, and the write must not hold the run up. It exits 124 all the same."""
+    rc, out = session(
+        f"python3 - <<'EOF'\n"
+        "import os, subprocess, sys\n"
+        "r, w = os.pipe()\n"
+        "os.set_blocking(w, False)\n"
+        "try:\n"
+        "    while True:\n"
+        "        os.write(w, b'x' * 4096)\n"
+        "except BlockingIOError:\n"
+        "    pass\n"
+        "os.set_blocking(w, True)\n"
+        f"done = subprocess.run({PYTEST!r} + ' test_0.py', shell=True, stderr=w, timeout=60)\n"
+        "print('it exited', done.returncode)\n"
+        "EOF", {
+        "test_0.py": f"{TIME_IS_UP}def test_it():\n    _time_is_up()\n"})
+
+    assert "it exited 124" in out, out
+
+
 def test_a_run_that_is_killed_leaves_no_lock_with_a_child_it_forked(session):
     """The child left the process group and holds a copy of the descriptor. It polls for `go`, which
     the next run creates, so it is gone when the wait ends and nothing here sleeps on the clock."""

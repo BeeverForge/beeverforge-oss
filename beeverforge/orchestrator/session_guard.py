@@ -180,6 +180,8 @@ def _end(held, seconds: float, stderr: int) -> None:
     try:
         _let_go(held)
         try:
+            # a full pipe nobody reads must not hold the run up: the write gives up at once
+            os.set_blocking(stderr, False)
             os.write(stderr, (f"\nbeeverforge: this test run was ended at its cap of {seconds:g} "
                               f"seconds. Run fewer tests at a time: name the test files your "
                               f"change touches.\n").encode())
@@ -218,8 +220,10 @@ def _the_only_run():
         held.close()
         if os.environ.get("PYTEST_XDIST_WORKER"):
             raise pytest.UsageError(
-                "beeverforge: this is a worker of the run that holds the lock, and was refused "
-                "it as a run of its own. Run the tests again.") from None
+                "beeverforge: this is a separate run started inside a run, without the mark of "
+                "the run it is in (BEEVERFORGE_TEST_RUN), so it was refused as a run of its own. "
+                "Start it with the environment of the test that starts it, as it is, and keep "
+                "BEEVERFORGE_TEST_RUN in it.") from None
         raise pytest.UsageError(
             "beeverforge: another test run of this session has not ended, and the box has room for "
             "one at a time. Wait for it, or stop it, then run this one.") from None
@@ -233,7 +237,8 @@ def _the_only_run():
 def _let_a_fork_go_of(held) -> None:
     """A lock belongs to the open file, so a child forked without exec holds it too, and would
     keep it after this run is killed. In the child the descriptor is pointed at /dev/null:
-    closing it there never unlocks the parent's."""
+    closing it there never unlocks the parent's. That is done once: the child's own descriptors,
+    opened on the same number after it closed what it inherited, are not touched by its forks."""
     if _forks:
         _forks[0] = held
         return
@@ -248,6 +253,7 @@ def _let_a_fork_go_of(held) -> None:
                     os.dup2(null, mine.fileno())
                 finally:
                     os.close(null)
+            _forks[0] = None  # this process has no lock of the parent's left to let go of
         except OSError:
             pass  # the child goes on with the copy it has: no worse than before
 
