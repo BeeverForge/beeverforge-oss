@@ -45,6 +45,7 @@ from beeverforge.runtime.temporal import (
     retire,
 )
 from beeverforge.runtime.temporal.activities import (
+    a_commit_from_outside,
     adjust_pr,
     announce_rate_pause,
     answer_review_threads,
@@ -263,7 +264,7 @@ WORKER_ACTIVITIES = [
     what_holds_the_merge,
     # #1303, F2: whether a pass a restart cut may be taken for a correction — a person waiting on
     # a card a worker just restarted would otherwise wait on an activity nobody runs
-    only_the_factorys,
+    only_the_factorys, a_commit_from_outside,
     close_pr, adjust_pr, review_pr, settle_conflict,
     answer_review_threads,  # …and #1273's: the threads a pass answered, replied to and resolved
     # K8: what a re-review came to, said on the card — the same rule as the line above

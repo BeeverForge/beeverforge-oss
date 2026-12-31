@@ -132,6 +132,7 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.roles.wakes import NO_ANSWER
     from beeverforge.runtime import ci_park
     from beeverforge.runtime.temporal.activities import (
+        a_commit_from_outside,
         adjust_pr,
         answer_review_threads,
         back_up_product_state,
@@ -921,6 +922,9 @@ class _ItEnded(BaseException):
 _THE_MAP_HAS_ITS_OWN_FLIGHT = "the-map-has-its-own-flight"
 #: The marker under which a refresh that failed is tried again and said to the operators.
 _A_FAILED_REFRESH_IS_TRIED_AGAIN = "a-failed-refresh-is-tried-again"
+#: THE WATCH OF A CARD THAT WAITS FOR A PERSON LOOKS FOR A COMMIT THAT IS NOT THE FACTORY'S
+#: (`_a_person_pushed`): an activity in a loop that has jobs sitting in it for days
+_A_PERSONS_PUSH_IS_SEEN = "a-persons-push-onto-a-waiting-card-is-seen"
 
 #: The marker under which the role's memory is read again while it is behind.
 _THE_MEMORY_CATCHES_UP = "the-memory-catches-up"
@@ -2511,6 +2515,8 @@ class JobWorkflow:
         #: list in place. Reset here, explicitly, like every other mutable field in this method.
         self._pushed_heads: list[str] = []
         self._awaiting_approval = False
+        #: the commit a person pushed that the card was told of, once (`_a_person_pushed`)
+        self._outside_told = ""
         # Single-line strict (ADR-0010): when the floor is HELD on a non-progressing job — an
         # impediment (spec/cost/validation/review/e2e/merge/CI/auth/crash) or a rate-limit pause —
         # `_paused` carries the reason for the panel, and `_action` is the operator's decision.
@@ -5475,6 +5481,7 @@ class JobWorkflow:
                     stop=_a_stop(params, stops.CLOSED_OUTSIDE, pull_request=pr_url),
                 )
             await self._answer_the_threads(params, pr_url)  # what an earlier try left undone
+            await self._a_person_pushed(params, result, pr_url)
             if self._turn_wanted or (
                     self._turn is not None and not result.auto_merge and not settling):
                 # others waited long, or the merge is a person's now: nobody waits behind either
@@ -8500,6 +8507,46 @@ class JobWorkflow:
         if isinstance(told, str) and told:
             self._pushed_heads.append(told)     # the head it answered for, and no later one
         return bool(told)
+
+    async def _a_person_pushed(self, params: JobParams, result: RunResult, pr_url: str) -> None:
+        """A COMMIT THAT IS NOT THE FACTORY'S WAS PUSHED ONTO THE PULL REQUEST OF A CARD THAT WAITS
+        FOR A PERSON, after the commit the review read (ADR-0003: the verdict in front of a person
+        is of what is there). The verdict is marked out of date, on the card and on the board, ONCE
+        (a verdict already out of date, or told for that commit, is not told again), naming the
+        commit and who made it as git records it. NO PASS IS USED, nothing is armed or read, and
+        the branch is as the person left it: the factory does not review, repair or vouch for it.
+
+        ASKED ONLY OF A CARD WHOSE GATE IS A PERSON'S AND WHOSE VERDICT STANDS READ: not while a
+        pass is out, a hand is mending, or a head is unread, and never where the merge is the
+        factory's own, so its own pass and its own merge behave as they did. A LOOKUP THAT FAILED
+        OR COULD NOT READ IS "CANNOT TELL": logged, nothing is written, and the watch goes on.
+
+        PATCHED: an activity in a loop with jobs sitting in it; a job whose history predates it
+        replays unchanged. The mark is a field and the words an ordinary say, so it is replay-safe
+        beyond the one activity."""
+        read = self._as_it_was_last_read(result).read_at or result.read_commit or ""
+        if (result.auto_merge or not params.review or not self._verdict or not read
+                or self._verdict.get("stale") or self._unread or self._a_pass_is_out
+                or self._hand is not None or self._held_pass is not None
+                or not workflow.patched(_A_PERSONS_PUSH_IS_SEEN)):
+            return
+        try:
+            pushed = await workflow.execute_activity(
+                a_commit_from_outside,
+                WhoseCommitsInput(project=params.project, pr_url=pr_url, first_read=read,
+                                  known=list(self._pushed_heads)),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+        except ActivityError as exc:
+            workflow.logger.warning("#%s: whether a person pushed onto %s could not be told (%s)",
+                                    params.issue, pr_url, describe(exc, limit=200))
+            return
+        if pushed is None or pushed.commit == self._outside_told:
+            return
+        self._outside_told = pushed.commit
+        who = f"{pushed.commit[:10]} by {pushed.author}"
+        self._the_reviewed_code_is_gone(tl_voice.say(
+            tl_voice.NARRATION, "review.pushed.stale", params.language, why=who))
+        await self._say_who_acts("review.pushed", why=who)
 
     async def _it_came_pushed_to_after_its_review(self, params: JobParams,
                                                   result: RunResult) -> RunResult | None:

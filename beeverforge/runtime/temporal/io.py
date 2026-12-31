@@ -474,6 +474,15 @@ class WhoseCommitsInput(BaseModel):
     known: list[str] = Field(default_factory=list)
 
 
+class OutsideCommit(BaseModel):
+    """The newest commit on a pull request that is not the factory's, after the one the review read
+    (`activities.a_commit_from_outside`): that commit, and who made it as git records it (name and
+    email, or the matched account where git says neither)."""
+
+    commit: str
+    author: str
+
+
 class MergeAskedInput(BaseModel):
     """The project's merge policy, asked for a merge the Tech Lead wants to make
     (`activities.what_holds_the_merge`): what the job last read of the change, and whether a pass

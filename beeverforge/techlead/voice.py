@@ -1123,6 +1123,17 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "Há um merge armado em {pr} que não pôde ser retirado enquanto o cartão espera a "
                  "linha principal ({why}): ele pode entrar antes de a nova revisão lê-lo. Retire-o "
                  "no repositório."},
+    "review.pushed": {
+        "en": "Somebody who is not the factory pushed onto this pull request after the review read "
+              "it: {why}. The review above is out of date until a reading of what is there comes "
+              "back. The factory does not read, repair or vouch for it, and no pass is used.",
+        "pt-BR": "Alguém que não é a fábrica enviou um commit para este pull request depois que a "
+                 "revisão o leu: {why}. A revisão acima está desatualizada até que uma leitura do "
+                 "que está lá volte. A fábrica não lê, não repara e não responde por ele, e "
+                 "nenhuma passada é usada."},
+    "review.pushed.stale": {
+        "en": "a commit that is not the factory's was pushed after the review read it ({why})",
+        "pt-BR": "um commit que não é da fábrica foi enviado depois que a revisão o leu ({why})"},
     "main.order.dropped": {
         "en": "A Merge that was given while this card waited for the main line does not stand: the "
               "pull request is read once more after the wait, and the merge is asked of a person "
