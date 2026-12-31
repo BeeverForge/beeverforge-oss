@@ -418,7 +418,12 @@ def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(pr
     inner pytest may not have got as far as its first test. It is the process the test started,
     and it must be gone when the run is."""
     (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
-    (project / "test_hang.py").write_text("import time\ndef test_hang():\n    time.sleep(60)\n")
+    (project / "test_hang.py").write_text(
+        "import os, time\n"
+        "def test_hang():\n"
+        "    if not os.environ.get('HANG'):  # the gate's run, after the agent's: nothing to wait for\n"
+        "        return\n"
+        "    time.sleep(60)\n")
     (project / "test_0.py").write_text(
         "import os, subprocess, sys, threading\n"
         "def test_it():\n"
@@ -486,7 +491,7 @@ def test_a_worker_yields_without_taking_the_lock(tmp_path, monkeypatch):
             next(run)
 
 
-def test_a_worker_that_is_refused_says_it_is_a_worker_of_the_run_that_holds_the_lock(monkeypatch):
+def test_a_run_a_test_starts_without_the_mark_is_refused_as_a_separate_run_and_told_the_remedy(monkeypatch):
     from beeverforge.orchestrator import session_guard
 
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
@@ -563,16 +568,19 @@ def test_a_child_that_closes_its_descriptors_and_opens_its_own_keeps_it_over_a_f
     assert (tmp_path / "own").read_text() == "mine"
 
 
-def test_a_lock_that_is_only_closed_is_still_held_by_a_copy_of_it():
+def test_a_lock_that_is_only_closed_is_still_held_by_a_copy_of_it(tmp_path):
     """The lock is let go by name: a process that holds a copy of the descriptor does not keep it."""
     from beeverforge.orchestrator import session_guard
 
-    held = open(session_guard.__file__)
+    # a file of its own: other tests here lock the guard's, and may run beside this one
+    lock = tmp_path / "lock"
+    lock.touch()
+    held = open(lock)
     fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
     copy = os.dup(held.fileno())
     try:
         session_guard._let_go(held)
-        with open(session_guard.__file__) as other:
+        with open(lock) as other:
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if the lock is still held
             fcntl.flock(other, fcntl.LOCK_UN)
     finally:
