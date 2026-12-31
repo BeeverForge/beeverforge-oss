@@ -996,6 +996,19 @@ def test_a_cut_conversation_starts_at_a_line_and_the_line_says_what_was_really_l
     assert left_out == first * (len(lines[0]) + 1), "the line says another number than was cut"
 
 
+@pytest.mark.parametrize("said, earlier", [(14, 0), (15, 1), (20, 6)])
+def test_the_lines_before_the_last_that_are_read_are_counted_and_said(world, said, earlier):
+    """Short words, so every one of them would fit: what is left out is by the number of lines."""
+    for number in range(said):
+        world.session.wrote(f"word-{number:03d}", conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    message = world.lead.runs[0].message
+    assert [n for n in range(said) if f"word-{n:03d}" in message] == list(range(earlier, said))
+    assert "characters of the conversation as read here" not in message
+    counted = f"[Left out, the earlier part: {earlier} earlier line(s) of the conversation. "
+    assert (counted in message) is bool(earlier) and ("Left out" in message) is bool(earlier)
+
+
 def test_one_long_line_is_cut_inside_it_and_a_short_answer_after_it_does_not_replace_it(world):
     """The next line's start is taken when it is near. Where it is far, taking it would drop most
     of what there is room for: the long line is cut inside it instead."""
