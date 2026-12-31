@@ -12,10 +12,28 @@ from pathlib import Path
 
 from beeverforge.observability import board_publication
 
+#: How long a publication may take on the most loaded machine. Past it the read fails, by name: a
+#: folder listed while the store is still open is the chance failure this module exists to end.
+LONGEST = 120.0
+
+
+def _its_publications_have_ended() -> None:
+    """Wait for what the publication worker holds now. NOT `board_publication.drain`, which gives up
+    after ten seconds with a line in the log: right for a process that is ending, not for a read
+    that is only true afterwards."""
+    worker = board_publication._worker
+    if worker is None:
+        return
+    try:
+        worker.submit(lambda: None).result(timeout=LONGEST)
+    except TimeoutError:
+        raise AssertionError(f"the board's publication had not ended after {LONGEST:.0f} s, so the "
+                             "folder is not at rest and was not read") from None
+
 
 def files_at_rest(*roots: Path) -> list[Path]:
     """Every file under `roots`, listed once the board's publication has ended, and the one of the
     requirements that it schedules behind itself as it ends: hence twice."""
-    board_publication.drain()
-    board_publication.drain()
+    _its_publications_have_ended()
+    _its_publications_have_ended()
     return sorted(path for root in roots for path in root.rglob("*") if path.is_file())

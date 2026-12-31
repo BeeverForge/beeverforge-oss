@@ -1250,3 +1250,21 @@ def test_the_read_of_the_folder_waits_for_the_publication_to_close_the_store(tmp
         board_publication.drain()
 
     assert not side.exists() and written == ""
+
+
+def test_a_folder_whose_publication_does_not_end_is_never_read(tmp_path, monkeypatch):
+    """A wait that gave up and read anyway would bring the chance failure back on a loaded
+    machine: the read fails, naming what it waited for."""
+    import threading
+
+    from tests import the_folder_at_rest
+
+    monkeypatch.setattr(the_folder_at_rest, "LONGEST", 0.01)
+    over = threading.Event()
+    board_publication.schedule("held-back", lambda: over.wait(timeout=10))
+    try:
+        with pytest.raises(AssertionError, match="publication had not ended"):
+            files_at_rest(tmp_path)
+    finally:
+        over.set()
+        board_publication.drain()
