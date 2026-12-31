@@ -177,6 +177,54 @@ def test_an_erase_beside_an_attach_of_the_same_file_never_leaves_half_a_draft(os
     assert len(parts) in (0, 2), parts        # its bytes and its description, or neither
 
 
+async def test_an_erase_that_waits_for_another_files_write_leaves_the_door_free(osprey,
+                                                                                monkeypatch):
+    """A product's drafts share one lock, and another file may be in the middle of being written
+    under it. The act waits for it away from the event loop: the door goes on answering, and the
+    draft is erased once the write is over."""
+    import asyncio
+
+    import httpx
+
+    from beeverforge.api.app import app
+
+    cookies = {"beeverforge_visitor": "firstbrowser01"}
+    data = b"%PDF taken back while another file is written"
+    ident = _attach(_client(cookies), "osprey", data, "room=0")
+    writing, go_on, real = threading.Event(), threading.Event(), files._private
+
+    def slowly(path, what) -> None:
+        writing.set()
+        go_on.wait(20)
+        real(path, what)
+
+    monkeypatch.setattr(files, "_private", slowly)
+    another = threading.Thread(target=lambda: files.keep_draft(
+        product_key(osprey), name="large.pdf", data=b"%PDF another, large",
+        conversation="visitor:otherbrowser02", owner="b" * 64))
+    another.start()
+    try:
+        assert writing.wait(10), "the other file never came to be written"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://door", cookies=cookies) as door:
+            erase = asyncio.create_task(door.post(
+                "/api/act/product_discard_attachment",
+                json={"params": {"project": "osprey", "attachment": ident, "room": "0"}}))
+            await asyncio.sleep(0.3)
+            other = await asyncio.wait_for(
+                door.get("/api/v1/product/osprey/attachments?room=0"), timeout=5)
+            waited = not erase.done()
+            go_on.set()
+            got = await asyncio.wait_for(erase, timeout=20)
+    finally:
+        go_on.set()
+        another.join()
+
+    assert other.status_code == 200 and waited, "the door answered nothing while the erase waited"
+    assert got.status_code == 200 and got.json()["data"]["discarded"] == ident, got.text
+    assert not [name for name in _kept(osprey) if ident in name]
+
+
 @pytest.mark.parametrize("shape", ["signed in", "nobody identified"])
 def test_in_the_room_taking_back_a_draft_is_still_a_product_owners(request, shape):
     if shape == "signed in":

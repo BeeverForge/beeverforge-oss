@@ -183,15 +183,18 @@ def _keep_sealed(key: str, *, conversation: str, ident: str, name: str, kind: st
     folder = folder or _sealed_dir(key, conversation)
     folder.mkdir(parents=True, exist_ok=True)
     meta = folder / f"{ident}.json"
+    # SEALED BEFORE THE LOCK IS TAKEN: the drafts of a product share one, and what is held under
+    # it is the two writes alone, not the sealing of a large file
+    bytes_kept = sealed.seal_bytes(key, conversation, data, place=f"file/{ident}")
+    about = sealed.seal(key, conversation, json.dumps(
+        {"name": name, "type": kind, "size": len(data)}, ensure_ascii=False),
+        place=f"file-about/{ident}")
     lock = _copy_lock(meta)
     lock.acquire(timeout=10.0)
     try:
-        _private(folder / ident,
-                 sealed.seal_bytes(key, conversation, data, place=f"file/{ident}"))
-        about = json.dumps({"name": name, "type": kind, "size": len(data)}, ensure_ascii=False)
+        _private(folder / ident, bytes_kept)
         replace_atomically(meta, json.dumps(
-            {"conversation": conversation, "filed": filed,
-             "about": sealed.seal(key, conversation, about, place=f"file-about/{ident}")},
+            {"conversation": conversation, "filed": filed, "about": about},
             ensure_ascii=False, sort_keys=True))
     finally:
         lock.release()
