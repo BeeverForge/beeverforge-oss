@@ -75,6 +75,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -517,7 +518,30 @@ def the_turned_away_last(project_name: str, refs: list[str]) -> list[str]:
     return sorted(refs, key=when)
 
 
+#: WHO ASKS ONLY FOR A CARD'S PATHS (`activities._ask_for_the_paths`) and starts nothing by the
+#: answer. What the door does about a START is not done for it: a check that could not run counts
+#: no try, records no admission and tells nobody (`_not_judged_for_the_scan`).
+THE_SCAN = "the scan"
+
+#: One lock per card, for the doors of this process.
+_AT_THE_DOOR: BoundedDict = BoundedDict(4096)
+_AT_THE_DOOR_MUTEX = threading.Lock()
+
+
 def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
+    """The door (`_before_the_lane`), ONE AT A TIME FOR ONE CARD: the scan asks for a card's paths
+    beside its pass, and the card's own start could meet the door meanwhile. Two at once paid for
+    two model calls and could split one card twice; the second now reads what the first recorded."""
+    key = (str(getattr(project, "name", "") or ""), _canonical(ref))
+    with _AT_THE_DOOR_MUTEX:
+        lock = _AT_THE_DOOR.get(key)
+        if lock is None:
+            lock = _AT_THE_DOOR[key] = threading.RLock()
+    with lock:
+        return _before_the_lane(project, ref, by=by)
+
+
+def _before_the_lane(project, ref: str, *, by: str) -> Ready:
     """THE DOOR: whether `ref` may take its project's lane now — asked by every start door before a
     job exists. It runs the pre-flight (`activities._do_preflight`: the recorded verdict, else the
     contract, else the rehearsal) and reads its answer. NEVER RAISES. A check that cannot run: at a
@@ -530,28 +554,39 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     name = str(getattr(project, "name", "") or "")
     card = _canonical(ref)
     shadow = mode_of(project) == SHADOW
-    held = _in_a_circle(project, ref, card)
+    held = _in_a_circle(project, ref, card, by=by)
     if held is not None:
         return held
     again_at, spent = _SPENT.get((name, card), (0.0, ""))
-    if by == "the workflow" and time.time() < again_at:
+    if by in ("the workflow", THE_SCAN) and time.time() < again_at:
         return Ready(ok=False, card=card, could_not_run=spent)
     # A CARD WHOSE CHANGE IS OPEN HAS NOTHING LEFT TO BUILD (#1281): its job goes to the merge
     # gate, so nothing is rehearsed, held or split
     if job_branch.open_change_of(project, ref):
         said = "its change is already open: the job takes it to its merge"
+        if by == THE_SCAN:
+            return Ready(ok=True, card=card, kind=NOT_REHEARSED, said=said)
         _admitted_without_a_rehearsal(project, ref, said, by=by)
         _forget_tries((name, card))
         return Ready(ok=True, card=card, kind=NOT_REHEARSED, said=said)
     try:
-        v = acts._do_preflight(PreflightInput(project=name, issue=str(ref).lstrip("#")))
+        v = acts._do_preflight(PreflightInput(project=name, issue=str(ref).lstrip("#"),
+                                             paths_only=by == THE_SCAN))
     except Exception as exc:  # noqa: BLE001 — a door that broke starts nothing, and says so
         why = f"the pre-flight failed ({str(exc)[:160]})"
+        if by == THE_SCAN:
+            return _not_judged_for_the_scan(project, card, why)
         return (_unjudged_in_shadow(project, ref, why, by=by) if shadow
                 else _check_failed(project, ref, why, by=by))
     if v.kind == UNWRITTEN:
+        if by == THE_SCAN:
+            return _not_judged_for_the_scan(project, card, v.reasons)
         return _could_not_run(project, card, v.reasons)
     if v.verdict == "fit" and v.degraded:
+        if by == THE_SCAN:
+            return (Ready(ok=True, card=card, kind=NOT_REHEARSED, said=v.degraded)
+                    if v.degraded in ADMITTED_BY_CONFIGURATION
+                    else _not_judged_for_the_scan(project, card, v.degraded))
         if v.degraded in ADMITTED_BY_CONFIGURATION:
             _admitted_without_a_rehearsal(project, ref, v.degraded, by=by)
             return Ready(ok=True, card=card, kind=NOT_REHEARSED, said=v.degraded)
@@ -571,6 +606,8 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
             if refusal:
                 _forget_tries((name, card))
                 return _split_refused_at_the_door(project, ref, card, refusal, acts)
+            if by == THE_SCAN:
+                return _not_judged_for_the_scan(project, card, f"the split failed: {exc}")
             return _split_failed(project, ref, list(v.children), str(exc),
                                  by_hand=acts._split_by_hand)
         _forget_tries((name, card))
@@ -589,7 +626,7 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     return Ready(ok=False, card=card, said=str(v.reasons or v.verdict)[:1200], kind=v.verdict)
 
 
-def _in_a_circle(project, ref: str, card: str) -> Ready | None:
+def _in_a_circle(project, ref: str, card: str, *, by: str) -> Ready | None:
     """The answer about a card in a circle of waits, or behind one — None for any other card. WHAT
     IT WAITS FOR, NOT WHETHER IT IS READY: asked before the pre-flight, in shadow too, and said on
     the card. The waits are followed from card to card; a chain that could not be read is tried
@@ -615,7 +652,9 @@ def _in_a_circle(project, ref: str, card: str) -> Ready | None:
         acts._say_on_the_card(project, tracker, ref, said)
         return Ready(ok=False, card=card, said=said, circle=tuple(circle))
     if unknown:
-        return _could_not_run(project, card, f"what it waits for is not known: {unknown}")
+        why = f"what it waits for is not known: {unknown}"
+        return (_not_judged_for_the_scan(project, card, why) if by == THE_SCAN
+                else _could_not_run(project, card, why))
     return None
 
 
@@ -706,6 +745,14 @@ def _split_failed(project, ref: str, children: list, why: str, *, by_hand) -> Re
                     "its product owner to split by hand (%s)", name, card, str(exc)[:160])
         return Ready(ok=False, card=card, could_not_run=f"the split failed: {why}"[:300])
     return Ready(ok=False, card=card, said=said[:1200], kind="split")
+
+
+def _not_judged_for_the_scan(project, card: str, why: str) -> Ready:
+    """The answer to `THE_SCAN` when the door could not do its work: the card is held with the
+    cause, by the scan. The tries, the admission and what is told are its real start's."""
+    log.warning("%s %s %s — %s; only its paths were asked for", COULD_NOT_RUN,
+                getattr(project, "name", "?"), card, why[:200])
+    return Ready(ok=False, card=card, could_not_run=why[:300])
 
 
 def _could_not_run(project, card: str, why: str) -> Ready:
