@@ -1947,7 +1947,7 @@ def _ask_for_the_paths(project, ref: str, card) -> None:
 
     def ask() -> None:
         try:
-            got = door(project, ref, by="the scan")
+            got = door(project, ref, by=ready.THE_SCAN)
             why = str(getattr(got, "could_not_run", "") or "")
         except Exception as exc:  # noqa: BLE001 — the cause is said on the hold
             why = str(exc) or type(exc).__name__
@@ -2741,7 +2741,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             # ONCE PER REASON, THOUGH EVERY DOOR TRIES AGAIN: the same sentence on every poll is a
             # comment per poll (`_say_on_the_card` keeps the thread and this process in mind).
             # IN SHADOW the card starts all the same, so nothing on it says it does not
-            if not shadow:
+            if not shadow and not inp.paths_only:
                 _say_on_the_card(project, tracker, f"#{inp.issue.lstrip('#')}",
                                  tl_voice.say(tl_voice.NARRATION, "preflight.unsized", _lang,
                                               why=reason))
@@ -2838,11 +2838,12 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         why = criterion_kinds.WHY_NOT.get((project.name, canonical_ref(inp.issue)), "refused")
         said = f"{ready.UNWRITTEN}: {why}"
         _pf_emit(events, inp.project, inp.issue, "warning", said, verdict="not_ready")
-        _say_on_the_card(project, tracker, f"#{inp.issue.lstrip('#')}", tl_voice.say(
-            tl_voice.NARRATION, "preflight.unwritten-account"
-            if criterion_kinds.refused_for_the_factorys_account(why) else "preflight.unwritten",
-            _lang, why=why))
-        criterion_kinds.HELD[(project.name, canonical_ref(inp.issue))] = True
+        if not inp.paths_only:
+            _say_on_the_card(project, tracker, f"#{inp.issue.lstrip('#')}", tl_voice.say(
+                tl_voice.NARRATION, "preflight.unwritten-account"
+                if criterion_kinds.refused_for_the_factorys_account(why) else "preflight.unwritten",
+                _lang, why=why))
+            criterion_kinds.HELD[(project.name, canonical_ref(inp.issue))] = True
         return PreflightVerdict(verdict="not_ready", kind=ready.UNWRITTEN, reasons=said)
 
     # ── 2. A VERDICT FOR THIS TEXT AND THESE COMMITS IS NOT JUDGED AGAIN ────────────────────────

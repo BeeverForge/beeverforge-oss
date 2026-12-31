@@ -164,6 +164,51 @@ def test_a_card_whose_prediction_failed_is_asked_again_after_a_while_and_then_st
     assert _scan(two)[0] == [two.waiting]
 
 
+def _asked_and_failed(two, monkeypatch, times: int) -> None:
+    monkeypatch.setattr(act, "_ASKED_AGAIN_AFTER_SECONDS", 0)
+    for _ in range(times):
+        assert _scan(two)[0] == []
+        _answered()
+    assert {a.cause for a in act._PREDICTED._data.values()} == {"predict_failed"}
+
+
+@pytest.mark.parametrize("stands", [ready.GATE, ready.SHADOW])
+def test_an_asking_that_fails_is_no_start_nothing_is_recorded_counted_or_told(
+        two, monkeypatch, stands):
+    """The door also counts its failures, starts a card unchecked at the third and says so: all of
+    it is about a START, and a card whose paths are asked for is not started."""
+    monkeypatch.setattr(ready, "DEFAULT_DOOR", stands)
+    two.model.down = "the harness is down"
+
+    _asked_and_failed(two, monkeypatch, ready.TRIES + 1)
+
+    assert ready.latest(two.w.project, two.waiting) is None
+    assert two.w.told == [] and doors.comments(two.w, two.waiting) == []
+
+
+def test_the_gates_own_tries_are_all_left_after_askings_that_failed(two, monkeypatch):
+    two.model.down = "the harness is down"
+    _asked_and_failed(two, monkeypatch, ready.TRIES)
+
+    starts = [doors.door(two.w, two.waiting).ok for _ in range(ready.TRIES)]
+
+    assert starts == [False] * (ready.TRIES - 1) + [True]
+
+
+def test_a_split_that_fails_when_only_the_paths_were_asked_for_uses_no_try(two, monkeypatch):
+    def refuse(_inp):
+        raise RuntimeError("the forge refused a child")
+
+    monkeypatch.setattr(act, "_do_split", refuse)
+    two.model.answer = doors.answer(doors.step(), verdict="split", children=[
+        {"title": "a", "objective": "o", "criteria": ["c"]},
+        {"title": "b", "objective": "o2", "criteria": ["c2"]}])
+
+    _asked_and_failed(two, monkeypatch, ready.TRIES)
+
+    assert two.w.told == [] and ready._TRIED.get((two.w.project.name, two.waiting)) is None
+
+
 def test_a_card_is_asked_once_for_the_same_text_and_the_hold_says_it_was_tried(two):
     two.model.answer = _touching()
     for _ in range(3):

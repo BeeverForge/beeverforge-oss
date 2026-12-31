@@ -295,6 +295,9 @@ class PreflightInput(BaseModel):
     issue: str
     #: THE CORRELATION ID OF THE ACTION OR JOB THAT ASKED FOR THIS PASS (#43); empty for none.
     correlation_id: str = ""
+    #: ONLY THE CARD'S PATHS ARE ASKED FOR, AND NOTHING STARTS BY THE ANSWER (`ready.THE_SCAN`):
+    #: a check that could not run does not write on the card when it is started without one.
+    paths_only: bool = False
 
 
 class PreflightVerdict(BaseModel):
