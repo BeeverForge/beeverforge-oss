@@ -21,3 +21,11 @@ def test_any_other_directory_still_meets_another_directory():
     assert shared_paths(["src/"], ["src/"]) == ["src/"]
     assert shared_paths(["src/"], ["src/core/"]) == ["src/", "src/core/"]
     assert shared_paths(["tests/unit/"], ["tests/unit/"]) == ["tests/unit/"]
+
+
+def test_the_change_has_its_release_note():
+    from pathlib import Path
+
+    note = Path(__file__).resolve().parent.parent / "changes" / "135.fix.md"
+    assert note.is_file()
+    assert "release notes folder" in note.read_text(encoding="utf-8")
