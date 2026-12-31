@@ -6389,7 +6389,9 @@ class JobRunner:
             # place of one given with them. Any other commit is read with none, as it was.
             ran = _gates_decided(decided_from)
             at = str((decided_from or {}).get("validated_head") or "")
-            gates = (list(whole.gates) if whole is not None else
+            # A CORRECTION'S OWN CHECKS ARE THE READER'S TOO when this reading ran none (the merge
+            # stays a person's, so nothing is run twice): they were run on this very commit
+            gates = (list(whole.gates) if whole is not None and whole.gates else
                      list(ran) if ran and at and self._head(ws) == at else [])
             review = self._review(
                 sandbox=self.sandbox, workspace=ws,
