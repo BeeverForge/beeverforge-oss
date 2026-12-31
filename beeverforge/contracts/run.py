@@ -613,6 +613,10 @@ class RunResult(BaseModel):
     # recoveries + resumes) — the workflow carries it into each resume so the effort budget
     # (ADR-0013 D4) governs the TICKET, not one invocation.
     spent_turns: int = 0
+    #: THE RUN FOUND, BEFORE ANY PASS, THAT THE CARD COULD NOT HAVE STARTED, for a reason of the
+    #: factory's own: what it lacks (`contract.Missing.as_dict`). The worker records it as the start
+    #: check's own refusal (`activities._refused_as_a_start`). Empty on every other result
+    not_ready_missing: list[dict] = Field(default_factory=list)
     #: THE BUDGET THOSE TURNS ARE MEASURED AGAINST, stamped from the manifest the run was sized
     #: by (`JobRunner._charged`), so the job row says `turns_total` beside `effort_budget_turns`
     #: without the metrics writer re-reading the project's manifest (#507). None on a result from

@@ -457,6 +457,20 @@ post_merge_deploy:
 > also when the tests could not be counted at the start. If it cannot be read there, no named test
 > counts as run and the merge stays with a person.
 >
+> **The start asks what the end will ask of a named test.** Before a card takes the lane, the test
+> the card or the verified plan names for a criterion is held to the end's own rule: a file of a
+> kind no declared gate runs is refused there. A test the card names is the card's to correct, also
+> with the door in `shadow`; one only the plan names is the operators', and holds nothing in
+> `shadow`. What needs the list of `test_inventory` is asked in the run, once `setup:` has run and
+> before the builder: a test already in the tree that the list leaves out, while it names other
+> files of its kind. A test the card names then stops the card. One only the plan names ends the job
+> as a start refused: nothing is built, the lane is free, the card goes back to the backlog, the
+> operators are told, and the same text on the same commits is not started again. Nothing is held
+> for a test still to be written, for a list that names no file of its kind or a project with no
+> list, for a card a product admin started as it is, or where the run may change the answer: the
+> plan creates or changes the test's file, or the plan or the card changes the project's manifest or
+> a file the `test_inventory` command names.
+>
 > **A re-review a person asks for reads the list of tests again.** Where the project declares
 > `test_inventory`, asking for a review at the merge gate runs `setup:` and then `test_inventory` on
 > the commit being read, so the tests named for the criteria are looked up as at the end of the run.

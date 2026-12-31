@@ -952,6 +952,15 @@ def plan_for(project, ticket) -> str:
         return ""
 
 
+def steps_for(project, ticket) -> tuple[dict, ...]:
+    """The steps of the plan the builder is handed (`plan_for`: the same verdict, the same
+    door) — `()` where no plan is handed. NEVER RAISES."""
+    if not plan_for(project, ticket):
+        return ()
+    verdict = latest(project, str(getattr(ticket, "id", "")))
+    return tuple(s for s in verdict.steps if isinstance(s, dict)) if verdict else ()
+
+
 # ── the plan, measured against what the run changed ────────────────────────────────────────────
 
 def proofs_of(steps) -> list[tuple[int, str]]:
