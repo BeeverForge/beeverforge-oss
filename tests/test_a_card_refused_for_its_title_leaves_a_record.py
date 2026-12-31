@@ -82,7 +82,9 @@ def _title(session, ref: str) -> str:
 
 
 @pytest.mark.parametrize("original", ["The first title", "The first part [auto-split of #7]"])
-@pytest.mark.parametrize("suffix", [" [auto-split of #", " [auto-split of #7", " [auto-split of #]"])
+@pytest.mark.parametrize("suffix", [
+    " [auto-split of #", " [auto-split of #7", " [auto-split of #]",
+    " [auto-split of # [auto-split of #7]"])
 def test_an_incomplete_split_mark_is_part_of_the_written_title(session, original, suffix):
     ref = _a_card(session, original)
     session.wrote(f"change the title of card #{ref}")

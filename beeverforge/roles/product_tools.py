@@ -1492,7 +1492,7 @@ def title_as_written(title: object) -> str:
     text = str(title or "").strip()
     written, _mark, tail = text.partition(SPLIT_CHILD_MARK)
     parent, closed, rest = tail.partition("]")
-    if not closed or not canonical_ref(parent):
+    if not closed or SPLIT_CHILD_MARK in parent or not canonical_ref(parent):
         return text
     return " ".join(x for x in (written.strip(), rest.strip()) if x)
 
