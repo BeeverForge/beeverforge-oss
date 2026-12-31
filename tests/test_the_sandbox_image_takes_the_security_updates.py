@@ -303,6 +303,9 @@ def test_an_image_trivy_could_not_scan_is_not_a_pass(tmp_path):
 
 
 def test_a_scanner_that_is_not_the_pinned_one_is_refused(tmp_path):
+    # The machine's name and the digest tool are stand-ins too: a Mac runs this suite, without them.
+    _stand_in(tmp_path / "bin", "uname", '[ "$1" = -s ] && echo Linux || echo x86_64\n')
+    _stand_in(tmp_path / "bin", "sha256sum", 'echo "0000  $1"\n')
     _stand_in(tmp_path / "bin", "curl", 'while [ "$1" != "-o" ]; do shift; done\necho other > "$2"\n')
     run = subprocess.run(["sh", str(ROOT / "scripts" / "install-trivy.sh"), str(tmp_path / "out")],
                          capture_output=True, text=True,
