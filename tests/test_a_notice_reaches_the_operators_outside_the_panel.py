@@ -8,20 +8,19 @@ THE RULES PINNED HERE:
   4. a deployment that names nothing, names the panel, or names a row that cannot post, loses
      nothing: the inbox and the log hold the notice as before.
 """
-# ruff: noqa: F811 — `sink` and `commented` are fixtures, imported by name
-
 from __future__ import annotations
 
 import pytest
 
 from beeverforge.adapters.notify import registry
 from beeverforge.ops import notice
-from tests.test_a_role_tells_the_operators_and_never_sends_the_person import (  # noqa: F401
-    KEY,
-    _Project,
-    commented,
-    sink,
-)
+from tests import test_a_role_tells_the_operators_and_never_sends_the_person as shared
+
+KEY = shared.KEY
+_Project = shared._Project
+# the autouse fixtures of the shared file, bound here so pytest applies them to this module too
+sink = shared.sink
+commented = shared.commented
 
 SEEN = "#71 still says it waits for #57, which was split into its parts"
 SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"

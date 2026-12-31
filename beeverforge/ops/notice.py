@@ -968,7 +968,7 @@ def _on_the_channel(project, where: str, text: str) -> None:
                         "it; the inbox and the log hold it", getattr(project, "name", "?"))
             return
         _wrote()
-    except Exception as exc:  # noqa: BLE001 — the inbox and the log line hold it
+    except Exception as exc:  # the inbox and the log line hold it
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNSAID project=%s (%s) — the inbox and the log "
                     "hold it", getattr(project, "name", "?"), str(exc)[:160])
 
@@ -993,7 +993,7 @@ def _to_the_operators_outside(project, notice_id: str, *, seen: str, card: str, 
             f"{notice_id} — project {name or '?'}" + (f", card {label}" if label else "")
             + f" — {seen}")
         notifier.notify(message=text, level="action_required", about=label)
-    except Exception as exc:  # noqa: BLE001 — the inbox and the log line hold it
+    except Exception as exc:  # the inbox and the log line hold it
         log.warning("BEEVERFORGE_OPERATOR_NOTICE_UNSENT project=%s id=%s (%s) — the inbox and the "
                     "log hold it", name or "?", notice_id, str(exc)[:160])
 
