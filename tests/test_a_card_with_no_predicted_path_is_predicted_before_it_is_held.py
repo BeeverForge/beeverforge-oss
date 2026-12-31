@@ -16,8 +16,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from beeverforge.runtime import lanes, overlap, ready
+from beeverforge.runtime import endings, lanes, overlap, ready
 from beeverforge.runtime.temporal import activities as act
+from tests import test_a_card_is_held_for_the_paths_it_will_change as shops
 from tests import test_a_card_is_rehearsed_before_the_lane as doors
 from tests.test_a_card_is_rehearsed_before_the_lane import git_bed, world
 
@@ -182,3 +183,29 @@ def test_a_start_that_meets_the_door_meanwhile_waits_for_it_and_judges_nothing_t
 
     assert answers and answers[0].ok
     assert len(two.model.prompts) == 1
+
+
+def test_the_pollers_own_scan_asks_for_the_paths_and_starts_the_card_on_its_next_pass(
+        monkeypatch, tmp_path):
+    """The shipped `scan_todo`, over a real board, manifest and store; the door is recorded here."""
+    act._PREDICTED.clear()
+    ready._LATEST_TOUCHES.clear()
+    shop = shops._a_project(monkeypatch, tmp_path,
+                            running={"R": shops._body("The API answers.", areas_=["api"])},
+                            in_todo={"W": shops._body("The guide says how.")})
+    asked: list[tuple[str, str]] = []
+
+    def door(project, ref, *, by="the workflow"):
+        asked.append((ref, by))
+        ready.record(project, ready.Verdict(
+            card=ref, digest=endings.digest(shop.tracker.get_ticket(ref)), ready=True,
+            touches=("docs/guide.md",)))
+        return ready.Ready(ok=True, card=ref)
+
+    monkeypatch.setattr(ready, "before_the_lane", door)
+
+    assert shops._scan() == []
+    assert lanes.last_holds("shop")[shop.refs["W"]].cause == "predicting"
+    _answered()
+    assert shops._scan() == [shop.refs["W"]]
+    assert asked == [(shop.refs["W"], "the scan")]
