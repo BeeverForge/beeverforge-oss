@@ -25,7 +25,9 @@ from beeverforge.identity import oidc
 from beeverforge.identity.base import LOGIN_PATH, SATISFIED, StepUp, Subject
 from beeverforge.identity.local import LocalIdentity
 from beeverforge.identity.people import Person, Snapshot
+from beeverforge.observability import board_publication
 from tests.the_card_at_its_last_gate import at_its_last_gate
+from tests.the_folder_at_rest import files_at_rest
 from tests.the_tree_read_once import parsed
 
 WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
@@ -1112,7 +1114,7 @@ def test_a_step_up_login_asks_five_minutes_by_default_none_at_zero_and_names_a_b
 
 def _everything_written_under(root: Path) -> str:
     return "\n".join(path.read_bytes().decode("utf-8", "replace")
-                     for path in sorted(root.rglob("*")) if path.is_file())
+                     for path in files_at_rest(root))
 
 
 def test_the_credential_a_person_presented_reaches_no_log_answer_signal_or_record(
@@ -1199,3 +1201,70 @@ def test_a_presented_credential_is_read_in_one_place_the_step_up():
                       and isinstance(node.ctx, ast.Load) and id(node) not in inner]
 
     assert reads == [("beeverforge/actions/catalog.py", "_after_the_step_up")]
+
+
+def test_the_read_of_the_folder_waits_for_the_publication_to_close_the_store(tmp_path):
+    """The publication holds the store's side file open, and the one it schedules as it ends removes
+    it. A read made while either runs would list the file and then fail to open it; the read waits
+    for both, so it finds the folder at rest. Each is held until a wait of the read is queued behind
+    it: no real time is waited on."""
+    import threading
+
+    side = tmp_path / "metrics.db-shm"
+    opened, read_waits, waits_again = (threading.Event() for _ in range(3))
+    queued: list = []
+
+    def publish() -> None:
+        side.write_text("open")
+        opened.set()
+        read_waits.wait(timeout=10)
+        # as `publish_board` does, whose end schedules the requirements' publication
+        board_publication.schedule("held-back", close, key="requirements:held-back")
+
+    def close() -> None:
+        waits_again.wait(timeout=10)
+        side.unlink()
+
+    class TellsOfTheWait:
+        """The publication's worker, which says when something was queued behind the publication."""
+
+        def submit(self, work):
+            its_own = worker.submit(work)   # returned as it is: the publication submits meanwhile
+            queued.append(its_own)
+            read_waits.set()
+            if len(queued) == 3:    # the read's wait, the second publication, the read's next wait
+                waits_again.set()
+            return its_own
+
+    board_publication.schedule("held-back", publish)
+    worker = board_publication._worker
+    assert opened.wait(timeout=10)
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(board_publication, "_worker", TellsOfTheWait())
+            written = _everything_written_under(tmp_path)
+    finally:
+        read_waits.set()
+        waits_again.set()
+        board_publication.drain()
+        board_publication.drain()
+
+    assert not side.exists() and written == ""
+
+
+def test_a_folder_whose_publication_does_not_end_is_never_read(tmp_path, monkeypatch):
+    """A wait that gave up and read anyway would bring the chance failure back on a loaded
+    machine: the read fails, naming what it waited for."""
+    import threading
+
+    from tests import the_folder_at_rest
+
+    monkeypatch.setattr(the_folder_at_rest, "LONGEST", 0.01)
+    over = threading.Event()
+    board_publication.schedule("held-back", lambda: over.wait(timeout=10))
+    try:
+        with pytest.raises(AssertionError, match="publication had not ended"):
+            files_at_rest(tmp_path)
+    finally:
+        over.set()
+        board_publication.drain()
