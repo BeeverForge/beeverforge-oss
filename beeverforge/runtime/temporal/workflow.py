@@ -3240,7 +3240,7 @@ class JobWorkflow:
         """What THIS platform's own review and gates concluded about the attempt in hand — or
         None before there is an attempt to report on (#121).
 
-        `{decision, score, summary, findings: [{severity, description, file}], gates: [{name,
+        `{decision, score, summary, findings: [{severity, description, file, line?}], gates: [{name,
         passed, advisory}], suppressions: [kinds]}`.
 
         WHY A QUERY AND NOT THE RESULT. The RunResult carries all of this and is readable only

@@ -1,13 +1,15 @@
 """The verdict, read — for a model and for a person (#149).
 
 PURE. No IO, no vendor, no Temporal: it is handed the dict the `verdict` query returns and says
-what is in it. The shape is `{decision, score, summary, findings: [{severity, description, file}],
+what is in it. The shape is `{decision, score, summary,
+findings: [{severity, description, file, line?}],
 gates: [{name, passed, advisory}], suppressions: [kinds], stale?, gates_note?}`.
 """
 
 from __future__ import annotations
 
 from beeverforge.contracts import rubric
+from beeverforge.contracts.review import finding_place
 from beeverforge.util.cut import line_of
 
 #: The severities that stop a person rather than inform them.
@@ -182,7 +184,8 @@ def line(verdict: dict, *, unread: bool = False) -> str:
     if bad:
         parts.append("findings: " + "; ".join(
             f"{f.get('severity')}: {f.get('description', '')}"
-            + (f" [{f['file']}]" if f.get("file") else "") for f in bad[:3]))
+            + (f" [{at}]" if (at := finding_place(f.get("file"), f.get("line"))) else "")
+            for f in bad[:3]))
     elif findings:
         parts.append(f"{len(findings)} review finding(s), none high or critical")
     if verdict.get("summary") and not bad:
@@ -283,7 +286,8 @@ def _headline(verdict: dict | None, *, unread: bool = False) -> dict:
                       + ", ".join(verdict["suppressions"])
                       + "] — confirm they are legitimate")
     for f in _bad(verdict)[:3]:
-        where = f" [{f['file']}]" if f.get("file") else ""
+        place = finding_place(f.get("file"), f.get("line"))
+        where = f" [{place}]" if place else ""
         points.append(f"{f.get('severity')}: {(f.get('description') or '')[:220]}{where}")
     failed = [g.get("name") or "?" for g in (verdict.get("gates") or [])
               if isinstance(g, dict) and not g.get("passed")]
@@ -374,7 +378,9 @@ def of_result(result) -> dict | None:
         "score": getattr(review, "score", None),
         "summary": (getattr(review, "summary", "") or "")[:600],
         "findings": [{"severity": f.severity, "description": (f.description or "")[:300],
-                      "file": f.file or ""}
+                      "file": f.file or "",
+                      # only when the reviewer gave one: no key is "no line", not line 0
+                      **({"line": f.line} if f.line else {})}
                      for f in (getattr(review, "findings", None) or [])[:8]],
         "gates": gates,
         "suppressions": kinds,

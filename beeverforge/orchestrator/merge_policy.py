@@ -18,7 +18,7 @@ from beeverforge.adapters.forge.base import GatesNotListed, ReviewEvent, merge_g
 from beeverforge.contracts import Manifest, ReviewResult, RunResult
 from beeverforge.contracts.checks import verifies
 from beeverforge.contracts.forge_capabilities import can, cannot
-from beeverforge.contracts.review import not_a_verdict, unread_words
+from beeverforge.contracts.review import finding_place, not_a_verdict, unread_words
 from beeverforge.contracts.run import MergeHold
 from beeverforge.policy.profiles import ProfileError, ResolvedProfile, resolve_profile
 
@@ -606,6 +606,7 @@ def format_review(review: ReviewResult) -> str:
     if seen := rubric.record(review):
         lines.append(f"Rubric: {rubric.said(seen)}")
     for f in review.findings:
-        loc = f" (`{f.file}:{f.line}`)" if f.file else ""
+        place = finding_place(f.file, f.line)
+        loc = f" (`{place}`)" if place else ""
         lines.append(f"- **{f.severity}**{loc}: {quiet(f.description)}")
     return "\n".join(lines)
