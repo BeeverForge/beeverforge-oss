@@ -146,6 +146,24 @@ def test_a_prediction_that_fails_holds_the_card_with_its_cause_and_starts_nothin
     assert "falhou" in _said(two.waiting, held[two.waiting], "pt-BR")
 
 
+def test_a_card_whose_prediction_failed_is_asked_again_after_a_while_and_then_starts(
+        two, monkeypatch):
+    two.model.answer = _touching("src/invoices")
+    two.model.down = "the harness is down"
+    _scan(two)
+    _answered()
+    asked = len(two.model.prompts)
+    two.model.down = ""
+
+    assert _scan(two)[1][two.waiting].cause == "predict_failed"
+    assert len(two.model.prompts) == asked      # not at every pass
+    monkeypatch.setattr(act, "_ASKED_AGAIN_AFTER_SECONDS", 0)
+    assert _scan(two)[1][two.waiting].cause == "predicting"
+    _answered()
+
+    assert _scan(two)[0] == [two.waiting]
+
+
 def test_a_card_is_asked_once_for_the_same_text_and_the_hold_says_it_was_tried(two):
     two.model.answer = _touching()
     for _ in range(3):
