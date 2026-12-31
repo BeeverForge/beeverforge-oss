@@ -983,3 +983,9 @@ def test_a_conversation_that_fits_is_handed_whole_with_no_line_of_the_kind(world
     world.run(writes(card()), conversation="room-finance", room="room-finance")
     message = world.lead.runs[0].message
     assert "short words" in message and "Left out" not in message
+
+
+def test_the_page_of_limits_no_longer_says_the_breakdown_passage_is_silent():
+    page = open("docs/reference/limits.md", encoding="utf-8").read()
+    row = next(line for line in page.splitlines() if "roles/breakdown.py::PASSAGE_CHARS" in line)
+    assert "silent" not in row and "`said`" in row

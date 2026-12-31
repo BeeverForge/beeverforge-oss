@@ -525,12 +525,18 @@ class _Work:
         if not said:
             return ""
         left_out = max(0, len(said) - PASSAGE_CHARS)
+        if left_out:
+            # The cut falls on the earlier part and on a line's start, never in the middle of one
+            # (unless a single line is longer than the budget).
+            nl = said.find("\n", left_out - 1)
+            if 0 <= nl < len(said) - 1:
+                left_out = nl + 1
         earlier = page.first - 1
         mark = ""
         if left_out or earlier > 0:
             parts = []
             if left_out:
-                parts.append(f"the first {left_out} characters of the passage below")
+                parts.append(f"the first {left_out} characters of the conversation as read here")
             if earlier > 0:
                 parts.append(f"{earlier} earlier line(s) of the conversation")
             mark = (f"[Left out, the earlier part: {' and '.join(parts)}. "
