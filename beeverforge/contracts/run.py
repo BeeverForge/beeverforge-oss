@@ -1041,6 +1041,10 @@ class RunResult(BaseModel):
     #: THE CHANGE WAS READY AND ITS PULL REQUEST COULD NOT BE OPENED (#952): what the Resume of
     #: this park opens, with no agent pass, gate or review run again. None on every other end.
     finished: FinishedChange | None = None
+    #: WHAT THE MERGE DECISION WAS MADE WITH, besides the change and its review
+    #: (`merge_policy.decided_with`). "" is unknown — a result written before the field, or one no
+    #: decision was made on — and unknown counts as changed.
+    decided_with: str = ""
 
     def decision_inputs(self) -> dict:
         """WHAT THE MERGE DECISION READ of this attempt, besides its verdict and what the change is

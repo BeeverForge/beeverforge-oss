@@ -155,6 +155,7 @@ from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
 from beeverforge.orchestrator.failed_tests_said import failures_said, summary_said
 from beeverforge.orchestrator.merge_policy import (
     auto_but_for_the_look,
+    decided_with,
     format_review,
     hold_of,
     named_check_unread,
@@ -4886,6 +4887,7 @@ class JobRunner:
                 result.read_commit = (self._head(ws) if self._read_commit is None
                                       else self._read_commit)
             result.read_at = self._read_at
+            result.decided_with = self._decided_with()
             if not result.all_passed and self.a_watch_follows and compared and compared.settled:
                 self._offer_preview(ticket, pr, branch, ws)
                 return self._it_waits_for_main(ticket, result, compared, base)
@@ -6308,7 +6310,8 @@ class JobRunner:
             stop=self._stop_of_the_correction(validations, attempts, spent)), fixes, ()
 
     def review_pr(self, ticket_ref: str, pr_url: str = "", decided_from: dict | None = None,
-                  first: str = "", asked: Sequence[str] = ()) -> RunResult:
+                  first: str = "", asked: Sequence[str] = (),
+                  kept: ReviewResult | None = None, kept_commit: str = "") -> RunResult:
         """Read the open pull request again, as it stands now, and publish a fresh verdict (#181).
 
         THE CLOSING HALF OF THE ADJUST LOOP. `review rejects → adjust fixes it → ??? → merge`: the
@@ -6344,6 +6347,10 @@ class JobRunner:
 
         `asked` IS WHAT PEOPLE ASKED FOR ON THIS PULL REQUEST since the card was written: the
         reviewer reads it as part of what the change is for (`reviewer.base.asked_sections`).
+
+        `kept` IS THE REVIEW THAT STANDS, OF THE COMMIT `kept_commit`, AND SAYS THAT ONLY THE MERGE
+        IS TO BE DECIDED AGAIN (`_the_merge_is_decided_again`): what it was decided with changed.
+        No reviewer is called, nothing is published and the card is not held.
         """
         self._around_it_is_a_job = True         # so is a reading again
         self._asked_since = [one for one in asked if one.strip()]
@@ -6371,8 +6378,9 @@ class JobRunner:
         # documents are lent to its box and its design records read from them, given back on
         # every way out — AS THE RUN THAT BUILT THE CHANGE WAS LENT THEM, and never recorded as a
         # run's (2026-12-13)
-        self._lend_the_product(ticket, at=self._lent_to_the_run(ticket), a_run=False)
-        self._pin_the_rubric(ticket, continues=True)
+        if kept is None:
+            self._lend_the_product(ticket, at=self._lent_to_the_run(ticket), a_run=False)
+            self._pin_the_rubric(ticket, continues=True)
         # A READ NEEDS THE TIP, NOT THE BRANCH (#55). A box that can check the tip out detached
         # does, so a person's review tree of the branch does not hold a pass that writes nothing.
         # A box that cannot goes through `prepare`, which refuses the held branch, and holds below.
@@ -6393,6 +6401,8 @@ class JobRunner:
             # A PERSON HAS THE BRANCH OUT (#623): nothing was read, and the verdict that stands
             # still describes the pull request, as `repair_ci`'s hold says.
             self._give_back_the_product()
+            if kept is not None:    # nobody asked: the hold that stands stands
+                return self._not_decided_again(ticket, branch, str(exc))
             return self._hold(ticket, self._owner_of(ticket_ref), str(exc), JobState.ON_HOLD,
                               branch=branch, pr_url=pr_url, merge_refused=True,
                               code_changed=False, hold_cause=TREE,
@@ -6400,6 +6410,8 @@ class JobRunner:
         except DaemonTimedOut as exc:
             # The daemon did not answer in time (#608): nothing was read, as above.
             self._give_back_the_product()
+            if kept is not None:
+                return self._not_decided_again(ticket, branch, str(exc))
             return self._hold(ticket, self._owner_of(ticket_ref), str(exc), JobState.ON_HOLD,
                               branch=branch, pr_url=pr_url, merge_refused=True,
                               code_changed=False,
@@ -6408,7 +6420,8 @@ class JobRunner:
             self._give_back_the_product()
             raise
         try:
-            self._the_box_opens_the_product(ticket, ws)
+            if kept is None:
+                self._the_box_opens_the_product(ticket, ws)
             diff = self._pr_diff(ws, base)
             if diff is None:
                 return RunResult(
@@ -6416,6 +6429,9 @@ class JobRunner:
                     code_changed=False,
                     note="the pull request's diff could not be read — nothing was re-reviewed",
                 )
+            if kept is not None:
+                return self._the_merge_is_decided_again(
+                    ticket, ws, base, branch, diff, decided_from, kept=kept, commit=kept_commit)
             whole = (read_again.measured(self, ticket, ws, _measured_from(ws, base), diff, first,
                                          decided_from or {}) if first else None)
             if whole is not None and self._head(ws) != whole.commit:
@@ -6476,7 +6492,7 @@ class JobRunner:
                 ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=review,
                 code_changed=False, auto_merge=merges, read_commit=self._read_commit, **head,
                 read_at=self._read_at, held_by=self._held_again, deferred=self._deferred_again,
-                validations=gates,
+                validations=gates, decided_with=self._decided_with(),
             ))
         except AgentStillRunning as exc:
             return self._beside_a_running_agent(ticket, self._owner_of(ticket_ref), ws, branch,
@@ -6500,7 +6516,7 @@ class JobRunner:
             ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=review,
             code_changed=False, validations=whole.gates, read_commit=self._read_commit,
             validated_head=self._read_commit if whole.gates else "",
-            read_at=self._read_at,
+            read_at=self._read_at, decided_with=self._decided_with(),
             preview_required=bool(getattr(getattr(self.project, "preview", None), "required",
                                           False)), **head, **whole.census)
         if not whole.left and self.manifest.okf_gate == "enforce":
@@ -6514,6 +6530,50 @@ class JobRunner:
         back.left_to_a_person = whole.left
         self._set_state(ticket, JobState.PR_OPEN, needs_person=not back.auto_merge)
         return back
+
+    def _decided_with(self) -> str:
+        """What a merge decided now is decided with (`merge_policy.decided_with`)."""
+        return decided_with(self.manifest, project_dir=self.repo_path)
+
+    def _not_decided_again(self, ticket: Ticket, branch: str, why: str) -> RunResult:
+        """NOTHING WAS DECIDED, and the hold that stands stands: nobody asked for this, so it
+        holds no card and says nothing. The log says why."""
+        log.warning("BEEVERFORGE_MERGE_NOT_DECIDED_AGAIN — %s: %s", ticket.id, why[:300])
+        return RunResult(ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,
+                         code_changed=False, note=why[:300])
+
+    def _the_merge_is_decided_again(self, ticket: Ticket, ws: Workspace, base: str, branch: str,
+                                    diff: str, decided_from: dict | None, *,
+                                    kept: ReviewResult, commit: str) -> RunResult:
+        """THE MERGE POLICY ASKED AGAIN ON THE REVIEW THAT STANDS, because what it was decided with
+        changed. No model is called. What the factory computes of the head is computed again, and
+        the project's list of its tests is read for it: a list that is declared and cannot be read
+        decides nothing, since a test nobody looked up in it would pass for one it lists."""
+        if (decided_from or {}).get("left_out"):
+            return self._not_decided_again(ticket, branch, "what the first decision read is more "
+                                           "than a box is handed")
+        if not commit or self._head(ws) != commit:
+            return self._not_decided_again(ticket, branch, "the pull request is not at the commit "
+                                           "its review read")
+        try:
+            self._run_setup(ticket, ws)
+        except SetupFailed as exc:
+            return self._not_decided_again(ticket, branch, f"the project's setup failed: {exc}")
+        inventory = self._take_census(ws)
+        if inventory is None and census_policy.inventory_command(self.manifest) is not None:
+            return self._not_decided_again(ticket, branch, "the project's list of its tests could "
+                                           "not be read")
+        head = self._what_the_head_is(ticket, ws, base, diff, inventory)
+        if self._head(ws) != commit:
+            return self._not_decided_again(ticket, branch, "the checkout moved off the commit its "
+                                           "review read")
+        self._read_commit = commit
+        merges = self._merges_again(decided_from, review=kept, head=head, ticket=ticket,
+                                    may_defer=may_be_written(decided_from, commit))
+        return RunResult(
+            ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=kept,
+            code_changed=False, auto_merge=merges, read_commit=commit, held_by=self._held_again,
+            deferred=self._deferred_again, decided_with=self._decided_with(), **head)
 
     def _what_the_head_is(self, ticket: Ticket, ws: Workspace, base: str, diff: str,
                           inventory: tuple[str, ...] | None = None) -> dict:
