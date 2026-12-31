@@ -1364,7 +1364,7 @@ def change_card(desk: Desk, number: str, title: str = "", objective: str = "",
     asks = []
     if waits_for is not None:
         asks.append(_its_waits(desk, module, card, waits_for, why))
-    text = _its_text(desk, module, card, _keeps_its_split(card.title or "", title), objective,
+    text = _its_text(desk, module, card, title, objective,
                      context, criteria, out_of_scope, repository)
     asks += [text] if text else []
     if requirement:
@@ -1432,7 +1432,10 @@ def _its_text(desk: Desk, module, card, title: str, objective: str, context: str
             or repository):
         return None
     _each_with_its_proof(criteria)
+    # Measure the same words the audit sees. Appending the old split mark first
+    # could supply the closing bracket missing from the person's own title.
     a_title_within_the_limit(title)
+    title = _keeps_its_split(card.title or "", title)
     # A FIELD IS TEXT UNDER ITS OWN HEADING, never a heading of its own: one that carried a
     # `## Acceptance criteria` of its own would put its words where the builder reads what is
     # promised

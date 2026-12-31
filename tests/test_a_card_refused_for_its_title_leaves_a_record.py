@@ -81,14 +81,15 @@ def _title(session, ref: str) -> str:
     return next(t.title for t in session.board() if str(t.number) == ref)
 
 
-@pytest.mark.parametrize("suffix", [" [auto-split of #7", " [auto-split of #]"])
-def test_an_incomplete_split_mark_is_part_of_the_written_title(session, suffix):
-    ref = _a_card(session, "The first title")
+@pytest.mark.parametrize("original", ["The first title", "The first part [auto-split of #7]"])
+@pytest.mark.parametrize("suffix", [" [auto-split of #", " [auto-split of #7", " [auto-split of #]"])
+def test_an_incomplete_split_mark_is_part_of_the_written_title(session, original, suffix):
+    ref = _a_card(session, original)
     session.wrote(f"change the title of card #{ref}")
     given = "t" * TITLE_LIMIT + suffix
     text, refused = session.call(session.desk(turn="t2"), "change_card", number=ref, title=given)
     assert refused and f"The title has {len(given)} characters" in text
-    assert _title(session, ref) == "The first title"
+    assert _title(session, ref) == original
     (kept,) = _refusals()
     assert list(kept.params["title_lengths"]) == [len(given)]
 
