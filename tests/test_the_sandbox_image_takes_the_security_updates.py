@@ -50,17 +50,19 @@ def test_the_dockerfile_upgrades_the_distributions_packages(image):
     assert _upgrades(image), f"docker/{image}.Dockerfile no longer runs `apt-get upgrade` after `apt-get update`"
 
 
-def test_the_upgrade_check_fails_when_the_step_is_removed():
+def test_the_upgrade_check_fails_when_the_step_is_removed(tmp_path):
     text = (dockerfiles.DOCKER / "sandbox.Dockerfile").read_text()
     assert "apt-get upgrade -y" in text
-    without = text.replace("apt-get upgrade -y", "true")
-    path = ROOT / ".pytest-cache-sandbox-without-upgrade.Dockerfile"
-    try:
-        path.write_text(without)
-        _, _, commands = dockerfiles.stage_runs(path)[-1]
-        assert not any(w[0] == "apt-get" and "upgrade" in w for w in commands)
-    finally:
-        path.unlink(missing_ok=True)
+    path = tmp_path / "without-upgrade.Dockerfile"
+    path.write_text(text.replace("apt-get upgrade -y", "true"))
+    _, _, commands = dockerfiles.stage_runs(path)[-1]
+    assert not any(w[0] == "apt-get" and "upgrade" in w for w in commands)
+
+
+def test_the_python_packages_are_upgraded_to_a_floor_with_the_fixes():
+    text = dockerfiles.instructions((dockerfiles.DOCKER / "sandbox.Dockerfile").read_text())
+    for package in ("setuptools", "certifi", "urllib3", "msgpack"):
+        assert re.search(rf"{package}>=\d", text), f"{package} has no floor in sandbox.Dockerfile"
 
 
 def test_pnpm_is_pinned_at_a_release_with_the_fixed_bundled_packages():
@@ -135,3 +137,66 @@ def test_the_sandbox_check_compares_each_tool_with_what_the_dockerfiles_pin():
     answers["pnpm"] = "9.0.0"
     assert any("pnpm" in p for p in check.check(lambda tool: (0, answers[tool])))
     assert any("gh" in p for p in check.check(lambda tool: (127, "") if tool == "gh" else (0, answers[tool])))
+
+
+def _stub_tools(tmp_path, *, trivy_json: str | None, versions: dict[str, str]):
+    """Executables named `trivy` and `docker` on a PATH of their own: the two programs this
+    sandbox cannot run, standing where the real ones are; everything else is the real scripts."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    trivy = bin_dir / "trivy"
+    if trivy_json is None:
+        trivy.write_text("#!/bin/sh\nexit 3\n")
+    else:
+        body = tmp_path / "trivy-body.json"
+        body.write_text(trivy_json)
+        trivy.write_text(f'#!/bin/sh\nwhile [ "$1" != "--output" ]; do shift; done\ncp {body} "$2"\n')
+    docker = bin_dir / "docker"
+    cases = "".join(f'  {tool}) echo "{out}";;\n' for tool, out in versions.items())
+    docker.write_text('#!/bin/sh\n# docker run --rm --entrypoint TOOL IMAGE ARGS\ncase "$4" in\n'
+                      + cases + "  *) exit 127;;\nesac\n")
+    for tool in (trivy, docker):
+        tool.chmod(0o755)
+    return bin_dir
+
+
+def _answers():
+    check = _load("check_sandbox_image")
+    pins = check.pins()
+    return {"uv": f"uv {pins['uv']}", "pnpm": pins["pnpm"], "node": f"v{pins['node']}",
+            "claude": f"{pins['claude']} (Claude Code)", "git": "git version 2.47.3",
+            "gh": "gh version 2.80.0 (2026-01-01)"}
+
+
+def _release_scan(tmp_path, report_json, versions):
+    import os
+    bin_dir = _stub_tools(tmp_path, trivy_json=report_json, versions=versions)
+    out = tmp_path / "kept"
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    run = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "scan_sandbox_image.py"),
+                          "ghcr.io/x/sandbox:v1", str(out)], capture_output=True, text=True, env=env)
+    return run, out / "sandbox-image-trivy.json"
+
+
+def test_the_release_scan_passes_a_clean_image_and_keeps_the_report(tmp_path):
+    run, kept = _release_scan(tmp_path, json.dumps(_report()), _answers())
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert kept.is_file()
+
+
+def test_the_release_scan_fails_on_a_fixable_critical_and_still_keeps_the_report(tmp_path):
+    run, kept = _release_scan(tmp_path, json.dumps(_report(_v("CVE-7", "CRITICAL"))), _answers())
+    assert run.returncode == 1 and "CVE-7" in run.stdout
+    assert "CVE-7" in kept.read_text()
+
+
+def test_the_release_scan_fails_when_a_tool_does_not_start_in_the_image(tmp_path):
+    versions = _answers()
+    del versions["gh"]
+    run, _ = _release_scan(tmp_path, json.dumps(_report()), versions)
+    assert run.returncode == 1 and "gh did not start" in run.stdout
+
+
+def test_an_image_trivy_could_not_scan_is_not_a_pass(tmp_path):
+    run, kept = _release_scan(tmp_path, None, _answers())
+    assert run.returncode == 2 and not kept.exists()
