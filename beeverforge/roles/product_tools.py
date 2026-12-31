@@ -1487,12 +1487,12 @@ def _its_requirement(desk: Desk, module, card, number: int) -> dict:
 def title_as_written(title: object) -> str:
     """A title without the platform's own mark of a split (`[auto-split of #N]`): what its writer
     wrote, which is what the limit measures. The mark is not theirs to shorten."""
-    from beeverforge.contracts.refs import SPLIT_CHILD_MARK, canonical_ref
+    from beeverforge.contracts.refs import REF_AS_WRITTEN, SPLIT_CHILD_MARK
 
     text = str(title or "").strip()
     written, _mark, tail = text.partition(SPLIT_CHILD_MARK)
     parent, closed, rest = tail.partition("]")
-    if not closed or SPLIT_CHILD_MARK in parent or not canonical_ref(parent):
+    if not closed or not re.fullmatch(REF_AS_WRITTEN, parent):
         return text
     return " ".join(x for x in (written.strip(), rest.strip()) if x)
 
