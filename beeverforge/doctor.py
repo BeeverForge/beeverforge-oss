@@ -1166,11 +1166,14 @@ def _loopback_findings(state: PreviewState) -> list[Finding]:
     span = _preview_span(state.ports)
     if span and state.local_ports and pv.ports_overlap(span, state.local_ports):
         lo, hi = state.local_ports
+        free = pv.ports_outside(state.local_ports)
+        remedy = (f"set BEEVERFORGE_PREVIEW_PORTS={free}, which does not" if free else
+                  f"it leaves no range free for them: narrow net.ipv4.ip_local_port_range so that "
+                  f"it leaves out {pv.RECOMMENDED_PORTS}, and give previews that range")
         out.append(Finding(
             "preview_ports", True,
             f"the preview ports {state.ports} overlap {lo}-{hi}, which this machine gives to "
-            f"outgoing connections, so a preview sometimes cannot bind its port; set "
-            f"BEEVERFORGE_PREVIEW_PORTS={pv.RECOMMENDED_PORTS}, which does not"))
+            f"outgoing connections, so a preview sometimes cannot bind its port; {remedy}"))
     out.append(Finding(
         "preview_keyless", True,
         f"a preview's services are published on 127.0.0.1, ports {state.ports or '(none set)'}: "
