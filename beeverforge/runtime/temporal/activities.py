@@ -1530,6 +1530,17 @@ def _the_published_env(sentences: list[str]) -> dict[str, str]:
 SAID_ENV_MAX_CHARS = 32_000
 
 
+def _on_its_way(body: str) -> str:
+    """One comment as it travels to a remote box: whole — the brief it is rendered into cuts it
+    only where the prompt's budget is reached (`base.said_room`) — up to what the variable can
+    carry, and cut here with the same words the brief uses, so the box never reads a comment that
+    ended where it did not."""
+    most = SAID_ENV_MAX_CHARS // 2
+    if len(body) <= most:
+        return body
+    return body[:most] + f" [… cut: kept {most:,} of {len(body):,} characters]"
+
+
 def _the_said_env(said: list[dict]) -> dict[str, str]:
     """What people said on the card since its last ending, for a remote box (K7) — JSON the box
     reads itself (`boxed_job.config_from_env`), each with whether it instructs (`standing`); the
@@ -1539,8 +1550,8 @@ def _the_said_env(said: list[dict]) -> dict[str, str]:
 
     from beeverforge.contracts.ticket import INSTRUCTS
 
-    kept = [{k: str(c.get(k) or "")[:8000] for k in ("author", "created_at", "body", "standing")
-             if k != "standing" or k in c}
+    kept = [{k: _on_its_way(str(c.get(k) or "")) if k == "body" else str(c.get(k) or "")[:8000]
+             for k in ("author", "created_at", "body", "standing") if k != "standing" or k in c}
             for c in said or [] if isinstance(c, dict)]
     every = len(kept)
 
@@ -10698,15 +10709,16 @@ async def techlead_ask(inp: AskInput) -> dict:
     `conversation.answer` clones a repository, shells out to `gh` and runs an agent process."""
     project = ProjectRegistry().get(inp.project)
     answer = await asyncio.to_thread(_conversation_answer, project, inp.question,
-                                     tuple(inp.can or ()), inp.thread or "")
+                                     tuple(inp.can or ()), inp.thread or "", inp.whole)
     return {"text": answer.text, "suggestion": list(answer.suggestion or []),
             "spend": dict(answer.spend or {})}
 
 
-def _conversation_answer(project, question: str, can: tuple[str, ...] = (), thread: str = ""):
+def _conversation_answer(project, question: str, can: tuple[str, ...] = (), thread: str = "",
+                         whole: bool = False):
     from beeverforge.techlead import conversation
 
-    return conversation.answer(project, question, can=can, thread=thread)
+    return conversation.answer(project, question, can=can, thread=thread, whole=whole)
 
 
 @activity.defn

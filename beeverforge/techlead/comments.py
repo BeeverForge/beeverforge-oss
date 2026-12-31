@@ -83,6 +83,7 @@ from beeverforge.adapters.abilities import TRACKER
 from beeverforge.techlead import comment_room
 from beeverforge.util.bounded import BoundedDict
 from beeverforge.util.cut import first_of
+from beeverforge.util.room import chars_within, room_left, size
 
 log = logging.getLogger("beeverforge.techlead.comments")
 
@@ -1082,8 +1083,23 @@ def _merged_now(world: World, pending: Pending, gate: dict | None, read: str,
             Reply(f"{read} {_say('merge_refused', language, why=said)}", "not_merged"))
 
 
-def reply_to(project, world: World, pending: Pending) -> Reply:
-    """The answer to one comment — see the module."""
+def _quoted_of(body: str, whole: bool, shown: str, language: str, at: str, rest: str) -> int:
+    """How many characters of the comment the prompt quotes: `QUOTED` as it always was, or — when
+    it is read under the rule (`whole`) — as many as the prompt's budget leaves once the rest of
+    the prompt is counted (`util.room`; a budget that cannot be read leaves `QUOTED`, logged)."""
+    if not whole or len(body) <= QUOTED:
+        return QUOTED
+    fixed = size(_ASKED.format(card=shown, at=at or "an unknown time", body="",
+                               language=language)) + size(_READ_IN_PART) + size(rest) + 200
+    room = room_left(fixed, what=f"the comment on {shown}")
+    return QUOTED if room is None else max(chars_within(body, room), 0)
+
+
+def reply_to(project, world: World, pending: Pending, *, whole: bool = False) -> Reply:
+    """The answer to one comment — see the module. `whole`: the comment is quoted whole while the
+    prompt stays within its budget (`util.room`), and cut at `QUOTED` only when the budget is
+    reached; the workflow says so for the comments it began under the rule
+    (`CardComment.whole`), and one begun before it is quoted as it always was."""
     from beeverforge.runtime import card_state
 
     language = _language(project, pending.body)
@@ -1135,17 +1151,19 @@ def reply_to(project, world: World, pending: Pending) -> Reply:
     # order only where it is the order's one reader (`_ORDER_IN_THE_REPLY`), and only one it was
     # offered is carried out
     can = () if held else _ORDER_IN_THE_REPLY.get(kind, ())
-    prompt = _ASKED.format(card=shown, at=pending.at or "an unknown time",
-                           body=first_of(pending.body, QUOTED, "this comment"), language=language)
-    if len(pending.body) > QUOTED:
-        prompt += _READ_IN_PART
-    prompt += _the_card(world.card_of(pending.card), state)
-    prompt += _the_record(world, pending, language)
-    prompt += _THIS_CARD_ONLY.format(card=shown)
+    rest = _the_card(world.card_of(pending.card), state)
+    rest += _the_record(world, pending, language)
+    rest += _THIS_CARD_ONLY.format(card=shown)
     if can:
-        prompt += _ASKED_TO_START.format(ref=pending.card)
+        rest += _ASKED_TO_START.format(ref=pending.card)
     else:
-        prompt += _CARRIES_NOTHING_OUT + (_HOW_TO_ASK if kind in _LIFTABLE else "")
+        rest += _CARRIES_NOTHING_OUT + (_HOW_TO_ASK if kind in _LIFTABLE else "")
+    quoted = _quoted_of(pending.body, whole, shown, language, pending.at, rest)
+    prompt = _ASKED.format(card=shown, at=pending.at or "an unknown time",
+                           body=first_of(pending.body, quoted, "this comment"), language=language)
+    if len(pending.body) > quoted:
+        prompt += _READ_IN_PART
+    prompt += rest
     scope = _ABOUT.set(pending.card)
     try:
         text, act = world.reply(prompt, can)
@@ -1231,7 +1249,8 @@ def may_lift(project, tracker, card: str, said: dict, *, operator: bool = False)
     return live_world(project, tracker).may(pending, LIFT)
 
 
-def live_world(project, tracker, *, reply: Callable | None = None, language: str = "") -> World:
+def live_world(project, tracker, *, reply: Callable | None = None, language: str = "",
+               whole: bool = False) -> World:
     """The Tech Lead's acts on the live factory — EACH SPEAKING `language`, the reply's
     (`_language`): what an act says goes inside the reply, so an act that answered in the project's
     language put a sentence of another language in it (the live check of 2026-12-15). What an act
@@ -1278,7 +1297,7 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
 
         # ITS ROOM IS HELD ALREADY (`_ROOM`): a busy chat does not hold a card's answer back
         given = ask(project, prompt, can=can, in_its_own_room=True,
-                    about_card=_ABOUT.get(), language=language or None)
+                    about_card=_ABOUT.get(), language=language or None, whole=whole)
         if getattr(given, "failed", ""):
             # its apology is for a chat; on a card it is not an answer, and its text carries what
             # went wrong inside (hosts, paths) — the log has it, the card never does
@@ -1733,7 +1752,7 @@ def not_answered_here(project_name: str, ident: str) -> dict:
 
 
 def answer(project, tracker, card: str, ident: str, *,
-           world: World | None = None) -> dict:
+           world: World | None = None, whole: bool = False) -> dict:
     """One try at the answer to one comment: `{"state": DONE, "text", "outcome", "merge_at"}`
     (`Reply`) composed and NOT posted (`post_reply`), `BUSY` when it is not this comment's turn
     yet — this worker answers `AT_ONCE` already, the minute's turns are taken, or another
@@ -1761,7 +1780,8 @@ def answer(project, tracker, card: str, ident: str, *,
             pass_over(project, [pending])
             return {"state": NOTHING}
         said = reply_to(project, world or live_world(
-            project, tracker, language=_language(project, pending.body)), pending)
+            project, tracker, language=_language(project, pending.body), whole=whole), pending,
+            whole=whole)
         took = time.monotonic() - began     # an answer worked out: what the next one is told
     except Exception as exc:  # noqa: BLE001 — said by name, and tried again
         log.warning("%s project=%s card=%s (%s) — tried again", UNANSWERED, name, card,

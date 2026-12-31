@@ -31,6 +31,8 @@ from __future__ import annotations
 import logging
 import re
 
+from beeverforge.util.room import chars_within, room_left, size
+
 log = logging.getLogger("beeverforge.product.page")
 
 #: The pages of the panel a message can be written on. A name the page does not have is refused
@@ -54,9 +56,14 @@ _REF_MAX = 64
 #: where the factory says why a job stopped; the rest is room for a person's reply to it.
 #: A person's words are handed whole up to COMMENT_CHARS; past it the line says how many characters
 #: were left out and where to read them whole. The comments left out are counted the same way.
-#: 4 x 3,000 characters sits far inside ADR-0056's prompt budget (160,000 bytes).
+#: THE CEILING IS NOW THE FALLBACK (BOSS-118): each comment is handed whole within its share of
+#: what the prompt's one budget leaves (ADR-0056), and cut at COMMENT_CHARS only when that cannot
+#: be read.
 COMMENTS = 4
 COMMENT_CHARS = 3000
+#: Bytes of the role's prompt that this page does not measure (its instructions, the person's
+#: message), kept out of what the comments may take.
+_PROMPT_AROUND = 12_000
 
 
 def _refusal(why: str) -> tuple[dict, str]:
@@ -177,11 +184,17 @@ def _the_card(project, ref: str) -> str:
         if older:
             lines.append(f"- ({older} older comment{'s' if older != 1 else ''} left out here — "
                          f"read {'them' if older != 1 else 'it'} on card #{ref} on the board.)")
-        for c in list(thread)[-COMMENTS:]:
+        shown = list(thread)[-COMMENTS:]
+        # EACH COMMENT TAKES ITS SHARE OF WHAT THE PROMPT'S ONE BUDGET LEAVES (BOSS-118), and is cut
+        # at `COMMENT_CHARS` only where that cannot be read
+        share = room_left(size("\n".join(lines)) + _PROMPT_AROUND, what=f"the comments of #{ref}",
+                          shares=len(shown))
+        for c in shown:
             whole = " ".join(str(getattr(c, "body", "") or "").split())
-            said = whole[:COMMENT_CHARS]
-            if len(whole) > COMMENT_CHARS:
-                said += (f" [… {len(whole) - COMMENT_CHARS} more characters left out — "
+            most = COMMENT_CHARS if share is None else chars_within(whole, share)
+            said = whole[:most]
+            if len(whole) > most:
+                said += (f" [… {len(whole) - most} more characters left out — "
                          f"read the whole comment on card #{ref} on the board]")
             lines.append(f"- {getattr(c, 'author', '') or 'somebody'}: {said}")
     else:

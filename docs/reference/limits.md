@@ -52,8 +52,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `20000` | the project's size rule in a prompt | its end is cut, with a mark that says how much was left out | `said` | — |
 | `adapters/agent/base.py::SAID_SINCE_MAX_CHARS` | `8000` | instructions people left on the card since the last run | the oldest are left out, counted | `said` | — |
 | `adapters/agent/base.py::SAID_CONTEXT_MAX_CHARS` | `4000` | remarks on the card that instruct nobody | the oldest are left out, counted | `said` | — |
-| `adapters/agent/base.py::SAID_ONE_MAX_CHARS` | `3000` | one comment among those | its end is cut, with a mark | `said` | — |
-| `runtime/temporal/activities.py::SAID_ENV_MAX_CHARS` | `32000` | the same comments on their way to a remote box | remarks go first, then the oldest instructions; the box is told how many comments were left out. Each is first cut to 8,000 characters, and the brief's mark on it counts those | `said` | — |
+| `adapters/agent/base.py::SAID_ONE_MAX_CHARS` | within the prompt's budget (`3000` where no budget bounds the pass, or it could not be measured: logged `BEEVERFORGE_ROOM_UNREAD`) | one comment among those | handed whole while the brief stays within the prompt budget; at the budget its end is cut, with a mark | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
+| `runtime/temporal/activities.py::SAID_ENV_MAX_CHARS` | `32000` | the same comments on their way to a remote box | remarks go first, then the oldest instructions; the box is told how many comments were left out. Each is first cut to 16,000 characters, with the brief's own mark (`[… cut: kept 16,000 of N characters]`); the box's brief then cuts it only at the prompt budget | `said` | — |
 | `runtime/temporal/activities.py::DECIDED_ENV_MAX` | `32000` | what the first decision read, on its way to a remote box | nothing is handed and the box decides again | `logged` | — |
 | `adapters/agent/base.py::MAX_ARG_STRLEN` | `32 * 4096` | one argument of a Linux command line | the prompt travels another way, or is refused | `refused` | — |
 | `adapters/agent/claude_code.py::REHEARSAL_MAX_TURNS` | `40` | the turns of a pre-flight pass | the pass ends | `said` | — |
@@ -200,13 +200,13 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
-| `techlead/comments.py::QUOTED` | `1500` | a person's comment as the Tech Lead reads it | its end is cut, with a mark, and the reply is asked to say so | `said` | — |
+| `techlead/comments.py::QUOTED` | within the prompt's budget (`1500` for a comment begun before BOSS-118, where no budget bounds the pass, or it could not be measured: logged `BEEVERFORGE_ROOM_UNREAD`) | a person's comment as the Tech Lead reads it | handed whole while the prompt stays within its budget; at the budget its end is cut, with a mark, and the reply is asked to say so | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
 | `techlead/comments.py::MAX_ATTEMPTS` | `4` | tries of one comment | it is given up, on the card and to the operators | `said` | — |
 | `techlead/comments.py::LOOKBACK` | `timedelta(days=3)` | how old a comment may be | an older one is not answered; the operators are told, with its card | `said` | — |
 | `techlead/conversation.py::_TICKET_READ_CAP` | `30` | cards one answer reads | the rest render as unreadable | `said` | — |
 | `techlead/conversation.py::_COMMENT_READ_CAP` | `8` | parked cards whose comments it reads | the rest render as unreadable | `said` | — |
 | `techlead/conversation.py::_COMMENTS_PER_TICKET` | `3` | comments of each | the prompt says how many | `said` | — |
-| `techlead/conversation.py::_COMMENT_BODY_CHARS` | `400` | one comment there | its end is cut, with a mark | `said` | — |
+| `techlead/conversation.py::_COMMENT_BODY_CHARS` | within the prompt's budget, shared by the comments shown (`400` for a question begun before BOSS-118, where no budget bounds the pass, or it could not be measured: logged `BEEVERFORGE_ROOM_UNREAD`) | one comment there | handed whole while the prompt stays within its budget; at the budget its end is cut, with a mark | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
 | `techlead/conversation.py::_VERDICT_READ_CAP` | `8` | jobs asked what their review found | the rest are not asked | `logged` | — |
 | `techlead/conversation.py::_DIFF_CHARS` | `60000` | a change's diff in an answer | the diff says it was cut | `said` | — |
 | `techlead/diagnosis.py::_COMMENTS_READ` | `4` | comments a diagnosis reads | the prompt says how many | `said` | — |
@@ -387,7 +387,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/from_chat.py::INGEST_SECONDS` | `90` | the reading of a file just filed | it is read by a later pass | `said` | — |
 | `product/engine.py::DICTATED_LIMIT` | `4000` | the reason given with a card's correction | it is refused, with the bound | `refused` | — |
 | `product/page.py::COMMENTS` | `4` | comments of a card the role is handed | a line says how many older ones were left out and where to read them | `said` | — |
-| `product/page.py::COMMENT_CHARS` | `3000` | one such comment | its end is cut, with a mark that says how many characters and where to read it whole | `said` | — |
+| `product/page.py::COMMENT_CHARS` | within the prompt's budget, shared by the comments shown (`3000` where no budget bounds the pass, or it could not be measured: logged `BEEVERFORGE_ROOM_UNREAD`) | one such comment | handed whole while the prompt stays within its budget; at the budget its end is cut, with a mark that says how many characters and where to read it whole | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
 | `product/board.py::PEOPLE_SAID` | `5` | comments of people on a card's view | older ones are not | `silent` | — |
 | `product/attachments.py::MAX_PER_MESSAGE` | `10` | files of one message | it is refused, with the bound | `refused` | — |
 | `product/attachments.py::MAX_TEXT` | `400000` | what is read of one file | cut, with a mark | `said` | — |
@@ -546,7 +546,7 @@ what an agent or a person acts on:
 | `techlead/diagnosis.py` | `body[:2000]` | the card a diagnosis reads | `said` |
 | `contracts/decision.py` | `[:800]` | the correction and the recommendation of a triage | `said` |
 | `contracts/decision.py` | `[:4000]` | the context of a question put to a person | `said` |
-| `runtime/temporal/activities.py` | `[:8000]` | one comment on its way to a remote box; the brief then cuts it to `SAID_ONE_MAX_CHARS` and says so | `said` |
+| `runtime/temporal/activities.py` | `[:16000]` | one comment on its way to a remote box, now cut at 16,000 characters with the brief's mark; the box's brief then cuts it only at the prompt budget | `said` |
 | `runtime/temporal/workflow.py` | `[:400]` | why a job stopped, as its record keeps it | `said` |
 
 ## Defaults that still need a measurement
@@ -565,7 +565,6 @@ card or a review comes to, so each needs one before its default is changed or de
 | `runtime/temporal/workflow.py::_CI_REPAIR_MAX` | how often a third repair of a red build succeeds |
 | `orchestrator/context.py::_MAX_DOC_CHARS` | how long the records and guidelines of real projects are |
 | `orchestrator/size_rule.py::_MAX_RULE_CHARS` | how long a real size rule is |
-| `techlead/comments.py::QUOTED` | how long the comments are that people leave on a card |
 | `adapters/embed/local.py::MAX_CHARS` | how much of a long text its opening stands for |
 
 ## Named cuts that are not bounds of content

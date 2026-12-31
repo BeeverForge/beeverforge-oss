@@ -28,9 +28,11 @@ def test_a_3000_character_comment_is_whole(monkeypatch):
     assert "x" * 3000 in out and "left out" not in out
 
 
-def test_a_longer_comment_says_how_much_and_where(monkeypatch):
+def test_a_comment_longer_than_the_room_the_budget_leaves_says_how_much_and_where(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", str(page._PROMPT_AROUND + 3_000))
     out = _card(monkeypatch, [NS(author="a", body="y" * 3500)])
-    assert "500 more characters left out" in out and "card #7" in out
+    assert "more characters left out" in out and "card #7" in out
+    assert "y" * 3500 not in out
 
 
 def test_a_fifth_and_older_comment_is_counted(monkeypatch):
@@ -41,4 +43,10 @@ def test_a_fifth_and_older_comment_is_counted(monkeypatch):
 
 def test_the_total_stays_inside_the_prompt_budget(monkeypatch):
     out = _card(monkeypatch, [NS(author="a", body="z" * 9000) for _ in range(9)])
-    assert len(out.encode()) < 160000 // 10
+    assert len(out.encode()) < 160000
+
+
+def test_the_total_stays_inside_a_smaller_prompt_budget(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "30000")
+    out = _card(monkeypatch, [NS(author="a", body="z" * 9000) for _ in range(9)])
+    assert len(out.encode()) < 30000

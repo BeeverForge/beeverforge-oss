@@ -65,6 +65,7 @@ from beeverforge.runtime.temporal.vocabulary import MERGE_WAIT as _MERGE_WAIT
 from beeverforge.techlead import pack
 from beeverforge.util import scratch
 from beeverforge.util.cut import at_a_word
+from beeverforge.util.room import chars_within
 
 log = logging.getLogger("beeverforge.techlead")
 
@@ -235,7 +236,7 @@ def _record_chat_spend(project, spend: dict[str, object]) -> None:
 def answer(project, question: str, *, cap: int | None = None,
            can: tuple[str, ...] = (), thread: str = "",
            in_its_own_room: bool = False, about_card: str = "",
-           language: str | None = None) -> Answer:
+           language: str | None = None, whole: bool = False) -> Answer:
     """The tech-lead's read-only answer about THIS project.
 
     Gathers a live factory-state snapshot from Temporal plus a shallow checkout of the repository
@@ -265,17 +266,22 @@ def answer(project, question: str, *, cap: int | None = None,
     read as Portuguese on an English project): every line the platform says under the answer to
     that person follows it. What is written for the operators keeps its own. Without it, the
     project's.
+
+    `whole` is for a caller that began under the rule that a person's comment is read whole while
+    the prompt has room (BOSS-118): each comment of a parked card is handed up to its share of what
+    the prompt's budget leaves, not cut at `_COMMENT_BODY_CHARS`.
     """
     if in_its_own_room:
         return _answer(project, question, cap=cap, can=tuple(can), thread=thread,
-                       about_card=about_card, language=language)
+                       about_card=about_card, language=language, whole=whole)
     with _ANSWER_SEM:
         return _answer(project, question, cap=cap, can=tuple(can), thread=thread,
-                       about_card=about_card, language=language)
+                       about_card=about_card, language=language, whole=whole)
 
 
 def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (),
-            thread: str = "", about_card: str = "", language: str | None = None) -> Answer:
+            thread: str = "", about_card: str = "", language: str | None = None,
+            whole: bool = False) -> Answer:
 
     from beeverforge.adapters.agent import build_techlead
     from beeverforge.adapters.sandbox.base import Workspace
@@ -299,7 +305,8 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     # same reason: `answer()` never raises, so anything on this path must be a text function over
     # dicts. Every provider call it could have made was already made and already caught, inside
     # `gather_jobs`.
-    comments = comment_digest(jobs)
+    room = _comment_room(jobs, question, snapshot, thread, can) if whole else None
+    comments = comment_digest(jobs, room=room)
 
     tmp, cloned = clone_repo(project)
     # THE THREAD FIRST, AND AS EVIDENCE RATHER THAN INSTRUCTION (#168). Every question used
@@ -331,8 +338,8 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
                                 if cloned and not about_card else ({}, None, []))
     try:
         facts = pack.write_pack(tmp, floor=snapshot, board=_board_block(jobs), thread=thread,
-                                comments=_comment_files(jobs), verdicts=_verdict_files(jobs),
-                                diffs=_diff_files(jobs),
+                                comments=_comment_files(jobs, room=room),
+                                verdicts=_verdict_files(jobs), diffs=_diff_files(jobs),
                                 gaps=_gaps(jobs) + bundle_gaps + sight_gaps,
                                 bundle=bundle, extras=sees, record=record) if cloned else None
     finally:
@@ -615,7 +622,7 @@ def _board_block(jobs: list[dict]) -> str:
     return "# Board columns\n" + ("\n".join(rows) if rows else "- (no column was readable)")
 
 
-def _comment_files(jobs: list[dict]) -> dict[str, str]:
+def _comment_files(jobs: list[dict], *, room: int | None = None) -> dict[str, str]:
     """One file per PARKED ticket's thread, keyed by its ref. Per TICKET, not per job — several
     runs of one ticket are several jobs, and `comment_digest` learned that the expensive way."""
     out: dict[str, str] = {}
@@ -626,7 +633,7 @@ def _comment_files(jobs: list[dict]) -> dict[str, str]:
         rows = job.get("comments")
         if not ref or ref in out or rows is None or not rows:
             continue
-        out[ref] = f"# What has been said on {ref}\n\n" + render_comments(rows)
+        out[ref] = f"# What has been said on {ref}\n\n" + render_comments(rows, room=room)
     return out
 
 
@@ -1288,7 +1295,26 @@ def author_as_read(comment) -> str:
     return who
 
 
-def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS) -> str:
+#: Bytes kept back for the rest of the prompt a question carries that is not measured here: the
+#: pack's index, the instructions around it.
+_PROMPT_AROUND = 6_000
+
+
+def _comment_room(jobs, question: str, snapshot: str, thread: str, can) -> int | None:
+    """How many bytes each comment of a parked card may take of the prompt's budget (BOSS-118): what
+    the question, the factory's snapshot, the thread and the guidance leave of it, shared by the
+    comments that are rendered. `None` — each is cut at `_COMMENT_BODY_CHARS` — when no budget
+    bounds the pass or it could not be read (`util.room`, logged)."""
+    from beeverforge.util.room import room_left, size
+
+    shared = sum(len(j["comments"]) for j in {str(j.get("issue")): j for j in jobs or []
+                                              if parked(j) and j.get("comments")}.values())
+    fixed = size(question) + size(snapshot) + size(thread) + size(_guidance(can)) + _PROMPT_AROUND
+    return room_left(fixed, what="the comments of the parked cards", shares=max(shared, 1))
+
+
+def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS,
+                    room: int | None = None) -> str:
     """One thread as a CONVERSATION — who said what, when, in the order it was said.
 
     THE SHAPE IS THE POINT, and it is why `TicketComment` has three fields instead of being a list
@@ -1310,14 +1336,15 @@ def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS) -> str:
         who = author_as_read(c)
         when = str(getattr(c, "created_at", "") or "").strip() or "(undated)"
         body = str(getattr(c, "body", "") or "").strip()
-        if len(body) > body_chars:
-            body = body[:body_chars].rstrip() + " …(comment truncated)"
+        shown = body_chars if room is None else chars_within(body, room)
+        if len(body) > shown:
+            body = body[:shown].rstrip() + " …(comment truncated)"
         lines = "\n".join(f"  {line}" for line in body.splitlines()) if body else "  (empty)"
         blocks.append(f"[{when}] {who}:\n{lines}")
     return "\n".join(blocks)
 
 
-def comment_digest(jobs) -> str:
+def comment_digest(jobs, *, room: int | None = None) -> str:
     """What has already been SAID on each parked ticket — the section of the prompt that replaced
     an apology.
 
@@ -1369,7 +1396,7 @@ def comment_digest(jobs) -> str:
     for ref, (name, thread) in tickets.items():
         head = f"--- #{ref} {name or '(untitled)'} ---"
         if isinstance(thread, list) and thread:
-            blocks.append(f"{head}\n{render_comments(thread)}")
+            blocks.append(f"{head}\n{render_comments(thread, room=room)}")
         elif isinstance(thread, list):
             blocks.append(f"{head}\n(The tracker answered: this ticket has NO comments — nobody "
                           "has commented on it.)")
