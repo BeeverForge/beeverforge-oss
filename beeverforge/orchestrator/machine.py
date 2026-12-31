@@ -2613,16 +2613,39 @@ def _named_by(rows) -> tuple[bool, dict[int, list[str]]]:
     return rows is not None, names
 
 
+#: A LINE OF A TEST LIST NAMES A FILE AT ITS START, AS A PATH: alone, or before the test's own
+#: name — `tests/test_a.py::test_b`, `src/a.test.ts > renders`, `./spec/a_spec.rb[1:1]` — or after
+#: the runner's own label, `[chromium] › tests/a.spec.ts:3:5 › title`. A path has no blank, quote,
+#: comma or colon in it, and a bracket only where it opens a folder's name
+#: (`app/(group)/page.test.tsx`, `pages/[id].test.tsx`). A FILE'S NAME FURTHER ALONG IS NOT NAMED BY
+#: THE LIST: it is in the title of a test, or in the data of one of its rows —
+#: `Class.Method(file: "Other.cs")` is how a runner lists a test run once per row — and a list of
+#: tests by their names is no list of files because one of them is handed a file's name. A dotted
+#: name that goes on (`Acme.cs.Tests.Reads`) is no path either.
+_A_LABEL = r"(?:\[[^\]]*\]\s+(?:›\s*)?)?"
+_A_PATH = r"(?:[^\s\"'`,:;()\[\]]|(?<![^/])[(\[]|[)\]])+?"
+
+
+def _names_a_file(line: str, kind: str) -> bool:
+    """Whether the line `line` of a test list names a file of kind `kind` (`_A_PATH`)."""
+    return re.match(rf"{_A_LABEL}{_A_PATH}\.{re.escape(kind)}(?!\.?\w)", line) is not None
+
+
 def _listed_in(inventory, name: str) -> bool | None:
     """Whether the project's own inventory of its tests lists the file of the test `name` — None
     when it has none, or lists no file of that kind (an inventory of one stack says nothing about
-    another's tests, and one that names no files says nothing about a file)."""
+    another's tests, and one that names no files says nothing about a file). WHETHER IT LISTS FILES
+    OF THAT KIND IS READ WHERE A LIST NAMES ONE (`_names_a_file`): a `.cs` in the data of a row made
+    every other `.cs` test of a project "not listed", so "no gate that passed runs it" was said of
+    tests that had just run and passed. A list that does name one answers as it always did."""
     from beeverforge.contracts.handover import in_the_file
 
     path = in_the_file(name)[0]
     kind = path.rpartition(".")[2]
     files = [i for i in inventory or () if re.search(rf"\.{re.escape(kind)}\b", i)]
-    return any(path in i for i in files) if files and kind != path else None
+    if kind == path or not any(_names_a_file(i, kind) for i in files):
+        return None
+    return any(path in i for i in files)
 
 
 def _not_read_whole(ticket, held: list[int], documents) -> str:
