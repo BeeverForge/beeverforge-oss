@@ -6778,6 +6778,8 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     conversation the row RESOLVES to (`product/conversation.py::is_room`), not the `room`
     parameter: a caller with no conversation of its own reaches the project's room whatever it
     passed, and needs a product admin there like anybody else."""
+    import asyncio
+
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
@@ -6794,8 +6796,9 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     mine = files.draft(product_key(proj), conversation=conversation, ident=attachment,
                        owner=files.draft_owner(by))
     if mine is not None:
-        files.drop_draft(product_key(proj), conversation=conversation, ident=mine.id,
-                         owner=mine.owner)
+        # off the loop: the drafts share one lock, and an upload may be holding it
+        await asyncio.to_thread(files.drop_draft, product_key(proj), conversation=conversation,
+                                ident=mine.id, owner=mine.owner)
         return done(f"{mine.name} was discarded from this conversation.", discarded=mine.id)
     if is_room(conversation) and not _a_product_admin(proj, by):
         return refused(DENIED, "a file in the project's room is everybody's — a product admin "
