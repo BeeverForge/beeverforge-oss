@@ -513,8 +513,10 @@ async def test_a_merge_held_after_a_pass_of_the_factory_is_never_decided_again(e
             await env.sleep(timedelta(seconds=30))
         [repair], [read] = project.repairs, project.again
         assert repair.code_changed and read.read_commit != project.first.read_commit
+        # the reading of the repaired head read the list, and names what it found: the pass is
+        # what keeps the merge a person's all the same
         held = (await h.query(JobWorkflow.verdict) or {}).get("held_by") or {}
-        assert held.get("kind") == "after-a-pass"
+        assert held.get("kind") == "not-proven" and read.auto_merge is False
         project.inventory = project.shape.full_list
         ran_before = len(project.ran)
 
@@ -780,20 +782,84 @@ async def test_a_persons_review_answer_decides_again_and_the_factory_merges(env,
     assert done.state is JobState.MERGED and gate._MERGED == [PR]
 
 
-async def test_the_re_read_merges_without_reading_the_declared_list(env, project):
-    """WHAT THE PERSON'S WAY OUT REALLY DOES TODAY: a re-review a person asks for looks for the
-    named test and never runs the project's list, so the reason it was held on is not computed at
-    all. It merges with the list still not listing the test."""
+async def _read_again_by_a_person(env, project, h) -> RunResult:
+    """A person asks for a review at the gate: what the reading came to."""
+    await answer_merge_gate(h, "review", "", "ana")
+
+    async def read():
+        return len(project.again) == 1
+
+    await gate._until("the review a person asked for", read, tries=1200)
+    return project.again[0]
+
+
+async def test_the_re_read_reads_the_declared_list_and_the_merge_stays_held(env, project):
     async with _worker(env):
         h = await gate._start(env.client)
         await _held_for_a_person(h)
         ran_before = len(project.ran)
 
+        read = await _read_again_by_a_person(env, project, h)
+
+        assert project.shape.short_list in project.ran[ran_before:]
+        assert [(n.found, n.collected) for n in read.named_tests] == [(True, False)]
+        assert read.auto_merge is False and read.held_by.kind == "not-proven"
+        assert project.reviews == 2 and gate._MERGED == []
+        await _held_for_a_person(h)
+        await _discarded(h)
+
+
+async def test_a_project_with_no_declared_list_is_read_again_without_its_setup(env, project):
+    """With nothing to look a test up in, a re-read prepares nothing and merges on what it finds."""
+    project.policy, project.inventory = "human", None
+    project.setup = ["true # prepared"]
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _held_for_a_person(h)
+        project.policy = "auto"
+        ran_before = len(project.ran)
+
         await answer_merge_gate(h, "review", "", "ana")
         done = await asyncio.wait_for(h.result(), timeout=60)
 
-    assert project.inventory == project.shape.short_list
-    assert project.shape.short_list not in project.ran[ran_before:]
+    assert "true # prepared" not in project.ran[ran_before:]
     [read] = project.again
     assert [(n.found, n.collected) for n in read.named_tests] == [(True, None)]
     assert done.state is JobState.MERGED and gate._MERGED == [PR]
+
+
+async def test_a_setup_that_moves_the_checkout_gets_nothing_read_again(env, project):
+    """Preparing the checkout may not move it off the commit a person asked about: a verdict would
+    be published on a commit nobody read. No reviewer is called and nothing is decided."""
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _held_for_a_person(h)
+        project.setup = ["git -c user.name=setup -c user.email=setup@example.invalid "
+                         "commit -q --allow-empty -m moved-by-the-setup"]
+        reviews = project.reviews
+
+        read = await _read_again_by_a_person(env, project, h)
+
+        assert project.reviews == reviews, "the reviewer was called on a commit the setup made"
+        assert read.review is None and read.code_changed is False and not read.auto_merge
+        assert read.named_tests is None and gate._MERGED == []
+        await _held_for_a_person(h)
+        await _discarded(h)
+
+
+@pytest.mark.parametrize("broken", ["the list's command", "the setup"])
+async def test_a_list_a_re_read_cannot_read_holds_and_no_test_counts_as_run(env, project, broken):
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _held_for_a_person(h)
+        project.inventory = "false" if broken == "the list's command" else project.shape.full_list
+        project.setup = ["false"] if broken == "the setup" else []
+
+        read = await _read_again_by_a_person(env, project, h)
+
+        assert [(n.found, n.collected) for n in read.named_tests] == [(None, None)]
+        assert plan_of(read.model_copy(update={"proofs": project.first.proofs})).proven == ()
+        assert read.auto_merge is False and read.held_by.kind == "not-proven"
+        assert read.review.decision == "approved" and project.reviews == 2 and gate._MERGED == []
+        await _held_for_a_person(h)
+        await _discarded(h)

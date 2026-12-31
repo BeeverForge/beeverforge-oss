@@ -452,6 +452,13 @@ post_merge_deploy:
 > whose image is older than the worker does not know this and reads the change with the reviewer
 > instead; its answer is not used, so keep the box image at the worker's version.
 
+> **A re-review a person asks for reads the list of tests again.** Where the project declares
+> `test_inventory`, asking for a review at the merge gate runs `setup:` and then `test_inventory` on
+> the commit being read, so the tests named for the criteria are looked up as at the end of the run.
+> The re-review therefore takes as long as `setup:` does, on top of the reviewer. If either command
+> fails, the new verdict is still published, no named test counts as run, and the merge stays with a
+> person. A project with no list, neither its own nor one its stack's preset ships, runs neither.
+
 **`forecast_field:` — where an expected date is written.** A project whose board is GitHub
 Projects can name one of its DATE fields here, e.g. `forecast_field: "Expected finish"`. The
 catalogue action `card_forecast` (`project`, `issue`, `date` as `YYYY-MM-DD`) then writes that date
