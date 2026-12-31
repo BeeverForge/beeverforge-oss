@@ -452,8 +452,8 @@ post_merge_deploy:
 > whose image is older than the worker does not know this and reads the change with the reviewer
 > instead; its answer is not used, so keep the box image at the worker's version.
 
-> **The end of a run reads the list of tests.** Where the project declares `test_inventory` and a
-> test is named for a criterion, the command runs at the end of every run, a resumed one included,
+> **The end of a run reads the list of tests.** Where the project has a list of its tests
+> (`test_inventory`, its own or the one its stack's preset ships) and a test is named for a criterion, the command runs at the end of every run, a resumed one included,
 > also when the tests could not be counted at the start. If it cannot be read there, no named test
 > counts as run and the merge stays with a person.
 >
