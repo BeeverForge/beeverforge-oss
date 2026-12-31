@@ -16,4 +16,5 @@ def test_the_first_install_updates_pip_before_installing_uv_or_the_app(image):
     assert "install" in first, first
     packages = [arg for arg in first[first.index("install") + 1:] if not arg.startswith("-")]
     assert len(packages) == 1 and packages[0].startswith("pip=="), first
-    assert Version(packages[0].removeprefix("pip==")) >= Version("26.2")  # GHSA-qwm4-qh6w-59xr
+    # GHSA-qwm4-qh6w-59xr; and the certifi, urllib3 and msgpack pip vendors, all fixed from 26.3
+    assert Version(packages[0].removeprefix("pip==")) >= Version("26.3.1")
