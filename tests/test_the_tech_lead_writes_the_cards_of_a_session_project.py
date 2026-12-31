@@ -961,3 +961,25 @@ def test_no_tool_of_the_product_role_takes_a_cards_text():
     # …and what a person decides of a card is still the role's, with no technical word on it
     assert {"start_work", "close_card", "withdraw_requirement", "order_cards"} <= set(by_name)
     assert {"waits_for", "requirement"} <= set(by_name["change_card"].takes["properties"])
+
+
+def test_a_conversation_longer_than_the_budget_is_handed_with_a_line_saying_what_was_left_out(world):
+    """A requirement whose conversation has 10,000 characters: the earlier part is cut and the
+    passage says how much, and where the whole is read."""
+    from beeverforge.roles import breakdown
+
+    world.session.wrote("THE-OLD-WORDS " + "a" * 5000, conversation="room-finance")
+    world.session.wrote("b" * 5000 + " THE-NEW-WORDS", conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    message = world.lead.runs[0].message
+    assert "THE-NEW-WORDS" in message and "THE-OLD-WORDS" not in message
+    assert "[Left out, the earlier part: the first " in message
+    assert "The whole conversation is in its record" in message
+    assert breakdown.PASSAGE_CHARS == 3500
+
+
+def test_a_conversation_that_fits_is_handed_whole_with_no_line_of_the_kind(world):
+    world.session.wrote("short words", conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    message = world.lead.runs[0].message
+    assert "short words" in message and "Left out" not in message
