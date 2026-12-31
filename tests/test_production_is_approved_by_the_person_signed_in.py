@@ -27,6 +27,7 @@ from beeverforge.identity.local import LocalIdentity
 from beeverforge.identity.people import Person, Snapshot
 from beeverforge.observability import board_publication
 from tests.the_card_at_its_last_gate import at_its_last_gate
+from tests.the_folder_at_rest import files_at_rest
 from tests.the_tree_read_once import parsed
 
 WINDOW_ENV = "BEEVERFORGE_APPROVAL_STEP_UP_SECONDS"
@@ -1112,12 +1113,8 @@ def test_a_step_up_login_asks_five_minutes_by_default_none_at_zero_and_names_a_b
 # ── what a person presented stays theirs ────────────────────────────────────────────────────────
 
 def _everything_written_under(root: Path) -> str:
-    """Every file under `root`, read once the board's publication — which opens the same metrics
-    store after an answer through the card's door, and closes it a moment later, taking -shm and
-    -wal with it — has ended."""
-    board_publication.drain()
     return "\n".join(path.read_bytes().decode("utf-8", "replace")
-                     for path in sorted(root.rglob("*")) if path.is_file())
+                     for path in files_at_rest(root))
 
 
 def test_the_credential_a_person_presented_reaches_no_log_answer_signal_or_record(

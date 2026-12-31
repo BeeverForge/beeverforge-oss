@@ -32,7 +32,6 @@ from beeverforge.adapters.sandbox import container
 from beeverforge.contracts import HandOff, JobState, RunResult
 from beeverforge.contracts import stop as stops
 from beeverforge.contracts.run import FAILURE_MAX, HandedBack
-from beeverforge.observability import board_publication
 from beeverforge.runtime import told_note
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal import view as tv
@@ -49,6 +48,7 @@ from beeverforge.runtime.temporal.workflow import (
     _the_park_of_a_job_that_keeps_losing_its_worker,
 )
 from tests.test_causes import _activity_error
+from tests.the_folder_at_rest import files_at_rest
 
 PASSWORD = "Sw0rdfish-for-the-forge"
 HELD_HERE = "correct-horse-battery-staple"
@@ -289,10 +289,8 @@ def deployment(monkeypatch, tmp_path):
         headline="it stopped", what_happened=f"{asked['note']} {json.dumps(asked['stop'])}"))
 
     def written() -> str:
-        board_publication.drain()  # the publication after a door's answer has closed the store
         try:
-            kept = [p.read_bytes().decode("utf-8", "replace") for p in tmp_path.rglob("*")
-                    if p.is_file()]
+            kept = [p.read_bytes().decode("utf-8", "replace") for p in files_at_rest(tmp_path)]
         except FileNotFoundError:
             # SQLite folded a side file into its database, which may have been read before it did
             return written()
