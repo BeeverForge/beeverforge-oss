@@ -3224,8 +3224,9 @@ class JobWorkflow:
     def where_to_look(self) -> dict | None:
         """The stage a person is asked to confirm and the address they open — or None (#122).
 
-        `{"stage": "qa", "url": "https://qa.example.com"}`, with `url` EMPTY when the project
-        declares a stage worth confirming and no address for it.
+        `{"stage": "qa", "url": "https://qa.example.com", "verified": True}`, with `url` EMPTY
+        when the project declares a stage worth confirming and no address for it, and `verified`
+        `None` when the promotion's result did not say.
 
         WHY A QUERY, AND WHY THE WORKER CANNOT JUST LOOK IT UP: the address is declared in the
         client's `.beeverforge/project.yaml`, which exists in the BOX that ran the promotion and
@@ -9523,7 +9524,8 @@ class JobWorkflow:
         # Set before every return below, so the query answers for a job parked at the gate AND for
         # one that finished at its last stage.
         if staging.look_stage:
-            self._look = {"stage": staging.look_stage, "url": staging.look_at}
+            self._look = {"stage": staging.look_stage, "url": staging.look_at,
+                          "verified": staging.look_verified}
         if staging.state != JobState.AWAITING_PROD_APPROVAL:
             # ANNOUNCED LIKE EVERY OTHER STALL. This tail returned raw: staging could fail, the
             # approval window could elapse, the release could land, and not one message was sent.

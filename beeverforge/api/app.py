@@ -2890,9 +2890,10 @@ async def inbox(request: Request = None) -> object:
             # AN APPROVAL THE WORKER REFUSED is said here, on every channel: the panel told the
             # person it was delivered, and the gate went on waiting (`gate_seal`).
             refused = j.get("refused") or ""
-            out.append({**base, "kind": kind,
-                        **({"note": f"your approval was not acted on — {refused}"}
-                           if refused else {}),
+            look = j.get("look")
+            out.append({**base, "kind": kind, "look": look,
+                        "note": (f"your approval was not acted on — {refused}" if refused
+                                 else _looked_at_note(look)),
                         "answer": {"method": "POST",
                                    "url": f"/api/temporal/approve/{j.get('project')}/{j.get('issue')}"}})
         elif state == "paused":  # rate-limited — auto-resumes, but retry/skip are available
@@ -2929,6 +2930,21 @@ async def inbox(request: Request = None) -> object:
     for j, review in waiting:
         review.update(_verdict_of(read, j))
     return _list_answer(actor, out)
+
+
+def _looked_at_note(look: dict | None) -> str:
+    """The production gate's note: what was verified before it and where to look; `""` when the
+    job could not be asked. A run that did not say whether the stage was verified claims neither."""
+    if not look:
+        return ""
+    stage, url, verified = look.get("stage"), look.get("url"), look.get("verified")
+    where = f"look at {stage} at {url}" if stage and url else (
+        f"the project declares no address for {stage}" if stage else "")
+    if verified:
+        said = f"{stage} was verified"
+    else:
+        said = "no stage was verified before this approval" if verified is False else ""
+    return "; ".join(part for part in (said, where) if part)
 
 
 @_read("/api/budget", read_models.BudgetRead)

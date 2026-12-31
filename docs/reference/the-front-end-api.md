@@ -692,6 +692,24 @@ Each job of `/api/v1/temporal/jobs` and of the temporal stream says why it needs
 `/api/v1/inbox` answers: `[]` where the ask carries no list, and both `null` on a job nobody is
 asked about.
 
+**What a production approval is about.** A job at `awaiting_prod_approval` carries `look`, the same
+in `/api/v1/temporal/jobs`, the temporal stream, `GET /api/v1/jobs/{project}/{issue}/detail` and
+its item of `/api/v1/inbox`:
+
+```json
+{"stage": "staging", "url": "https://staging.example.com", "verified": true}
+```
+
+`stage` is the stage a person is asked to look at, and `url` the address the project declares for
+it, `""` when it declares none. `verified: false` means that no stage was verified before this gate:
+say so. `stage` is then `""`, or names a place to look that the promotion did not observe.
+`verified: null` is a job parked before the core recorded it: show the stage and the address and
+claim neither. An address that carries a credential is given without it.
+
+`look` is `null` for a job anywhere else, and for one that could not be asked. It is absent where
+the detail has an `error` and on an inbox item of another kind. The inbox item's `note` says the
+same in an English sentence, unless it says that the last approval was not acted on.
+
 **The deliberately unversioned reads.** These JSON reads are not under `/api/v1/` and declare no
 model, each for the reason it gives. No test holds this list to the code: a JSON read added under
 `/api/` is typed, or named here by hand.

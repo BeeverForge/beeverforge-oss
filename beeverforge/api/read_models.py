@@ -270,6 +270,17 @@ class Option(ReadModel):
     consequence: str | None = None
 
 
+class GateLook(ReadModel):
+    """What was looked at before a production gate. `stage` is the stage a person is asked to look
+    at, `""` when the project has none; `url` the address it declares for it, `""` when it declares
+    none. `verified` is whether the promotion observed that stage: `false` means that no stage was
+    verified before this gate, `null` that the run was recorded before this was said."""
+
+    stage: str | None = None
+    url: str | None = None
+    verified: bool | None = None
+
+
 class EngineJob(ReadModel):
     """One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).
 
@@ -295,6 +306,8 @@ class EngineJob(ReadModel):
     unread: bool | None = None
     need: str | None = None
     options: list[Option] | None = None
+    #: only of a job at its production gate; `null` otherwise, and when it could not be asked
+    look: GateLook | None = None
 
 
 class EngineJobsRead(ReadModel):
@@ -331,6 +344,7 @@ class JobDetailRead(ReadModel):
     error: str | None = None
     failure: str | None = None
     failure_cut: bool | None = None
+    look: GateLook | None = None
 
 
 # ── the board ───────────────────────────────────────────────────────────────────────────────────
@@ -521,6 +535,8 @@ class InboxItem(ReadModel):
     decision: dict[str, Any] | None = None
     options: list[Option] | None = None
     accepted: dict[str, Any] | None = None
+    #: only of an item at a production gate
+    look: GateLook | None = None
 
 
 class InboxRead(ListRead):

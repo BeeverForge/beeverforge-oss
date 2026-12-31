@@ -968,6 +968,10 @@ class RunResult(BaseModel):
     #: sending somebody to a place nobody named.
     look_stage: str = ""
     look_at: str = ""
+    #: WHETHER `look_stage` WAS OBSERVED, or is only where a person looks: a chain that gates
+    #: production and walks no stage before it still names one. `None` from a run recorded before
+    #: the result said, which is not a "no".
+    look_verified: bool | None = None
     #: THE STAGE WHOSE DEPLOY STILL RUNS, when whoever called the promotion looks again
     #: (`PromotionRunner.waited`): nothing was held, and the next look goes on from there.
     stage_pending: str = ""
