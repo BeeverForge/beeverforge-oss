@@ -221,7 +221,7 @@ class Hands:
                 by=SimpleNamespace(id=who, display=who, via="role"),
                 params={"tool": tool.name, "project": str(getattr(self.desk.project, "name", "")),
                         "title_lengths": lengths, "cards": len(lengths)},
-                ok=False, code="refused", reason=scrub_credentials(_without_the_text(why, given))))
+                ok=False, code="refused", reason=_without_the_text(why, given)))
         except Exception as exc:  # noqa: BLE001 — the answer to the writer stands; this is said
             log.warning("BEEVERFORGE_ROLE_REFUSAL_NOT_KEPT tool=%s: %s", tool.name, str(exc)[:160])
 
@@ -283,7 +283,8 @@ def _without_the_text(why: str, given: dict) -> str:
                 half = (low + high + 1) // 2
                 low, high = (half, high) if text[:half] in said else (low, half - 1)
             said = said.replace(text[:low], "…")
-    return re.sub(r"“[^”]*”", "“…”", said)[:600]
+    # SCRUBBED, THEN CUT: a credential the cut left half of is no longer read as one
+    return scrub_credentials(re.sub(r"“[^”]*”", "“…”", said))[:600]
 
 
 # ── who may call ───────────────────────────────────

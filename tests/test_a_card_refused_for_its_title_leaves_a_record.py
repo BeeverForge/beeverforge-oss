@@ -15,6 +15,7 @@ import pytest
 
 from beeverforge.observability import audit
 from beeverforge.product.cards import TITLE_LIMIT
+from beeverforge.roles import hands
 from tests.a_product_session import ADMIN, git_bed, session
 from tests.a_techlead_session import floor
 
@@ -61,9 +62,11 @@ def test_correcting_a_card_to_a_title_over_the_limit_is_refused_the_same(session
                                  cards=[{**CARD, "title": "short"}])
     assert not refused, text
     ref = next(a.on for a in desk.acts() if a.written)
+    before = [(t.title, t.body) for t in session.board()]
     text, refused = session.call(session.desk(turn="t2"), "change_card", number=ref, title=SECRET)
     assert refused
     assert f"{len(SECRET)} characters" in text and f"limit is {TITLE_LIMIT}" in text
+    assert [(t.title, t.body) for t in session.board()] == before
 
 
 def _a_card(session, title: str = "short") -> str:
@@ -85,9 +88,14 @@ def _title(session, ref: str) -> str:
     ("t" * (TITLE_LIMIT + 1) + " [auto-split of #7]", TITLE_LIMIT + 1)])
 def test_a_part_of_a_split_is_measured_without_the_platforms_mark(session, given, length):
     ref = _a_card(session, "The first part [auto-split of #7]")
-    text, refused = session.call(session.desk(turn="t2"), "change_card", number=ref, title=given)
+    session.wrote(f"call the first part of it, card #{ref}, by its new name")
+    desk = session.desk(turn="t2")
+    text, refused = session.call(desk, "change_card", number=ref, title=given)
     if length <= TITLE_LIMIT:
-        assert "characters" not in text, text
+        assert not refused, text
+        if _title(session, ref).startswith("The first part"):
+            session.yes(desk)       # their message did not carry the title, so they read it first
+        assert _title(session, ref) == "t" * TITLE_LIMIT + " [auto-split of #7]"
         return
     assert refused and f"The title has {length} characters" in text
     (kept,) = _refusals()
@@ -176,6 +184,12 @@ def test_no_text_of_the_card_reaches_the_audit_quoted_or_not(session, more):
     everything = json.dumps(kept.as_dict(), ensure_ascii=False)
     assert "Maria" not in everything and "salary" not in everything
     assert kept.reason.startswith("NOTHING was written.")      # why is still said
+
+
+def test_a_credential_across_the_bound_is_scrubbed_before_the_cut():
+    token = "ghp_" + "a1B2" * 9
+    kept = hands._without_the_text("x " * 295 + token, {"title": "short"})
+    assert len(kept) <= 600 and "ghp_a1" not in kept
 
 
 def test_a_call_that_is_not_refused_leaves_no_refusal(session):
