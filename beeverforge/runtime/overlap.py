@@ -97,10 +97,16 @@ def _is_a_directory(path: str) -> bool:
     return str(path).endswith("/")
 
 
+_FOLDERS_OF_OWN_FILES = frozenset({"changes", "tests"})
+
+
 def _a_directory_meets(a: str, b: str) -> bool:
     """Two directory predictions meet when they name the same directory, or one is under the
-    other."""
+    other — except the release notes' folder and a bare tests folder, where each card writes files
+    of its own: two cards naming only those do not meet (a file named in them still does)."""
     one, other = a.strip("/"), b.strip("/")
+    if one == other and one in _FOLDERS_OF_OWN_FILES:
+        return False
     return one == other or one.startswith(other + "/") or other.startswith(one + "/")
 
 
