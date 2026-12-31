@@ -7892,6 +7892,11 @@ async def _record_outcome(inp: HoldSyncInput) -> str:
 
     await asyncio.to_thread(_the_row)     # never raises: telemetry is additive
     await asyncio.to_thread(_the_checks)  # nor this
+    if await _a_hold_after_the_delivery(inp):
+        activity.logger.info(
+            "BEEVERFORGE_WATCH_ENDED_AFTER_THE_DELIVERY %s#%s — its record says delivered, so the "
+            "watch's %s is not written in its journal", inp.project, inp.issue, inp.state)
+        return inp.state
     try:
         recorded = await asyncio.to_thread(_write)
     except Exception as exc:  # noqa: BLE001 — the job ended; the record failing must not undo it
@@ -7901,6 +7906,32 @@ async def _record_outcome(inp: HoldSyncInput) -> str:
             inp.project, inp.issue, inp.state, str(exc)[:160])
         recorded = "unrecorded"
     return recorded
+
+
+async def _a_hold_after_the_delivery(inp: HoldSyncInput) -> bool:
+    """Whether this is a deploy watch's hold of a card whose record says it is delivered already:
+    a later green run delivered it while the watch was still counting, and an `on_hold` written now
+    would stand over the delivery for good, for nothing reads a delivered card again. THE RECORD,
+    NOT THE DOOR'S REFUSAL of the park, which a board that cannot be read refuses too. A record
+    that cannot be read is not "delivered"."""
+    if inp.state != JobState.ON_HOLD.value or not activity.in_activity() \
+            or activity.info().workflow_type != "DeployWatchWorkflow":
+        return False
+
+    def _delivered() -> bool:
+        from beeverforge.contracts.refs import canonical_ref
+        from beeverforge.lifecycle import CardEvent, record
+
+        try:
+            history = record.read(record.keyed_sink(), inp.project, canonical_ref(inp.issue))
+        except Exception as exc:  # noqa: BLE001 — unread: the line is written as ever
+            activity.logger.warning("BEEVERFORGE_CARD_RECORD_UNREAD project=%s card=%s — %s",
+                                    inp.project, inp.issue, str(exc)[:160])
+            return False
+        latest = history.latest_move
+        return latest is not None and latest.event == CardEvent.DELIVERED
+
+    return await asyncio.to_thread(_delivered)
 
 
 @activity.defn
