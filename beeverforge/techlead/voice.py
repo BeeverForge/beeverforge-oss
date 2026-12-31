@@ -1810,6 +1810,10 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "⏸ pausado: o limite de uso do agente foi atingido{until}. Retoma sozinho."},
     "job.paused-rate.until": {"en": " — resumes after {retry_at}",
                               "pt-BR": " — retoma depois de {retry_at}"},
+    "job.harness-stuck": {
+        "en": "the agent seems stuck: {note}",
+        "pt-BR": "o agente parece travado: {note}",
+        "pt-PT": "o agente parece encravado: {note}"},
     "job.auth-failed": {
         "en": "⛔ on hold: the coding agent could not authenticate — fix its token.",
         "pt-BR": "⛔ em espera: o agente de código não conseguiu autenticar — corrija o token."},

@@ -894,8 +894,11 @@ class HarnessWatch:
         self.harness = harness
         self.project = project
         self.issue = issue
+        self._runner = None
         self._box = None
         self._events = None
+        #: the runner's pass these pulses were read in (`JobRunner.harness_at_work`)
+        self._pass = 0
         self._pulses: list = []
         #: when the box last produced ANY line, parseable or not. See `_still_writing`.
         self._last_line: float | None = None
@@ -910,19 +913,32 @@ class HarnessWatch:
         object that actually holds them. Called from inside the worker thread the moment the runner
         exists, because that is the earliest anything can be watched; before it, `tick()` says so
         rather than reporting a quiet agent."""
+        self._runner = runner
         self._box = getattr(runner, "sandbox", None)
         self._events = getattr(runner, "events", None)
 
     def read(self, *, now: float):
         """The reading right now, or `None` when nothing could be read — and the difference is the
         whole discipline. `None` here means *could not look*: the runner does not exist yet, the
-        box cannot read its own output, or this harness has no reader. `[]` pulses would mean *read
-        it and it was empty*, which is a different sentence and is `read_harness`'s to write."""
+        box cannot read its own output, this harness has no reader, or no agent pass is under way.
+        `[]` pulses would mean *read it and it was empty*, which is a different sentence and is
+        `read_harness`'s to write.
+
+        ONLY AN AGENT AT WORK CAN BE STUCK. One box runs `setup:`, then the harness, then
+        `validate:`, and `tail()` does not say which of them wrote; the runner knows
+        (`harness_at_work`), so nothing is read between passes and each pass starts from no events.
+        A runner that does not say is read as it streams."""
         from beeverforge.adapters.agent.stream import pulses_of
         from beeverforge.techlead.watch import read_harness
 
         if self._box is None:
             return None
+        at_work = getattr(self._runner, "harness_at_work", None)
+        if at_work is not None:
+            if not at_work:
+                return None
+            if at_work != self._pass:
+                self._pass, self._pulses, self._last_line = at_work, [], None
         try:
             new = self._box.tail()
         except Exception as exc:  # noqa: BLE001 — advisory; a box that cannot answer is not a job
@@ -946,11 +962,9 @@ class HarnessWatch:
     def _not_the_next_command(self, reading, *, now: float):
         """Drop a silence finding while the box is demonstrably still writing.
 
-        ONE BOX RUNS THREE THINGS: `setup:`, then the harness, then `validate:` — and the port's
-        `tail()` says what was written, not which of them wrote it. So the agent's last pulse keeps
-        ageing through a twenty-minute test suite, and a reading taken then says the harness has
-        been quiet for twenty minutes. True about the harness, useless as an alarm, and a false
-        alarm is how a watcher gets turned off before the real one fires.
+        A pass also writes lines that are no event of the harness's, so its last pulse can age
+        while the box is busy. A false alarm is how a watcher gets turned off before the real one
+        fires. (`setup:` and `validate:` are `read`'s: it does not look there.)
 
         THIS IS NOT A SECOND CLASSIFIER, and the distinction matters because a second decision path
         is what this card explicitly forbids. `read_harness` still decides everything; this declines
@@ -993,7 +1007,11 @@ class HarnessWatch:
 
         verdict = classify(reading.note)
         remedy = remedy_for(verdict)
-        self._say(f"o harness parece travado: {reading.note}",
+        from beeverforge.techlead import voice
+
+        project = getattr(self._runner, "project", None)
+        self._say(voice.say(voice.NARRATION, "job.harness-stuck",
+                            str(getattr(project, "language", "") or ""), note=reading.note),
                   stalls=[s.kind for s in fresh], cause=verdict.cause,
                   remedy=remedy.action, say=remedy.say)
         return "; ".join(s.kind for s in fresh)
