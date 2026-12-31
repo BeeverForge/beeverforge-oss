@@ -442,7 +442,7 @@ a turn of it runs. A session reads the rest with its own tools, unless the row s
 | `roles/news.py::WAIT_S` | `30` | how long that turn waits for a busy session | as above | `logged` | — |
 | `roles/asked_by_the_factory.py::SECONDS` | `12 * 60` | one question the factory puts to the product role | the question goes to a person | `said` | — |
 | `roles/breakdown.py::SECONDS` | `45 * 60` | one breakdown | it ends; what it wrote stands and what it lacks is told | `said` | — |
-| `roles/breakdown.py::PASSAGE_CHARS` | `3500` | the conversation a requirement came from, handed to the breakdown | the earlier part is left out | `silent` | — |
+| `roles/breakdown.py::PASSAGE_CHARS` | `3500` | the conversation a requirement came from, handed to the breakdown | the earlier part is left out, with a line that says how much and where the whole is read | `said` | — |
 | `roles/techlead_orders.py::SECONDS` | `30 * 60` | the cards of one fault | as a breakdown | `said` | — |
 | `roles/techlead_session.py::SECONDS` | `40 * 60` | one turn of the Tech Lead's session | it ends; the stop is told again | `logged` | — |
 | `roles/techlead_session.py::DEFAULT_AT_ONCE` | `2` | turns of Tech Leads at once, on one deployment | the stop is told at a later look | `logged` | `BEEVERFORGE_TECHLEAD_TURNS` |

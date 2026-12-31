@@ -961,3 +961,73 @@ def test_no_tool_of_the_product_role_takes_a_cards_text():
     # …and what a person decides of a card is still the role's, with no technical word on it
     assert {"start_work", "close_card", "withdraw_requirement", "order_cards"} <= set(by_name)
     assert {"waits_for", "requirement"} <= set(by_name["change_card"].takes["properties"])
+
+
+def test_a_conversation_longer_than_the_budget_is_handed_with_a_line_saying_what_was_left_out(world):
+    """A requirement whose conversation has 10,000 characters: the earlier part is cut and the
+    passage says how much, and where the whole is read."""
+    from beeverforge.roles import breakdown
+
+    world.session.wrote("THE-OLD-WORDS " + "a" * 5000, conversation="room-finance")
+    world.session.wrote("b" * 5000 + " THE-NEW-WORDS", conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    message = world.lead.runs[0].message
+    assert "THE-NEW-WORDS" in message and "THE-OLD-WORDS" not in message
+    assert "[Left out, the earlier part: the first " in message
+    assert "The whole conversation is in its record" in message
+    assert breakdown.PASSAGE_CHARS == 3500
+
+
+def _passage_after_its_mark(message: str) -> tuple[int, str]:
+    """How many characters the line says were left out, and the text handed after that line."""
+    mark, _, rest = message.partition("[Left out, the earlier part: the first ")[2].partition("\n")
+    return int(mark.split()[0]), rest
+
+
+def test_a_cut_conversation_starts_at_a_line_and_the_line_says_what_was_really_left_out(world):
+    for number in range(12):
+        world.session.wrote(f"word-{number:03d} " + "x" * 700, conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    left_out, handed = _passage_after_its_mark(world.lead.runs[0].message)
+    lines = [line for line in handed.splitlines() if "word-" in line]
+    assert handed.startswith("[20") and lines[-1].endswith("word-011 " + "x" * 700)
+    first = int(lines[0].partition("word-")[2][:3])
+    assert [int(line.partition("word-")[2][:3]) for line in lines] == list(range(first, 12))
+    assert left_out == first * (len(lines[0]) + 1), "the line says another number than was cut"
+
+
+@pytest.mark.parametrize("said, earlier", [(14, 0), (15, 1), (20, 6)])
+def test_the_lines_before_the_last_that_are_read_are_counted_and_said(world, said, earlier):
+    """Short words, so every one of them would fit: what is left out is by the number of lines."""
+    for number in range(said):
+        world.session.wrote(f"word-{number:03d}", conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    message = world.lead.runs[0].message
+    assert [n for n in range(said) if f"word-{n:03d}" in message] == list(range(earlier, said))
+    assert "characters of the conversation as read here" not in message
+    counted = f"[Left out, the earlier part: {earlier} earlier line(s) of the conversation. "
+    assert (counted in message) is bool(earlier) and ("Left out" in message) is bool(earlier)
+
+
+def test_one_long_line_is_cut_inside_it_and_a_short_answer_after_it_does_not_replace_it(world):
+    """The next line's start is taken when it is near. Where it is far, taking it would drop most
+    of what there is room for: the long line is cut inside it instead."""
+    world.session.wrote("a" * 9000 + " THE-END-OF-THE-LONG-LINE", conversation="room-finance")
+    world.session.wrote("yes", conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    left_out, handed = _passage_after_its_mark(world.lead.runs[0].message)
+    assert "a" * 3000 in handed and "THE-END-OF-THE-LONG-LINE" in handed and ": yes" in handed
+    assert left_out > 5000
+
+
+def test_a_conversation_that_fits_is_handed_whole_with_no_line_of_the_kind(world):
+    world.session.wrote("short words", conversation="room-finance")
+    world.run(writes(card()), conversation="room-finance", room="room-finance")
+    message = world.lead.runs[0].message
+    assert "short words" in message and "Left out" not in message
+
+
+def test_the_page_of_limits_no_longer_says_the_breakdown_passage_is_silent():
+    page = open("docs/reference/limits.md", encoding="utf-8").read()
+    row = next(line for line in page.splitlines() if "roles/breakdown.py::PASSAGE_CHARS" in line)
+    assert "silent" not in row and "`said`" in row
