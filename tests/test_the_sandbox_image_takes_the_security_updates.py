@@ -143,6 +143,22 @@ def test_the_scan_command_reads_a_report_and_exits_nonzero_on_a_finding(tmp_path
     assert run.returncode == 2  # an unreadable report is unknown, never a pass
 
 
+@pytest.mark.parametrize("results", [{}, {"Results": None}, {"Results": []}])
+def test_a_report_with_no_results_at_all_is_unknown_and_not_a_pass(tmp_path, results):
+    """Trivy writes `Results: null` and exits 0 for an image it recognised nothing in (measured on one
+    built FROM scratch). A clean report of the sandbox image still names what it read: its six
+    entries, Debian's packages first, with no `Vulnerabilities` in them."""
+    report = tmp_path / "r.json"
+    command = [sys.executable, "-I", str(ROOT / "scripts" / "image_scan.py"), str(report)]
+    report.write_text(json.dumps({"SchemaVersion": 2, **results}))
+    run = subprocess.run(command, capture_output=True, text=True)
+    assert run.returncode == 2 and "read nothing in the image" in run.stderr, run.stdout + run.stderr
+    clean = [{"Target": "x (debian 13.8)", "Class": "os-pkgs", "Type": "debian"},
+             {"Target": "Node.js", "Class": "lang-pkgs", "Type": "node-pkg"}]
+    report.write_text(json.dumps({"SchemaVersion": 2, "Results": clean}))
+    assert subprocess.run(command, capture_output=True).returncode == 0
+
+
 def test_a_finding_that_stops_the_release_is_named_with_its_remedy(tmp_path):
     report = tmp_path / "r.json"
     report.write_text(json.dumps(_report(_v("CVE-8", "CRITICAL"), _v("CVE-9", "HIGH"))))
@@ -295,6 +311,18 @@ def test_a_scanner_that_is_not_the_pinned_one_is_refused(tmp_path):
     assert not (tmp_path / "out" / "trivy").exists()
 
 
+def test_the_scanner_is_refused_by_name_on_a_system_it_was_not_built_for(tmp_path):
+    """A Mac's `uname -m` is one of the pinned architectures: the Linux program would be installed
+    there, and reported as such."""
+    _stand_in(tmp_path / "bin", "uname", '[ "$1" = -s ] && echo Darwin || echo arm64\n')
+    _stand_in(tmp_path / "bin", "curl", "exit 0\n")
+    run = subprocess.run(["sh", str(ROOT / "scripts" / "install-trivy.sh"), str(tmp_path / "out")],
+                         capture_output=True, text=True,
+                         env={**os.environ, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"})
+    assert run.returncode == 1 and "Darwin" in run.stderr and "install Trivy" in run.stderr
+    assert "curl" not in (tmp_path / "calls").read_text() and not (tmp_path / "out").exists()
+
+
 def test_the_layouts_that_were_scanned_are_published_byte_for_byte_and_tagged_last(tmp_path):
     layouts = []
     for arch in ("amd64", "arm64"):
@@ -444,11 +472,14 @@ def test_the_release_builds_the_sandbox_with_no_cached_layer():
 
 # ── the pull requests that change the image ──────────────────────────────────────────────────────
 
-def _scan_in_ci(tmp_path, changed: list[str], *, event="pull_request", found=()):
+def _scan_in_ci(tmp_path, changed: list[str], *, event="pull_request", found=(), before=None):
+    """`before` is `pyproject.toml` as the base has it; the head's is this checkout's own."""
+    base = tmp_path / "pyproject.base.toml"
+    base.write_text((ROOT / "pyproject.toml").read_text() if before is None else before)
     env = _tools(tmp_path, trivy_json=json.dumps(_report(*found)), versions=_answers())
     env["GITHUB_EVENT_NAME"] = event
     run = subprocess.run(["sh", str(ROOT / "scripts" / "scan-changed-sandbox.sh"), "ci-sandbox:local",
-                          str(tmp_path / "kept"), str(tmp_path / "bin")],
+                          str(tmp_path / "kept"), str(tmp_path / "bin"), str(base)],
                          input="".join(f"{path}\n" for path in changed),
                          capture_output=True, text=True, env=env)
     calls = tmp_path / "calls"
@@ -473,12 +504,45 @@ def test_a_new_flaw_holds_up_no_change_that_leaves_the_image_alone(tmp_path, cha
     assert run.returncode == 0 and not scanned and "not scanned: " in run.stdout
 
 
+def _pyproject(*, version: bool = False, dependency: bool = False, comment: bool = False) -> str:
+    """This checkout's `pyproject.toml` with those parts as an older base would have them."""
+    text = (ROOT / "pyproject.toml").read_text()
+    if version:
+        text = re.sub(r'^version = ".*"$', 'version = "0.0.1"', text, count=1, flags=re.MULTILINE)
+    if dependency:
+        text = re.sub(r"^dependencies = \[", 'dependencies = [\n    "left-out==1",', text, count=1,
+                      flags=re.MULTILINE)
+    if comment:
+        text += "\n# a note\n"
+    assert (text != (ROOT / "pyproject.toml").read_text()) is (version or dependency or comment)
+    return text
+
+
+@pytest.mark.parametrize("before, scan", [
+    ({"dependency": True}, True),
+    ({"version": True, "dependency": True}, True),
+    ({"version": True}, False),
+    ({"version": True, "comment": True}, False)])
+def test_a_changed_dependency_is_scanned_and_a_changed_version_line_is_not(tmp_path, before, scan):
+    """The night's own pull requests change the version: a flaw published that day stops no night
+    there, and a dependency that comes with one is still scanned."""
+    run, scanned = _scan_in_ci(tmp_path, ["pyproject.toml"], found=[_v("CVE-7", "CRITICAL")],
+                               before=_pyproject(**before))
+    assert (scanned, run.returncode) == (scan, 1 if scan else 0), run.stdout + run.stderr
+
+
+def test_a_base_pyproject_that_cannot_be_read_is_scanned(tmp_path):
+    assert _scan_in_ci(tmp_path, ["pyproject.toml"], before="not toml [")[1]
+
+
 def test_ci_hands_that_script_the_image_it_built_and_the_files_the_pull_request_changes():
     steps = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]["integration"]["steps"]
     built, scan = (next(i for i, s in enumerate(steps) if words in str(s.get("run", "")))
                    for words in ("docker/sandbox.Dockerfile", "scan-changed-sandbox.sh"))
     assert built < scan and not {"if", "continue-on-error"} & set(steps[scan])
-    diff, command = steps[scan]["run"].strip().splitlines()
+    diff, base, command = steps[scan]["run"].strip().splitlines()
+    assert base == 'git show HEAD^1:pyproject.toml > "$RUNNER_TEMP/pyproject.base.toml"'
+    assert '"$RUNNER_TEMP/pyproject.base.toml" <' in command
     assert diff == 'git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"'
     assert command.endswith('< "$RUNNER_TEMP/changed"')
     checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
