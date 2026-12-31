@@ -1889,50 +1889,72 @@ def _the_sizer_paths(verdicts, ref: str, card) -> list[str]:
     return []
 
 
-#: What the scan already asked the paths of: `(project, card, digest)` → `(cause, detail)`, where
-#: cause is "" when the prediction gave paths, `tried` when it gave none, `predict_failed` or
-#: `predict_timeout`. A card is asked at most once for the same text; a new text is a new digest.
+class _Asked(NamedTuple):
+    """What came of asking for a card's paths: `cause` is `predicting` while it is asked, `tried`
+    when the door answered (its paths, if it gave any, are in the verdict it recorded), or
+    `predict_failed`; `at` is when it was asked, on the monotonic clock."""
+    cause: str
+    detail: str
+    at: float
+    thread: threading.Thread
+
+
+#: What the scan asked the paths of, by `(project, card, digest)`: a card is asked at most once for
+#: the same text, and a new text is a new digest.
 _PREDICTED: BoundedDict = BoundedDict(2048)
-#: The most cards a scan asks the paths of, each a model call.
-_PREDICTIONS_PER_SCAN = 3
-#: Inside the scan's own budget: the card's pre-flight is the one model call it makes.
-_PREDICTION_SECONDS = 300
+#: How long an asking is waited for before its hold says it timed out and another card is asked. An
+#: answer that comes later is still used: it is read from the record, as any verdict.
+_PREDICTION_SECONDS = 600
 
 
-async def _ask_for_the_paths(project, ref: str) -> None:
-    """Have the sizer predict the paths of card `ref`: the pre-flight door runs, and records the
-    verdict with its `touches` for the card's digest (`ready.before_the_lane`, which never raises
-    and is what the card meets at its start anyway). A door that could not run raises, so the scan
-    holds the card with the cause said."""
-    from beeverforge.runtime import ready
-
-    got = await asyncio.to_thread(ready.before_the_lane, project, ref, by="the scan")
-    if getattr(got, "could_not_run", ""):
-        raise RuntimeError(str(got.could_not_run)[:160])
-
-
-async def _predict_before_holding(project, ref: str, card) -> tuple[str, str]:
-    """`(cause, detail)` of asking for `card`'s paths, once per text: "" when it has paths now.
-    NEVER RAISES — a prediction that fails or times out is a cause, and starts nothing."""
+def _came_of_asking(project, ref: str, card) -> tuple[str, str]:
+    """`(cause, detail)` of the asking for `card`'s paths as it reads now; `("", "")` when it was
+    not asked."""
     from beeverforge.runtime import endings
 
     try:
-        key = (project.name, canonical_ref(ref), endings.digest(card))
-    except Exception as exc:  # a text that cannot be digested is not asked
-        return "predict_failed", str(exc)[:120]
-    if key in _PREDICTED:
-        return _PREDICTED[key]
+        asked = _PREDICTED.get((project.name, canonical_ref(ref), endings.digest(card)))
+    except Exception:  # noqa: BLE001 — a digest unread is a card not asked
+        return "", ""
+    if asked is None:
+        return "", ""
+    if asked.cause == "predicting" and time.monotonic() - asked.at >= _PREDICTION_SECONDS:
+        return "predict_timeout", ""
+    return asked.cause, asked.detail
+
+
+def _ask_for_the_paths(project, ref: str, card) -> None:
+    """Have the paths of `card` predicted BESIDE THE SCAN, NEVER INSIDE IT: the scan ends within two
+    minutes (`poller.PollWorkflow`) and a prediction is a model call, so one awaited here ended the
+    pass and no card started. The pre-flight door runs (`ready.before_the_lane`, what the card
+    meets at its start anyway: it routes or splits a card that is not ready) and records its
+    verdict with the paths; the next pass reads them there. One card of a project at a time. NEVER
+    RAISES: a prediction that fails is a cause on the hold, and starts nothing."""
+    from beeverforge.runtime import endings, ready
+
     try:
-        await asyncio.wait_for(_ask_for_the_paths(project, ref), timeout=_PREDICTION_SECONDS)
-        got = ("", "")
-    except TimeoutError as exc:
-        got = ("predict_timeout", str(exc)[:120])
-    except Exception as exc:  # the cause is said on the hold, nothing starts
-        activity.logger.warning("BEEVERFORGE_PREDICT_FAILED #%s: its paths could not be predicted "
-                                "(%s) — it stays held", str(ref).lstrip("#"), str(exc)[:120])
-        got = ("predict_failed", str(exc)[:120])
-    _PREDICTED[key] = got
-    return got
+        key = (project.name, canonical_ref(ref), endings.digest(card))
+    except Exception as exc:  # noqa: BLE001 — a text that cannot be digested is not asked
+        activity.logger.info("the digest of #%s could not be read, so its paths are not asked "
+                             "for (%s)", str(ref).lstrip("#"), str(exc)[:120])
+        return
+    began, door = time.monotonic(), ready.before_the_lane
+
+    def ask() -> None:
+        try:
+            got = door(project, ref, by="the scan")
+            why = str(getattr(got, "could_not_run", "") or "")
+        except Exception as exc:  # noqa: BLE001 — the cause is said on the hold
+            why = str(exc) or type(exc).__name__
+        if why:
+            activity.logger.warning("BEEVERFORGE_PREDICT_FAILED %s#%s: its paths could not be "
+                                    "predicted (%s) — it stays held", project.name,
+                                    str(ref).lstrip("#"), why[:120])
+        _PREDICTED[key] = _Asked("predict_failed" if why else "tried", why[:120], began, thread)
+
+    thread = threading.Thread(target=ask, daemon=True, name=f"paths-{project.name}-{key[1]}")
+    _PREDICTED[key] = _Asked("predicting", "", began, thread)
+    thread.start()
 
 
 async def _the_paths_running_cards_changed(project, running: list[str], cards: dict[str, object]
@@ -9046,7 +9068,8 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         return await not_beside_an_overlapping_card(project, lane, running, ordered, read,
                                                     tracker=tracker, queue_map=queue_map,
                                                     last=lanes.last_holds(project.name),
-                                                    record=False, state_out=seen)
+                                                    record=False, ask_paths=True,
+                                                    state_out=seen)
 
     async def record_waits(kept_now: list[str], cut_waits: dict, held_now: dict,
                            running_now: list, lane_now: int):
@@ -9807,7 +9830,7 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                                          read: dict[str, object], *, tracker,
                                          queue_map=_READ_THE_MAP,
                                          last: dict | None = None,
-                                         record: bool = True,
+                                         record: bool = True, ask_paths: bool = False,
                                          state_out: dict | None = None) -> tuple[list[str], dict]:
     """`(admitted, holds)`: `admitted` without the cards whose predicted paths or areas overlap a
     running card's, or an earlier card's of this scan, and for each held card the `Hold` that says
@@ -9837,7 +9860,9 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
     compared only with directories named, never with files beneath it; no predicted path is
     unknown, overlapping everything. A forge or a record that cannot be read is unknown, with the
     reason said, and starts nothing on a guess. With one lane, or the project's `hold_overlap`
-    off, `admitted` is returned as it came and none of this is read.
+    off, `admitted` is returned as it came and none of this is read. `ask_paths` is the poller's
+    alone: with a place free, a card held only for having no predicted path has its paths asked
+    for beside the scan (`_ask_for_the_paths`); the panel's button reads and asks nothing.
 
     SERIAL PATHS (#1323): when the manifest names `serial_paths:`, two cards that touch one never
     start together, whatever their areas. A running card's touched paths are read from its pull
@@ -9919,7 +9944,6 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
                    and not _areas.has_its_own_areas(cards[ref])]
     verdicts = await _the_recorded_verdicts(project, record_refs)
     predictions: dict[str, object] = {}
-    from beeverforge.runtime import endings as _endings
     from beeverforge.runtime import hot_paths as _hot
 
     def predict(ref: str, verdicts) -> object:
@@ -9944,16 +9968,10 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
         else:
             got = _areas.prediction_of(card, its_map[ref], sizer_paths=sizer, derived=derived)
             if got.kind == "unknown" and not got.cause:
-                # ASKED BEFORE FOR THIS TEXT, and nothing came of it: the hold says so
-                try:
-                    tried = _PREDICTED.get((project.name, canonical_ref(ref),
-                                            _endings.digest(card)))
-                except Exception:  # a digest unread is a card not asked
-                    tried = None
-                if tried and tried[0]:
-                    got = _areas.Prediction("unknown", cause=tried[0], detail=tried[1])
-                elif tried:
-                    got = _areas.Prediction("unknown", cause="tried")
+                # ASKED FOR THIS TEXT, and no path is known yet: the hold says what came of it
+                cause, detail = _came_of_asking(project, ref, card)
+                if cause:
+                    got = _areas.Prediction("unknown", cause=cause, detail=detail)
         if hot:
             got = _hot.touching(got, hot, derived=derived)
         return got
@@ -9967,6 +9985,7 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
             globs, area_map or {}, [ref for ref in admitted if its_map[ref] is not None],
             [ref for ref in theirs if its_map[ref] is not None], cards, changed, changed_causes)
         serials = {**{ref: [] for ref in all_refs if its_map[ref] is None}, **serials}
+
     def decide():
         return overlap.decide(admitted, theirs, predictions, depends_on=depends, serials=serials,
                               serial_cause=causes, serial_refused=refused or None,
@@ -9974,30 +9993,21 @@ async def not_beside_an_overlapping_card(project, lane: int, running: list, admi
 
     kept, held = decide()
     room = max(0, int(lane) - len(running))
-    # A CARD HELD ONLY FOR HAVING NO PREDICTED PATH, WITH A PLACE FREE: its paths are asked for
-    # (once per text) before it is held again, and it is compared by them. Never on a guess: a
-    # prediction that gave nothing, failed or timed out leaves it held with that said.
-    if len(kept) < room and verdicts is not None:
-        asked = 0
-        for ref, hold in list(held.items()):
-            mine = predictions.get(ref)
-            if (asked >= _PREDICTIONS_PER_SCAN or len(kept) >= room
-                    or hold.area != overlap.UNKNOWN or hold.cause or hold.behind in (None, "")
-                    or getattr(mine, "kind", "") != "unknown" or getattr(mine, "cause", "")
-                    or ref not in record_refs or ref in theirs):
-                continue
-            ahead = predictions.get(hold.behind)
-            if getattr(ahead, "kind", "unknown") in ("unknown", "unread"):
-                continue          # the card ahead is the one nobody can compare with
-            asked += 1
-            cause, detail = await _predict_before_holding(project, ref, cards[ref])
-            fresh = await _the_recorded_verdicts(project, [ref])
-            if fresh is not None:
-                verdicts.update(fresh)
-            predictions[ref] = predict(ref, verdicts)
-            if cause and getattr(predictions[ref], "kind", "") == "unknown":
-                predictions[ref] = _areas.Prediction("unknown", cause=cause, detail=detail)
-            kept, held = decide()
+    # A CARD HELD ONLY FOR HAVING NO PREDICTED PATH, WITH A PLACE FREE, has its paths asked for,
+    # once per text and beside this scan: the next pass compares it by them. Never on a guess: until
+    # then, or when nothing came of it, it is held with that said.
+    if (ask_paths and len(kept) < room and verdicts is not None
+            and not any(getattr(p, "cause", "") == "predicting" for p in predictions.values())):
+        for ref, hold in held.items():
+            mine, ahead = predictions.get(ref), predictions.get(hold.behind)
+            if (hold.area == overlap.UNKNOWN and not hold.cause and ref in record_refs
+                    and getattr(mine, "kind", "") == "unknown" and not getattr(mine, "cause", "")
+                    # …and not the card ahead being the one nobody can compare with
+                    and getattr(ahead, "kind", "unknown") not in ("unknown", "unread")):
+                _ask_for_the_paths(project, ref, cards[ref])
+                predictions[ref] = predict(ref, verdicts)
+                kept, held = decide()
+                break
     lane_idle = len(kept) < room
     if hot:
         hot_set = set(hot)
