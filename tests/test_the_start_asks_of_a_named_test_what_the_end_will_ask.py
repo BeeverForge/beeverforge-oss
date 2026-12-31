@@ -96,6 +96,35 @@ def test_a_gate_that_hides_its_runner_may_run_any_kind():
     assert _verified(_card(), "new test: web/rooms.spec.ts", ("test: make check",)).ok
 
 
+def _unseen(held: rehearsal.Verified) -> list[str]:
+    return [m.kind for m in held.missing if m.kind in contract.UNSEEN_TESTS]
+
+
+@pytest.mark.parametrize("written", [
+    "tests/test_rooms.py, tests/test_halls.py",     # a list: the comma follows the path
+    "tests/test_rooms.py.",                         # the full stop of a sentence
+    "tests/rooms",                                  # a folder: the kind of file cannot be told
+    "tests/rooms/",
+])
+def test_what_follows_a_path_in_the_cards_words_is_no_kind_of_file(written):
+    gates = STACKS["python"][0]
+
+    held = _verified(_card(f"new test: {written}"), "new test: tests/test_rooms.py", gates)
+
+    assert _unseen(held) == []
+
+
+def test_a_test_no_gate_runs_is_named_without_what_follows_it():
+    gates = STACKS["python"][0]
+
+    held = _verified(_card("new test: web/rooms.spec.ts, web/halls.spec.ts"),
+                     "new test: tests/test_rooms.py", gates)
+
+    assert _unseen(held) == [contract.NEED_TEST_NOT_RUN]
+    [item] = [m for m in held.missing if m.kind in contract.UNSEEN_TESTS]
+    assert dict(item.what)["test"] == "web/rooms.spec.ts"
+
+
 # ── the door ────────────────────────────────────────────────────────────────────────────────────
 
 UNRUN = "web/rounding.spec.ts"

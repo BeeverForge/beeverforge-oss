@@ -1121,6 +1121,15 @@ def validate(card, reach: Reach, *, writing: bool = False) -> Contract:
                     problems=problems, warnings=warnings, suspected=suspected)
 
 
+def _the_file_named(test: str) -> str:
+    """The file a named test is kept in, as far as its name tells the kind of file it is: what
+    follows a path in a sentence — the comma of a list, a full stop — is no part of it. "" for a
+    name with no extension (a folder, a word): its kind is not known, and nothing is said of what
+    cannot be told."""
+    path = in_the_file(test)[0].strip().rstrip(",;:.)]`'\"“”‘’ ")
+    return path if "." in path.rpartition("/")[2].strip(".") else ""
+
+
 def unseen_test(test: str, gates: Sequence[str] | None, *, criterion: int,
                 listed: bool | None = None, theirs: bool = True) -> Missing | None:
     """What the card lacks when the end of its run could never count `test`, by the end's own rule
@@ -1128,7 +1137,7 @@ def unseen_test(test: str, gates: Sequence[str] | None, *, criterion: int,
     it cannot be told. `theirs`: the card names the test, so it is the card's to correct; else the
     factory's. A project with no gate that runs tests is the start check's to say
     (`readiness.PROJECT_GAP`), never said twice here."""
-    path = in_the_file(test)[0]
+    path = _the_file_named(test)
     if not path or not criteria.test_gates(gates) or criteria.gates_that_prove(path, listed, gates):
         return None
     kind = NEED_TEST_NOT_LISTED if criteria.gates_that_run(path, gates) else NEED_TEST_NOT_RUN
