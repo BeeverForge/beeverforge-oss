@@ -72,9 +72,10 @@ class Workspace(BaseModel):
     lease: str | None = None
     # THE COMMITS OF THE BASE THE HOST BROUGHT TO THIS BRANCH, oldest first: the one it was cut from
     # or left the base at, then each one a rebase or a merge brought in. What the project's checks
-    # are told they are based on (`orchestrator/check_base.py`), and nothing else: `base_commit`
-    # stays what the diff is read from, and moves at a different moment. () → not known. None → the
-    # box that made this workspace does not say, and `base_commit` answers for it.
+    # are told they are based on (`orchestrator/check_base.py`) and where the touched files are read
+    # from (`diff_base_now`). `base_commit`, which the project's rules are read at, moves at a
+    # different moment. () → not known. None → the box that made this workspace does not say, and
+    # `base_commit` answers for it.
     bases: tuple[str, ...] | None = None
 
     @property
@@ -85,6 +86,16 @@ class Workspace(BaseModel):
     def diff_base(self) -> str:
         """What `<this>..HEAD` must name for the diff to be this checkout's own change."""
         return self.base_commit or self.base_branch
+
+    def diff_base_now(self, holds: Callable[[str], bool]) -> str:
+        """Where the touched files are read from: the newest commit of the base brought in after
+        `base_commit` that the branch `holds`, so that the base's own new files are not read as this
+        change. A rebase or a merge can be put back, so the branch is asked. Else `diff_base`."""
+        bases = self.bases or ()
+        if self.base_commit in bases:
+            since = bases[bases.index(self.base_commit) + 1:]
+            return next((c for c in reversed(since) if holds(c)), self.diff_base)
+        return self.diff_base
 
 
 class BranchHeldElsewhere(RuntimeError):
