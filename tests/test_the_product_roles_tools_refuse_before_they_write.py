@@ -167,14 +167,14 @@ def test_an_empty_list_of_cards_is_refused(session):
 
 # ── what is not a refusal ───────────────────────────────────────────────────────────────────────
 
-def test_a_title_over_eighty_characters_is_a_warning_and_the_card_is_written(session):
+def test_a_title_over_eighty_characters_is_refused_and_nothing_is_written(session):
     long = "Closing pack: collect every ledger line of the month from every entity " * 2
     assert len(long) > 80
     text, refused = session.call(session.desk(), "write_cards", requirement_number=AGREED,
                                  cards=[{**CARD, "title": long}])
-    assert not refused, text
-    assert "Warning, card 1" in text and "over 80 characters" in text
-    assert len(_board(session)) == 1
+    assert refused
+    assert f"the title has {len(long.strip())} characters; the limit is 80" in text
+    assert _board(session) == []
 
 
 def test_an_interface_criterion_proved_by_a_component_test_is_not_refused_for_a_missing_browser(

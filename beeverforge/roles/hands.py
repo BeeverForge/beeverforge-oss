@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import selectors
 import socket
 import struct
@@ -181,6 +182,8 @@ class Hands:
             refused = broke = False
         except Refused as no:
             done, refused, broke = Done(text=str(no), acts=getattr(no, "acts", ())), True, False
+            if tool.name in WRITES_A_CARD:
+                self._kept(tool, given, str(no))
         except Exception as exc:  # noqa: BLE001 — the role must read what broke, never a silence
             # SCRUBBED, THE MESSAGE AND THE TRACEBACK: an exception quotes what it was doing (a git
             # command's address carries the forge's token), and a log is read by more people than
@@ -197,6 +200,28 @@ class Hands:
             self.desk.ended(mark, text=done.text, acts=done.acts, refused=refused, broke=broke,
                             seconds=time.monotonic() - began, whole=tool.writes)
         return done.text, refused or broke
+
+    def _kept(self, tool: Tool, given: dict, why: str) -> None:
+        """THE REFUSAL OF A TOOL THAT WRITES A CARD IS KEPT IN THE AUDIT: who, which tool, why and
+        when, and how long each title was, NEVER the card's text. The card as it was given is in
+        the turn's own sealed record (`Desk.begins`), whole. Never raises."""
+        from types import SimpleNamespace
+
+        from beeverforge.observability import audit
+
+        try:
+            many = given.get("cards")
+            cards: list = many if isinstance(many, list) else [given]
+            lengths = [len(str(c.get("title") or "").strip()) for c in cards if isinstance(c, dict)]
+            who = str(self.desk.person)
+            audit.emit(audit.make_record(
+                action="role_tool_refused",
+                by=SimpleNamespace(id=who, display=who, via="role"),
+                params={"tool": tool.name, "project": str(getattr(self.desk.project, "name", "")),
+                        "title_lengths": lengths, "cards": len(lengths)},
+                ok=False, code="refused", reason=scrub_credentials(_without_the_text(why))))
+        except Exception as exc:  # noqa: BLE001 — the answer to the writer stands; this is said
+            log.warning("BEEVERFORGE_ROLE_REFUSAL_NOT_KEPT tool=%s: %s", tool.name, str(exc)[:160])
 
     def _already(self, tool: Tool, given: dict) -> tuple[str, bool] | None:
         """What the same write did in an earlier attempt of this turn, said once; None when there
@@ -217,6 +242,16 @@ class Hands:
         return (f"`{tool.name}` was started with these same words before your answer was cut, and "
                 f"whether it finished is not known. Nothing was done now. Look first: if it is "
                 f"there, go on; if it is not, call it again and it will be done."), True
+
+
+#: the tools that write a card, whose refusals the audit keeps
+WRITES_A_CARD = frozenset({"write_cards", "change_card"})
+
+
+def _without_the_text(why: str) -> str:
+    """A refusal's words as the audit keeps them: what is quoted from the card (its title, in “ ”)
+    is left out, and so is anything past a bound."""
+    return re.sub(r"“[^”]*”", "“…”", " ".join(why.split()))[:600]
 
 
 # ── who may call ───────────────────────────────────

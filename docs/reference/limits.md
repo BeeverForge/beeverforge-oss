@@ -467,7 +467,7 @@ a turn of it runs. A session reads the rest with its own tools, unless the row s
 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
-| `product/cards.py::TITLE_LIMIT` | `80` | a card's title | the role writes it again; then it is shortened with a mark | `said` | — |
+| `product/cards.py::TITLE_LIMIT` | `80` | a card's title, at every door that writes a card | the card is refused, never cut, and the answer says the title's length and this limit; the refusal is kept in the audit as `role_tool_refused` | `refused` | — |
 | `product/cards.py::ATTEMPTS` | `2` | drafts of one card | the person is told what is still wrong | `said` | — |
 | `product/adjust.py::INSTRUCTION_LIMIT` | `2000` | an adjust instruction | it is refused, with both sizes | `refused` | — |
 | `product/sizing.py::_COMMAND_CHARS` | `160` | one gate's command, as a card is checked against it | cut, with a mark | `said` | — |

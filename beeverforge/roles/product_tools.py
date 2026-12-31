@@ -17,8 +17,10 @@ NO SENTENCE HERE IS SHOWN TO A PERSON. Every text is read by the role, which say
 the person's language; what the platform says beside the reply comes from the acts (`Done.acts`),
 which are the record of what was written.
 
-TWO FLOOR PROBLEMS ARE NOT REFUSALS HERE, BY WHAT THEY ARE. A title over the limit is a warning in
-the answer: the role shortens it in a sentence, and each refusal cost a round. An interface
+ONE FLOOR PROBLEM IS NOT A REFUSAL HERE, BY WHAT IT IS. A title over the limit IS one, at every door
+that writes a card (a breakdown, a small change, a fault, a correction): it said as a warning at
+one of them, and boards held cards over the limit. The answer says how long the title was and what
+the limit is, and the refusal is kept in the audit (`hands.Hands._kept`). An interface
 criterion the project has no browser gate for is a SUSPICION read off the criterion's words
 (`readiness.Problem.inferred`), which a component test may well prove: a start door sends such a
 card to the rehearsal rather than refusing it, and the floor's own docstring says why. What a card
@@ -913,15 +915,11 @@ def _each_with_its_proof(criteria: list | None) -> None:
 def _what_stops_a_card(found) -> tuple[list[str], list[str]]:
     """The floor's problems for a card, split into what REFUSES it and what is only said."""
     from beeverforge.product import readiness
-    from beeverforge.product.cards import TITLE_LIMIT
 
     refuses, warns = [], []
     for problem in found:
         kind = getattr(problem, "kind", "")
-        if kind == "title_too_long":
-            warns.append(f"the title is over {TITLE_LIMIT} characters: shorten it (the card "
-                         f"was written as it is)")
-        elif kind == readiness.NO_CHECK and getattr(problem, "fields", {}).get(
+        if kind == readiness.NO_CHECK and getattr(problem, "fields", {}).get(
                 "problem", readiness.Problem("", "")).inferred:
             continue
         else:
@@ -1434,6 +1432,12 @@ def _its_text(desk: Desk, module, card, title: str, objective: str, context: str
             or repository):
         return None
     _each_with_its_proof(criteria)
+    from beeverforge.product.cards import TITLE_LIMIT
+
+    if len(str(title).strip()) > TITLE_LIMIT:       # THE RULE OF EVERY DOOR THAT WRITES A TITLE
+        raise Refused(f"The title has {len(str(title).strip())} characters; the limit is "
+                      f"{TITLE_LIMIT} — write a shorter one, never a cut one. Nothing was "
+                      f"changed.")
     # A FIELD IS TEXT UNDER ITS OWN HEADING, never a heading of its own: one that carried a
     # `## Acceptance criteria` of its own would put its words where the builder reads what is
     # promised
