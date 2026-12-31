@@ -6489,9 +6489,10 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
     said = (inp.instruction or "").strip()
     if inp.source == THE_BASE_MOVED:    # a conflict is all this pass is for
         return _run_ci_repair(repair, run_id, ci_log=said, conflict=True)
-    # the words reach a remote box in one environment variable, so the threads take what is left
+    # the words reach a remote box in one environment variable, so the threads take what is left:
+    # past the whole, a harness cuts the middle of what the person asked for
     handed = threads.beside(said, lambda: _forge_for(ProjectRegistry().get(inp.project)),
-                            inp.pr_url, room=threads.MAX_CHARS - len(said))
+                            inp.pr_url, whole=threads.MAX_CHARS)
     return _run_ci_repair(repair, run_id, ci_log=handed.words, given=handed.given)
 
 
@@ -8106,9 +8107,11 @@ async def card_adjusted(inp: AdjustedInput) -> str:
         from beeverforge.product.voice import card_note
 
         project = ProjectRegistry().get(inp.project)
+        # THE CARD QUOTES A PERSON WHOLE: it is what they asked for. The factory's own stays short
+        asked = inp.instruction[:280] if inp.by == THE_TECH_LEAD else inp.instruction
         said = card_note("adjusted_unchanged" if inp.unchanged else "adjusted",
                          who=inp.by or "a person",
-                         why=inp.answer if inp.unchanged else inp.instruction[:280],
+                         why=inp.answer if inp.unchanged else asked,
                          language=getattr(project, "language", None))
         moved = transition(project, inp.issue, CardEvent.ADJUSTED, by=inp.by or "a person",
                            why=inp.instruction[:280],

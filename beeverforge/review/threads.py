@@ -163,9 +163,11 @@ def carried_in(words: str) -> bool:
 
 
 def beside(words: str, forge_of: Callable[[], object], pr: str, *,
-           room: int = MAX_CHARS) -> Carried:
+           room: int = MAX_CHARS, whole: int | None = None) -> Carried:
     """`words`, and after them every review thread still open on `pr`, with its id, path, line and
     text (#1271). `forge_of` builds the forge; `room` is how many characters the threads may take.
+    `whole` is the most the result may be, with everything written around `words`: what does not
+    fit is left out and logged, so `words` are never pushed past what a harness shows.
 
     A READ THAT FAILED IS NOT "NO THREADS": the pass runs on the words it has, the log says why
     the threads are missing, and the agent is told they were not read.
@@ -188,29 +190,43 @@ def beside(words: str, forge_of: Callable[[], object], pr: str, *,
     if isinstance(found, CommentsNotListed):
         log.warning("BEEVERFORGE_REVIEW_THREADS_UNREAD %s: %s. The pass runs without them", pr,
                     found)
-        return replace(alone, words=(
-            f"{words}\n\nThe review threads of this pull request could not be read ({found}). "
-            f"There may be open ones that are not shown here."))
+        noted = (f"{words}\n\nThe review threads of this pull request could not be read "
+                 f"({found}). There may be open ones that are not shown here.")
+        return alone if whole is not None and len(noted) > whole else replace(alone, words=noted)
     threads: dict[str, list[ReviewComment]] = {}
     for c in found:
         if c.thread:
             threads.setdefault(c.thread, []).append(c)
     blocks: dict[str, str] = {}
+    between = 0
+    if whole is not None:       # the heading, the closing note and the gaps count too
+        between = len("\n\n")
+        around = [words, OPEN_THREADS, _left_note(len(threads))]
+        room = min(room, whole - len("\n\n".join(around)))
     for thread, comments in threads.items():
         said = [f"{c.author}: {_cut(c.body.strip())}" for c in comments]
         block = (f"Thread {thread}, {where(comments[0])}:\n"
                  + "\n".join(f"  {line}" for one in said for line in one.splitlines()))
-        if len(blocks) < MAX_COMMENTS and len(block) <= room:  # a long one hides no other
+        if len(blocks) < MAX_COMMENTS and len(block) + between <= room:  # a long one hides no other
             blocks[thread] = block
-            room -= len(block)
+            room -= len(block) + between
     if not threads:
         return alone
     left = len(threads) - len(blocks)
+    said_beside = "\n\n".join([words, OPEN_THREADS, *blocks.values(),
+                                *([_left_note(left)] if left else [])])
+    if whole is not None and len(said_beside) > whole:
+        log.warning("BEEVERFORGE_REVIEW_THREADS_NOT_HANDED %s: %d open, and the words the pass "
+                    "was given leave no room to say so", pr, len(threads))
+        return replace(alone, left_out=len(threads))
     return Carried(
-        words="\n\n".join([words, OPEN_THREADS, *blocks.values(),
-                           *([f"{left} more are open and did not fit here."] if left else [])]),
+        words=said_beside,
         carried=tuple(c for thread in blocks for c in threads[thread]),
         left_out=left, given=tuple(t for t in given_of(found) if t.id in blocks))
+
+
+def _left_note(left: int) -> str:
+    return f"{left} more are open and did not fit here."
 
 
 def _cut(body: str) -> str:

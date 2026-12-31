@@ -73,6 +73,7 @@ from beeverforge.actions.base import (
 )
 from beeverforge.actions.base import step as _step
 from beeverforge.adapters.abilities import BOARD, TRACKER
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 from beeverforge.product import card_text
 from beeverforge.util.cut import at_a_word, line_of
 from beeverforge.util.joined import Joined
@@ -2920,11 +2921,6 @@ async def _promote(*, project: str, issue: str, version: str, by: Actor, approve
 # ONE SEAM, THREE ROWS. All three go through `view.answer_merge_gate`, which queries the gate
 # before signalling so a stale answer is refused rather than swallowed.
 
-#: How long an `adjust` instruction may be. It is free text typed into a panel that lands in an
-#: agent's context at the same trust level as the ticket body, and verbatim in an audit line.
-_ADJUST_MAX_CHARS = 2000
-
-
 async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
                        instruction: str = "", head: str = "",
                        override: bool = False) -> tuple[dict | None, Outcome | None]:
@@ -3127,11 +3123,11 @@ async def _adjust(*, project: str, issue: str, instruction: str, by: Actor) -> O
             INVALID,
             "say what needs changing — 'adjust' is your own words, e.g. 'the button should be on "
             "the right' or 'this needs a test for the empty case'.")
-    if len(text) > _ADJUST_MAX_CHARS:
+    if len(text) > ADJUST_INSTRUCTION_CHARS:
         return refused(
             INVALID,
-            f"that is {len(text)} characters and the limit is {_ADJUST_MAX_CHARS} — it becomes "
-            f"an agent's instruction, so it has to stay a request rather than a document.")
+            f"that is {len(text)} characters and the limit is {ADJUST_INSTRUCTION_CHARS} — it "
+            f"becomes an agent's instruction, so it has to stay a request rather than a document.")
     gate, bad = await _answer_gate(project=project, issue=issue, by=by, answer="adjust",
                                   instruction=text)
     if bad:
