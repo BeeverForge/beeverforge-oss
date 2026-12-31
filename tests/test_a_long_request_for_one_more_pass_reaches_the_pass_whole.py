@@ -121,10 +121,14 @@ def test_the_conversation_sends_a_3010_character_request_on_whole(session, monke
 
 
 def _waits_for_their_merge(session, card: str) -> None:
+    _in_column(session, card, "In review")
+
+
+def _in_column(session, card: str, column: str) -> None:
     from beeverforge.adapters.board import build_board
     from beeverforge.product.board import forget_board
 
-    assert build_board(session.project).set_column(issue=card, issue_url="", name="In review")
+    assert build_board(session.project).set_column(issue=card, issue_url="", name=column)
     forget_board()
 
 
@@ -143,6 +147,44 @@ def test_a_longer_request_is_refused_with_both_sizes_and_nothing_is_sent(
 
     assert not out.ok and "12001" in out.message and "12000" in out.message, out.message
     assert job.signals == []
+
+
+# ── a stopped card no pass can hear: the next attempt reads it from the card ────────────────────
+
+def test_a_stopped_cards_next_attempt_reads_the_whole_instruction(session, monkeypatch):
+    """The park does not hear `adjust`, so the words are written on the card and the job is
+    resumed. What the attempt is handed is the card and what was said on it since its last run."""
+    from beeverforge.adapters.agent.base import AgentContext, CardComment, ticket_brief
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.product import parked
+    from beeverforge.runtime import endings
+    from tests.a_product_session import ADMIN
+
+    [card] = _cards(session, "Rates: read the published table")
+    _in_column(session, card, "In progress")
+    monkeypatch.setattr(parked, "_jobs", lambda: [{
+        "project": "acme", "issue": card, "status": parked.LIVE, "state": "on_hold",
+        "action": {"kind": "impediment", "state": "on_hold"}}])
+    resumed: list[str] = []
+    monkeypatch.setattr(parked, "resume", lambda _project, ref, **_k: resumed.append(ref) or "")
+    tracker = build_tracker(session.project)
+    before = tracker.get_ticket(card).raw
+
+    refused = _act("product_resume_parked", who=ADMIN, project="acme", number=card,
+                   instruction=TOO_LONG)
+
+    assert not refused.ok and "12001" in refused.message and "12000" in refused.message
+    assert tracker.get_ticket(card).raw == before and resumed == []
+
+    out = _act("product_resume_parked", who=ADMIN, project="acme", number=card,
+               instruction=LONGEST)
+
+    assert out.ok, out.message
+    assert resumed == [card]
+    said = [CardComment.of(one) for one in
+            endings.instruction_for(session.project, card, tracker=tracker)]
+    brief = ticket_brief(AgentContext(ticket=tracker.get_ticket(card), said_since=said))
+    assert LONGEST in brief
 
 
 # ── the page is given the number, and the card quotes the person whole ──────────────────────────
