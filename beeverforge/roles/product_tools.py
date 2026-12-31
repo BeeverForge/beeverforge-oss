@@ -38,6 +38,7 @@ from pathlib import Path
 
 from beeverforge.contracts.criteria import without_headings
 from beeverforge.contracts.labels import label_key
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 from beeverforge.contracts.refs import ref_label
 from beeverforge.contracts.ticket import PRODUCT_OWNER
 from beeverforge.contracts.waiting import as_titled
@@ -73,9 +74,6 @@ log = logging.getLogger("beeverforge.roles")
 
 #: The newest delivered cards the overview lists.
 DELIVERED_SHOWN = 12
-
-#: The most characters the role may hand to the Tech Lead with a proposal.
-FOR_THE_TECH_LEAD_MOST = 6000
 
 
 # ── reading what is there ───────────────────────────────────────────────────────────────────────
@@ -550,10 +548,12 @@ def propose_requirement(desk: Desk, title: str, why: str, must_be_true: list,
     if cards:
         raise Refused("A proposal here has no cards: the Tech Lead writes them after their yes. "
                       "Give what you found for it in `for_the_tech_lead`. Nothing was kept.")
-    if len(str(for_the_tech_lead or "")) > FOR_THE_TECH_LEAD_MOST:
-        raise Refused(f"`for_the_tech_lead` is over {FOR_THE_TECH_LEAD_MOST} characters: keep what "
-                      f"the Tech Lead cannot find itself (where this lives, what exists), not what "
-                      f"is in the requirement. Nothing was kept.")
+    found = len(str(for_the_tech_lead or ""))
+    if found > ADJUST_INSTRUCTION_CHARS:
+        raise Refused(f"`for_the_tech_lead` is {found} characters, over "
+                      f"{ADJUST_INSTRUCTION_CHARS}: keep what the Tech Lead cannot find itself "
+                      f"(where this lives, what exists), not what is in the requirement. Nothing "
+                      f"was kept.")
     # SHOWN AS IT IS RECORDED: the record takes a heading for no criterion (`RequirementDraft`), and
     # a person counted more of them in what they agreed to than the requirement has
     criteria = without_headings([str(one) for one in must_be_true or []])

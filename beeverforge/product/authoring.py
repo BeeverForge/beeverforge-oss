@@ -2072,7 +2072,7 @@ def with_depends_on(body: str, refs: list[str] | tuple[str, ...], *, by: str, at
         front[DECIDED_AT] = str(at)
     if " ".join(str(because or "").split()) and not unread:
         # WHOLE, NEVER CUT HERE: a card's sentence is bounded where it is read (`waits.judged`),
-        # and a person's reason where it is dictated (`engine.DICTATED_LIMIT`, the row's refusal)
+        # and a person's reason where it is dictated (`ADJUST_INSTRUCTION_CHARS`, the row's refusal)
         front[DECIDED_BECAUSE] = " ".join(str(because).split())
     fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False,
                                    allow_unicode=True) + "---"

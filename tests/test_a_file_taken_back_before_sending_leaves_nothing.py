@@ -107,6 +107,19 @@ def test_a_requester_takes_back_a_draft_of_their_own_conversation(lark, query, w
     assert back.status_code == 404
 
 
+def test_a_removal_said_to_be_of_the_unsent_file_is_taken_at_the_door(lark):
+    client, data = _client(), b"%PDF o que Maria nao enviou"
+    ident = _attach(client, "lark", data, "room=0", MARIA)
+
+    got = _remove(client, "lark", ident, MARIA, room="0", draft="1")
+
+    assert got.status_code == 200 and got.json()["data"]["discarded"] == ident, got.text
+    _nothing_of(lark, ident, data)
+    # told twice, the second finds nothing of theirs waiting and says so
+    again = _remove(client, "lark", ident, MARIA, room="0", draft="1")
+    assert again.status_code == 404 and "nothing was touched" in again.json()["message"]
+
+
 def test_a_browser_nobody_identified_takes_back_its_own_draft_and_no_other(osprey):
     mine = _client({"beeverforge_visitor": "firstbrowser01"})
     other = _client({"beeverforge_visitor": "otherbrowser02"})

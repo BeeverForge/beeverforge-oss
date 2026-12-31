@@ -2639,6 +2639,12 @@ def _names_a_file(line: str, kind: str) -> bool:
     return re.match(rf"{_A_LABEL}{_A_PATH}\.{re.escape(kind)}(?!\.?\w)", line) is not None
 
 
+def _not_known_to_run(named: list[NamedTest]) -> list[NamedTest]:
+    """The named tests of a head whose declared list could not be read: none is known to run. One
+    already known to be missing stays missing."""
+    return [n.model_copy(update={"found": None}) if n.found else n for n in named]
+
+
 def _listed_in(inventory, name: str) -> bool | None:
     """Whether the project's own inventory of its tests lists the file of the test `name` — None
     when it has none, or lists no file of that kind (an inventory of one stack says nothing about
@@ -5289,8 +5295,7 @@ class JobRunner:
         result.agent_passes.append(PassAccount(kind="proof repair", words=_pass_words(rep),
                                                head=head))
         if head and head == before:
-            self._named = result.named_tests = self._the_named_tests(
-                ws, getattr(self, "_inventory", None))
+            self._named = result.named_tests = self._the_named_at_this_head(ws)
             if result.review is not None:
                 result.review = self._settled(ticket, result.review, result.validations)
             return None
@@ -5589,6 +5594,29 @@ class JobRunner:
             else:
                 out += mine
         return out
+
+    def _the_named_at_this_head(self, ws: Workspace | None) -> list[NamedTest] | None:
+        """THE NAMED TESTS OF A RUN, against the project's declared list as read at this head. The
+        list is read once for a head (`_record_risk` starts each one), where the tests were counted
+        at the start or where there is a name to look up: a name the proof repair hands over after
+        that reads it then. A DECLARED LIST THAT CANNOT BE READ PROVES NOTHING, as for a person's
+        re-read (`_no_test_counts_as_run`). The workspace is prepared already: no `setup:` here."""
+        if not getattr(self, "_names_tests", False):
+            return None
+        read = getattr(self, "_list_read", None)
+        if (read is None and ws is not None
+                and census_policy.inventory_command(self.manifest) is not None
+                and any(may_be_a_test(r.test) for r in self._tests_to_look_for())):
+            read = self._list_read = (self._take_census(ws),)
+        named = self._the_named_tests(ws, read[0] if read else None)
+        if read and read[0] is None and named:
+            log.warning("BEEVERFORGE_TEST_LIST_UNREAD — the declared list of tests could not be "
+                        "read at the head, so no test named for a criterion counts as run")
+            self._emit(self._proof_card, "warning", "the project's list of its tests could not be "
+                                                    "read, so no test counts as run and the merge "
+                                                    "stays with a person")
+            return _not_known_to_run(named)
+        return named
 
     def repair_ci(self, ticket_ref: str, ci_log: str, pr_url: str = "", *,
                   human: bool = False, conflict: bool = False,
@@ -6373,11 +6401,13 @@ class JobRunner:
         and refusing is not a capability. The operator was left to merge on their own reading of
         the diff, which is the work an independent review exists to remove.
 
-        NO AGENT PASS AND NO `setup:`. This writes nothing: it checks the branch's TIP out
-        detached, reads the diff and asks the reviewer, and never publishes the branch (#55).
-        Running the project's build first would make an honest read of a diff cost what a repair
-        costs, and nothing here needs the environment to work — the reviewer's input is the diff
-        and the ticket.
+        NO AGENT PASS, AND `setup:` ONLY WHERE THE PROJECT DECLARES A LIST OF ITS TESTS. This writes
+        nothing: it checks the branch's TIP out detached, reads the diff and asks the reviewer, and
+        never publishes the branch (#55). The reviewer needs no environment — its input is the diff
+        and the ticket — but the merge is decided again on the tests named for the criteria, and
+        those are looked up in the project's list as the end of the run looks them up, which needs
+        what `setup:` installs. A list that cannot be read lifts nothing
+        (`_no_test_counts_as_run`).
 
         A PASS, NOT A PROMISE. A deployment with review turned off answers "nothing re-read it"
         rather than silently leaving the old verdict standing wearing a fresh timestamp: the
@@ -6491,12 +6521,23 @@ class JobRunner:
                     code_changed=False,
                     note="the checkout could not be stood on the commit under review again — "
                          "nothing was re-reviewed")
+            inventory, unread = (whole.inventory if whole is not None else None), ""
+            if whole is None and census_policy.inventory_command(self.manifest) is not None:
+                stood = self._head(ws)
+                inventory, unread = self._the_list_at_this_head(ticket, ws)
+                if self._head(ws) != stood:
+                    return RunResult(
+                        ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,
+                        code_changed=False,
+                        note="preparing the checkout moved it off the commit under review — "
+                             "nothing was re-reviewed")
             self._set_state(ticket, JobState.REVIEWING)
             # WHAT THE HEAD IS, READ FIRST (proof at the source): whether it adds or changes a
             # test settles the plan's `test` proofs with the gates the first decision read, or
             # with this reading's own
-            head = self._what_the_head_is(ticket, ws, base, diff,
-                                          whole.inventory if whole is not None else None)
+            head = self._what_the_head_is(ticket, ws, base, diff, inventory)
+            if unread:
+                head.update(self._no_test_counts_as_run(ticket, decided_from, unread))
             # THE GATES THIS VERY COMMIT PASSED ARE ITS READER'S EVIDENCE (#818), and cost nothing
             # to hand over: read with none, every criterion was unknown and the score fell, in the
             # place of one given with them. Any other commit is read with none, as it was.
@@ -6606,14 +6647,9 @@ class JobRunner:
         if not commit or self._head(ws) != commit:
             return self._not_decided_again(ticket, branch, "the pull request is not at the commit "
                                            "its review read")
-        try:
-            self._run_setup(ticket, ws)
-        except SetupFailed as exc:
-            return self._not_decided_again(ticket, branch, f"the project's setup failed: {exc}")
-        inventory = self._take_census(ws)
-        if inventory is None and census_policy.inventory_command(self.manifest) is not None:
-            return self._not_decided_again(ticket, branch, "the project's list of its tests could "
-                                           "not be read")
+        inventory, unread = self._the_list_at_this_head(ticket, ws)
+        if unread:
+            return self._not_decided_again(ticket, branch, unread)
         head = self._what_the_head_is(ticket, ws, base, diff, inventory)
         if self._head(ws) != commit:
             return self._not_decided_again(ticket, branch, "the checkout moved off the commit its "
@@ -6625,6 +6661,33 @@ class JobRunner:
             ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch, review=kept,
             code_changed=False, auto_merge=merges, read_commit=commit, held_by=self._held_again,
             deferred=self._deferred_again, decided_with=self._decided_with(), **head)
+
+    def _the_list_at_this_head(self, ticket: Ticket,
+                               ws: Workspace) -> tuple[tuple[str, ...] | None, str]:
+        """The project set up in this checkout and its list of its tests read, as `(list, why it
+        could not be read)`. Both empty where the project declares no list."""
+        try:
+            self._run_setup(ticket, ws)
+        except SetupFailed as exc:
+            return None, f"the project's setup failed: {exc}"
+        inventory = self._take_census(ws)
+        if inventory is None and census_policy.inventory_command(self.manifest) is not None:
+            return None, "the project's list of its tests could not be read"
+        return inventory, ""
+
+    def _no_test_counts_as_run(self, ticket: Ticket, decided_from: dict | None,
+                               why: str) -> dict:
+        """WHAT A READING SAYS OF A HEAD WHOSE DECLARED LIST OF TESTS COULD NOT BE READ: no named
+        test is known to run, and the tests could not be counted, which holds the merge as it does
+        at the end of a run. Without this, a test nobody looked up would pass for one that runs."""
+        log.warning("BEEVERFORGE_TEST_LIST_UNREAD_AT_REVIEW — %s: %s", ticket.id, why[:300])
+        self._emit(ticket, "warning", "the project's list of its tests could not be read, so no "
+                                      "test counts as run and the merge stays with a person")
+        if self._named is not None:
+            self._named = _not_known_to_run(self._named)
+        return {"named_tests": self._named,
+                "test_census_before": (decided_from or {}).get("test_census_before") or 1,
+                "test_census_after": None}
 
     def _what_the_head_is(self, ticket: Ticket, ws: Workspace, base: str, diff: str,
                           inventory: tuple[str, ...] | None = None) -> dict:
@@ -11000,15 +11063,15 @@ class JobRunner:
             setattr(result, key, value)
         result.tests_changed = _tests_changed(touched_paths)
         before = getattr(self, "_census_before", None)
-        # TAKEN HERE, ONCE, AND ONLY IF THERE IS SOMETHING TO COMPARE IT WITH. A census with no
-        # baseline gates nothing, so running the command to produce a number nobody reads is a
-        # test-collection run spent on nothing.
+        # THE COUNT IS TAKEN ONLY WHERE THERE IS SOMETHING TO COMPARE IT WITH: a census with no
+        # baseline gates nothing. THE NAMED TESTS NEED NO BASELINE: the list at this head is read
+        # for them whether or not the tests were counted at the start (`_the_named_at_this_head`).
         census_ws = getattr(self, "_census_ws", None)
         after = self._take_census(census_ws) if (before is not None and census_ws) else None
+        self._inventory = after     # the census's alone: None where nothing was counted
         # …AND THE TEST NAMED FOR EACH CRITERION, LOOKED FOR AT THIS HEAD (proof at the source)
-        self._inventory = after
-        self._named = result.named_tests = (self._the_named_tests(census_ws, after)
-                                            if getattr(self, "_names_tests", False) else None)
+        self._list_read = (after,) if before is not None and census_ws else None
+        self._named = result.named_tests = self._the_named_at_this_head(census_ws)
         result.test_census_before = None if before is None else len(before)
         result.test_census_after = None if after is None else len(after)
         if before is not None and after is not None:

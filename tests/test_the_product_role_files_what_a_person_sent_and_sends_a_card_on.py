@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from beeverforge.product import attachments, shared_files
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
+from beeverforge.product import attachments
 from beeverforge.product.key import product_key
 from tests.a_product_session import ADMIN, OUTSIDER, ROOM, Session, git_bed, session  # noqa: F401
 from tests.test_an_act_that_spends_is_done_on_an_order_or_on_a_yes_to_what_was_shown import (
@@ -97,7 +98,7 @@ def _in_progress(session: Session, ref: str) -> None:
 def test_an_instruction_too_long_or_empty_writes_nothing(session):
     [card] = _cards(session, "Rates: read the published table")
     session.wrote("x")
-    for instruction in ("", "x" * (shared_files.INSTRUCTION_MAX + 1)):
+    for instruction in ("", "x" * (ADJUST_INSTRUCTION_CHARS + 1)):
         text, refused = session.call(session.desk(turn=str(len(instruction))), "send_card_on",
                                      number=card, instruction=instruction)
         assert refused and "characters" in text

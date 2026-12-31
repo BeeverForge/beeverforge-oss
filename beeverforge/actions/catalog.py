@@ -6761,7 +6761,8 @@ async def _product_document_delete(*, project: str, by: Actor, id: str = "",  # 
 
 
 async def _product_discard_attachment(*, project: str, by: Actor, attachment: str,
-                                      room: object = False, session: str = "") -> Outcome:
+                                      room: object = False, session: str = "",
+                                      draft: object = False) -> Outcome:
     """Remove a file you attached and have not sent — yours, wherever you attached it — or
     discard a file sent in one of your conversations (#336): it leaves the conversation — it
     can no longer be opened there, and a message rebuilt from a queue no longer reaches it — and
@@ -6773,7 +6774,13 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     it is taken out only by a product admin, as filing one would be. The need follows the
     conversation the row RESOLVES to (`product/conversation.py::is_room`), not the `room`
     parameter: a caller with no conversation of its own reaches the project's room whatever it
-    passed, and needs a product admin there like anybody else."""
+    passed, and needs a product admin there like anybody else.
+
+    ONE ID, TWO FILES. A file's id is its bytes' digest, so the file a person attached and did
+    not send and one already sent with the same bytes answer to the same id; with no draft left
+    — sent meanwhile, or erased when its time passed — the same call reaches the sent one. A
+    caller that means the unsent file alone says so (`draft`), and then nothing sent is
+    touched."""
     import asyncio
 
     _module, proj, bad = _product_module(project, by=by)
@@ -6796,6 +6803,9 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
         await asyncio.to_thread(files.drop_draft, product_key(proj), conversation=conversation,
                                 ident=mine.id, owner=mine.owner)
         return done(f"{mine.name} was discarded from this conversation.", discarded=mine.id)
+    if str(draft).strip().lower() in ("1", "true", "yes"):
+        return refused(NOT_FOUND, "no file of yours is waiting to be sent here under that id — "
+                                  "nothing was touched.")
     if is_room(conversation) and not _a_product_admin(proj, by):
         return refused(DENIED, "a file in the project's room is everybody's — a product admin "
                                "takes it out.")
@@ -8959,11 +8969,10 @@ async def _product_correct_split(*, project: str, number: str, by: Actor, criter
                                 f"verified or what it waits for — a correction with none changes "
                                 f"nothing.")
     why = " ".join(str(reason or "").split())
-    from beeverforge.product.engine import DICTATED_LIMIT
-
-    if len(why) > DICTATED_LIMIT:
+    if len(why) > ADJUST_INSTRUCTION_CHARS:
         return refused(INVALID, f"nothing was changed: the reason is {len(why)} characters and "
-                                f"at most {DICTATED_LIMIT} are recorded — say it shorter.")
+                                f"at most {ADJUST_INSTRUCTION_CHARS} are recorded — say it "
+                                f"shorter.")
     result = await asyncio.to_thread(lambda: module.correct_split(
         ref, actor=by.id, criteria=bar or None,
         depends_on=waits if (waits or clears) else None,
@@ -18466,7 +18475,9 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_discard_attachment,
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project", "attachment"),
-            optional=("room", "session"),
+            optional=("room", "session", "draft"),
+            params={"draft": "yes to erase only a file you attached and have not sent: a file "
+                             "already sent is never touched, whatever the id names"},
             needs_admin=False,
             per_param="room",
         ),

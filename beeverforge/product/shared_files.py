@@ -31,6 +31,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 from beeverforge.product import card_text
 
 log = logging.getLogger("beeverforge.product.shared_files")
@@ -42,8 +43,6 @@ AUDIENCES = {"cliente": "client", "client": "client", "interno": "internal",
              "internal": "internal", "interna": "internal"}
 #: The section a card's material is listed under, written by this platform.
 MATERIAL = "Material"
-#: How long an instruction may be: a person's words, bounded where they are written.
-INSTRUCTION_MAX = 4000
 
 
 @dataclass(frozen=True)
@@ -270,12 +269,18 @@ def instruct_card(project, card: str, text: str, *, by: str, conversation: str =
     from datetime import UTC, datetime
 
     from beeverforge.product.module import _with_the_instruction
-    from beeverforge.product.voice import instruction_note, write_why
+    from beeverforge.product.voice import instruction_note, parked_said, write_why
 
     # THE PERSON'S OWN WORDS, THEIR LINES KEPT (the live defect of 2026-12-12): a decision of nine
     # lines is nine lines on the card, never one flattened run, and nothing empty is ever written
     words = "\n".join(line.rstrip() for line in str(text or "").strip().splitlines()).strip()
-    words = words[:INSTRUCTION_MAX]
+    # REFUSED, NEVER CUT: the run would work from less than the person asked. Counted as every
+    # other door counts it
+    length = len(str(text or "").strip())
+    if length > ADJUST_INSTRUCTION_CHARS:
+        return Written(ok=False, why=parked_said(
+            "too_long", ref=card, length=length, limit=ADJUST_INSTRUCTION_CHARS,
+            language=getattr(project, "language", None)))
     if not words:
         return Written(ok=False, why=write_why("empty", language=getattr(
             project, "language", None)))

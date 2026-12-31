@@ -37,7 +37,10 @@ jobs:
         with:
           fetch-depth: 0
       - name: the upgrade loses nothing
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/nightly_release.py versions > "$RUNNER_TEMP/versions"
           . "$RUNNER_TEMP/versions"
-          sh scripts/rehearse-upgrade.sh --from "$previous" --to "$next"
+          from="$(python3 scripts/nightly_release.py rehearse-from)"
+          sh scripts/rehearse-upgrade.sh --from "$from" --to "$next"

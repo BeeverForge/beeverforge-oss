@@ -468,19 +468,3 @@ def answer_open_question(desk: Desk, id: str, answer: str,  # noqa: A002
         raise Refused(f"This question is answered with `{YES}` or `{NO}`, in English. Nothing was "
                       f"done.")
     return one.settle(desk, one, Answer(yes=said_so.casefold() == YES, words=""))
-
-
-# ── what the role words and the person reads first ──────────────────────────────────────────────
-
-#: How long a wording of the role's may be for the platform to show it whole: the platform's
-#: sentences quote this many characters, and a yes is never to words that were cut.
-SHOWN_WHOLE = 600
-
-def short_enough(text: str) -> None:
-    flat = " ".join(text.split())
-    if len(flat) > SHOWN_WHOLE:
-        raise Refused(f"These are not the person's own words, so they must read them whole before "
-                      f"they agree, and they are {len(flat)} characters long: at most "
-                      f"{SHOWN_WHOLE}. Say it shorter. Nothing was written.")
-
-

@@ -6631,9 +6631,31 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **({"BEEVERFORGE_FIRST_READ": inp.first} if inp.first else {}),
                    **({"BEEVERFORGE_ASKED_SINCE": json.dumps(inp.asked)} if inp.asked else {}),
                    **({"BEEVERFORGE_KEPT_REVIEW": kept} if kept else {})},
-        # a reading that decides a corrected change runs the project's setup and gates too
-        journal=journal, timeout=LAUNCHER_TIMEOUT if inp.first or kept else 1800, run_id=run_id,
+        # a reading that decides a corrected change runs the project's setup and gates too,
+        # and any reading of a project that declares a list of its tests runs its setup
+        journal=journal, run_id=run_id,
+        timeout=(LAUNCHER_TIMEOUT if inp.first or kept or _a_reading_runs_the_setup(project)
+                 else 1800),
     )
+
+
+def _a_reading_runs_the_setup(project) -> bool:
+    """Whether a re-review of this project prepares its checkout before it reads: it does where
+    the project has a list of its tests, its own (`test_inventory`) or the one its stack's preset
+    ships, which is read at the commit under review after the project's `setup:`. THE SAME
+    QUESTION THE RUNNER ASKS (`census.inventory_command`), so the two cannot disagree. Such a box
+    needs the time of a box that runs the setup, not a diff's half hour. A DECLARATION THAT CANNOT
+    BE READ HERE IS TAKEN AS ONE THAT HAS A LIST: the box reads its own checkout and may well find
+    one, and the longer wait cuts nothing short."""
+    try:
+        from beeverforge.loader import load_manifest  # local: the tests' patch seam
+        from beeverforge.policy.census import inventory_command
+
+        return inventory_command(load_manifest(project)) is not None
+    except Exception as exc:  # noqa: BLE001 — said, and the longer wait is taken
+        activity.logger.info("the declaration of %s could not be read before its re-review (%s)",
+                             getattr(project, "name", "?"), str(exc)[:120])
+        return True
 
 
 def _the_declaration_now(project_name: str, pr_url: str) -> str:
