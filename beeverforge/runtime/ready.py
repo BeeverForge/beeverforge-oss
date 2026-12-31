@@ -75,6 +75,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -517,7 +518,25 @@ def the_turned_away_last(project_name: str, refs: list[str]) -> list[str]:
     return sorted(refs, key=when)
 
 
+#: One lock per card, for the doors of this process.
+_AT_THE_DOOR: BoundedDict = BoundedDict(4096)
+_AT_THE_DOOR_MUTEX = threading.Lock()
+
+
 def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
+    """The door (`_before_the_lane`), ONE AT A TIME FOR ONE CARD: the scan asks for a card's paths
+    beside its pass, and the card's own start could meet the door meanwhile. Two at once paid for
+    two model calls and could split one card twice; the second now reads what the first recorded."""
+    key = (str(getattr(project, "name", "") or ""), _canonical(ref))
+    with _AT_THE_DOOR_MUTEX:
+        lock = _AT_THE_DOOR.get(key)
+        if lock is None:
+            lock = _AT_THE_DOOR[key] = threading.RLock()
+    with lock:
+        return _before_the_lane(project, ref, by=by)
+
+
+def _before_the_lane(project, ref: str, *, by: str) -> Ready:
     """THE DOOR: whether `ref` may take its project's lane now — asked by every start door before a
     job exists. It runs the pre-flight (`activities._do_preflight`: the recorded verdict, else the
     contract, else the rehearsal) and reads its answer. NEVER RAISES. A check that cannot run: at a
@@ -534,7 +553,7 @@ def before_the_lane(project, ref: str, *, by: str = "the workflow") -> Ready:
     if held is not None:
         return held
     again_at, spent = _SPENT.get((name, card), (0.0, ""))
-    if by == "the workflow" and time.time() < again_at:
+    if by in ("the workflow", "the scan") and time.time() < again_at:
         return Ready(ok=False, card=card, could_not_run=spent)
     # A CARD WHOSE CHANGE IS OPEN HAS NOTHING LEFT TO BUILD (#1281): its job goes to the merge
     # gate, so nothing is rehearsed, held or split

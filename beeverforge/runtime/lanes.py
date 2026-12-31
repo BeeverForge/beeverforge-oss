@@ -165,6 +165,8 @@ _SAID_PREDICTION_CAUSE: dict[str, dict[str, str]] = {
               "pt-BR": "não foi possível ler os arquivos do pull request de {unread}"},
     "record": {"en": "the record of what {unread} is predicted to touch could not be read",
                "pt-BR": "não foi possível ler o registro do que {unread} deve alterar"},
+    "predicting": {"en": "the paths of {unread} are being predicted now",
+                   "pt-BR": "os caminhos de {unread} estão sendo previstos agora"},
     "tried": {"en": "its paths were asked for before holding it and none could be predicted for "
                     "{unread}",
               "pt-BR": "os caminhos foram pedidos antes de reter o cartão e nenhum pôde ser "
