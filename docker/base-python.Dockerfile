@@ -150,7 +150,7 @@ COPY docker/install-node.sh /tmp/install-node.sh
 RUN sh /tmp/install-node.sh /usr/local && rm /tmp/install-node.sh
 
 # Upgrade the inherited installer before it handles uv or sandbox dependencies (GHSA-qwm4-qh6w-59xr).
-RUN python -m pip install --no-cache-dir pip==26.2
+RUN python -m pip install --no-cache-dir pip==26.3.1
 
 # THE PACKAGE-MANAGER FLOOR (pilot, 2026-08-13). The rule that decides what belongs here: if
 # `beeverforge env read`/`onboard` can PROPOSE a command, the stock box must be able to RUN it —

@@ -670,7 +670,7 @@ services:
     # it, to a panel release that passed this repository's tests:
     # `tests/test_the_panel_image_the_compose_file_pins_answers_in_front_of_the_core.py` pulls this
     # digest and serves through it in CI, and a release's page names it.
-    image: ghcr.io/beeverforge/beeverforge-panel:v0.1.8@sha256:def4aea24626d2e09c154d50acdd7ed05cfa1ca2c3f936f2003a14cf8ca9c53f
+    image: ghcr.io/beeverforge/beeverforge-panel:v0.1.14@sha256:c1a234e68866d949b2387fb940c595979466fab7f3a2170d291762decfdf7110
     # An init as PID 1, as on every service that runs one of our images (#532).
     init: true
     # Comes back by itself after a crash or a reboot, and stays stopped when a person stops it.

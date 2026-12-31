@@ -539,7 +539,7 @@ RUN set -eu; \
 ENV BEEVERFORGE_EMBED_MODEL=/opt/beeverforge-models/${EMBED_MODEL}
 
 # Upgrade the inherited installer before it handles project dependencies (GHSA-qwm4-qh6w-59xr).
-RUN python -m pip install --no-cache-dir pip==26.2
+RUN python -m pip install --no-cache-dir pip==26.3.1
 
 WORKDIR /opt/beeverforge
 COPY pyproject.toml README.md LICENSE NOTICE ./
