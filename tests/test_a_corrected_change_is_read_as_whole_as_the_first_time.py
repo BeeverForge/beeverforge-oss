@@ -542,6 +542,28 @@ def test_a_project_whose_merges_are_a_persons_is_told_that_and_nothing_is_run(be
     assert _left(got) == ["policy"] and not any("the project's suite" in c for c in bed.box.ran)
 
 
+def test_a_correction_whose_merge_stays_a_persons_is_handed_the_checks_that_ran_on_its_commit(bed):
+    """BOSS-73: the checks passed on the correction's commit, the merge is a person's, so this
+    reading runs none: the reviewer is handed the ones that ran, and none is run a second time."""
+    head = bed.write({"rates.py": "R = 3\n"})
+    ran = RunResult(ticket_id="#9", state=JobState.PR_OPEN, pr_url=PR, validated_head=head,
+                    validations=[ValidationResult(name="test", command="true", exit_code=0,
+                                                  passed=True)]).decision_inputs()
+    got = bed.read(decided=ran, merge_policy="human", validate={"test": "true # the suite"})
+    assert _left(got) == ["policy"] and not any("the suite" in c for c in bed.box.ran)
+    assert [v.name for v in bed.reviewer.handed[0].validations] == ["test"]
+    assert got.review.read_without_gates is False
+
+
+def test_checks_that_ran_on_another_commit_are_not_handed_to_the_reading_of_this_one(bed):
+    bed.write({"rates.py": "R = 3\n"})
+    ran = RunResult(ticket_id="#9", state=JobState.PR_OPEN, pr_url=PR, validated_head=bed.first,
+                    validations=[ValidationResult(name="test", command="true", exit_code=0,
+                                                  passed=True)]).decision_inputs()
+    bed.read(decided=ran, merge_policy="human")
+    assert bed.reviewer.handed[0].validations == []
+
+
 # ── a pass at the merge, from the walk to the new review ────────────────────────────────────────
 
 def test_a_conflict_mended_on_the_walk_is_approved_by_a_new_review_of_that_commit(
