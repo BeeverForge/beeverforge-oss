@@ -372,3 +372,113 @@ def test_saying_the_room_changes_no_row_but_the_ones_that_answer_by_it(board):
         assert "question" not in plain
         differs = {name for name, row in plain["actions"].items() if room["actions"][name] != row}
         assert differs <= {name for name, row in plain["actions"].items() if row.get("per_param")}
+
+
+# ── a file attached in the room and not sent ────────────────────────────────────────────────────
+
+REQUESTERS_AND_OWNER = {ASKER: True, OTHER: True, PO: True, VOUCHED: False, VIEW: False}
+
+
+def _upload_to_the_room(client, token: str, data: bytes):
+    return client.post("/api/product/acme/attachments?room=1", content=data,
+                       headers={**_as(token), "x-attachment-name": "notes.pdf"})
+
+
+def _take_back(client, token: str, ident: str, **said):
+    return client.post(f"/api/act/{DISCARD}", headers=_as(token), json={"params": {
+        "project": "acme", "attachment": ident, "room": "1", **said}})
+
+
+def _draft_of(project, client, tokens, who: str):
+    """`who`'s unsent file in the room, sent up through the real door: `(id, is it still there)`."""
+    said = _upload_to_the_room(client, tokens[who], b"%PDF unsent, " + who.encode())
+    assert said.status_code == 200, said.text
+    ident = said.json()["id"]
+    key = product_key(project)
+
+    def there() -> bool:
+        root = files._root(key) / "drafts"
+        return any(root.rglob(f"{ident}.json*"))
+
+    assert there()
+    return ident, there
+
+
+def test_a_requester_takes_back_their_own_unsent_draft_in_the_room(board):
+    client, project, tokens, _own, _other = board
+    ident, there = _draft_of(project, client, tokens, ASKER)
+
+    got = _take_back(client, tokens[ASKER], ident, draft="1")
+
+    assert got.status_code == 200 and got.json()["data"]["discarded"] == ident, got.text
+    assert not there()
+
+
+@pytest.mark.parametrize("who", [OTHER, PO])
+def test_another_persons_draft_is_answered_as_a_file_that_does_not_exist(board, who):
+    client, project, tokens, _own, _other = board
+    ident, there = _draft_of(project, client, tokens, ASKER)
+
+    theirs = _take_back(client, tokens[who], ident, draft="1")
+    unknown = _take_back(client, tokens[who], "0" * len(ident), draft="1")
+
+    assert theirs.status_code == unknown.status_code == 404, theirs.text
+    assert theirs.json() == unknown.json()
+    assert there()
+
+
+@pytest.mark.parametrize("who", [ASKER, PO])
+def test_a_removal_of_a_draft_never_reaches_a_file_already_sent_in_the_room(board, who):
+    client, project, tokens, _own, _other = board
+    key = product_key(project)
+    sent = files.store(key, conversation=project.name, name="notes.pdf", data=b"%PDF sent")
+
+    got = _take_back(client, tokens[who], sent.id, draft="1")
+
+    assert got.status_code == 404, got.text
+    assert files.find(key, conversation=project.name, ident=sent.id) is not None
+
+
+def test_without_saying_draft_the_room_is_still_a_product_owners(board):
+    client, project, tokens, _own, _other = board
+    key = product_key(project)
+    sent = files.store(key, conversation=project.name, name="notes.pdf", data=b"%PDF sent")
+    ident, there = _draft_of(project, client, tokens, ASKER)
+
+    for named in (ident, sent.id):
+        refused = _take_back(client, tokens[ASKER], named)
+        assert refused.status_code == 403 and "product-owner" in refused.json()["message"]
+    assert there() and files.find(key, conversation=project.name, ident=sent.id) is not None
+
+    got = _take_back(client, tokens[PO], sent.id)
+    assert got.status_code == 200, got.text
+    assert files.find(key, conversation=project.name, ident=sent.id) is None
+
+
+@pytest.mark.parametrize("who", [VIEW, VOUCHED], ids=["a viewer", "no product role"])
+def test_who_may_not_attach_in_the_room_may_not_take_a_draft_back_there(board, who):
+    client, project, tokens, _own, _other = board
+    ident, there = _draft_of(project, client, tokens, ASKER)
+
+    assert _upload_to_the_room(client, tokens[who], b"%PDF theirs").status_code == 403
+    got = _take_back(client, tokens[who], ident, draft="1")
+
+    assert got.status_code == 403, got.text
+    assert there()
+
+
+@pytest.mark.parametrize("draft", ["1", "true"])
+def test_who_is_told_they_may_take_back_a_draft_in_the_room_is_who_may(board, draft):
+    client, project, tokens, _own, _other = board
+    for who, token in tokens.items():
+        attached = _upload_to_the_room(client, token, b"%PDF by " + who.encode())
+        # who could not attach has no draft of theirs: the act is asked about an id all the same
+        ident = attached.json()["id"] if attached.status_code == 200 else "0" * 16
+
+        told = _discard_read(client, token, f"&room=1&draft={draft}")
+        got = _take_back(client, token, ident, draft=draft)
+
+        expected = REQUESTERS_AND_OWNER[who]
+        assert (attached.status_code == 200, told, got.status_code == 200) == (expected,) * 3, (
+            who, got.text)
+        assert _discard_read(client, token, "&room=1") is (who == PO), who

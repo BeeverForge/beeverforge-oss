@@ -570,6 +570,9 @@ class ActionSpec:
     #: THE PARAMETER A ROW'S NEED DEPENDS ON, when it is not a card (#1174): the conversation a
     #: file is in decides whether its need is the requester's or the product owner's.
     per_param: str = ""
+    #: THE PARAMETER THAT NARROWS A CALL TO THE CALLER'S OWN UNSENT DRAFT, on a `per_param` row:
+    #: said, the call needs what making the draft needed, in the project's room too.
+    draft_param: str = ""
     #: WHETHER THIS ROW IS ALLOWED ONLY AFTER THE IDENTITY PROVIDER STEPS THE PERSON UP (#42,
     #: #1174): a production approval is the one act that needs a fresh proof of who asked.
     step_up: bool = False

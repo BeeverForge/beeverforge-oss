@@ -594,7 +594,11 @@ answers for what it resolves to with no parameter, and the read takes it under t
 without `room` for a file of the person's own conversation. `room` is read as the act reads it (`1`,
 `true` or `yes`), and a caller with no conversation of its own is answered for the room either way.
 Send it only to a core whose version read lists `"may_room"`: an older one ignores it and answers for
-the person's own conversation. `step_up: true` marks a row allowed only after the
+the person's own conversation. With `draft=1` the row answers for taking back a file the person
+attached and has not sent: `GET /api/v1/may?project=<p>&room=1&draft=1` is yes for whoever may
+attach a file in the room, while without `draft` it answers for a file already sent there. A core
+that does not know `draft` ignores it and answers as without it, and its act admits that removal to
+the same people, so the answer is still true and `reads` needs no entry for it. `step_up: true` marks a row allowed only after the
 identity provider steps the person up.
 
 Without `project`, the read answers, from the deployment-wide grants, the rows of the catalogue that
@@ -708,7 +712,10 @@ apart by the same visitor cookie at both doors. Send `room` always, and as the u
 two doors do not read a missing `room` alike (the upload takes it as the project's room, the act as
 the person's own conversation), so a removal without it answers 404 for a draft kept in the room.
 200 carries `data.discarded`; 404 says the file is not the caller's, or not in that conversation;
-403 says the conversation is the project's room and the caller is not a product owner. Send
+In the project's room, a removal that says `draft` needs only what attaching the file needed, and
+removes the caller's own unsent file alone: another person's draft is answered 404, as a file that
+does not exist. 403 says the caller may not attach a file there, or that the removal does not say
+`draft` (so it may reach a file already sent) and the caller is not a product owner. Send
 `draft` always when the person takes a file off a message not yet sent: a file's id is its bytes'
 digest, so with no draft left (its message went, or its time passed) the same id names a file
 already sent with the same bytes. With `draft` that file is never touched and the answer is 404;

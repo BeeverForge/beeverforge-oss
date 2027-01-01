@@ -3965,7 +3965,7 @@
     "/api/v1/may": {
       "get": {
         "summary": "What A Caller May Do",
-        "description": "`GET /api/v1/may?project=<p>[&card=<ref>][&room=1][&question=<token>]` — what this caller may\ndo, from the one admission function `perform` asks.\n\n`room` is the parameter of the rows that answer by it (`per_param`): with it they answer for the\nproject's room. `question` is the `token` of a waiting question: the answer then carries\n`question`, what that answer is admitted as, decided as the answer's route decides it.\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, two kinds of row answer, from the deployment-wide grants: those that name no\nproject, and those that register the one they name, as `project_add` does. A grant source the\npolicy cannot read refuses the whole read with 503, never a partial answer.",
+        "description": "`GET /api/v1/may?project=<p>[&card=<ref>][&room=1][&draft=1][&question=<token>]` — what this\ncaller may do, from the one admission function `perform` asks.\n\n`room` is the parameter of the rows that answer by it (`per_param`): with it they answer for the\nproject's room. With `draft` too, `product_discard_attachment` answers for taking back a file\nthe caller attached there and has not sent. `question` is the `token` of a waiting question: the\nanswer then carries `question`, what that answer is admitted as, decided as the answer's route\ndecides it.\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, two kinds of row answer, from the deployment-wide grants: those that name no\nproject, and those that register the one they name, as `project_add` does. A grant source the\npolicy cannot read refuses the whole read with 503, never a partial answer.",
         "operationId": "what_a_caller_may_do_api_v1_may_get",
         "parameters": [
           {
@@ -3996,6 +3996,16 @@
               "type": "string",
               "default": "",
               "title": "Room"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Draft"
             }
           },
           {
