@@ -160,8 +160,19 @@ def test_a_value_no_branch_can_start_with_is_refused_by_name(value, monkeypatch)
 
 def _in_a_process(code: str, *, home, cwd, env: dict | None = None):
     clean = {k: v for k, v in os.environ.items() if k != SETTING}
+    # this tree's package, by path: from a folder elsewhere the interpreter finds whatever is
+    # installed for it, which is another checkout where one environment serves several
+    tree = str(Path(namespace.__file__).parents[1])
     return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                          timeout=120, cwd=cwd, env={**clean, "HOME": str(home), **(env or {})})
+                          timeout=120, cwd=cwd,
+                          env={**clean, "HOME": str(home), "PYTHONPATH": tree, **(env or {})})
+
+
+def test_a_process_of_this_file_loads_the_package_these_tests_load(tmp_path):
+    got = _in_a_process("from beeverforge import namespace\nprint(namespace.__file__)",
+                        home=tmp_path, cwd=tmp_path)
+
+    assert got.stdout.strip() == namespace.__file__, got.stderr
 
 
 def test_a_bad_value_ends_no_command_that_starts_no_job(tmp_path):

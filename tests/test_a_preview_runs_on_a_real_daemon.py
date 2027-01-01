@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
 
 import pytest
@@ -33,8 +34,8 @@ pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(not _docker_and_compose(),
                        reason="needs a Docker daemon and the compose plugin"),
-    # ONE DAEMON, ONE TEST AT A TIME: CI's integration job runs with xdist, and the real-daemon
-    # tests share compose projects (`beeverforge-pv-acme-12`); the group keeps them on one worker.
+    # ONE DAEMON, ONE TEST AT A TIME: CI's integration job runs with xdist; the group keeps the
+    # real-daemon tests on one worker.
     pytest.mark.xdist_group("docker"),
 ]
 
@@ -45,8 +46,8 @@ s1_product_builds = one_live_preview.s1_product_builds
 
 @pytest.fixture(autouse=True)
 def _the_daemon_is_taken_in_turns(s1_product_builds):
-    """The live preview tests share `beeverforge-pv-acme-12` on one daemon (`one_live_preview`),
-    and run only where S1 can be built (`s1_product_builds`, asked before the lock is taken)."""
+    """The live preview tests take turns on one daemon (`one_live_preview`), and run only where S1
+    can be built (`s1_product_builds`, asked before the lock is taken)."""
     with one_at_a_time():
         yield
 
@@ -88,8 +89,11 @@ def test_the_s1_product_comes_up_through_prove_with_nothing_of_the_factory_in_it
                  "BEEVERFORGE_PREVIEW_SECRET", "SECRET_KEY", "SENTRY_DSN"):
         monkeypatch.setenv(name, f"{PLANTED}-{name}")
 
-    project = Project(name="acme", repo_path=str(repo))
-    cp = preview.compose_project("acme", compose.PROVE_TOKEN)
+    # a name of this run's own: the other live tests run `acme`, and a run of theirs that was killed
+    # leaves a network of that name which this one would be refused on
+    name = f"acme-{uuid.uuid4().hex[:8]}"
+    project = Project(name=name, repo_path=str(repo))
+    cp = preview.compose_project(name, compose.PROVE_TOKEN)
     seen: dict[str, str] = {}
     real = compose._host
 
@@ -140,11 +144,11 @@ def test_the_s1_product_comes_up_through_prove_with_nothing_of_the_factory_in_it
     monkeypatch.setattr(compose, "_host", real)
     plans = []
     for token in ("12", "13"):
-        wd = work / preview.compose_project("acme", token)
+        wd = work / preview.compose_project(name, token)
         (wd / "base" / "app").mkdir(parents=True)
         layout = Layout(workdir=str(wd), trees={"app": Tree(repo="acme/shop", dir="app",
                                                             base_commit="b" * 40)})
-        unit = Unit(project="acme", kind="card", id=f"acme/shop#{token}", token=token)
+        unit = Unit(project=name, kind="card", id=f"acme/shop#{token}", token=token)
         from beeverforge.contracts.manifest import PreviewConfig
 
         plans.append(assemble(
@@ -158,9 +162,9 @@ def test_the_s1_product_comes_up_through_prove_with_nothing_of_the_factory_in_it
             assert up.ok, up.why
         mine = f"{plans[0].compose_project}-app-1"
         own = subprocess.run(["docker", "exec", mine, "getent", "hosts",
-                              preview.host_label("acme", "12", "app")], capture_output=True)
+                              preview.host_label(name, "12", "app")], capture_output=True)
         other = subprocess.run(["docker", "exec", mine, "getent", "hosts",
-                                preview.host_label("acme", "13", "app")], capture_output=True)
+                                preview.host_label(name, "13", "app")], capture_output=True)
         assert own.returncode == 0, "a unit cannot resolve its own exposed service"
         assert other.returncode != 0, "one unit resolved another's service: a network is shared"
     finally:

@@ -18,7 +18,8 @@ session, which the gate runs again anyway, were what its time ran out on. Four l
 - NO RUN PAST A FIXED TIME. It is ended there, by the process itself, whatever started it.
 
 `--tests-for <file or module>` is this plugin's own option: it runs the test files that cover a
-file (`scoped_tests.py`, copied beside this one).
+file (`scoped_tests.py`, copied beside this one). No run of the session is failed by a coverage
+floor: the floor is the whole suite's, and the gate holds it.
 """
 
 from __future__ import annotations
@@ -148,6 +149,14 @@ def _selects(config) -> bool:
     suite is both."""
     return bool(config.option.tests_for or (config.option.keyword or "").strip()
                 or any("::" in a or os.path.isfile(a) for a in config.option.file_or_dir))
+
+
+def _drop_the_coverage_floor(config) -> None:
+    """The floor is for the whole suite, and this run is some of it: under a `--cov-fail-under`
+    or a `fail_under` of the project's configuration its passing tests read as a failure."""
+    coverage = config.pluginmanager.getplugin("_cov")  # pytest-cov's, where it is in the run
+    if coverage is not None:
+        coverage.options.cov_fail_under = 0
 
 
 def _descendants() -> list[int]:
@@ -309,6 +318,7 @@ def pytest_cmdline_main(config):
             "module>") + "\nor name test files, node IDs or a `-k`.")
     held = _the_only_run()
     _bound_the_workers(config)
+    _drop_the_coverage_floor(config)
     os.environ[RUNNING] = str(os.getpid())
     _holding[:] = [os.environ[RUNNING]]
     timer = _the_cap(held)
