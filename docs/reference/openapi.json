@@ -7750,6 +7750,16 @@
               }
             ],
             "title": "Options"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateLook"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,
@@ -8142,6 +8152,47 @@
         "type": "object",
         "title": "GateAnswerWord",
         "description": "One answer a merge gate takes: the action's name, its button, and what to say while it is\nbeing sent."
+      },
+      "GateLook": {
+        "properties": {
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "GateLook",
+        "description": "What was looked at before a production gate. `stage` is the stage a person is asked to look\nat, `\"\"` when the project has none; `url` the address it declares for it, `\"\"` when it declares\nnone. `verified` is whether the promotion observed that stage: `false` means that no stage was\nverified before this gate, `null` that the run was recorded before this was said."
       },
       "GuidelinesRead": {
         "properties": {
@@ -8648,6 +8699,16 @@
               }
             ],
             "title": "Accepted"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateLook"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,
@@ -8736,6 +8797,16 @@
               }
             ],
             "title": "Failure Cut"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateLook"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,

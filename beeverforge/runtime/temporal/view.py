@@ -824,6 +824,38 @@ async def _gate_refusal(client: Client, wf_id: str, run_id: str | None = None) -
         return ""
 
 
+def _address_told(url: str) -> str:
+    """The address a project declared for a stage, as a read gives it. It is free text: a userinfo
+    is taken out, and where it still holds something shaped like a credential its query and
+    fragment go too, or all of it. An ordinary address is given as declared."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
+
+    told = scrub_credentials(url)
+    if WITHHELD_CREDENTIAL not in told:
+        return told
+    bare = scrub_credentials(urlunsplit(urlsplit(url)._replace(query="", fragment="")))
+    return "" if WITHHELD_CREDENTIAL in bare else bare
+
+
+async def _gate_look(client: Client, wf_id: str, run_id: str | None = None) -> dict | None:
+    """`{stage, url, verified}` of a job at its production gate: what was looked at before it. A
+    job that holds no stage had none, so none was verified; `verified` is `None` where the run was
+    recorded before the result said. `None` when the job could not be asked."""
+    try:
+        said = await client.get_workflow_handle(wf_id, run_id=run_id).query(
+            JobWorkflow.where_to_look)
+        if not said:
+            return {"stage": "", "url": "", "verified": False}
+        return {"stage": str(said.get("stage") or ""),
+                "url": await asyncio.to_thread(_address_told, str(said.get("url") or "")),
+                "verified": said.get("verified")}
+    except Exception as exc:  # noqa: BLE001 — the card degrades, it never 500s
+        log.info("could not ask %s what was looked at (%s)", wf_id, str(exc)[:120])
+        return None
+
+
 async def _place(client: Client, wf) -> str:
     """Where a live job's place in its lane stands; one that does not answer holds it."""
     from beeverforge.runtime.lane_places import place_of
@@ -1061,6 +1093,7 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         return {**out, "error": f"job not found: {str(exc)[:120]}"}
     out["status"] = status_label(desc.status)
     out["title"] = await _memo_title(desc)
+    out["look"] = None  # said only of a job at its production gate, below
     out["temporal_url"] = temporal_url(wf_id, desc.run_id, namespace)
     start, close = getattr(desc, "start_time", None), getattr(desc, "close_time", None)
     out["runtime_ms"] = int((close - start).total_seconds() * 1000) if start and close else None
@@ -1092,6 +1125,8 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         action = out["action"] = _without_the_failure(action)
         out["refused"] = (await _gate_refusal(client, wf_id)
                           if state == "awaiting_prod_approval" else "")
+        if state == "awaiting_prod_approval":
+            out["look"] = await _gate_look(client, wf_id)
         if action and action.get("pr_url"):
             out["pr_url"] = action["pr_url"]
         try:  # THE VERDICT IS A QUERY, so it exists long before the workflow completes
@@ -1822,6 +1857,8 @@ async def _enriched(client: Client, wf, namespace: str,
     # its refusal travels on the row.
     row["refused"] = (await _gate_refusal(client, wf.id, wf.run_id)
                       if row["state"] == "awaiting_prod_approval" else "")
+    row["look"] = (await _gate_look(client, wf.id, wf.run_id)
+                   if live and row["state"] == "awaiting_prod_approval" else None)
     # WHETHER `address` IS REAL AT THIS GATE (#330) is the forge's to say, and the job cannot:
     # a workflow does not know its project's forge row. Asked only of a job at a merge gate,
     # and asking builds the row without a call.
