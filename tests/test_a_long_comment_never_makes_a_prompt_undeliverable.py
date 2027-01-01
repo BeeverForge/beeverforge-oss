@@ -208,8 +208,14 @@ def test_the_recovery_pass_runs_too():
     _past_its_old_ceiling(_its_command(box, "claude"))
 
 
-@pytest.mark.parametrize("lead, harness, box", [
-    (HarnessTechLead(KimiAdapter()), "kimi", _Staging), (ClaudeCodeAdapter(), "claude", _Box)])
+#: every harness, on a box it can hand a prompt to only as an argument
+ON_THE_COMMAND_LINE = [
+    (HarnessTechLead(KimiAdapter()), "kimi", _Staging),
+    (HarnessTechLead(CodexAdapter()), "codex", _Box),
+    (HarnessTechLead(OpenCodeAdapter()), "opencode", _Box), (ClaudeCodeAdapter(), "claude", _Box)]
+
+
+@pytest.mark.parametrize("lead, harness, box", ON_THE_COMMAND_LINE)
 def test_the_sizer_runs_whatever_is_said_on_the_card(lead, harness, box):
     box = box()
 
@@ -310,15 +316,21 @@ _PROJECT = SimpleNamespace(name="acme", language="en")
 
 
 @pytest.mark.parametrize("words", sorted(WORDS))
-def test_the_tech_lead_answers_about_a_card_with_a_very_long_comment(lead, words):
+@pytest.mark.parametrize("techlead, harness, channel", ON_THE_COMMAND_LINE)
+def test_the_tech_lead_answers_about_a_card_with_a_very_long_comment(
+        lead, monkeypatch, techlead, harness, channel, words):
     from beeverforge.adapters.tracker.base import TicketComment
 
     box = lead([{"issue": "7", "state": "failed", "title": "t", "comments": [
         TicketComment(author="ana", body=WORDS[words], created_at="2027-01-01T10:00")]}])
 
+    if channel is _Box:
+        monkeypatch.setattr(box, "stage_input", lambda *, workspace, text: None)
+    monkeypatch.setattr("beeverforge.adapters.agent.build_techlead", lambda project: techlead)
+
     conversation.answer(_PROJECT, "why?", whole=True)
 
-    command = _its_command(box, "kimi")
+    command = _its_command(box, harness)
     assert "comment truncated" in command and len(command) > 30_000
 
 
