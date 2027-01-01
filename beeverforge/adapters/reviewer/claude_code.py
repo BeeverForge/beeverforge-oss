@@ -16,6 +16,7 @@ import shlex
 
 from beeverforge.adapters.agent.base import (
     PromptTooLarge,
+    as_a_model_reads,
     json_envelope,
     prose_only,
     result_event,
@@ -110,8 +111,9 @@ class ClaudeCodeReviewer(ReviewerAdapter):
         # diff no longer raises `OSError: Argument list too long` out of Popen. A box that cannot
         # stage AND a prompt past the argv ceiling is refused BY NAME, never a raw crash and never
         # a silent approval (the reviewer's asymmetry: unreadable rejects).
+        prompt = as_a_model_reads(self._prompt(review_input))
         try:
-            prompt_path = stage_prompt(sandbox, workspace, self._prompt(review_input),
+            prompt_path = stage_prompt(sandbox, workspace, prompt,
                                        phase="review", project=review_input.ticket.repo)
         except PromptTooLarge as exc:
             return ReviewResult(decision="rejected", score=0, summary=str(exc))
@@ -127,7 +129,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             # `rejected / score 0 / "reviewer output could not be parsed"`. The INDEPENDENT
             # REVIEW — one of this platform's three product claims — silently does not run on
             # any client image, and reports itself as a rejection rather than as absent.
-            command=self._cli(self._prompt(review_input),
+            command=self._cli(prompt,
                               harness=sandbox.harness_path("claude"), prompt_path=prompt_path,
                               ground=_ground_of(sandbox, None)),
             timeout=(allowed := review_timeout()),
