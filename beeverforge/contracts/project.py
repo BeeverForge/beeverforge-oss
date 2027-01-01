@@ -122,6 +122,12 @@ class BoxConfig(BaseModel):
     cpus: str | None = None
     memory: str | None = None
 
+    #: What the box starts with. `reduced` (unset is the same) drops every Linux capability but the
+    #: few a set-up needs and forbids gaining others; `docker` is Docker's own defaults, for an
+    #: image whose user is not root and whose set-up uses `sudo`, or a set-up that needs a
+    #: capability that was dropped. A value that is neither is refused by the verb and by the box.
+    privileges: str | None = None
+
     #: NAMES of environment variables the box may receive — never their values (the registry is
     #: baked into the worker image; a value written here is a secret in an image layer, the same
     #: rule as `tracker.options.token_env` and ADR-0015's `bot_token_env`).
@@ -165,6 +171,13 @@ class BoxConfig(BaseModel):
     #: job stops before any agent pass unless the token is shown to be gone. Refused by name unless
     #: the forge declares `identity: workload`. Unset → `setup:` is handed nothing.
     setup_identity_env: str | None = None
+
+    @field_validator("privileges", mode="before")
+    @classmethod
+    def _privileges_are_a_word(cls, value: object) -> str | None:
+        """As `feeds`: a YAML `false` is kept as a word for the box to refuse by name."""
+        return None if value is None else str(value)
+
     @field_validator("feeds", mode="before")
     @classmethod
     def _feeds_are_words(cls, value: object) -> dict[str, str] | None:

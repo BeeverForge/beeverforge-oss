@@ -15942,7 +15942,7 @@ def _box_options_write(held: object, asked: dict[str, object], *, allow_image: b
     naming the key and never echoing a credential-shaped value."""
     import json
 
-    from beeverforge.project_options import BOX_OPTION_FIELDS
+    from beeverforge.project_options import BOX_OPTION_FIELDS, BOX_PRIVILEGES
 
     keys = set(BOX_OPTION_FIELDS) | ({"image"} if allow_image else set())
     old = (held.model_dump(mode="json") if held is not None else {})
@@ -16007,6 +16007,8 @@ def _box_options_write(held: object, asked: dict[str, object], *, allow_image: b
             if _not_the_boxs(text.split(":", 1)[-1], tokens):
                 raise ValueError("`pull_credential` names a credential of the factory's, a forge's "
                                  "or a tracker's, which is sent to no image registry")
+        if key == "privileges" and text not in BOX_PRIVILEGES:
+            raise ValueError(f"`privileges` is {' or '.join(BOX_PRIVILEGES)}")
         if key == "pull_username" and not text:
             raise ValueError("`pull_username` is empty — give it a user name")
         values[key] = text
@@ -16332,9 +16334,9 @@ async def _project_set_forge_options(*, project: str, by: Actor, options: object
 async def _project_set_box_options(*, project: str, by: Actor, options: object = None,
                                    dry_run: object = False) -> Outcome:
     """Set a project's box options besides `image` — `env`, `cache_volume`, `network`, `cpus`,
-    `memory`, `pull_credential`, `pull_username`, `setup_identity_env` — validated against
-    `BoxConfig` and the rules the box actually applies (#213). `dry_run` shows the diff and writes
-    nothing; an empty value or `null` clears the option."""
+    `memory`, `privileges`, `pull_credential`, `pull_username`, `setup_identity_env` — validated
+    against `BoxConfig` and the rules the box actually applies (#213). `dry_run` shows the diff and
+    writes nothing; an empty value or `null` clears the option."""
     from beeverforge.contracts.project import BoxConfig
     from beeverforge.registry import ProjectRegistry
 
@@ -19632,8 +19634,9 @@ CATALOG: dict[str, ActionSpec] = {
             params={
                 "options": "option to value, merged into what is held: a mapping, a JSON object, "
                            "or `key=value` items; only the options a project's box has (`env`, "
-                           "`cache_volume`, `network`, `cpus`, `memory`, `pull_credential`, "
-                           "`pull_username`, `setup_identity_env`); `env` is names separated "
+                           "`cache_volume`, `network`, `cpus`, `memory`, `privileges` "
+                           "(`reduced` or `docker`), `pull_credential`, `pull_username`, "
+                           "`setup_identity_env`); `env` is names separated "
                            "by commas or a list, and an empty value or `null` clears the option",
             },
         ),
