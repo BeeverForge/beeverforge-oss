@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 import re
 
-from beeverforge.util.room import chars_within, room_left, size
+from beeverforge.util.room import chars_within, each_of, past_bytes, room_left, size
 
 log = logging.getLogger("beeverforge.product.page")
 
@@ -187,16 +187,18 @@ def _the_card(project, ref: str, *, around: int = 0) -> str:
             lines.append(f"- ({older} older comment{'s' if older != 1 else ''} left out here — "
                          f"read {'them' if older != 1 else 'it'} on card #{ref} on the board.)")
         shown = list(thread)[-COMMENTS:]
-        # EACH COMMENT TAKES ITS SHARE OF WHAT THE PROMPT'S ONE BUDGET LEAVES, and is cut
-        # at `COMMENT_CHARS` only where that cannot be read
+        # THE COMMENTS SHARE WHAT THE PROMPT'S ONE BUDGET LEAVES past `COMMENT_CHARS` each, what a
+        # short one does not use going to the longer ones; cut there where it cannot be read
         authors = [getattr(c, "author", "") or "somebody" for c in shown]
-        beside = sum(size(f"- {who}: {_LEFT_OUT.format(n=10**9, ref=ref)}\n") for who in authors)
-        share = room_left(size("\n".join(lines)) + beside + around,
-                          what=f"the comments of #{ref}", shares=len(shown))
-        for who, c in zip(authors, shown, strict=True):
-            whole = " ".join(str(getattr(c, "body", "") or "").split())
-            most = COMMENT_CHARS if share is None else max(COMMENT_CHARS,
-                                                           chars_within(whole, share))
+        bodies = [" ".join(str(getattr(c, "body", "") or "").split()) for c in shown]
+        beside = sum(size(f"- {who}: {_LEFT_OUT.format(n=10**9, ref=ref)}\n{body[:COMMENT_CHARS]}")
+                     for who, body in zip(authors, bodies, strict=True))
+        room = room_left(size("\n".join(lines)) + beside + around,
+                         what=f"the comments of #{ref}")
+        more = 0 if room is None else each_of(
+            room, [past_bytes(body, COMMENT_CHARS) for body in bodies])
+        for who, whole in zip(authors, bodies, strict=True):
+            most = max(COMMENT_CHARS, chars_within(whole, size(whole[:COMMENT_CHARS]) + more))
             said = whole[:most]
             if len(whole) > most:
                 said += _LEFT_OUT.format(n=len(whole) - most, ref=ref)

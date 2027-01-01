@@ -139,6 +139,17 @@ def test_a_box_that_stages_nothing_runs_it_on_every_harness(name, adapter, harne
     assert len(staging.staged) == 1 and room.size(staging.staged[0]) > 140_000
 
 
+def test_a_prompt_said_again_shorter_reports_the_documents_left_out_once(caplog):
+    context = _context(WORDS["plain"]).model_copy(update={"documents": [
+        base.InlinedDocument(source="docs.guidelines", path=f"{n}.md", open_at=f"{n}.md",
+                             text="d" * 50_000, chars_on_disk=50_000) for n in range(6)]})
+
+    with caplog.at_level("WARNING"):
+        KimiAdapter().execute(sandbox=_Box(), workspace=WORKSPACE, context=context)
+
+    assert caplog.text.count("declared documents out of this pass") == 1
+
+
 def test_the_recovery_pass_runs_too():
     box = _Box()
 

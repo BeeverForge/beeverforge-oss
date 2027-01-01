@@ -364,6 +364,38 @@ def test_a_prompt_with_no_room_left_shows_the_answers_comment_no_less_than_befor
     assert conversation.comment_digest(jobs, room=shared) == conversation.comment_digest(jobs)
 
 
+@pytest.mark.parametrize("lines", [1, 200])
+def test_what_short_comments_do_not_use_goes_to_the_long_one(monkeypatch, lines):
+    """24 comments, 23 of one line: the long one is whole while the prompt is within its budget,
+    and past it is cut where the budget ends, not at a 24th of it."""
+    from beeverforge.adapters.tracker.base import TicketComment
+
+    long = "\n".join("y" * (60_000 // lines) for _ in range(lines)) + " END-OF-THE-COMMENT"
+    bodies = [long, *["Yes."] * 23]
+    jobs = [{"issue": str(n), "state": "failed", "title": "t", "comments": [
+        TicketComment(author="ana", body=b, created_at="2027-01-01T10:00")
+        for b in bodies[3 * n:3 * n + 3]]} for n in range(8)]
+
+    def digest() -> str:
+        return conversation.comment_digest(
+            jobs, room=conversation._comment_room(jobs, "why?", "snapshot", "", ()))
+
+    assert "END-OF-THE-COMMENT" in digest() and "comment truncated" not in digest()
+
+    around = conversation.bytes_around(conversation.Factory(None, jobs, "snapshot"))
+    monkeypatch.setenv(orchestrator_context.ENV_VAR_PROMPT_BUDGET, str(around + 30_000))
+    cut = digest()
+    assert cut.count("comment truncated") == 1 and 29_000 < cut.count("y") < 31_000
+
+
+@pytest.mark.parametrize(("room_", "asked", "each"), [
+    (100, [], 0), (100, [10, 20], 20), (100, [10, 90], 90), (100, [10, 91], 90),
+    (100, [0, 80, 70], 50), (0, [5, 5], 0)])
+def test_the_room_is_shared_by_what_each_asks(room_, asked, each):
+    assert room.each_of(room_, asked) == each
+    assert sum(min(one, each) for one in asked) <= room_
+
+
 @pytest.fixture
 def handed(monkeypatch, tmp_path):
     """Runs the real `conversation.answer` over the job rows given, with a fake model: what the
@@ -539,6 +571,18 @@ def test_a_comment_of_6000_characters_reaches_the_product_role_whole_within_the_
 
     assert BODY in text and "left out" not in text
     assert room.size(text) < orchestrator_context.DEFAULT_PROMPT_BUDGET
+
+
+def test_the_product_role_reads_a_long_comment_whole_beside_short_ones(board, monkeypatch):
+    """60,000 characters beside three of a word, with half the budget free: nobody is cut."""
+    long = "y" * 60_000 + " END-OF-THE-COMMENT"
+    board("")
+    monkeypatch.setattr(_Board, "comments", lambda self, ref, limit=None: [
+        SimpleNamespace(author="ana", body=b) for b in ("Yes.", long, "No.", "Maybe.")])
+
+    text = page._the_card(SimpleNamespace(name="acme"), "7", around=90_000)
+
+    assert long in text and "left out" not in text
 
 
 def test_with_the_prompt_at_its_budget_the_product_role_cuts_the_comment_with_its_mark(

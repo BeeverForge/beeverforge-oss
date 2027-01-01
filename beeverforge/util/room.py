@@ -27,11 +27,11 @@ def size(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
-def room_left(fixed: int, *, what: str, shares: int = 1) -> int | None:
-    """The bytes each of `shares` readers of `what` may take of the prompt budget once `fixed`
-    bytes of the prompt are spoken for: never below zero. `None` — the reader keeps its own
-    ceiling — when no budget bounds the pass (`BEEVERFORGE_PROMPT_BUDGET=off`) or the budget could
-    not be read, which is logged with its cause."""
+def room_left(fixed: int, *, what: str) -> int | None:
+    """The bytes the comments `what` names may take of the prompt budget once `fixed` bytes of the
+    prompt are spoken for: never below zero. `None` — the reader keeps its own ceiling — when no
+    budget bounds the pass (`BEEVERFORGE_PROMPT_BUDGET=off`) or the budget could not be read,
+    which is logged with its cause."""
     try:
         from beeverforge.orchestrator.context import prompt_budget
 
@@ -42,7 +42,24 @@ def room_left(fixed: int, *, what: str, shares: int = 1) -> int | None:
         return None
     if budget is None:
         return None
-    return max(budget - max(fixed, 0), 0) // max(shares, 1)
+    return max(budget - max(fixed, 0), 0)
+
+
+def past_bytes(text: str, ceiling: int) -> int:
+    """How many bytes `text` has past its first `ceiling` characters: what it asks of the room."""
+    return size(text[ceiling:])
+
+
+def each_of(room: int, asked: list[int]) -> int:
+    """The most one reader of `room` bytes may take when they ask for `asked`. WHAT A SHORT ONE
+    DOES NOT USE GOES TO THE LONGER ONES, so nobody is cut while there is room, and where there is
+    not, only the longest are, all at the same length."""
+    for done, one in enumerate(sorted(asked)):
+        share = room // (len(asked) - done)
+        if one > share:
+            return share
+        room -= one
+    return max(asked, default=0)
 
 
 def chars_within(text: str, room: int) -> int:

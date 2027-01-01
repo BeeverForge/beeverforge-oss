@@ -1385,7 +1385,8 @@ def _unread(guidelines: list[str]) -> list[str]:
 def say_what_was_left_out(fit: DocumentFit) -> None:
     """ONE LINE PER BRIEF in the job's log, never one per document: #359 logged 44 lines per build,
     twice per job, and the count is what an operator acts on. The documents are named in the
-    prompt."""
+    prompt. It is what the BUDGET leaves out: a brief whose comments are then cut to fit a command
+    line may have room for one of them again, and names those it does not have."""
     if not fit.left_out:
         return
     fixed = " — the card, the plan and the other fixed parts alone pass it" if (
@@ -1431,7 +1432,8 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
     only place the job reads its Scope — fenced like the rest of the card."""
     nonce = _brief_nonce(context, failures)
     fit = fit_documents(context, failures=failures, this_pass=this_pass, nonce=nonce, most=most)
-    say_what_was_left_out(fit)
+    if most is None:    # a try at a shorter prompt (`hand_over`) is the same pass, said once
+        say_what_was_left_out(fit)
     return _render(context, fit.kept, fit.left_out, failures=failures, this_pass=this_pass,
                    nonce=nonce, room=fit.room, spare=fit.spare)
 

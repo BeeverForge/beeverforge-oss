@@ -65,7 +65,7 @@ from beeverforge.runtime.temporal.vocabulary import MERGE_WAIT as _MERGE_WAIT
 from beeverforge.techlead import pack
 from beeverforge.util import scratch
 from beeverforge.util.cut import at_a_word
-from beeverforge.util.room import chars_within, elastic, room_left, size
+from beeverforge.util.room import chars_within, each_of, elastic, past_bytes, room_left, size
 
 log = logging.getLogger("beeverforge.techlead")
 
@@ -356,13 +356,13 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
             "\n\n") + (facts / "README.md").read_text(encoding="utf-8") + (
             "\n\nThe repository is checked out at the workspace root — open files to verify.")
     else:
-        shared = _comments_rendered(jobs)
+        asked = _asked_past(jobs)
         context = elastic(lambda most: (
             (thread + "\n\n") if thread else "") + _guidance(can) + (
             "Current jobs (Temporal × what each is waiting on × the factory's own review and "
             "gates × the tracker's real ticket state × board column × title):\n") + snapshot + (
             "\n\n") + comment_digest(jobs, room=(
-                room if room is None or most is None else min(room, most // shared))) + (
+                room if room is None or most is None else min(room, each_of(most, asked)))) + (
             "\n\nThe repository is checked out at the workspace root — open files to verify."
             if cloned else "\n\n(The repo could not be checked out — reason from the state above.)"
         ))
@@ -1334,24 +1334,32 @@ def bytes_around(factory: Factory, can: tuple[str, ...] = ()) -> int:
             + _PROMPT_AROUND)
 
 
-def _comments_rendered(jobs) -> int:
-    """How many comments `comment_digest` renders, at least one: who shares the room."""
+def _past(body: str, ceiling: int) -> int:
+    """The bytes `body` takes past `ceiling` characters as `render_comments` writes it: two more
+    for each line, which it indents."""
+    return past_bytes(body, ceiling) + 2 * body[ceiling:].count("\n")
+
+
+def _asked_past(jobs) -> list[int]:
+    """What each comment `comment_digest` renders asks past the length it has in any case."""
     threads = {str(j.get("issue")): j["comments"] for j in jobs or []
                if parked(j) and isinstance(j.get("comments"), list)}
-    return max(sum(len(said) for said in threads.values()), 1)
+    return [_past(str(getattr(c, "body", "") or "").strip(), _COMMENT_BODY_CHARS)
+            for said in threads.values() for c in said]
 
 
 def _comment_room(jobs, question: str, snapshot: str, thread: str, can) -> int | None:
-    """How many bytes each comment of a parked card may take of the prompt's budget: what
-    the question, the thread and everything else around them (`bytes_around`) leave of it, shared by
-    the comments that are rendered. `None` — each is cut at `_COMMENT_BODY_CHARS` — when no budget
-    bounds the pass or it could not be read (`util.room`, logged).
+    """How many bytes each comment of a parked card may take of the prompt's budget PAST the length
+    it has in any case: what the question, the thread and everything else around them
+    (`bytes_around`) leave of it, shared so that what a short comment does not use goes to the
+    longer ones (`util.room.each_of`). `None` — each is cut at `_COMMENT_BODY_CHARS` — when no
+    budget bounds the pass or it could not be read (`util.room`, logged).
 
     TOTAL, like the rendering it serves (`comment_digest`): it runs outside the guard that catches
     agent trouble, so a thread that is no list could not be read, and counts for none."""
     fixed = size(question) + size(thread) + bytes_around(Factory(None, jobs or [], snapshot), can)
-    return room_left(fixed, what="the comments of the parked cards",
-                     shares=_comments_rendered(jobs))
+    room = room_left(fixed, what="the comments of the parked cards")
+    return room if room is None else each_of(room, _asked_past(jobs))
 
 
 def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS,
@@ -1377,9 +1385,9 @@ def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS,
         who = author_as_read(c)
         when = str(getattr(c, "created_at", "") or "").strip() or "(undated)"
         body = str(getattr(c, "body", "") or "").strip()
-        # two bytes more a line: each is indented below
-        shown = body_chars if room is None else max(
-            body_chars, chars_within(body, room - 2 * (body.count("\n") + 1)))
+        # `room` is bytes past `body_chars`; two of them go to each line, indented below
+        shown = body_chars if room is None else max(body_chars, chars_within(
+            body, size(body[:body_chars]) + room - 2 * body[body_chars:].count("\n")))
         if len(body) > shown:
             body = body[:shown].rstrip() + " …(comment truncated)"
         lines = "\n".join(f"  {line}" for line in body.splitlines()) if body else "  (empty)"

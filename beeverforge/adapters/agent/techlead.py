@@ -126,7 +126,8 @@ def _ticket_text(context: AgentContext, *, most: int | None = None) -> str:
     own = context.model_copy(update={
         "documents": [d for d in context.documents if is_project_guideline(d.source)]})
     fit = fit_documents(own, render=_rendered, most=most)
-    say_what_was_left_out(fit)
+    if most is None:
+        say_what_was_left_out(fit)
     return _rendered(own, fit.kept, fit.left_out, room=fit.room, spare=fit.spare)
 
 
