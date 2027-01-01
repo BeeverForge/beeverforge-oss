@@ -143,17 +143,23 @@ def newest_from_outside(commits: Sequence[CommitHand], *, head: str, read: str,
 
 #: The most of a name, an email or an account that is repeated on a card.
 _HAND_MAX_CHARS = 80
-#: What a tracker reads as markup, a mention, a reference or a link, whatever it stands beside; and
-#: the hyphen of a card's key (`GH-12`, `ABC-12`), which refers to that card with no sign before it.
-_MARKUP = re.compile(r"[`*<>|~#@!\\:/(){}]|(?<=\bwww)\.|(?<=\w)-(?=\d)", re.IGNORECASE)
+#: The signs a name, an address or an account is written with, beside letters, their marks and
+#: digits. WHAT IS KEPT IS LISTED, NEVER WHAT IS TAKEN OUT: each tracker has signs of its own for a
+#: mention, a reference, a link, markup or an entity (`&commat;`), and one nobody thought of goes
+#: like the rest.
+_KEPT = frozenset("'\u2019.,+_-[]")
+#: What those signs still write with nothing beside them: the dot of an address (`www.`), and the
+#: hyphen of a card's key (`GH-12`, `ABC-12`).
+_REFERS = re.compile(r"(?<=\bwww)\.|(?<=\w)-(?=\d)", re.IGNORECASE)
 
 
 def _as_plain_words(said: str) -> str:
     """What somebody set in their own git configuration, on one line, bounded, and with no mention,
     no markup, no address and no key of a card: it is posted with the factory's account. Brackets
     stay (`the-app[bot]`): with no `(` after them they link to nothing."""
-    visible = "".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in said)
-    words = " ".join(_MARKUP.sub(" ", visible.replace("@", " at ")).split())
+    kept = "".join(c if c in _KEPT or unicodedata.category(c)[0] in "LMN" else " "
+                   for c in said.replace("@", " at "))
+    words = " ".join(_REFERS.sub(" ", kept).split())
     return words if len(words) <= _HAND_MAX_CHARS else words[:_HAND_MAX_CHARS - 1].rstrip() + "…"
 
 

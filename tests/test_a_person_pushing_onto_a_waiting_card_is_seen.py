@@ -26,6 +26,7 @@ import functools
 import logging
 import os
 import subprocess
+import unicodedata
 from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace
@@ -321,6 +322,27 @@ def test_a_name_shaped_as_the_key_of_a_card_refers_to_none(name, told):
     bot = BotIdentity(name=BOT[0], email=BOT[1])
     assert made_by(CommitHand(sha="1", author_name=name), bot) == told
     assert made_by(CommitHand(sha="1", author_email=name), bot) == told
+
+
+@pytest.mark.parametrize("name, told", [
+    ("&commat;ana", "commat ana"), ("&#64;ana", "64 ana"), ("&num;12", "num 12"),
+    ("\uff20ana \uff0312", "ana 12"), ("[~ana] $x$ ^y^ %z =w= ?", "[ ana] x y z w"),
+    ("Jos\u00e9 \u0141, Jr. O\u2019Neil", "Jos\u00e9 \u0141, Jr. O\u2019Neil"),
+    ("\u5f20\u4f1f", "\u5f20\u4f1f"), ("Jose\u0301", "Jose\u0301")])
+def test_only_the_signs_a_name_is_written_with_are_kept(name, told):
+    """An entity a tracker draws as `@` or `#`, and any other sign, goes; letters of any script and
+    their accents stay."""
+    bot = BotIdentity(name=BOT[0], email=BOT[1])
+    assert made_by(CommitHand(sha="1", author_name=name), bot) == told
+
+
+def test_no_printable_sign_outside_the_list_reaches_the_card():
+    """Every sign of every script, one at a time: what is not listed is never repeated."""
+    signs = [c for c in map(chr, range(0x110000)) if unicodedata.category(c)[0] in "PS"]
+    bot = BotIdentity(name=BOT[0], email=BOT[1])
+    told = {c for at in range(0, len(signs), 40) for c in made_by(
+        CommitHand(sha="1", author_name="".join(signs[at:at + 40])), bot)}
+    assert told - set("unknown at ") <= set("'\u2019.,+_-[]")
 
 
 @pytest.mark.parametrize("email", ["-@some-account", "_@ana", "jane@example.com", "@ana"])
