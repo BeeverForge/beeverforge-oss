@@ -8,6 +8,8 @@ one-line change in this file too.
 
 from __future__ import annotations
 
+import re
+
 #: The `BoxConfig` fields `project_set_box_options` writes.
 BOX_OPTION_FIELDS: tuple[str, ...] = (
     "env", "cache_volume", "network", "cpus", "memory", "privileges",
@@ -16,6 +18,19 @@ BOX_OPTION_FIELDS: tuple[str, ...] = (
 
 #: What `box.privileges` takes; the first is what an unset one means.
 BOX_PRIVILEGES: tuple[str, ...] = ("reduced", "docker")
+
+#: What `sudo` says under `no-new-privileges`, and what the kernel has a program say that lacks one.
+_A_PRIVILEGE_REFUSED = re.compile(r'"no new privileges" flag is set|Operation not permitted')
+
+
+def what_gives_the_privileges_back(output: str) -> str:
+    """The sentence that names the switch, for a `setup:` whose output says a privilege was
+    refused; "" for any other. Said by the job, the proof and the rehearsal alike."""
+    if not _A_PRIVILEGE_REFUSED.search(output or ""):
+        return ""
+    return ("The output says a privilege was refused, and a container box starts with few of them. "
+            "For Docker's own defaults, when the project has not asked for them yet: `beeverforge "
+            "project set-box-options <name> privileges=docker`")
 
 #: The axis prefix `project_add`'s `options` items may name.
 PROJECT_AXES: tuple[str, ...] = ("tracker", "forge", "box")

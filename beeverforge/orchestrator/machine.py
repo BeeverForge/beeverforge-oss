@@ -200,6 +200,7 @@ from beeverforge.policy.protected import violations as protected_violations
 from beeverforge.policy.scanners import AUDIT, SECRET_SCAN, is_only, kind_of
 from beeverforge.product.delivery import BOTH, DOCUMENTS, OUTBOX, Delivery, Undecided
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
+from beeverforge.project_options import what_gives_the_privileges_back
 from beeverforge.review import threads
 from beeverforge.techlead import conflict_question
 from beeverforge.techlead import voice as tl_voice
@@ -6903,8 +6904,10 @@ class JobRunner:
                     self._emit(ticket, "warning", f"setup failed: {cmd} (exit {rc})")
                     ended = (f"was stopped after {self.manifest.timeouts.named('setup_minutes')}"
                              if timed_out(rc, out) else f"exited {rc}")
+                    hint = what_gives_the_privileges_back(out)
                     raise SetupFailed(
                         f"the environment could not be prepared — `{cmd}` {ended}."
+                        + (f" {hint}." if hint else "")
                         + (f"\n\n```\n{tail}\n```" if tail else ""),
                         command=cmd, exit_code=rc, output=out or "", agent_may_follow=not handed,
                     )

@@ -4,6 +4,9 @@ operator's registry asks for Docker's own defaults (`box.privileges: docker`).""
 from __future__ import annotations
 
 import pytest
+import test_onboarding_firstrun as rehearsal
+import test_the_builder_mends_a_workspace_it_cannot_prepare as mending
+import test_the_readiness_check_runs_the_restore as readiness
 import test_walking_skeleton as skeleton
 
 import beeverforge.adapters.sandbox.container as container
@@ -104,3 +107,44 @@ def test_a_value_that_is_neither_loads_the_project_and_is_refused_by_the_box(wri
     project = _project(repo, written)
     with pytest.raises(ValueError, match="box.privileges"):
         container.ContainerSandbox(**factory.box_knobs(project), image=IMAGE)
+
+
+# ── a set-up that is refused a privilege names the switch ───────────────────────────────────────
+
+#: What `sudo` prints in a box that starts as this one does.
+SUDO_REFUSED = ('sudo: The "no new privileges" flag is set, which prevents sudo from running as '
+                "root.")
+SWITCH = "privileges=docker"
+
+
+def _proved(out: str):
+    proof = box_prove.prove("shop", "img", readiness._probes(
+        setup_commands=lambda: ["sudo apt-get update"],
+        run_in_box=lambda cmd: (1, out) if cmd.startswith("sudo") else (0, "")))
+    return next(f for f in proof.findings if f.check == "setup").remedy
+
+
+def _rehearsed(out: str):
+    box = rehearsal.FakeBox(setup_rc=1)
+    run = box.run
+    box.run = lambda **kw: (1, out) if "pip install" in kw["command"] else run(**kw)
+    probes, _ = rehearsal._probes(box=box, reviewer=rehearsal.FakeReviewer())
+    ran = firstrun.rehearse(probes, consent=rehearsal.APPROVED)
+    return next(s for s in ran.stages if s.name == "setup").remedy
+
+
+@pytest.mark.parametrize("door", [_proved, _rehearsed], ids=["the proof", "the rehearsal"])
+def test_a_setup_that_is_refused_a_privilege_is_told_of_the_switch(door):
+    assert SWITCH in door(SUDO_REFUSED)
+    assert SWITCH in door("mknod: /dev/x: Operation not permitted")
+    assert SWITCH not in door("npm error code EINTEGRITY")
+
+
+def test_a_job_whose_setup_is_refused_a_privilege_names_it_and_spends_no_builder_turn(
+        repo, tmp_path):
+    agent = mending.Builder()
+
+    _runner, result = mending._job(repo, tmp_path, agent,
+                                   setup=(f"echo '{SUDO_REFUSED}'; exit 1",))
+
+    assert agent.order == [] and SWITCH in result.note
