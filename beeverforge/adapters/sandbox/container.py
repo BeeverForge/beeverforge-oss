@@ -83,6 +83,7 @@ from beeverforge.adapters.sandbox.stopping import (
     own_group,
 )
 from beeverforge.observability import logs
+from beeverforge.project_options import BOX_PRIVILEGES
 from beeverforge.util.causes import START_CUT, its_end
 
 log = logging.getLogger("beeverforge.sandbox.container")
@@ -723,6 +724,13 @@ _NO_INIT_BINARY = (" — the box is started with `--init` (#532), and this daemo
                    "to give it: on podman, install `catatonit`")
 
 
+#: The capabilities a box keeps unless its project asks for Docker's defaults: installing packages
+#: (apt drops to a user of its own, dpkg changes owners), starting a database as its own user and
+#: signalling it, and serving on a low port.
+_BOX_CAPABILITIES = ("CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID",
+                     "NET_BIND_SERVICE")
+
+
 class ContainerSandbox(SandboxAdapter):
     #: THE IMAGE'S PYTHON IS THIS JOB'S ALONE: one container a job, so what appears in it is the
     #: job's, and may be taken out again (`orchestrator/hand_installed.py`). A box that does not say
@@ -759,6 +767,8 @@ class ContainerSandbox(SandboxAdapter):
         cache_volume: str | None = None,
         cpus: str = "2",
         memory: str = "4g",
+        #: Registry `box.privileges`: `reduced` (also when unset) or `docker`, Docker's defaults.
+        privileges: str | None = None,
         network: str = "bridge",
         #: NAMES of extra environment variables to pass through (registry `box.env`) — the
         #: harness-provider and scanner credentials a deployment's own auth shape needs. Values
@@ -818,6 +828,10 @@ class ContainerSandbox(SandboxAdapter):
         self.cpus = cpus
         self.memory = memory
         self.network = network
+        self.privileges = privileges or BOX_PRIVILEGES[0]
+        if self.privileges not in BOX_PRIVILEGES:
+            raise ValueError(f"box.privileges is {self.privileges!r}: it takes "
+                             f"{' or '.join(BOX_PRIVILEGES)}")
         self.extra_env = tuple(extra_env)
         self.guidelines = (guidelines or "").strip()
         self.pull_credential = pull_credential
@@ -1157,6 +1171,11 @@ class ContainerSandbox(SandboxAdapter):
             "--entrypoint", "sleep",
             "-v", f"{host_clone}:{_WORKDIR}", "-w", _WORKDIR,
         ]
+        if self.privileges == "reduced":
+            run_cmd += ["--cap-drop", "ALL"]
+            for capability in _BOX_CAPABILITIES:
+                run_cmd += ["--cap-add", capability]
+            run_cmd += ["--security-opt", "no-new-privileges"]
         if self.toolbox:
             # READ-ONLY, which bounds the accident rather than the adversary: a process at uid 0
             # inside the box can copy a binary out and run a patched copy, and ADR-0037 says so

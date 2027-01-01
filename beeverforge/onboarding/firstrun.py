@@ -1743,7 +1743,7 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
         no credential, and without them the round could not reach what the job reaches."""
         knobs = {
             key: value
-            for key in ("network", "cache_volume", "cpus", "memory")
+            for key in ("network", "cache_volume", "cpus", "memory", "privileges")
             if (value := getattr(getattr(project, "box", None), key, None)) is not None
         }
         import os

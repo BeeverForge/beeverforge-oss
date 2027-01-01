@@ -362,7 +362,8 @@ def project_set_box_options(
     dry_run: bool = typer.Option(False, "--dry-run", help="show the change and write nothing"),
 ) -> None:
     """Set this project's box options besides `image` — the environment NAMES the box may receive
-    (`env`), `cache_volume`, `network`, `cpus`, `memory`, the image pull credential
+    (`env`), `cache_volume`, `network`, `cpus`, `memory`, what the box starts with (`privileges`:
+    `reduced`, the default, or `docker`), the image pull credential
     (`pull_credential`, `pull_username`), the variable `setup:` alone is handed a minted token
     from (`setup_identity_env`) and who reads the private package feeds (`feeds`). `env` and
     `pull_credential` never name a factory, forge or tracker credential; `cache_volume` and

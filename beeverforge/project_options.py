@@ -10,9 +10,12 @@ from __future__ import annotations
 
 #: The `BoxConfig` fields `project_set_box_options` writes.
 BOX_OPTION_FIELDS: tuple[str, ...] = (
-    "env", "cache_volume", "network", "cpus", "memory",
+    "env", "cache_volume", "network", "cpus", "memory", "privileges",
     "pull_credential", "pull_username", "setup_identity_env", "feeds",
 )
+
+#: What `box.privileges` takes; the first is what an unset one means.
+BOX_PRIVILEGES: tuple[str, ...] = ("reduced", "docker")
 
 #: The axis prefix `project_add`'s `options` items may name.
 PROJECT_AXES: tuple[str, ...] = ("tracker", "forge", "box")
