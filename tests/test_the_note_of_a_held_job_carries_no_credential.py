@@ -463,6 +463,8 @@ TOLD_OF_A_STOP = {
     "actions/catalog.py::_end_refinement_parks": CLEANS,
     "actions/catalog.py::_what_a_skip_leaves": "the card's record keeps the stop's code of it",
     "actions/catalog.py::_what_it_is_waiting_on": "only whether the job waits",
+    "actions/catalog.py::_asks_nobody": "only whether the merge wait hears an answer",
+    "actions/catalog.py::_the_pull_request_at_the_merge_wait": "its link",
     "actions/catalog.py::_the_whole_failure_of": "the diagnosis cleans it (`with_the_whole_cause`)",
     "lifecycle/handed_back.py::apply": CLEANS,
     "runtime/temporal/activities.py::mark_needs_action": CLEANS,
