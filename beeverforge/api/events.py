@@ -279,6 +279,10 @@ class Turn(EventData):
     folds: list[Fold] | None = None
     #: The whole behind this answer's short text, one click away; there only when it has one.
     see_all: SeeAll | None = None
+    #: The token of the proposal that waits for this reader's answer, on the one turn that asked
+    #: about it: the same as `staged.token`. There on no other turn, nor once it was answered,
+    #: replaced or lapsed, nor when the turn did not record what it asked.
+    asked: str | None = None
 
 
 class Relations(EventData):

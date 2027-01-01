@@ -241,6 +241,14 @@ nothing was recorded and to ask again — their next yes finds the proposal and 
 rejection answers `ok: true` with `data.outcome: "rejected"`. A page with that conversation open
 is then sent a `staged` frame saying what still waits there, whichever client answered.
 
+**A reload finds the question by `asked`.** In `history` and `earlier`, the turn that asked about
+the proposal waiting for the person reading carries `asked`, its token: draw the two buttons on the
+turn whose `asked` equals `staged.token` (with `earlier`, the `staged` last received). No other turn
+carries it, and none does once the proposal was answered, replaced or lapsed. A turn that recorded
+nothing of what it asked carries none either: draw the buttons under the conversation, as before,
+and do not look for the question by its words. A live `reply` says the same in `options.token`; when
+it comes, it takes the place of an older turn's `asked` with that token.
+
 **`product_agenda` lists what waits for the person asking**, in `data.items`; `kind` says what each
 is. A `proposal` is one of their own waiting for their yes, in the room or in a conversation of
 theirs: `text`, `since` (when it was put to them), `thread` with `at` and `session` (which

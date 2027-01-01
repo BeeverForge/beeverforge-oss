@@ -752,6 +752,7 @@ def _history(project, key: str, person: str, *, before: str = "") -> tuple[list[
     shown = {id(t): served_with_see_all(t.text, getattr(t, "folds", ()),
                                         getattr(t, "see_all", None), project)
              for t in turns if t.role == "agent"}
+    asking, token = _asked_what_waits(project, key, person, turns)
     return [{"role": t.role, "actor": agent if t.role == "agent" else (t.actor or ""),
              "text": shown[id(t)][0] if t.role == "agent" else t.text, "ts": t.ts,
              "id": t.id, "in_reply_to": t.in_reply_to,
@@ -770,8 +771,34 @@ def _history(project, key: str, person: str, *, before: str = "") -> tuple[list[
              **({"folds": shown[id(t)][1]} if t.role == "agent" and shown[id(t)][1] else {}),
              # …AND THE WHOLE BEHIND ITS SHORT TEXT, for a page that opens it in one click: served
              # to whoever may read the turn, as every other field of it
-             **({"see_all": shown[id(t)][2]} if t.role == "agent" and shown[id(t)][2] else {})}
+             **({"see_all": shown[id(t)][2]} if t.role == "agent" and shown[id(t)][2] else {}),
+             # …AND, ON THE ONE ROW THAT ASKED ABOUT WHAT WAITS, ITS TOKEN, so a page opened again
+             # draws the buttons on the question
+             **({"asked": token} if t is asking else {})}
             for t in turns], cursor
+
+
+def _asked_what_waits(project, key: str, person: str, turns) -> tuple[object, str]:
+    """`(the turn of `turns` that asked about the proposal waiting for `person` here, its token)` —
+    `(None, "")` when nothing waits or no turn of these recorded asking it.
+
+    BY THE ROW'S OWN RECORD (`transcript.ASKS_MARK`), never by its words. AND ONLY A ROW WRITTEN
+    SINCE THE PROPOSAL WAS PUT: the same act asked again has the same token, and the row of the
+    ask that was answered is not the one that waits."""
+    from beeverforge.memory import transcript
+    from beeverforge.product import last_asked, staging
+    from beeverforge.product.waiting import seconds
+
+    marked = [t for t in turns if str(getattr(t, "asks", "")).startswith(last_asked.STAGED)]
+    wait = staging.first_waiting(project, key, person) if marked else None
+    if wait is None:
+        return None, ""
+    mark, put = last_asked.staged(wait.token), seconds(wait.ts)
+    for turn in reversed(marked):
+        said = transcript._said_at(turn.ts)
+        if turn.asks == mark and said and put is not None and said.timestamp() >= put:
+            return turn, wait.token
+    return None, ""
 
 
 def _held(project, key: str) -> set[str]:
