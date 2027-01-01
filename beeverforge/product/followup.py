@@ -134,8 +134,7 @@ _DELIVERED_REQ = {
           "came out of it is finished.",
 }
 #: A REQUIREMENT SINCE REMOVED (#490) is named as it was filed — its path — never by its number,
-#: which may be another text's now: what the person reads is what the acceptance judge is told
-#: (`module._delivered_as`).
+#: which may be another text's now.
 _DELIVERED_FILED = {
     "pt-BR": "{sig}O que foi pedido no requisito registrado como {path}, já removido, está pronto "
              "— todo o trabalho que saiu dele foi concluído.",
@@ -335,7 +334,7 @@ def release_of(issue: str, *, channel: str, ts: str, requirement: str = "",
     """The loop that opens when a job parks waiting to go to production.
 
     An ACCEPTANCE loop, deliberately, rather than a kind of its own: it asks the same question
-    ("did this work for you?"), it is read by the same judge, and it closes the same way — on the
+    ("did this work for you?"), it is read by the same session, and it closes the same way — on the
     person's own words and never on silence. What makes it a RELEASE is the context, which is also
     the only thing that can make an answer spend money, so it is one narrow field rather than a
     parallel machine somebody has to keep in step.

@@ -251,6 +251,9 @@ CODING_PHASES: frozenset[str] = frozenset({
 #: read as no verdict, and the closest item would be taken for a match nobody judged.
 #: `product_documents` copies passages of a document word for word, checked against it by code: a
 #: passage in another language than the document's is one that is not there.
+#: `product_confirm` and `product_accept` are the two verdicts ADR-0018 records. No pass carries
+#: either today: the product role's session reads a typed yes, or whether a delivery worked, itself
+#: and calls its tool, and code decides whether that person may.
 MACHINE_PHASES: frozenset[str] = frozenset({"product_confirm", "product_accept", "product_same",
                                             "product_documents", "prove"})
 

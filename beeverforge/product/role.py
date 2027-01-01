@@ -1514,7 +1514,8 @@ def _verdict_word(line: str) -> str:
 
 
 def _verdict_token(raw: str, verdicts: tuple[str, ...]) -> str:
-    """The judge's one-word answer, or "" when the reply does not commit to exactly one.
+    """The one-word answer of a judging pass, or "" when the reply does not commit to exactly one.
+    `judge_same` is the only such pass: no second model reads what a person typed.
 
     AN EXACT TOKEN, NEVER A SUBSTRING SCAN. The first parse searched for each verdict inside the
     model's COMPLETE final message, affirmation first — so "neither — this wasn't approved yet"
