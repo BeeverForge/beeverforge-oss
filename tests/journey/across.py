@@ -30,6 +30,11 @@ EXPECTED: tuple[tuple[str, str], ...] = (
     (r'msg="unable to add metrics baggage to gRPC trailer"',
      "Temporal's own dev server says it of its own metrics, on some runs; nothing of the "
      "platform's is in that call and no work is affected"),
+    (r'msg="ContextMetadataInterceptor: Failed to set trailer" '
+     r'error="rpc error: code = Internal desc = transport: SendHeader called multiple times" '
+     r'fullMethod=/temporal\.server\.api\.historyservice\.v1\.HistoryService/QueryWorkflow(?!\S)',
+     "Temporal's own server says it when the one asking a query gives up just as the answer is "
+     "ready: the call is already over, nobody reads that trailer and no work is affected"),
 )
 
 #: AN OPEN DEFECT OF THE PLATFORM, NOT AN EXPECTED SENTENCE: the passage is set aside so that the
