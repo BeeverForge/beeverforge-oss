@@ -33,6 +33,7 @@ _MARK = "holds"  # as `clean_environment.LIST` answers
 _INSTALLERS = frozenset({"pip", "setuptools", "wheel"})
 #: How many names are said. Every one would end every red gate's output and every repair's input.
 _NAMED = 20
+_SAID = "Removed before this run, because they were installed by hand"
 
 #: One `mark name version [tree]` a line, the first of a name only: it is the one an import finds.
 LIST = """python3 -c "import sys
@@ -167,6 +168,11 @@ def differences(then: dict[str, Held], now: dict[str, Held]) -> list[str]:
     return sorted(k for k in then.keys() | now.keys() if _moved(then.get(k), now.get(k)))
 
 
+def still_out(removed: dict[str, str], now: dict[str, Held] | None) -> dict[str, str]:
+    """Those of `removed` that the environment does not hold again."""
+    return {k: name for k, name in removed.items() if now is None or k not in now}
+
+
 def take_out(box: _Box, ws: Workspace, then: dict[str, Held],
              now: dict[str, Held]) -> list[str]:
     """Uninstall what is new or changed since `then`, and put back the versions it had, as far as
@@ -198,10 +204,15 @@ def named(names: list[str] | set[str]) -> str:
     return ", ".join(ordered[:_NAMED]) + more
 
 
+def kept_on(cut: str, printed: str) -> str:
+    """`cut`, a part of what a red gate `printed`, still ending in the `said` that it ended in."""
+    at = printed.rfind(_SAID)
+    return cut if at < 0 or _SAID in cut else f"{cut}\n{printed[at:]}"
+
+
 def said(names: set[str]) -> str:
     """What a red run says of the packages taken out before it: names only, and what to do."""
     if not names:
         return ""
-    return ("Removed before this run, because they were installed by hand and `setup:` does not "
-            "install them:\n" + named(names) + "\n"
+    return (f"{_SAID} and `setup:` does not install them:\n" + named(names) + "\n"
             "A package the code needs is declared in the project's own files.")

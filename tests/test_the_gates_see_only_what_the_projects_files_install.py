@@ -58,6 +58,8 @@ class Box(WorktreeSandbox):
         self.has_pip = True
         self.removed_by: list[str] = []
         self.breaks_setup = ""
+        self.breaks_second_step = False
+        self.taken_out: list[str] = []
 
     def run(self, *, workspace, command, timeout, **kw):
         if "distributions" in command:
@@ -72,6 +74,7 @@ class Box(WorktreeSandbox):
         if "read_text('RECORD')" in command or " uninstall " in command:
             self.removed_by.append("pip" if " uninstall " in command else "record")
             for name in command.split(" uninstall " if " uninstall " in command else '\n" ')[1].split():
+                self.taken_out.append(name.strip("'"))
                 if not name.startswith("-") and name.strip("'") not in self.cannot_remove:
                     self.env.pop(name.strip("'"), None)
             return 0, ""
@@ -88,6 +91,12 @@ class Box(WorktreeSandbox):
                 name, _, version = line.partition("==")
                 self.env[name] = version or self.env.get(name, "2.0")
             return 0, ""
+        if command == "second-step":
+            return (1, "build script failed") if self.breaks_second_step and self.setups > 1 else (
+                0, "")
+        # by its end: a run on the base has lines before it, and must not reach a real `pip`
+        if command.endswith("pip install pytool && run-tests"):
+            self.env["pytool"], command = "1.0", "run-tests"
         if command == "run-tests":
             self.tests_ran += 1
             needs = workspace.path / "needs.txt"
@@ -122,9 +131,9 @@ def _job(repo, tmp_path, agent, *, box=None, **manifest):
     box = box or Box(tmp_path / "wt")
     forge = FakeForge()
     manifest.setdefault("repair_max_attempts", 0)
-    runner = _runner(repo, FakeTracker(_ticket()),
-                     Manifest(setup=["install-requirements"], validate={"test": "run-tests"},
-                              merge_policy="auto", **manifest),
+    manifest.setdefault("setup", ["install-requirements"])
+    manifest.setdefault("validate", {"test": "run-tests"})
+    runner = _runner(repo, FakeTracker(_ticket()), Manifest(merge_policy="auto", **manifest),
                      tmp_path, agent=agent, forge=forge, sandbox=box)
     return box, forge, runner.run("#1")
 
@@ -157,6 +166,21 @@ def test_the_repair_is_told_and_the_name_stays_with_every_later_red_run(repo, tm
     assert agent.briefs and all("leftpad" in b for b in agent.briefs)
     assert "leftpad" in _gate_said(result)
     assert box.setups == 2, "nothing was installed again, so nothing is set up again"
+
+
+def test_the_repair_is_told_the_name_when_a_check_naming_no_test_is_red_on_the_base_too(
+        repo, tmp_path):
+    class RedOnTheBase(Box):
+        def run(self, *, workspace, command, timeout, **kw):
+            if command != "run-tests" and command.endswith("run-tests"):
+                return 1, "an old failure"    # the run on the base has lines before the command
+            return super().run(workspace=workspace, command=command, timeout=timeout, **kw)
+
+    agent = Builder({"needs.txt": "leftpad\n"}, by_hand={"leftpad": "3.0"})
+
+    _job(repo, tmp_path, agent, box=RedOnTheBase(tmp_path / "wt"), repair_max_attempts=1)
+
+    assert [b.count("leftpad") for b in agent.briefs] == [1]
 
 
 def test_a_package_the_projects_requirements_declare_passes(repo, tmp_path):
@@ -246,6 +270,65 @@ def test_a_setup_that_fails_the_second_time_is_a_red_run_and_not_a_green_one(rep
     assert result.state is JobState.ON_HOLD and forge.opened is None
     assert box.tests_ran == 0
     assert "No matching distribution" in _gate_said(result)
+
+
+@pytest.mark.parametrize("output, the_repositorys", [
+    ("ERROR: build script failed", True),
+    ("fatal: Could not resolve host: index.invalid", False),
+    ("ERROR: 401 Unauthorized", False),
+], ids=["the repository's files", "the network", "a credential"])
+def test_a_second_setup_that_fails_goes_to_a_repair_only_when_the_cause_is_the_repositorys(
+        repo, tmp_path, output, the_repositorys):
+    box = Box(tmp_path / "wt")
+    box.breaks_setup = output
+    agent = Builder(by_hand={"leftpad": "3.0"})
+
+    _box, forge, result = _job(repo, tmp_path, agent, box=box, repair_max_attempts=1)
+
+    assert result.state is JobState.ON_HOLD and forge.opened is None
+    assert len(agent.briefs) == (1 if the_repositorys else 0)
+    assert result.repair_attempts == len(agent.briefs)
+    assert [bool(v.unrunnable) for v in result.validations] == [not the_repositorys]
+
+
+def test_what_setup_installed_before_it_failed_is_not_said_to_be_by_hand(repo, tmp_path):
+    box = Box(tmp_path / "wt")
+    box.breaks_second_step = True
+    # the builder installed the declared one too: taken out once, and then it is `setup:`'s
+    agent = Builder({"requirements.txt": "frozen-lib\n"},
+                    by_hand={"leftpad": "3.0", "frozen-lib": "2.0"})
+
+    _box, _forge, result = _job(repo, tmp_path, agent, box=box, repair_max_attempts=1,
+                                setup=["install-requirements", "second-step"])
+
+    assert result.state is JobState.ON_HOLD and box.setups == 3
+    assert "leftpad" in _gate_said(result) and "frozen-lib" not in _gate_said(result)
+    assert box.taken_out.count("frozen-lib") == 1
+
+
+# ═══ what a gate installs itself ════════════════════════════════════════════════════════════════
+
+INSTALLING = {"test": "pip install pytool && run-tests"}
+
+
+def test_what_a_gate_installs_itself_is_not_taken_out_before_the_next_run(repo, tmp_path):
+    agent = Builder({"needs.txt": "absent\n"}, mends={"needs.txt": "pytool\n"})
+
+    box, _forge, result = _job(repo, tmp_path, agent, repair_max_attempts=1,
+                               validate=INSTALLING)
+
+    assert result.state is JobState.DONE, result.note
+    assert len(agent.briefs) == 1 and box.setups == 1 and box.removed_by == []
+
+
+def test_a_gate_that_installs_a_package_the_builder_had_installed_does_not_ask_to_declare_it(
+        repo, tmp_path):
+    agent = Builder({"needs.txt": "absent\n"}, by_hand={"pytool": "1.0"})
+
+    box, _forge, result = _job(repo, tmp_path, agent, validate=INSTALLING)
+
+    assert result.state is JobState.ON_HOLD and box.setups == 2
+    assert "pytool" not in _gate_said(result)
 
 
 # ═══ a real environment ═════════════════════════════════════════════════════════════════════════
@@ -520,9 +603,12 @@ def image_of():
     def build(kind: str) -> str:
         if kind not in built:
             tag = f"beeverforge-hand-{kind}-{uuid.uuid4().hex[:8]}"
-            subprocess.run(["docker", "build", "-t", tag, "-"], check=True,
-                           capture_output=True, text=True,
-                           input=f"FROM {BED}\n" + IMAGES[kind].format(uid=os.getuid()))
+            made = subprocess.run(["docker", "build", "-t", tag, "-"],
+                                  capture_output=True, text=True,
+                                  input=f"FROM {BED}\n" + IMAGES[kind].format(uid=os.getuid()))
+            if made.returncode != 0:
+                pytest.skip(f"the `{kind}` image could not be built on `{BED}`: it needs Alpine's "
+                            f"package repository for `apk add`. {made.stderr[-400:]}")
             built[kind] = tag
         return built[kind]
 

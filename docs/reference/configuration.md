@@ -59,8 +59,9 @@ read when `setup:` ends and again before the gates. A package added, removed or 
 the builder's own `pip install` for one, is taken out (with `setup_environment: clean` the
 environment is made again) and `setup:` runs once more before any gate runs (where the Python has no
 `pip`, each package is removed by its own record of its files); a red gate then names
-what was taken out. So a package the code needs is declared in the project's own files. When nothing
-changed, `setup:` is not run again. Only the `python3` first on `PATH` is read, and what a
+what was taken out. An older version is put back from the index `pip` is configured with in the box,
+not from one a `setup:` command names with `--index-url`. So a package the code needs is declared in
+the project's own files. When nothing changed, `setup:` is not run again. Only the `python3` first on `PATH` is read, and what a
 `validate:` command itself installs with a bare `pip install` is the project's. A box that shares the
 machine's Python, the `worktree` box for one, is left alone unless the project asks for
 `setup_environment: clean`.

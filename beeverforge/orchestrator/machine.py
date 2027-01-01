@@ -394,7 +394,8 @@ def _gates_brief(validations: list[ValidationResult],
     if compared is not None and compared.only:
         # A CHECK THAT NAMES NO TEST, red on the base too: only what it says of the card is handed
         mine = dict(compared.only)
-        validations = [v.model_copy(update={"output_tail": mine[k]})
+        validations = [v.model_copy(update={
+                           "output_tail": hand_installed.kept_on(mine[k], v.output_tail)})
                        if (k := base_red.gate_key(v.name, v.command)) in mine else v
                        for v in validations]
     words = _failure_log(validations)
@@ -6804,6 +6805,7 @@ class JobRunner:
         if record is not None and now is not None:
             taken = {k: now[k].name
                      for k in hand_installed.differences(record.holds, now) if k in now}
+        ran = False
         try:
             # a clean environment is made again whole (`_set_up`), so nothing is removed from it
             if record is not None and not clean:
@@ -6816,11 +6818,16 @@ class JobRunner:
                         "packages installed by hand could not be removed from the environment: "
                         + hand_installed.named(stuck), command="pip uninstall",
                         agent_may_follow=False)
+            ran = True
             self._set_up(ticket, ws, at_base=at_base)
         except SetupFailed:
             if record is not None:
                 record.stale = True
                 record.removed.update(taken)
+                # what it installed before it failed is its own, not a hand's at the next run
+                if ran and (left := hand_installed.read(self.sandbox, ws)) is not None:
+                    record.holds = left
+                    record.removed = hand_installed.still_out(record.removed, left)
             elif (left := hand_installed.read(self.sandbox, ws)) is not None:
                 # what it left behind before the builder's turn: the mend's hand is told from it
                 self._held = hand_installed.Record(path=str(ws.path), holds=left, stale=True)
@@ -6828,8 +6835,8 @@ class JobRunner:
         after = hand_installed.read(self.sandbox, ws)
         self._held = None
         if after is not None:
-            removed = {**(record.removed if record else {}), **taken}
-            removed = {k: name for k, name in removed.items() if k not in after}
+            removed = hand_installed.still_out(
+                {**(record.removed if record else {}), **taken}, after)
             self._held = hand_installed.Record(
                 path=str(ws.path), holds=after, removed=removed,
                 head=self._head(ws) if removed else "")
@@ -11022,19 +11029,25 @@ class JobRunner:
             self._whole_run = self._a_whole_run(ws, got)
             return touched, got
         record = getattr(self, "_held", None)
-        note = hand_installed.said(set(record.removed.values())) if record else ""
+        installs = record is not None and clean_environment.installs_into_the_images_python(
+            [as_gate(g).command
+             for g in applicable_validations(touched, self.manifest).values()])
+
+        def note() -> str:
+            # asked once a gate is red: what that gate installs itself is there again by then
+            now = hand_installed.read(self.sandbox, ws) if installs else None
+            return hand_installed.said(set(hand_installed.still_out(record.removed, now).values()))
+
         with check_base.told(self.sandbox, ws):
             got = self._run_validations(ws, touched, ticket, promoted_gates=promoted,
                                         scoped=scoped, reach=self._in_the_gates_reach,
-                                        **({"note": note} if note else {}))
+                                        **({"note": note} if record and record.removed else {}))
         # WHAT THE GATES THEMSELVES INSTALL IS THE PROJECT'S, not somebody's hand
-        commands = [as_gate(g).command
-                    for g in applicable_validations(touched, self.manifest).values()]
-        if (record is not None and scoped is None
-                and clean_environment.installs_into_the_images_python(commands)):
+        if installs and scoped is None:
             after = hand_installed.read(self.sandbox, ws)
             if after is not None:
                 record.holds = after
+                record.removed = hand_installed.still_out(record.removed, after)
         # the head a declared secret scan passed on is pushed without a second one; asked of the
         # manifest in hand, as this method is also driven on a holder that has no method of ours
         if scans := unpushed.secret_scans(self.manifest, touched):
@@ -11205,7 +11218,7 @@ class JobRunner:
         *, promoted_gates: frozenset[str] = frozenset(),
         reach: Callable[[], tuple[str, ...]] = tuple,
         scoped: dict[str, Scoped | None] | None = None,
-        note: str = "",
+        note: Callable[[], str] | None = None,
     ) -> list[ValidationResult]:
         # `note` is said at the end of what every red gate printed (`hand_installed.said`), where
         # every reader of a tail looks.
@@ -11267,11 +11280,11 @@ class JobRunner:
                            if tests else {})}
                 if whole := failures_said(said):
                     kept["failures"] = whole
-            if note and rc != 0:
-                vr.output_tail = f"{vr.output_tail}\n{note}"
+            if note and rc != 0 and (aside := note()):
+                vr.output_tail = f"{vr.output_tail}\n{aside}"
                 if vr.failures:
-                    vr.failures = f"{vr.failures}\n{note}"
-                kept["output_tail"] = f"{kept['output_tail']}\n{note}"
+                    vr.failures = f"{vr.failures}\n{aside}"
+                kept["output_tail"] = f"{kept['output_tail']}\n{aside}"
             if vr.seconds is not None:
                 kept.update(seconds=vr.seconds, limit_seconds=vr.limit_seconds)
             if vr.tests is not None:
