@@ -59,6 +59,7 @@ run changed (`ready.compared`), and the builder never sees it.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -66,6 +67,7 @@ from pathlib import Path
 from beeverforge.adapters.agent.base import REHEARSAL_TIMEOUT_VARIABLE, REHEARSAL_TURNS_VARIABLE
 from beeverforge.adapters.sandbox.timeouts import timed_out
 from beeverforge.contracts import criteria, refinement
+from beeverforge.contracts.handover import in_the_file, may_be_a_test, the_cards_tests
 from beeverforge.observability import limits
 from beeverforge.product import contract
 from beeverforge.product.config import repo_match
@@ -215,7 +217,8 @@ class Verified:
 def its_own(item: Missing) -> bool:
     """Whether `item` is the rehearsal's own failure — a part of its plan that did not hold and
     the card never named, a criterion it left unplanned — and not something the card lacks."""
-    return (item.kind in (UNVERIFIED, NO_PLAN, contract.CHECK_NOT_EXECUTABLE)
+    return (item.kind in (UNVERIFIED, NO_PLAN, contract.CHECK_NOT_EXECUTABLE,
+                          *contract.UNSEEN_TESTS)
             and (item.cause, item.who) == ITS_OWN)
 
 
@@ -407,6 +410,59 @@ def _kinds_of(card, reach: Reach) -> list[str]:
         return []
 
 
+def _the_tests_proofs(card, reach: Reach) -> set[int]:
+    """The criteria (from 1) a test proves, by the rule the start check writes by
+    (`readiness.proofs_of`) — none for a card the rule cannot read."""
+    try:
+        return {n for n, d in enumerate(contract.readiness.proofs_of(card, reach.docs_folders), 1)
+                if d.proof is not None and d.proof.kind == criteria.TEST}
+    except Exception as exc:  # noqa: BLE001 — see `_kinds_of`
+        log.info("the proofs of %s could not be read (%s): no test of its plan is judged",
+                 getattr(card, "id", "?"), str(exc)[:120])
+        return set()
+
+
+def unseen_by_the_end(card, steps: Iterable[Step], reach: Reach,
+                      listed: Callable[[str], bool | None] = lambda test: None) -> list[Missing]:
+    """THE TESTS NAMED FOR A CRITERION THAT THE END COULD NEVER COUNT, asked before the run with
+    the end's own rule (`contract.unseen_test`): the one the card names, and the one a step of the
+    plan names as its check. `listed` is what the project's list of its tests at the base says of
+    a test already there (None: it says nothing). A test only the plan names is the factory's."""
+    proven = _the_tests_proofs(card, reach)
+    named = the_cards_tests(card)
+    wanted = [(n, test) for n, test in named.items() if test]
+    for step in steps:
+        path = contract.checked_file(step.check)
+        if step.criterion in proven and may_be_a_test(path) \
+                and criteria.proof_is_reading(step.check) is not True:
+            wanted.append((step.criterion, path))
+    out: list[Missing] = []
+    for n, test in dict.fromkeys(wanted):
+        theirs = named.get(n) == test or _the_card_names(test, card, reach)
+        item = contract.unseen_test(test, reach.gates, criterion=n, listed=listed(test),
+                                    theirs=theirs)
+        if item is not None:
+            out.append(item)
+    return out
+
+
+def the_run_may_answer(test: str, steps: Iterable[Step], card, reach: Reach, *,
+                       declaration: str, lists_by: str) -> bool:
+    """Whether the run itself may change what the list of tests says of `test`, so that the list at
+    the base answers nothing yet: the plan creates or changes its file, or the plan or the card
+    change what the list is made from — the project's `declaration`, or a file the command that
+    lists (`lists_by`) names. Read from the plan's own fields and from paths, never from prose."""
+    def path(of: str) -> str:
+        return in_the_file(of)[0].strip().removeprefix("./")
+
+    touched = {path(p) for step in steps for p in (*step.changes, *step.creates)}
+    made_from = {path(declaration)} | {path(w) for w in re.findall(r"[\w./-]+", lists_by or "")
+                                       if re.search(r"\w\.\w+$", w)}
+    made_from.discard("")
+    return (path(test) in touched or bool(made_from & touched)
+            or any(_the_card_names(f, card, reach) for f in made_from))
+
+
 def verify(plan: Plan, card, reach: Reach) -> Verified:
     """THE PLATFORM VERIFIES THE PLAN, IT DOES NOT TRUST IT. Deterministic, against the trees the
     builder will have (`reach`): every file cited is one the builder can open, every file changed
@@ -555,6 +611,7 @@ def verify(plan: Plan, card, reach: Reach) -> Verified:
         if len(missing) == before:
             kept.append(replace(step, check=says,
                                 reads=tuple(r for r in step.reads if r not in slips)))
+    missing += unseen_by_the_end(card, kept, reach)
     # A CRITERION IS PLANNED by a step, by what it lacks, or by a detail the builder settles: the
     # rehearsal said something of it, and only silence is its own failure
     planned = ({s.criterion for s in plan.steps} | {m.criterion for m in plan.missing}

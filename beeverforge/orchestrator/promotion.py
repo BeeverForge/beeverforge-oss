@@ -151,6 +151,7 @@ class PromotionRunner:
         # instead of the single deployment-wide `staging_url` that could express one.
         stage = self.manifest.stage_a_person_confirms()
         look_at = self.manifest.where_a_person_looks(stage) if stage else ""
+        observed = stage in stages and stage in self.manifest.environments
 
         if production is None:
             # No production to promote to. Say so rather than parking on a gate nobody can open —
@@ -172,7 +173,7 @@ class PromotionRunner:
                 + self._where_line(stage, look_at))
             self._state(ticket_ref, JobState.DONE)
             return RunResult(ticket_id=ticket_ref, state=JobState.DONE,
-                             look_stage=stage, look_at=look_at)
+                             look_stage=stage, look_at=look_at, look_verified=observed)
 
         self._notify(
             ticket_ref,
@@ -190,7 +191,7 @@ class PromotionRunner:
             + self._where_line(stage, look_at))
         self._state(ticket_ref, JobState.AWAITING_PROD_APPROVAL)
         return RunResult(ticket_id=ticket_ref, state=JobState.AWAITING_PROD_APPROVAL,
-                         look_stage=stage, look_at=look_at,
+                         look_stage=stage, look_at=look_at, look_verified=observed,
                          stop=stops.of(stops.RELEASE_NEEDS_APPROVAL, stage=production))
 
     def _ask_to_confirm(self, stage: str, look_at: str, *, gated: bool) -> str:

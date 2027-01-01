@@ -351,7 +351,10 @@ def holds_the_repository(project) -> bool:
 
 
 def build_tracker(project, *, token=None, token_provider=None):
-    """The project's tracker. Raises on an unknown kind — never guesses a provider."""
+    """The project's tracker. Raises on an unknown kind — never guesses a provider.
+
+    With neither a `token` nor a `token_provider`, the factory's own provider is used
+    (`factory.provider_of_its_own`); either one passed is what the tracker uses."""
     kind = tracker_kind(project)
     builder = TRACKERS.get(kind) or plugins.builder('tracker', kind, builtin=TRACKERS)
     if builder is None:
@@ -361,4 +364,8 @@ def build_tracker(project, *, token=None, token_provider=None):
             f"back to a default: a deployment whose tickets live elsewhere would have this "
             f"one silently writing into a repository nobody reads."
         )
+    if not token and token_provider is None:
+        from beeverforge.factory import provider_of_its_own
+
+        token_provider = provider_of_its_own(project, "tracker")
     return builder(project, token=token, token_provider=token_provider)

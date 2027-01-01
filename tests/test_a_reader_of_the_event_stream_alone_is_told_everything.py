@@ -514,3 +514,151 @@ async def test_a_fresh_narrowed_reader_is_told_its_section_once_though_another_p
         got += await _quiet(stream)
 
     assert [e["data"] for e in got] == [{"projects": [{"name": "books"}]}]
+
+
+async def test_what_was_said_before_a_chat_sockets_reader_first_read_is_told_on_the_reconnect(
+        floor, monkeypatch):
+    """A socket whose reader has not read yet has no place to compare with the stream's."""
+    from beeverforge.api import product_chat
+    from beeverforge.product import door
+
+    async with _stream(BRUNO) as stream:
+        got = await _until(stream, lambda got: got)
+        await _say("antes", thread="person:bruno")
+        await _until(stream, _replies, got=got)
+    await _nobody_follows()
+    await _say("entretanto", thread="person:bruno")
+
+    hub, product = product_chat.hub(), next(e["product"] for e in got if e["kind"] == "reply")
+    socket = product_chat.Subscriber(
+        person="bruno", own="person:bruno", product=product, project="books",
+        conversation="person:bruno", may_read_room=True, held=None, frames=asyncio.Queue())
+    reading, followed_too = asyncio.Event(), asyncio.Event()
+    watch, subscribe = door.watch, hub.subscribe
+
+    async def held_first_read(client, wid, cursor):
+        if not reading.is_set() and wid == door.workflow_id(product, "person:bruno"):
+            reading.set()
+            await followed_too.wait()
+        return await watch(client, wid, cursor)
+
+    async def noted(sub, *, since=None):
+        if sub is not socket and sub.conversation == "person:bruno":
+            followed_too.set()
+        await subscribe(sub, since=since)
+
+    monkeypatch.setattr(door, "watch", held_first_read)
+    monkeypatch.setattr(hub, "subscribe", noted)
+    opening = asyncio.create_task(hub.subscribe(socket))
+    await asyncio.wait_for(reading.wait(), 8)
+    async with _stream(BRUNO, last=got[-1]["id"]) as stream:
+        resumed = await _until(stream, lambda got: any("entretanto" in t for t in _replies(got)))
+        resumed += await _quiet(stream)
+    await opening
+    hub.unsubscribe(socket)
+
+    assert sum("entretanto" in t for t in _replies(resumed)) == 1, resumed
+
+
+@pytest.mark.parametrize("source", ["floor", "jobs"])
+async def test_an_older_read_of_the_follower_is_not_kept_after_a_newer_frame_of_another_stream(
+        floor, monkeypatch, source):
+    def frame(state: str) -> dict:
+        if source == "floor":
+            return {"kind": "update", "projects": [{"name": state}]}
+        return {"connected": True, "jobs": [{"project": state}]}
+
+    reads, kinds = [], {"floor": "update", "jobs": "jobs"}
+
+    async def read(*_args):
+        reads.append(1)
+        state = "older" if len(reads) == 1 else "newer"
+        if len(reads) == 1:  # another stream reads later and tells first
+            if source == "floor":
+                event_feed.feed().publish_floor(frame("newer"))
+            else:
+                event_feed.feed().publish_temporal(frame("newer"))
+        return [frame(state)] if source == "floor" else frame(state)
+
+    monkeypatch.setattr(event_follow, "read_floor" if source == "floor" else "read_jobs", read)
+
+    def told() -> list[str]:
+        key, field = ("projects", "name") if source == "floor" else ("jobs", "project")
+        return [row[field] for r in event_feed.feed().after(0)[0]
+                if r["envelope"]["kind"] == kinds[source] and key in r["envelope"]["data"]
+                for row in r["envelope"]["data"][key] if row[field] in ("older", "newer")]
+
+    follower = event_follow.follower()
+    follower.join("one", None, None)
+    try:
+        deadline = time.monotonic() + 8
+        while "newer" not in told() or len(reads) < 3:
+            assert time.monotonic() < deadline, told()
+            await asyncio.sleep(0.01)
+    finally:
+        follower.leave("one")
+
+    assert told() == ["older", "newer"]
+
+
+async def test_a_follower_that_never_read_leaves_the_other_streams_to_tell(floor, monkeypatch):
+    tried = []
+
+    async def fails(*_args):
+        tried.append(1)
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(event_follow, "read_floor", fails)
+    monkeypatch.setattr(event_follow, "read_jobs", fails)
+    follower = event_follow.follower()
+    follower.join("one", None, None)
+    try:
+        deadline = time.monotonic() + 8
+        while len(tried) < 4:
+            assert time.monotonic() < deadline
+            await asyncio.sleep(0.01)
+        # between two reads nothing is claimed
+        while any(event_feed.feed()._sources.values()):
+            assert time.monotonic() < deadline
+            await asyncio.sleep(0)
+        assert event_feed.feed().publish_floor({"kind": "update", "projects": []})
+        assert event_feed.feed().publish_temporal({"connected": False, "jobs": None})
+    finally:
+        follower.leave("one")
+
+
+async def test_a_listing_that_fails_for_one_reader_costs_the_others_nothing(floor, monkeypatch):
+    ana = actions.Actor(id="ana", display="Ana", via="panel", conversation="person:ana")
+    bruno = actions.Actor(id="bruno", display="Bruno", via="panel", conversation="person:bruno")
+    failing = {"ana"}
+
+    async def listed(actor):
+        if actor.id in failing:
+            raise OSError("unreadable")
+        return [("books", "repo:acme/books-docs", f"person:{actor.id}")]
+
+    monkeypatch.setattr(event_follow, "conversations_of", listed)
+    follower = event_follow.Follower()
+    follower._readers = {"a": (ana, None), "b": (bruno, None)}
+    follower._chats = {}
+
+    def followed() -> set[str]:
+        return {key[2] for key in follower._chats}
+
+    try:
+        await follower._follow_chats()
+        assert followed() == {"person:bruno"}
+        failing.clear()
+        await follower._follow_chats()
+        assert followed() == {"person:ana", "person:bruno"}
+        failing.add("ana")  # what is followed for her stays so
+        kept = dict(follower._chats)
+        await follower._follow_chats()
+        assert follower._chats == kept
+    finally:
+        follower._readers = {}
+        follower.leave("a")
+        from beeverforge.api import product_chat
+
+        for sub in follower._chats.values():
+            product_chat.hub().unsubscribe(sub)

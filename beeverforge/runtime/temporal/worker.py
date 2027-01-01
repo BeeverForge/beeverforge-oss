@@ -52,6 +52,7 @@ from beeverforge.runtime.temporal.activities import (
     available_slots,
     back_up_product_state,
     card_adjusted,
+    card_pass_granted,
     card_question_sweep,
     check_ci_status,
     check_deploy_status,
@@ -287,6 +288,8 @@ WORKER_ACTIVITIES = [
     # merge-gate answers' reason: a person presses Adjust hours later, and an unknown activity
     # type fails at exactly that moment
     card_adjusted,
+    # the record of a grant the job took, minutes or days after it started
+    card_pass_granted,
     # #448 — and told it went in, the moment it merged, whoever merged it
     tell_the_requester_it_merged,
     # T7 — the documents a card delivers, filed into the product's context repository
@@ -660,6 +663,11 @@ async def main() -> None:
     overlay = gate_overlay.doctor_state()
     if overlay.status == "refused":
         raise logs.exiting(log, f"the worker cannot start: {overlay.message}")
+    # SO DOES A FILE NO BOX MAY BE HANDED (`box_ca`): every job would stop at its box's start
+    from beeverforge.adapters.sandbox import box_ca
+
+    if (named := box_ca.configured()) and (why := box_ca.problem(named)):
+        raise logs.exiting(log, f"the worker cannot start: {why}")
     # A PREFIX NO JOB BRANCH CAN HAVE (#742) is said at boot and stops no boot: the jobs already
     # running carry theirs, and each door that starts one refuses with this same sentence
     try:

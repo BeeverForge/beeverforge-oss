@@ -345,6 +345,8 @@ class GitHubIssuesTracker(TrackerAdapter):
                 log.error("BEEVERFORGE_BOARD_MOVE_FAILED %s#%s -> %s — falling back to the "
                           "beeverforge:<state> label", repo, num, state.value)
             self._transition_label(str(num), state, repo=repo)
+        elif self.board is not None:
+            self._drop_state_labels(str(num), repo=repo)
         # `reason` IS NOT WRITTEN (ADR-0055 D6, #414): a transition's comment is the card's door's,
         # the same on every row. Written here it existed on two rows of four and was doubled where
         # the caller also commented — which every caller that passes one does.
@@ -1030,9 +1032,11 @@ class GitHubIssuesTracker(TrackerAdapter):
         if self.board is None:
             return
         try:
-            self.board.set_status(issue=str(ref).strip().lstrip("#"),
-                                  issue_url=self.ticket_url(ref),
-                                  state=JobState.DONE if delivered else JobState.SKIPPED)
+            if self.board.set_status(issue=str(ref).strip().lstrip("#"),
+                                     issue_url=self.ticket_url(ref),
+                                     state=JobState.DONE if delivered else JobState.SKIPPED):
+                repo, num = self._locate(ref)
+                self._drop_state_labels(num, repo=repo)
         except Exception as exc:  # noqa: BLE001 — the close stands; only its column lags
             log.error("BEEVERFORGE_CLOSED_CARD_NOT_MOVED %s was closed, and its board column did "
                       "not follow — the stale-pickup healer moves it if it sits in TO-DO: %s",
@@ -1137,3 +1141,27 @@ class GitHubIssuesTracker(TrackerAdapter):
         for lbl in stale:
             args += ["--remove-label", lbl]
         self._write(args)
+
+    def _drop_state_labels(self, num: str, repo: str) -> None:
+        """The board took the move, so a state label an earlier refused move left is now untrue:
+        take it off, or a finished card goes on saying the step it was at.
+
+        Read over REST, since this runs after every move and the GraphQL budget is the scarce one.
+        Never raises: the move landed, and tidying its labels must not undo it."""
+        try:
+            p = self._gh(["api", f"repos/{repo}/issues/{num}/labels?per_page=100"])
+            if p.returncode != 0:
+                raise self._failure(p, (p.stderr or p.stdout or "")[-300:])
+            # ONLY A LABEL THAT NAMES A STATE: a deployment's own label that begins the same way
+            # is not this platform's to remove from a card that is on a board
+            states = {f"{_STATE_LABEL_PREFIX}{state.value}" for state in JobState}
+            stale = [name for lbl in json.loads(p.stdout or "[]")
+                     if (name := lbl["name"]) in states]
+            if stale:
+                args = ["issue", "edit", num, "--repo", repo]
+                for name in stale:
+                    args += ["--remove-label", name]
+                self._write(args)
+        except Exception as exc:  # noqa: BLE001 — the move stands; only its labels lag
+            log.warning("could not take the old state label off %s#%s: %s", repo, num,
+                        str(exc)[:160])

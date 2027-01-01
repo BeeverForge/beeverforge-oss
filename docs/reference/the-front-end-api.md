@@ -136,7 +136,7 @@ the list of what it could not read:
 | 403 | a credential scoped away from the path's area | `{"detail": "this credential is scoped to <areas> and that is part of the <area>."}` |
 | 403 | a confined credential on a whole-deployment read (the health read) or `/api/v1/events` | `{"detail": "<one sentence saying it is confined>", "code": "confined"}` |
 | 503 | the identity provider cannot check anybody right now | `{"detail": "identity provider unavailable…"}` |
-| 4xx from an action | a catalogued action refused what was asked | `{"detail": "<the action's own sentence>"}` |
+| 4xx from an action | a catalogued action refused what was asked | `{"detail": "<the action's own sentence>"}`; a production approval's 403 carries more, below |
 | 4xx from a read | a read refused what was asked — a project it does not hold, a parameter past its declared bound; `openapi.json` names each status a read refuses with | `{"detail": "<the read's own sentence>"}` |
 | 422 | a parameter or a body could not be read as the type the route declares (a `limit` that is not a number) | `{"detail": [{"loc": ["query", "limit"], "msg": "…", …}]}` — one entry per field; `openapi.json` names it `HTTPValidationError` |
 
@@ -154,6 +154,23 @@ started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `m
 deployment sets `BEEVERFORGE_PROD_FOUR_EYES` on, `approve_prod` and `promote` refuse the card's own
 requester with `data.reason: four_eyes` and a card with no recorded requester the platform can
 compare with `data.reason: requester_unknown`.
+
+**A refused production approval says which refusal it is.** `approve_prod` and `promote` answer a
+403 with `code: denied` through `POST /api/act/{name}` and through their own routes,
+`POST /api/temporal/approve/{project}/{issue}` and `POST /api/promote/{project}/{issue}`, whose 403
+carries the same body as the catalogue route (every other status of those two routes is
+`{"detail": …}`). Read `data.reason`, never the sentence:
+
+| `data.reason` | what it means | what a front end does |
+|---|---|---|
+| `sign_in_again` | the identity provider signs people in by redirect, and this sign-in does not prove who the person is within the approval window | offers "Sign in again", which opens the login with `?step_up=1`, then sends the approval again |
+| `password_needed` | the person's own password was not sent, did not match, or was checked too long before the release was sent | asks for the person's password and sends the approval again with it as `proof` |
+| `not_role` | the person may not approve here; `data.role` is `approver` | says so, and offers neither |
+
+A refusal that is none of these carries the reason of its own (`four_eyes`, `requester_unknown`) or
+`denied`, such as a person signed in with a token, who has no password to send: show `detail`. The
+`step_up=1` text stays in the sentence of `sign_in_again` for front ends released before the word;
+a new one reads `data.reason`.
 
 **A product row's refusal is a refusal, not a 500.** When the product role declines a write on
 purpose, a `product_*` row (and `card_close`, `card_remove`) answers with the role's own sentence as
@@ -223,6 +240,14 @@ and the answer is `ok: true`, `data.outcome: "done"`, with the role's sentence t
 nothing was recorded and to ask again — their next yes finds the proposal and writes it. A
 rejection answers `ok: true` with `data.outcome: "rejected"`. A page with that conversation open
 is then sent a `staged` frame saying what still waits there, whichever client answered.
+
+**A reload finds the question by `asked`.** In `history` and `earlier`, the turn that asked about
+the proposal waiting for the person reading carries `asked`, its token: draw the two buttons on the
+turn whose `asked` equals `staged.token` (with `earlier`, the `staged` last received). No other turn
+carries it, and none does once the proposal was answered, replaced or lapsed. A turn that recorded
+nothing of what it asked carries none either: draw the buttons under the conversation, as before,
+and do not look for the question by its words. A live `reply` says the same in `options.token`; when
+it comes, it takes the place of an older turn's `asked` with that token.
 
 **`product_agenda` lists what waits for the person asking**, in `data.items`; `kind` says what each
 is. A `proposal` is one of their own waiting for their yes, in the room or in a conversation of
@@ -479,6 +504,13 @@ sizes.
 The card's `parked`, where it is offered, carries `limit` too: the most characters
 `product_resume_parked` takes as `instruction` for the next attempt of a stopped card.
 
+**One more pass, granted.** A card waiting at its merge gate publishes `adjust_passes` (the passes it
+may have, grants included), `adjusts_left` and, only once one was granted, `granted_passes`. Offer
+the grant when `adjusts_left` is `0`, `adjust_passes` is below 10, no pass is running, the merge is
+a person's, and `GET /api/v1/may?project=<p>&card=<n>` allows `product_grant_pass`. It takes
+`project`, `number` and `reason` (at most 300 characters) through `POST /api/act/product_grant_pass`
+and answers `passes` and `granted`; a refusal says why in `detail`.
+
 **One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
 drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's
 controls (`started`, `finished`, `removes`, `open`, `words`) — and nothing of the board: no columns,
@@ -589,7 +621,7 @@ names, so a front end knows which entry of `GET /api/v1/may` governs each contro
 |---|---|---|
 | POST | `/api/act/{name}` | `{name}` — the catalogued action |
 | POST | `/api/jobs` | `start` |
-| POST | `/api/messages/{project}/answer` | the question's row (`action` of that `pending` entry of `GET /api/v1/messages/{project}`): the staged proposal's, or `ask` when the question stages nothing |
+| POST | `/api/messages/{project}/answer` | the question's row (`action` of that `pending` entry of `GET /api/v1/messages/{project}`): the staged proposal's, `notice_answer` for a notice to the operators, or `ask` for any other question that stages nothing |
 | POST | `/api/messages/{project}/suggestion` | the staged suggestion's row (`action` of `GET /api/v1/messages/{project}`) |
 | POST | `/api/preview/{project}/{unit}/own_shape` | `preview_own_shape` |
 | POST | `/api/preview/{project}/{unit}/rebuild` | `preview_rebuild` |
@@ -615,7 +647,8 @@ answer is admitted as, so a page can ask `GET /api/v1/may` before it offers the 
 
 | the question | `action` | `issue` |
 |---|---|---|
-| stages nothing: a plain question, a notice to the operators | `ask` | `""` |
+| stages nothing: a plain question | `ask` | `""` |
+| a notice to the operators | `notice_answer`, as through `/api/act`: an operator's | `""` |
 | stages a proposal whose row does not depend on a card | the proposal's row, such as `product_accept` | `""` |
 | stages a proposal whose row is `per_card` | the proposal's row, such as `product_adjust` | the card, such as `"12"` |
 | the same, over several cards | the proposal's row | `""`: no one card decides it |
@@ -687,10 +720,50 @@ comparison:
   `key`. They are in `knowledge_ab.baseline`, never in `knowledge_ab.arms`, and are compared with
   nothing.
 
+**Tokens and the prompt cache.** `GET /api/v1/metrics` carries four counts: `input_tokens` (input
+that was neither read from the cache nor written to it), `output_tokens`, `cache_read_tokens` and
+`cache_creation_tokens`. Each of `runs` has them, and a cache count is `null` when the harness did
+not report it. Each of `tasks`, `totals`, `product`, each entry of `product.by_kind` and of
+`cache_by_day`, `cache_by_model`, `cache_by_harness` and `cache_by_role` has them added up, with:
+
+- `cache_share`: `cache_read / (input + cache_read + cache_creation)`, from 0 to 1, over the
+  measured runs alone: those that carry the input and both cache counts. `null` when none does.
+  Where some runs are not measured, the counts beside it do not work out to it.
+- `cache_unmeasured_runs`: the runs left out of the share. Not measured is not zero.
+- `all_tokens`: the four counts added. `null` unless every run is measured.
+
+`tokens` is still input plus output, with no cache in it. `totals` is the board's runs, as
+`totals.tokens` is; the product role's are in `product`; the `cache_by_*` maps have both. Each arm
+of `knowledge_ab` compares `cache_read_tokens`, `cache_creation_tokens` and `all_tokens` too, over
+the tickets measured throughout, and counts the others in `cache_unmeasured_tasks`.
+
+Of the harnesses that ship, `claude_code` reports the two cache counts: the builder's passes, the
+reviews, the product role's calls and the tech lead's answers are measured on it. `codex`,
+`opencode` and `kimi` read as not measured until they report them, and so does a ticket's
+`all_tokens` when any of its passes ran on one of them.
+
 Each job of `/api/v1/temporal/jobs` and of the temporal stream says why it needs a person, in
 `need` (a key of `needs`), and which choices are offered, in `options`, the same two
 `/api/v1/inbox` answers: `[]` where the ask carries no list, and both `null` on a job nobody is
 asked about.
+
+**What a production approval is about.** A job at `awaiting_prod_approval` carries `look`, the same
+in `/api/v1/temporal/jobs`, the temporal stream, `GET /api/v1/jobs/{project}/{issue}/detail` and
+its item of `/api/v1/inbox`:
+
+```json
+{"stage": "staging", "url": "https://staging.example.com", "verified": true}
+```
+
+`stage` is the stage a person is asked to look at, and `url` the address the project declares for
+it, `""` when it declares none. `verified: false` means that no stage was verified before this gate:
+say so. `stage` is then `""`, or names a place to look that the promotion did not observe.
+`verified: null` is a job parked before the core recorded it: show the stage and the address and
+claim neither. An address that carries a credential is given without it.
+
+`look` is `null` for a job anywhere else, and for one that could not be asked. It is absent where
+the detail has an `error` and on an inbox item of another kind. The inbox item's `note` says the
+same in an English sentence, unless it says that the last approval was not acted on.
 
 **The deliberately unversioned reads.** These JSON reads are not under `/api/v1/` and declare no
 model, each for the reason it gives. No test holds this list to the code: a JSON read added under
@@ -1004,6 +1077,29 @@ everything that follows a subscription — `subscribed` onwards — and the `ack
 was asked of the subscribed conversation (#239). A client that follows several conversations routes
 by it.
 
+**What `history` carries after the recorded turns.** The transcript records a person's line when its
+turn begins, so a message can be taken (`ack` with `state: "queued"`) and not be in it for minutes.
+`history` carries those too: after the recorded turns, oldest first, each with `waiting: true`,
+`role: "person"`, the `id` its `said` frame carried, `actor`, `mine`, `text`, its `attachments`,
+`ts: ""` and `took_s: null`. It is shown to whoever is shown the conversation. They are read from the
+conversation itself, in the durable engine, so every API process answers the same, and a restart
+loses none. `earlier` never carries one.
+
+- A page draws them as sent and not yet taken up, and **replaces them with what the next `history`
+  says**; it matches by `id`, which the recorded turn and the `reply`'s `in_reply_to` carry too.
+- Messages one person has waiting are answered in one turn and recorded as **one** line, their texts
+  joined, under the last one's `id`: the other ids are not in a later `history`.
+- A message stops waiting when its turn is recorded or answered (a turn that was stopped or could not
+  be run is answered too), and a conversation that was forgotten has none.
+- A message the room said to somebody else waits for no turn and is never listed as waiting.
+- A message is listed only when the conversation itself says it is in line or being taken up. One
+  whose place could not be read is left out, never guessed.
+- The limits: the conversation keeps the last 32 messages it heard, the first 4000 characters of each
+  (less where the installation seals them), for as long as its current run. A turn that reached its
+  time bound while still waiting to be run is listed under its own `id` alone, without the others it
+  took with it. Reading what waits is given 2 seconds; when the engine does not answer (no worker
+  running) `history` carries the recorded turns alone, beside a `presence` of `offline`.
+
 **One typed description of every frame (#679).** The four streams above still send their frames
 in the shapes the table gives; the one stream that sends the envelope itself is `/api/v1/events`.
 [`events.schema.json`](events.schema.json), committed beside `openapi.json`, names one envelope —
@@ -1014,11 +1110,8 @@ the floor `update`'s `project`, and the `product` an `ack` or a `refused` names,
 envelope carries); `id` and `at` are not on those frames. `product` is required for the kinds a product conversation emits (`subscribed`,
 `history`, `earlier`, `said`, `reply`, `reply_partial`, `status`, `staged`, `presence`, `resync`), is what an `ack` or a
 `refused` frame names when it names one, and is absent or `null` for every other.
-It is generated, never edited by hand:
-`tests/test_the_event_models_describe_every_frame_the_streams_send.py` fails when it is not what
-the models generate, and when a stream's code writes a kind, or a key in a socket's or the
-temporal stream's frame, in a dict that frame spreads, or in a turn or what waits, that the models
-do not name; `python -m beeverforge.api.events` writes it again.
+It is generated, never edited by hand: `tests/test_the_integration_contract_is_published.py` fails
+when it is not what the models generate, and `python -m beeverforge.api.events` writes it again.
 
 **`GET /api/v1/events` is the one typed, resumable stream (#529).** What the four streams push
 arrives there as one JSON frame of that envelope, sent as an unnamed server-sent event

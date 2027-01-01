@@ -54,6 +54,18 @@ components: {}               # only if polyglot or with risk zones
 
 **A `risk: high` component stays human-gated even on `auto`.**
 
+**The gates see what `setup:` installs from the committed files.** What the box's Python holds is
+read when `setup:` ends and again before the gates. A package added, removed or changed since, by
+the builder's own `pip install` for one, is taken out (with `setup_environment: clean` the
+environment is made again) and `setup:` runs once more before any gate runs (where the Python has no
+`pip`, each package is removed by its own record of its files); a red gate then names
+what was taken out. An older version is put back from the index `pip` is configured with in the box,
+not from one a `setup:` command names with `--index-url`. So a package the code needs is declared in
+the project's own files. When nothing changed, `setup:` is not run again. Only the `python3` first on `PATH` is read, and what a
+`validate:` command itself installs with a bare `pip install` is the project's. A box that shares the
+machine's Python, the `worktree` box for one, is left alone unless the project asks for
+`setup_environment: clean`.
+
 **`validate` is the whole integration.** Commands are shell strings and only the exit code is read.
 That is what makes any stack work at the calling surface — and it is also the entire extent of the
 stack knowledge, so a language the presets do not know still works, it just brings its own commands.
@@ -887,6 +899,7 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `BEEVERFORGE_STORED_TOKEN_TTL` | how many seconds a GitHub forge or tracker token answered by a store other than the environment (`file`, an installed one) may still be used after it was read while the store answers nothing better; past it the push and the `gh` call refuse by name. The store is read again every five minutes, or every half of this lifetime when it is under ten minutes. Unset → `3600`, the hour a GitHub App installation token lives, since GitHub carries no expiry in the token; a value that is not a finite number of seconds above zero and at most a day (`86400`) is said and the hour used. A re-read that fails is tried again at most once a minute, said once each time in one sentence. A GitHub PAT (`ghp_…`, `github_pat_…`), a token from the environment, and the token of a vendor whose credential row names its own variable or resolves its own credential (Jira, Azure DevOps, an add-on that declares one) are read once, when the job's runner is composed. It is also how long the durable engine's `TEMPORAL_API_KEY` is still presented after the store last answered it, while the store answers nothing; a store that refuses it ends it at once (`TEMPORAL_AUTH_REFRESH_SECONDS`) |
 | `BEEVERFORGE_TOKEN_POOL_SOURCE` | where the panel reads the agent-token pool from (count and ids, never a value): `env` (the default — this process's environment) \| the kind an installed add-on registers (`ssm`, from the AWS add-on). Unset → `env`. Never inferred — the reference cloud deployment declares `ssm` |
 | `BEEVERFORGE_SANDBOX_IMAGE` | deployment-wide box image; a project's `box.image` wins. A job resumed after it changed runs in the new one, and its journal names both |
+| `BEEVERFORGE_BOX_CA_FILE` | one PEM file of extra root certificates, as an absolute path on the worker: every box a job, a box proof or the rehearsal starts has it mounted read-only and trusts it beside the image's own roots, whatever the image ([operations](../operations.md#handing-the-boxes-a-root-without-rebuilding-them)). The host's daemon mounts it, so a containerised worker must see it at the same path as the host. A file that is missing, empty, not PEM or holding a private key stops the worker's start. Not handed to a box on another machine or to one that runs no image. Unset → a box trusts its image's roots alone |
 | `BEEVERFORGE_BOX_IMAGE_NAMESPACES` | comma-separated registry namespaces an image may be named from by `project_set_box_image`, `project_add` (`box.image`) and `box_prove` (`image`): `ghcr.io/acme`, `registry.local:5000`, `docker.io/library` (which holds `python:3.12`). Matched by whole host (with its port) and whole path components, the path by case. Unset → any. A refusal never repeats the value. It does not reach the deployment's own default, a `--image` in the host's shell, or a `box.image` already in the registry |
 | `BEEVERFORGE_METRICS_SINK` · `BEEVERFORGE_METRICS_DB` | `sqlite` locally, `dynamodb` in the cloud, `null` for neither, `memory` for this process, `otel` to an OpenTelemetry collector |
 | `BEEVERFORGE_CONVERSATION_RETENTION_DAYS` | how many days a product conversation row is kept. Unset → **for good**: a conversation is kept until a person deletes it. A positive whole number bounds it (the recall index, the product index and the search record forget on it too); anything else is refused in the log, once, and read as for good. Only conversation rows carry it: invitations, staged suggestions, previews and every other kind keep their own periods. Rows written before conversations were kept for good are re-stamped at the head of the next purge ([rotation and retention](../rotation-and-retention.md#product-conversations-are-kept-for-good)) |

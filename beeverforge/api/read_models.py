@@ -270,6 +270,17 @@ class Option(ReadModel):
     consequence: str | None = None
 
 
+class GateLook(ReadModel):
+    """What was looked at before a production gate. `stage` is the stage a person is asked to look
+    at, `""` when the project has none; `url` the address it declares for it, `""` when it declares
+    none. `verified` is whether the promotion observed that stage: `false` means that no stage was
+    verified before this gate, `null` that the run was recorded before this was said."""
+
+    stage: str | None = None
+    url: str | None = None
+    verified: bool | None = None
+
+
 class EngineJob(ReadModel):
     """One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).
 
@@ -295,6 +306,8 @@ class EngineJob(ReadModel):
     unread: bool | None = None
     need: str | None = None
     options: list[Option] | None = None
+    #: only of a job at its production gate; `null` otherwise, and when it could not be asked
+    look: GateLook | None = None
 
 
 class EngineJobsRead(ReadModel):
@@ -331,6 +344,7 @@ class JobDetailRead(ReadModel):
     error: str | None = None
     failure: str | None = None
     failure_cut: bool | None = None
+    look: GateLook | None = None
 
 
 # ── the board ───────────────────────────────────────────────────────────────────────────────────
@@ -521,6 +535,8 @@ class InboxItem(ReadModel):
     decision: dict[str, Any] | None = None
     options: list[Option] | None = None
     accepted: dict[str, Any] | None = None
+    #: only of an item at a production gate
+    look: GateLook | None = None
 
 
 class InboxRead(ListRead):
@@ -758,7 +774,18 @@ class ProductSearchRead(ReadModel):
 
 class MetricsTotals(ReadModel):
     cost_usd: Number | None = None
+    #: input plus output, the board's; the cache is in neither
     tokens: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    #: null when no run said, never zero
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
+    #: `cache_read / (input + cache_read + cache_creation)` over the runs that said all three
+    cache_share: Number | None = None
+    cache_unmeasured_runs: int | None = None
+    #: the four counts added; null unless every run said what the cache did
+    all_tokens: int | None = None
     tasks: int | None = None
     avg_cost_per_task: Number | None = None
     avg_wall_s: Number | None = None
@@ -777,6 +804,11 @@ class MetricsRead(ReadModel):
     by_model: dict[str, Number] | None = None
     by_harness: dict[str, Number] | None = None
     by_role: dict[str, Number] | None = None
+    #: tokens and the cache's share under each day, model, harness and role
+    cache_by_day: dict[str, dict[str, Any]] | None = None
+    cache_by_model: dict[str, dict[str, Any]] | None = None
+    cache_by_harness: dict[str, dict[str, Any]] | None = None
+    cache_by_role: dict[str, dict[str, Any]] | None = None
     tasks: list[dict[str, Any]] | None = None
     totals: MetricsTotals | None = None
     autonomy: dict[str, Any] | None = None

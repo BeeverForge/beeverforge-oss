@@ -272,3 +272,200 @@ def test_a_leftover_that_will_not_go_parks_the_job_with_the_sentence(git_bed, tm
     _says_the_remedy(held[0])
     assert "resume" in held[0]
     assert len(waits) == 1
+
+
+# ── a removal the daemon is still doing ─────────────────────────────────────────────────────────
+
+_TIMES_OUT = None
+_ID = "3f2a" * 16
+
+
+class _Going(_Daemon):
+    """The first `slow` tries of `docker rm -f` time out; the next is answered `answer`. Every later
+    one is a look: after `looks` of them (None: never) it is answered `ends`, and until then with
+    `busy` where it is given (`_TIMES_OUT`: it does not finish within its bound), else `answer`."""
+
+    def __init__(self, answer: str, looks: int | None = 2, *, slow: int = 1,
+                 busy: str | None = "",
+                 ends: tuple[int, str] = (1, f"Error: No such container: {NAME}")) -> None:
+        super().__init__(leftover=True, slow=slow)
+        self.answer, self.looks, self.seen = answer, looks, 0
+        self.busy, self.ends = busy, ends
+        self.ids: list[tuple[int, str] | None] = []  # what `inspect` answers first; then the id
+
+    def __call__(self, args, timeout=120, env=None):
+        if args[:3] == ["docker", "container", "inspect"]:
+            self.calls.append(list(args))
+            said = self.ids.pop(0) if self.ids else (0, f"{_ID}\n")
+            if said is _TIMES_OUT:
+                raise subprocess.TimeoutExpired(args, timeout)
+            return said
+        if args[:3] == ["docker", "rm", "-f"] and self.rm_tries >= self.slow:
+            self.calls.append(list(args))
+            self.rm_tries += 1
+            if self.rm_tries == self.slow + 1:
+                return 1, self.answer
+            self.seen += 1
+            if self.looks is not None and self.seen > self.looks:
+                return self.ends
+            if self.busy is _TIMES_OUT:
+                raise subprocess.TimeoutExpired(args, timeout)
+            return 1, self.busy or self.answer
+        return super().__call__(args, timeout, env)
+
+
+_IN_PROGRESS = f"Error response from daemon: removal of container {NAME} is already in progress"
+
+
+def _ticking(box, waits):
+    now = [0.0]
+
+    def sleep(s):
+        waits.append(s)
+        now[0] += s
+
+    box.sleep = sleep
+    box.clock = lambda: now[0]
+
+
+@pytest.mark.parametrize("slow", [0, 1], ids=["at-the-first-removal", "at-the-second"])
+@pytest.mark.parametrize("busy", [
+    "", "Cannot connect to the Docker daemon", _TIMES_OUT,
+    "dial unix /var/run/docker.sock: connect: no such file or directory",
+], ids=["it-is-there", "the-daemon-cannot-say", "the-daemon-does-not-answer", "its-socket-is-gone"])
+def test_a_removal_still_in_progress_is_waited_for_and_the_box_starts(monkeypatch, slow, busy):
+    daemon = _Going(_IN_PROGRESS, looks=2, slow=slow, busy=busy)
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    _start(box)
+
+    assert daemon.ran() and box._container == NAME
+    assert daemon.seen == 3, daemon.seen
+
+
+def _removed(daemon) -> list[str]:
+    return [c[-1] for c in daemon.calls if c[:3] == ["docker", "rm", "-f"]]
+
+
+def test_the_removals_that_are_repeated_name_the_box_by_its_id(monkeypatch):
+    """The name is free once the box is gone, and the card may be started again under it while this
+    loop still runs: a repeat by name would remove that box."""
+    daemon = _Going(_IN_PROGRESS, looks=2, slow=0)
+    waits: list[float] = []
+    monkeypatch.setattr(box_mod, "_host", daemon)
+
+    assert box_mod.remove_the_box(NAME, sleep=waits.append, at_start=False)[0] == 0
+
+    assert _removed(daemon) == [NAME, _ID, _ID, _ID], daemon.calls
+
+
+@pytest.mark.parametrize("unread", [_TIMES_OUT, (1, "Cannot connect to the Docker daemon")],
+                         ids=["after-a-timeout", "after-an-error"])
+def test_an_id_read_late_is_not_removed_it_may_be_a_new_box_under_the_name(monkeypatch, unread):
+    """The id could not be read when the daemon said the removal was in progress. Ten seconds later
+    the name may hold the box the card was started again in, so the name is only looked at."""
+    daemon = _Going(_IN_PROGRESS, looks=None, slow=0)
+    daemon.ids = [unread, (0, f"{'9c1d' * 16}\n"),
+                  (1, f"Error response from daemon: No such container: {NAME}")]
+    monkeypatch.setattr(box_mod, "_host", daemon)
+    now: list[float] = []
+
+    assert box_mod.remove_the_box(NAME, sleep=now.append, clock=lambda: sum(now),
+                                  at_start=False)[0] == 0
+
+    assert _removed(daemon) == [NAME], daemon.calls
+
+
+def test_a_box_gone_before_its_id_was_read_is_not_removed_by_name_again(monkeypatch):
+    daemon = _Going(_IN_PROGRESS, looks=None, slow=0)
+    daemon.ids = [_TIMES_OUT, (1, f"Error response from daemon: No such container: {NAME}")]
+    monkeypatch.setattr(box_mod, "_host", daemon)
+    now: list[float] = []
+
+    assert box_mod.remove_the_box(NAME, sleep=now.append, clock=lambda: sum(now),
+                                  at_start=True)[0] == 0
+
+    assert _removed(daemon) == [NAME], daemon.calls
+
+
+def test_a_daemon_that_never_says_the_id_is_refused_when_the_limit_passes(monkeypatch):
+    daemon = _Going(_IN_PROGRESS, looks=None)
+    daemon.ids = [_TIMES_OUT] * 200
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    with pytest.raises(DaemonTimedOut, match="did not finish removing"):
+        _start(box)
+
+    assert not daemon.ran() and sum(waits) >= box_mod.REMOVE_PROGRESS_LIMIT
+
+
+def test_a_refusal_quotes_what_else_the_daemon_said_while_it_was_waited_for(monkeypatch, caplog):
+    daemon = _Going(_IN_PROGRESS, looks=None, slow=0,
+                    busy="Error response from daemon: unable to remove filesystem:\ndevice busy")
+    monkeypatch.setattr(box_mod, "_host", daemon)
+    now: list[float] = []
+
+    with pytest.raises(DaemonTimedOut) as refused:
+        box_mod.remove_the_box(NAME, sleep=now.append, clock=lambda: sum(now), at_start=False)
+
+    said = str(refused.value)
+    assert "unable to remove filesystem" in said and "\n" not in said, said
+    assert f"`docker rm -f {NAME}`" in said and "unable to remove filesystem" in caplog.text
+    assert caplog.text.count("the daemon last said") == 1, "said once, not at every look"
+
+
+def test_a_removal_the_daemon_gave_up_on_is_made_again_and_the_box_starts(monkeypatch):
+    daemon = _Going(_IN_PROGRESS, looks=1, ends=(0, NAME))
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    _start(box)
+
+    assert daemon.ran() and daemon.seen == 2, daemon.seen
+
+
+def test_a_removal_still_in_progress_when_the_limit_passes_refuses_without_docker_run(monkeypatch):
+    daemon = _Going(_IN_PROGRESS, looks=None)
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    with pytest.raises(DaemonTimedOut) as refused:
+        _start(box)
+
+    said = str(refused.value)
+    assert NAME in said and f"`docker rm -f {NAME}`" in said and "\n" not in said, said
+    assert not daemon.ran(), "docker run was made on a name that is taken"
+    assert sum(waits) >= box_mod.REMOVE_PROGRESS_LIMIT
+
+
+def test_a_container_already_gone_at_the_second_removal_is_a_removal_that_succeeded(monkeypatch):
+    daemon = _Going(f"Error response from daemon: No such container: {NAME}")
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    assert box.remove_a_leftover("beeverforge/12") is True
+    assert daemon.rm_tries == 2 and daemon.seen == 0, (daemon.rm_tries, daemon.seen)
+
+
+@pytest.mark.parametrize("looks", [2, None], ids=["it-goes", "it-stays"])
+def test_the_jobs_own_box_still_being_removed_is_waited_for_and_its_clone_goes(monkeypatch, tmp_path,
+                                                                               looks):
+    daemon = _Going(_IN_PROGRESS, looks=looks, slow=0)
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    box._container, box._host_clone = NAME, clone
+
+    if looks is None:
+        with pytest.raises(DaemonTimedOut) as left:
+            box.cleanup(workspace=None)
+        assert f"`docker rm -f {NAME}`" in str(left.value), left.value
+        assert "still on the host" in str(left.value), left.value
+        assert sum(waits) >= box_mod.REMOVE_PROGRESS_LIMIT
+    else:
+        box.cleanup(workspace=None)
+        assert daemon.seen == 3, daemon.seen
+    assert not clone.exists() and box._container is None

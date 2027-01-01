@@ -254,31 +254,46 @@ class Follower:
 
     async def _floor_and_jobs(self, engine) -> None:
         feed = event_feed.feed()
+        claimed, answer = self._claim("floor"), None
         try:
-            self._floor = await read_floor()
-            self._only_source("floor", self._floor)
+            self._floor = answer = await read_floor()
             for frame in self._floor:
                 feed.publish_floor(frame, shared=True)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — the next tick reads again
             log.warning("the event stream could not read the floor (%s)", str(exc)[:200])
+        finally:
+            if claimed and not answer:
+                self._give_back("floor")
+        claimed, answer = self._claim("jobs"), None
         try:
-            self._jobs = await read_jobs(engine)
-            self._only_source("jobs", self._jobs)
+            self._jobs = answer = await read_jobs(engine)
             if self._jobs is not None:
                 feed.publish_temporal(self._jobs, shared=True)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
             log.warning("the event stream could not read the jobs (%s)", str(exc)[:200])
+        finally:
+            if claimed and not answer:
+                self._give_back("jobs")
 
-    def _only_source(self, source: str, answer) -> None:
-        # never for a follower that was left while it read: nobody would end it
-        if (answer and source not in self._reading
-                and self._task is asyncio.current_task()):
-            self._reading.add(source)
-            event_feed.feed().reading(source, 1)
+    def _claim(self, source: str) -> bool:
+        """Be the journal's only source of `source` from BEFORE the read, so what another stream
+        read later is not kept ahead of this older answer. Whether this call began it."""
+        # never for a follower that was left: nobody would end it
+        if source in self._reading or self._task is not asyncio.current_task():
+            return False
+        self._reading.add(source)
+        event_feed.feed().reading(source, 1)
+        return True
+
+    def _give_back(self, source: str) -> None:
+        """A first read that answered nothing leaves the other streams to tell `source`."""
+        if source in self._reading and self._task is asyncio.current_task():
+            self._reading.discard(source)
+            event_feed.feed().reading(source, -1)
 
     async def _logs(self, before: set) -> set:
         """Read the running jobs' and the named cards' journals. A job that stopped running since
@@ -312,8 +327,18 @@ class Follower:
         # one listing per person, however many of their pages are open
         people = {(a.id, a.conversation, a.scopes): a for a, _card in self._readers.values() if a}
         for actor in people.values():
-            for project, product, conversation in await conversations_of(actor):
-                wanted[(project, product, conversation, actor.conversation or "")] = actor
+            own = actor.conversation or ""
+            try:
+                listed = await conversations_of(actor)
+            except Exception as exc:  # noqa: BLE001 — one person's listing costs no other theirs
+                log.warning("the event stream could not list %s's conversations (%s)", actor.id,
+                            str(exc)[:200])
+                # what is followed for them stays so until a listing answers
+                wanted.update({key: actor for key, sub in self._chats.items()
+                               if (sub.person, sub.own) == (actor.id, own)})
+                continue
+            for project, product, conversation in listed:
+                wanted[(project, product, conversation, own)] = actor
         hub, feed = product_chat.hub(), event_feed.feed()
         for key in set(self._chats) - set(wanted):
             hub.unsubscribe(self._chats.pop(key))
@@ -337,11 +362,13 @@ class Follower:
 
     async def _subscribe(self, hub, sub, since: int | None) -> None:
         """Follow one conversation from `since` on. A SOCKET THAT ALREADY FOLLOWS IT has its
-        reader past what was said while nobody read this stream, so that is read here and told
-        first; what the reader hands on meanwhile waits in the queue, and is told once."""
+        reader past what was said while nobody read this stream, or about to skip it when it has
+        not read yet, so that is read here and told first; what the reader hands on meanwhile
+        waits in the queue, and is told once."""
+        followed = hub.followed(sub.product, sub.conversation)
         already = hub.cursor(sub.product, sub.conversation)
         await hub.subscribe(sub, since=since)
-        if since is None or already is None or already <= since:
+        if since is None or not followed or (already is not None and already <= since):
             return
         for entry in await hub.said_since(sub.product, sub.conversation, since):
             for frame in product_chat.frames_of(entry, sub):

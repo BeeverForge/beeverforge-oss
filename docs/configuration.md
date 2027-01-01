@@ -401,7 +401,8 @@ environments: {}          # map of name → target; e.g. {staging: {...}, prod: 
 # fix attempts before the card is handed to a human. Default 5; 0 disables. The cost ceiling and
 # the effort budget end the repairs earlier. A gate that only reached its time names no failure to
 # fix, so when every red gate did, the card stops at once and says which setting gives it more
-# (`timeouts.gate_minutes`, or the gate's own `timeout_minutes`).
+# (`timeouts.gate_minutes`, or the gate's own `timeout_minutes`). After a repair that finishes and
+# changes nothing on the branch the gates run once more; still red, no further repair is made.
 repair_max_attempts: 5
 
 # Bounded review-repair (ADR-0006). A criterion the review reads as not met earns this many
@@ -456,6 +457,20 @@ post_merge_deploy:
 > (`test_inventory`, its own or the one its stack's preset ships) and a test is named for a criterion, the command runs at the end of every run, a resumed one included,
 > also when the tests could not be counted at the start. If it cannot be read there, no named test
 > counts as run and the merge stays with a person.
+>
+> **The start asks what the end will ask of a named test.** Before a card takes the lane, the test
+> the card or the verified plan names for a criterion is held to the end's own rule: a file of a
+> kind no declared gate runs is refused there. A test the card names is the card's to correct, also
+> with the door in `shadow`; one only the plan names is the operators', and holds nothing in
+> `shadow`. What needs the list of `test_inventory` is asked in the run, once `setup:` has run and
+> before the builder: a test already in the tree that the list leaves out, while it names other
+> files of its kind. A test the card names then stops the card. One only the plan names ends the job
+> as a start refused: nothing is built, the lane is free, the card goes back to the backlog, the
+> operators are told, and the same text on the same commits is not started again. Nothing is held
+> for a test still to be written, for a list that names no file of its kind or a project with no
+> list, for a card a product admin started as it is, or where the run may change the answer: the
+> plan creates or changes the test's file, or the plan or the card changes the project's manifest or
+> a file the `test_inventory` command names.
 >
 > **A re-review a person asks for reads the list of tests again.** Where the project declares
 > `test_inventory`, asking for a review at the merge gate runs `setup:` and then `test_inventory` on
@@ -2119,7 +2134,20 @@ to match. Confirm?"* The yes corrects the card first, then sends one more pass o
   review on one change — two of the factory's and two of the person's. It is the operator's, never the manifest's, because it bounds what the factory spends. A
   job keeps the budget it started with. Past it, nothing is refused bare: the requester is told a
   person decides now — the change goes in as it is, or is discarded and the card waits to be
-  started again — and the floor's gate says the same and stops offering **Adjust**.
+  started again, or somebody who administers the product grants one more pass — and the floor's
+  gate says the same and stops offering **Adjust**.
+- **One more pass, for one card.** A person who administers the product (`product.admins`; not the
+  requester, and not a deployment `admin`) may give a card waiting at its merge gate with no pass
+  left ONE more:
+  `beeverforge act product_grant_pass -P project=<p> -P number=<n> -P reason="…"`, or
+  `POST /api/act/product_grant_pass`. The reason is required, at most 300 characters, and is
+  written on the card whole with who granted it and when; the action's audit line records the same
+  call, with the reason as its length and digest. The pass is then asked for as usual (**Adjust** or
+  the review comments), on the same pull request; the grant runs nothing by itself. A card never
+  has more passes than the ceiling of `adjust_passes` (10), its grants included. Nothing is granted
+  while a pass is running, while one is still left, at a stop that is not the merge gate, or at the
+  last gate, after the change merged: a grant not used by then is gone. A job started before this
+  could be heard refuses it.
 - **The first pass may be the Tech Lead's.** When the review finds a criterion not met and says one
   more pass can settle it (a missing test, a missing row, a statement the change does not meet), the
   Tech Lead sends that pass itself, once, before the merge is put to a person, and the card says so.
