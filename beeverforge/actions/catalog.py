@@ -6896,6 +6896,12 @@ async def _product_document_delete(*, project: str, by: Actor, id: str = "",  # 
                 used_by=one["used_by"], deleted=True)
 
 
+def _said_draft(value: object) -> bool:
+    """Whether a call is of the caller's unsent file alone — read once, by the admission and by the
+    row, so a call admitted as a draft's can never reach a file already sent."""
+    return str(value).strip().lower() in ("1", "true", "yes")
+
+
 async def _product_discard_attachment(*, project: str, by: Actor, attachment: str,
                                       room: object = False, session: str = "",
                                       draft: object = False) -> Outcome:
@@ -6906,11 +6912,13 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
     names it, and what the role already said of it stays; a file already filed stays the
     product's.
 
-    YOURS IN YOUR OWN CONVERSATION; IN THE ROOM, AN ADMIN'S. The room is everybody's, so a file in
-    it is taken out only by a product admin, as filing one would be. The need follows the
-    conversation the row RESOLVES to (`product/conversation.py::is_room`), not the `room`
-    parameter: a caller with no conversation of its own reaches the project's room whatever it
-    passed, and needs a product admin there like anybody else.
+    YOURS IN YOUR OWN CONVERSATION; SENT IN THE ROOM, AN ADMIN'S. The room is everybody's, so a
+    file sent in it is taken out only by a product admin, as filing one would be. What you attached
+    and have not sent is nobody's but yours: said (`draft`), taking it back needs what attaching it
+    needed. The need follows the conversation the row RESOLVES to
+    (`product/conversation.py::is_room`), not the `room` parameter: a caller with no conversation
+    of its own reaches the project's room whatever it passed, and needs a product admin there like
+    anybody else.
 
     ONE ID, TWO FILES. A file's id is its bytes' digest, so the file a person attached and did
     not send and one already sent with the same bytes answer to the same id; with no draft left
@@ -6939,7 +6947,7 @@ async def _product_discard_attachment(*, project: str, by: Actor, attachment: st
         await asyncio.to_thread(files.drop_draft, product_key(proj), conversation=conversation,
                                 ident=mine.id, owner=mine.owner)
         return done(f"{mine.name} was discarded from this conversation.", discarded=mine.id)
-    if str(draft).strip().lower() in ("1", "true", "yes"):
+    if _said_draft(draft):
         return refused(NOT_FOUND, "no file of yours is waiting to be sent here under that id — "
                                   "nothing was touched.")
     if is_room(conversation) and not _a_product_admin(proj, by):
@@ -18657,6 +18665,7 @@ CATALOG: dict[str, ActionSpec] = {
                              "already sent is never touched, whatever the id names"},
             needs_admin=False,
             per_param="room",
+            draft_param="draft",
         ),
         ActionSpec(
             name="product_requirement",
@@ -19886,7 +19895,8 @@ async def admission_context(found: ActionSpec, params: dict, by: Actor) -> dict 
             log.info("could not resolve the conversation for %s (%s) — the row answers alone",
                      found.name, type(exc).__name__)
             conversation = ""
-        return {"conversation": conversation}
+        own_draft = bool(found.draft_param) and _said_draft(params.get(found.draft_param, ""))
+        return {"conversation": conversation, "own_draft": own_draft}
     if not found.per_card:
         return None
     ref = (params.get("issue") or params.get("number") or params.get("card") or "")

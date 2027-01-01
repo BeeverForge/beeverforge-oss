@@ -378,7 +378,8 @@ def may(subject: Subject, *, action=None, project=None, scope: str | None = None
             if conversation:
                 from beeverforge.product.conversation import is_room
 
-                if is_room(conversation):
+                # the caller's own unsent draft needs the row's role, in the room too
+                if is_room(conversation) and not on.get("own_draft"):
                     if owner:
                         return Decision(True)
                     return Decision(

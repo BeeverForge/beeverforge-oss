@@ -8,7 +8,8 @@ here goes through `POST /api/act/product_discard_attachment`, so the door's admi
   2. a browser nobody identified does the same in its own, and another browser cannot;
   3. an erased or expired draft leaves no file of its own, and an erase beside an attach of the
      same file never leaves bytes without a description;
-  4. in the project's room the removal is still a product owner's (pinned as it is today).
+  4. in the project's room a person takes back their own draft and no other, and a removal that
+     does not say it is of a draft is still a product owner's.
 """
 from __future__ import annotations
 
@@ -239,7 +240,7 @@ async def test_an_erase_that_waits_for_another_files_write_leaves_the_door_free(
 
 
 @pytest.mark.parametrize("shape", ["signed in", "nobody identified"])
-def test_in_the_room_taking_back_a_draft_is_still_a_product_owners(request, shape):
+def test_in_the_room_a_person_takes_back_their_own_draft(request, shape):
     if shape == "signed in":
         project, client, who = request.getfixturevalue("lark"), _client(), MARIA
     else:
@@ -248,8 +249,24 @@ def test_in_the_room_taking_back_a_draft_is_still_a_product_owners(request, shap
     data = b"%PDF in the room, not sent"
     ident = _attach(client, project.name, data, "room=1", who)
 
-    got = _remove(client, project.name, ident, who, room="1")
-
-    assert got.status_code == 403, got.text
-    assert "product-owner" in got.json()["message"]
+    refused = _remove(client, project.name, ident, who, room="1")
+    assert refused.status_code == 403, refused.text
+    assert "product-owner" in refused.json()["message"]
     assert data in _kept(project).values()
+
+    got = _remove(client, project.name, ident, who, room="1", draft="1")
+
+    assert got.status_code == 200 and got.json()["data"]["discarded"] == ident, got.text
+    _nothing_of(project, ident, data)
+
+
+def test_another_browser_nobody_identified_cannot_take_back_a_draft_in_the_room(osprey):
+    first = _client({"beeverforge_visitor": "firstbrowser01"})
+    second = _client({"beeverforge_visitor": "secondbrowser02"})
+    data = b"%PDF in the room, not sent"
+    ident = _attach(first, "osprey", data, "room=1")
+
+    got = _remove(second, "osprey", ident, room="1", draft="1")
+
+    assert got.status_code == 404, got.text
+    assert data in _kept(osprey).values()

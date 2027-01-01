@@ -171,6 +171,11 @@ deployment grants roles; it cannot invent one, for the same reason it cannot inv
   such a caller discard from the room; that is a defect on `main`, fixed outside this record, and
   the parity test takes the fixed behaviour.) The parity test reads the four cases from the code,
   so a row added later falls into one of them without anybody editing this table.
+
+  **Amended 2027-01-01 — a draft taken back.** A file attached in a conversation and not yet sent is
+  its author's draft: nobody else sees it and no role is handed it. Taking back one's own draft
+  needs what attaching it needed, in the room as in a private conversation. Nobody takes back another
+  person's draft. A file already sent in the room is still taken out only by a `product-owner`.
 - **Vouched, as today.** A row that vouches answers yes, on any card, to a subject that holds
   `operator` and may enter `product`: an `admin`, or an `operator` who is also a `requester` — a
   subject in both a floor group and a product group (`api/app.py::_scopes_of`). A vouched subject

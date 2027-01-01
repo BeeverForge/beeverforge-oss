@@ -6068,13 +6068,16 @@ async def _may_question(project: str, token: str, actor, scopes) -> tuple[dict |
     503: {"model": read_models.NoSuchProjectRead,
           "description": "A grant source, the board or the waiting questions could not be read."}})
 async def what_a_caller_may_do(request: Request, project: str = "", card: str = "",
-                               room: str = "", question: str = "") -> object:
-    """`GET /api/v1/may?project=<p>[&card=<ref>][&room=1][&question=<token>]` — what this caller may
-    do, from the one admission function `perform` asks.
+                               room: str = "", draft: str = "",
+                               question: str = "") -> object:
+    """`GET /api/v1/may?project=<p>[&card=<ref>][&room=1][&draft=1][&question=<token>]` — what this
+    caller may do, from the one admission function `perform` asks.
 
     `room` is the parameter of the rows that answer by it (`per_param`): with it they answer for the
-    project's room. `question` is the `token` of a waiting question: the answer then carries
-    `question`, what that answer is admitted as, decided as the answer's route decides it.
+    project's room. With `draft` too, `product_discard_attachment` answers for taking back a file
+    the caller attached there and has not sent. `question` is the `token` of a waiting question: the
+    answer then carries `question`, what that answer is admitted as, decided as the answer's route
+    decides it.
 
     `roles` names every role the caller holds on that project, from every grant source; `actions`
     maps every catalogued row to its decision, the reason and the policy's own sentence. Without
@@ -6122,7 +6125,8 @@ async def what_a_caller_may_do(request: Request, project: str = "", card: str = 
     by_room = actions.CATALOG.get("product_discard_attachment")
     if proj is not None and has_product and by_room is not None:
         # the conversation `perform` would hand the admission of the row that answers by `room`
-        on = await actions._call_context(by_room, {"project": proj.name, "room": room}, actor)
+        on = await actions._call_context(
+            by_room, {"project": proj.name, "room": room, "draft": draft}, actor)
     card_out: str | None = None
     if proj is not None and card:
         ref, bad = _may_card_reference(card, has_product=has_product)
