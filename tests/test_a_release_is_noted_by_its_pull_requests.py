@@ -679,3 +679,103 @@ def test_the_types_and_the_label_are_the_ones_the_documents_teach():
     setup = page[page.index("## One-time setup"):page.index("## The release tracking issue")]
     for text in (contributing, section, setup):
         assert f"`{LABEL}`" in text, "a document names a label the check does not read"
+
+
+# ── a fragment named by its card's key (BOSS-150) ───────────────────────────────────────────────
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=repo,
+        check=True, capture_output=True, text=True, timeout=60)
+    return done.stdout
+
+
+def _squash_merge(repo: Path, branch: str, number: int) -> None:
+    """What GitHub's squash merge leaves on main: one commit, its subject ending with `(#n)`."""
+    _git(repo, "merge", "-q", "--squash", branch)
+    _git(repo, "commit", "-q", "-m", f"A change ({'#'}{number})")
+
+
+def _two_cards(tree: Path) -> None:
+    _git(tree, "init", "-q", "-b", "main")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "the base")
+    for key, number in (("BOSS-115", 1794), ("BOSS-129", 1792)):
+        _git(tree, "switch", "-q", "-c", key.lower(), "main")
+        _fragment(tree, f"{key}.fix.md", f"The line of the card {key.lower()} is this one.")
+        _git(tree, "add", "-A")
+        _git(tree, "commit", "-q", "-m", key)
+        _git(tree, "switch", "-q", "main")
+        _squash_merge(tree, key.lower(), number)
+
+
+def test_a_fragment_named_by_its_card_key_reads_the_number_of_the_pull_request_that_merged_it(tree):
+    """Two cards add a fragment of the same type, and merge one after the other with no conflict:
+    the notes name each by its pull request's number and never print the key."""
+    (tree / "changes" / ".gitkeep").write_text("")
+    _two_cards(tree)
+
+    assert _git(tree, "log", "--oneline").count("\n") == 3, "a merge did not go in"
+    assert not _git(tree, "status", "--porcelain").strip()
+    done = _run(tree, "preview", "0.7.0")
+
+    assert done.returncode == 0, done.stderr
+    assert "- The line of the card boss-115 is this one (#1794)." in done.stdout, done.stdout
+    assert "- The line of the card boss-129 is this one (#1792)." in done.stdout, done.stdout
+    assert done.stdout.index("#1792") < done.stdout.index("#1794"), "not in the pull requests' order"
+    assert "BOSS-" not in done.stdout
+
+
+def test_the_assembly_gives_a_key_fragment_the_number_of_its_pull_request(tree):
+    _two_cards(tree)
+
+    done = _run(tree, "assemble", "0.7.0", "--date", "2026-10-21")
+
+    assert done.returncode == 0, done.stderr
+    written = (tree / "CHANGELOG.md").read_text()
+    assert "- The line of the card boss-129 is this one (#1792)." in written and "(#1794)" in written
+    assert "BOSS-" not in written
+
+
+def test_a_key_fragment_whose_pull_request_cannot_be_read_is_refused_by_name(tree):
+    _fragment(tree, "BOSS-7.fix.md", "Not merged anywhere.")
+
+    done = _run(tree, "assemble", "0.7.0", "--date", "2026-10-21")
+
+    assert done.returncode == 1, done.stdout
+    assert "changes/BOSS-7.fix.md" in done.stderr and "pull request" in done.stderr, done.stderr
+
+
+def test_the_check_accepts_a_key_fragment_before_its_pull_request_exists(tree):
+    _fragment(tree, "BOSS-150.fix.md", "A line.")
+
+    done = _check(tree, [("A", "changes/BOSS-150.fix.md")])
+
+    assert done.returncode == 0, done.stderr
+
+
+def _check_pull(tree: Path, name: str, number: int, closes: list[int]):
+    listing = f"A\tchanges/{name}\n"
+    return _run(tree, "check", "--labels", "[]", "--pull", str(number), "--closes",
+                json.dumps(closes), stdin=listing)
+
+
+@pytest.mark.parametrize("name, closes, passes", [
+    ("1800.fix.md", [], True),            # the pull request's own number
+    ("531.fix.md", [531], True),          # an issue it closes
+    ("BOSS-150.fix.md", [], True),        # a card's key
+    ("1787.fix.md", [], False),           # another pull request's number
+    ("1787.fix.md", [531], False),
+])
+def test_the_check_refuses_a_number_that_is_neither_an_issue_it_closes_nor_its_own(
+        tree, name, closes, passes):
+    _fragment(tree, name, "A line.")
+
+    done = _check_pull(tree, name, 1800, closes)
+
+    assert (done.returncode == 0) is passes, done.stderr
+    if not passes:
+        assert f"changes/{name}" in done.stderr
+        assert "changes/1800.fix.md" in done.stderr, "it does not say which name to use"
+        assert "changes/<key>.fix.md" in done.stderr, done.stderr

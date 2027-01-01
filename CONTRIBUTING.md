@@ -283,8 +283,14 @@ release page; nobody rewrites them later. For example, `changes/531.fix.md`:
 **A release candidate's page installs the candidate.** It printed the one-line install, which installs the latest final release, so its testers installed the previous version.
 ```
 
-- `<issue>` is the issue the pull request closes, or the pull request's own number when it closes
-  none.
+- `<issue>` is the issue the pull request closes. When it closes none: a builder that works from a
+  card whose key is not a number of this forge (`BOSS-115`) names the file by that key,
+  `changes/BOSS-115.fix.md`, which it knows before the pull request exists and which no other pull
+  request uses. The release notes give that line the number of the pull request that merged it, and
+  never print the key. A person who opens the pull request first may use its own number. **Never
+  guess the number of a pull request that does not exist yet**: another takes it first, and the two
+  conflict. The check `release-note` refuses a number that is neither an issue the pull request
+  closes nor its own, and says which name to use.
 - `<type>` is where a reader looks for it: `highlight`, `behaviour` (new or changed behaviour),
   `fix`, `security`, `upgrade` (what an existing installation must do or will notice) or
   `limitation` (what does not work yet, and the workaround).

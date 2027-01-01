@@ -59,7 +59,7 @@ can see where the release stands and pick it up from there.
 | **floating tag** | An image tag that moves to each new final release: `:x.y` (the line) and `:x`. A candidate moves neither. `:latest` is no longer published: it stays on v0.4.2's images for ever, so pin a version instead. |
 | **release branch** | `release/x.y`, cut only for a hotfix that cannot ship from `main`, or for a fix to a line `main` no longer carries. |
 | **backport** | Copying a fix merged on `main` to a release branch, with `git cherry-pick -x`, in a pull request of its own. |
-| **fragment** | A file a pull request adds, `changes/<issue>.<type>.md`, holding the line the release notes will read for it. At a final release the fragments are assembled into `CHANGELOG.md` and the release page, and removed. |
+| **fragment** | A file a pull request adds, `changes/<issue>.<type>.md` (or `changes/<card key>.<type>.md`, such as `changes/BOSS-115.fix.md`, for a pull request that closes no numbered issue: the notes number it by the pull request that merged it), holding the line the release notes will read for it. At a final release the fragments are assembled into `CHANGELOG.md` and the release page, and removed. |
 | **the go** | The release manager's explicit approval of one step that cannot be undone. A go covers that step only. |
 | **tracking issue** | The issue `Release x.y.z`: the checklist at the end of this page, with the result of every step. |
 | **ruleset** | A GitHub rule on branches or tags (`release/*`, `v*`) that enforces what this page says, whoever runs it. |

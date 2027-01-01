@@ -20,7 +20,11 @@ pull request, as a FRAGMENT, and reviewed with its code; the release only assemb
 A FRAGMENT is a file `changes/<ref>.<type>.md`:
 
   <ref>   the issue the pull request closes, or the pull request itself when it closes none; a
-          security fix uses its advisory's id (`GHSA-xxxx-xxxx-xxxx`)
+          security fix uses its advisory's id (`GHSA-xxxx-xxxx-xxxx`). A pull request that closes
+          no numbered issue, and whose number its builder cannot know before it exists, uses its
+          card's KEY (`BOSS-115`): two pull requests never name a file alike, so they merge
+          without a conflict, and the assembly gives the line the number of the pull request that
+          added the file, read from the history of `main`; the key itself is never printed
   <type>  the group of the notes a reader looks in, one of `TYPES` below
   text    the line, in Markdown, as somebody installing the release should read it, WITHOUT its
           number: the assembly adds `(#<ref>)` from the file name, so it cannot be wrong, and
@@ -77,6 +81,7 @@ import datetime
 import difflib
 import json
 import re
+import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
@@ -111,11 +116,15 @@ REGISTER = Path("beeverforge/deprecations.py")
 #: `Removal`'s fields, in the order its positional arguments fill them.
 _REMOVAL_FIELDS = ("key", "removed_in", "what", "said", "paths")
 
-_NAME = re.compile(r"^(?P<ref>[0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})"
+_NAME = re.compile(r"^(?P<ref>[0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"
+                   r"|[A-Z][A-Z0-9]*-[0-9]+)"
                    r"\.(?P<type>[a-z]+)\.md$")
 _FINAL = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _EXAMPLE = "changes/<issue>.<type>.md"
+_KEY = re.compile(r"^[A-Z][A-Z0-9]*-[0-9]+$")
+#: How a squash merge ends its subject: the pull request's number.
+_SQUASHED = re.compile(r"\(#([0-9]+)\)$")
 _TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
 _SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
@@ -134,15 +143,35 @@ class Fragment:
     ref: str
     type: str
     text: str
+    #: the pull request that added a fragment named by a card's key; None until it is read
+    pull: int | None = None
 
     @property
     def reference(self) -> str:
+        if _KEY.match(self.ref):
+            return f"#{self.pull}" if self.pull is not None else self.ref
         return f"#{self.ref}" if self.ref.isdigit() else self.ref
 
     @property
     def order(self) -> tuple[int, int, str]:
         # NUMERICALLY: as text, #10 would come before #9
+        if _KEY.match(self.ref):
+            return (0, self.pull or 0, self.ref)
         return (0, int(self.ref), "") if self.ref.isdigit() else (1, 0, self.ref)
+
+
+def pull_of(path: Path) -> int | None:
+    """The number of the pull request that added `path`, from the history as it stands: the
+    subject of the commit that added it ends with `(#n)` when a squash merge put it on `main`.
+    None when the file is not in a history, or that commit is no such merge."""
+    try:
+        done = subprocess.run(["git", "log", "--diff-filter=A", "--format=%s", "--", str(path)],
+                              capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    subjects = done.stdout.splitlines() if done.returncode == 0 else []
+    found = _SQUASHED.search(subjects[-1].strip()) if subjects else None
+    return int(found[1]) if found else None
 
 
 def _wrapped_line(text: str) -> int | None:
@@ -177,8 +206,13 @@ def _ends_with_its_reference(text: str, reference: str) -> bool:
     return any(closing.search(line) for line in (text.splitlines()[0].rstrip(), text.rstrip()))
 
 
-def read_fragments() -> tuple[list[Fragment], list[str]]:
-    """Every fragment in `changes/`, and a sentence for each file there that is not one."""
+def read_fragments(resolve: bool = True, strict: bool = True) -> tuple[list[Fragment], list[str]]:
+    """Every fragment in `changes/`, and a sentence for each file there that is not one.
+
+    `resolve` gives a fragment named by a card's key the number of the pull request that added it
+    (`pull_of`). `check` does not: its pull request is not merged yet, and a key needs none.
+    A key whose pull request cannot be read is a problem when `strict` (the assembly); otherwise
+    the line keeps its key, as a preview of a change not merged yet shows it."""
     fragments: list[Fragment] = []
     problems: list[str] = []
     if not FRAGMENTS.is_dir():
@@ -207,7 +241,16 @@ def read_fragments() -> tuple[list[Fragment], list[str]]:
                             f"new line is a `- ` sub-item, a blank line or a code fence")
             continue
         fragment = Fragment(path, named["ref"], named["type"], text)
-        if _ends_with_its_reference(text, fragment.reference):
+        if resolve and _KEY.match(fragment.ref):
+            pull = pull_of(path)
+            if pull is None and strict:
+                problems.append(f"{shown}: the pull request that added it cannot be read from the "
+                                f"history (a squash merge's subject ends with `(#<number>)`), so "
+                                f"the notes cannot number its line")
+                continue
+            fragment = Fragment(path, named["ref"], named["type"], text, pull)
+        if _ends_with_its_reference(text, fragment.reference) or (
+                _KEY.match(fragment.ref) and _ends_with_its_reference(text, fragment.ref)):
             problems.append(f"{shown}: the text ends with its own reference, "
                             f"`({fragment.reference})`; drop it, the assembly adds it from the "
                             f"file name")
@@ -381,8 +424,27 @@ def _declared_version() -> str | None:
     return tomllib.loads(PYPROJECT.read_text(encoding="utf-8")).get("project", {}).get("version")
 
 
-def check(labels: list[str], changed: str) -> int:
-    fragments, problems = read_fragments()
+def _foreign_numbers(changed: str, pull: int, closes: list[int]) -> list[str]:
+    """A sentence for each fragment this pull request ADDS that is named by a number which is
+    neither an issue it closes nor its own: another pull request's, guessed (BOSS-150)."""
+    problems = []
+    for status, _, path in (line.partition("\t") for line in changed.splitlines()):
+        named = _NAME.match(Path(path).name)
+        if status[:1] != "A" or not named or not path.startswith(f"{FRAGMENTS.as_posix()}/") \
+                or not named["ref"].isdigit() or int(named["ref"]) in (pull, *closes):
+            continue
+        problems.append(f"{path}: {named['ref']} is neither an issue this pull request closes nor "
+                        f"its own number ({pull}), so it belongs to another pull request. Name it "
+                        f"`changes/{pull}.{named['type']}.md`, or by the key of its card, "
+                        f"`changes/<key>.{named['type']}.md`, or by the issue it closes")
+    return problems
+
+
+def check(labels: list[str], changed: str, pull: int | None = None,
+          closes: list[int] | None = None) -> int:
+    fragments, problems = read_fragments(resolve=False)
+    if pull is not None:
+        problems += _foreign_numbers(changed, pull, closes or [])
 
     # ADDED OR EDITED, as `git diff --name-status --no-renames` spells them. A pull request that
     # only removes a fragment carries no line of its own.
@@ -425,8 +487,8 @@ def check(labels: list[str], changed: str) -> int:
     return 1
 
 
-def _usable_fragments() -> list[Fragment] | None:
-    fragments, problems = read_fragments()
+def _usable_fragments(strict: bool = True) -> list[Fragment] | None:
+    fragments, problems = read_fragments(strict=strict)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return None
@@ -442,7 +504,7 @@ def _readable_register() -> list[tuple[str, str]] | None:
 
 
 def preview(version: str) -> int:
-    fragments = _usable_fragments()
+    fragments = _usable_fragments(strict=False)
     still = _readable_register()
     if fragments is None or still is None:
         return 1
@@ -565,7 +627,7 @@ def page(tag: str) -> int:
 
     # A CANDIDATE: the fragments as they stand, so whoever tests it reads what changed. One that
     # is malformed is left out and named in the run, never a reason to fail it (see `page` above).
-    fragments, problems = read_fragments()
+    fragments, problems = read_fragments(strict=False)
     still, unreadable = still_read()
     for problem in [*problems, *([unreadable] if unreadable else [])]:
         print(f"::warning::{problem}", file=sys.stderr)
@@ -584,6 +646,11 @@ def main(argv: list[str]) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     checking = commands.add_parser("check", help="a fragment, or the label that exempts")
     checking.add_argument("--labels", default="[]", help="the pull request's labels, a JSON list")
+    checking.add_argument("--pull", type=int, default=None,
+                          help="the pull request's own number: a fragment it adds is named by an "
+                               "issue it closes, this number, or its card's key")
+    checking.add_argument("--closes", default="[]",
+                          help="the issues the pull request closes, a JSON list of numbers")
     commands.add_parser("preview", help="the notes the fragments make now; writes nothing") \
         .add_argument("version")
     assembling = commands.add_parser("assemble", help="write a final version's notes")
@@ -605,7 +672,13 @@ def main(argv: list[str]) -> int:
             print(f"--labels takes the pull request's labels as a JSON list, such as "
                   f"'[\"{LABEL}\"]', and was given {args.labels!r}", file=sys.stderr)
             return 2
-        return check([str(label) for label in labels or []], sys.stdin.read())
+        try:
+            closes = [int(number) for number in json.loads(args.closes or "[]") or []]
+        except (ValueError, TypeError):
+            print(f"--closes takes the issues the pull request closes as a JSON list of numbers, "
+                  f"and was given {args.closes!r}", file=sys.stderr)
+            return 2
+        return check([str(label) for label in labels or []], sys.stdin.read(), args.pull, closes)
     if args.command == "preview":
         return preview(args.version)
     if args.command == "assemble":
