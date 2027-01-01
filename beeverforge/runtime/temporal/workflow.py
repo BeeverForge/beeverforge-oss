@@ -682,6 +682,12 @@ _THE_UNSETTLED_PASS_WAITS_FOR_WHAT_FOLLOWS = "an-unsettled-pass-waits-for-what-f
 #: for a LATER pass a restart cuts to answer for without asking the forge.
 _A_PUSHED_HEAD_IS_RECORDED = "a-pushed-head-is-recorded-for-a-later-pass-to-answer-for"
 _THE_WAIT_MARKS_THE_CARD = "a-wait-for-main-marks-the-card-a-persons"
+#: The gate of a card that waits for the main line is shown before the watch first looks at that
+#: line, so a person can order the merge in between. The first look then marked the card a person's
+#: over an order that stood, where the same order given a moment later kept the merge: whoever
+#: ordered it was told a day on that the merge was theirs, and was not told that a pass took the
+#: order back. Asked only of a job in that case, so no other history records it (TMPRL1100).
+_AN_ORDER_BEFORE_THE_FIRST_LOOK_STANDS = "an-order-before-the-first-look-stands"
 _A_SILENT_FORGE_KEEPS_THE_WATCH = "a-forge-that-does-not-answer-keeps-the-watch"
 _A_LONG_WAIT_IS_TOLD = "a-wait-for-main-of-a-day-is-told-once"
 _A_RED_CHECK_OF_ITS_OWN_ENDS_THE_WAIT = "a-red-check-of-its-own-ends-the-wait-for-main"
@@ -6232,8 +6238,12 @@ class JobWorkflow:
             # FROM A WAIT'S FIRST LOOK THE JOB'S OWN STATE SAYS THE MERGE IS A PERSON'S, however
             # the wait began (the walk, a repair, a watch a day on): nothing arms, and nothing
             # merges on a review from before. With a read-commit merge only the new
-            # review's yes, of the commit it read, with nothing of the card's own red, arms it
-            result.auto_merge = False
+            # review's yes, of the commit it read, with nothing of the card's own red, arms it.
+            # A PERSON'S ORDER THAT CAME BEFORE THIS LOOK STANDS, as one that comes after it does:
+            # the order of the two must not decide what the card and its people are told
+            result.auto_merge = bool(
+                self._order_stands and result.auto_merge
+                and workflow.patched(_AN_ORDER_BEFORE_THE_FIRST_LOOK_STANDS))
             if not self._after_a_pass and (result.read_commit is None or self._was_corrected):
                 self._after_a_pass = (AFTER_THE_WAIT if result.read_commit is None
                                       else A_REPAIR_PASS)
