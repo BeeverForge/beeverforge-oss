@@ -179,7 +179,8 @@ from, and so does the publication's `meta`, with or without rows and on the `unr
 where the repository asked is known. It is the forge's host and the repository's path, as in
 `forge.example/owner/name`, with no scheme, user, token or query. A repository that is a directory
 on the deployment's machine is named by its path. A project with no context repository has no
-`source`, and neither does an address whose credential cannot be told apart from the rest. The
+`source`, and neither does an address whose credential cannot be told apart from the rest (a
+password typed without its scheme, a path with an `@` in it) or that cannot be parsed. The
 row's hash covers `source`: after a change of repository, and in the first round after upgrading
 from a release that did not publish it, every requirement is published again, and so is each
 removal published before.

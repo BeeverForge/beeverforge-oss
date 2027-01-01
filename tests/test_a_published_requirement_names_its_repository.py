@@ -184,6 +184,12 @@ def test_a_project_with_no_context_repository_is_given_no_source(world):
     ("https://user:t0/k@forge.example/acme/docs", ""),
     ("https://user:t0?k@forge.example/acme/docs", ""),
     ("https://user:t0#k@forge.example/acme/docs", ""),
+    # a password typed without its scheme is not a path, and an address git could not read is none
+    ("someone:t0k@forge.example/acme/docs.git", ""),
+    ("someone:t0k@forge.example:acme/docs.git", ""),
+    ("someone:t0@k@forge.example:acme/docs.git", ""),
+    ("/srv/cont@xt/docs.git", ""),
+    ("https://user:t0[k@forge.example/acme/docs", ""),
 ])
 def test_an_address_keeps_the_host_and_the_repository_and_nothing_secret(url, address):
     from beeverforge.adapters.forge.base import address_of
