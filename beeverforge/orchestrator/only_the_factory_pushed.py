@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from beeverforge.adapters.forge.base import CommitHand
+from beeverforge.contracts.bot import BotIdentity
 
 
 def _matches(name: str, email: str, ref_name: str, ref_email: str) -> bool:
@@ -89,3 +90,52 @@ def all_the_factorys(commits: Sequence[CommitHand], *, first_read: str,
             continue
         return False
     return True
+
+
+def newest_from_outside(commits: Sequence[CommitHand], *, head: str, read: str,
+                        known: Sequence[str], bot: BotIdentity,
+                        ours: str = "") -> CommitHand | bool | None:
+    """The newest commit of a pull request (`commits`, oldest first, among them its `head`) that is
+    not the factory's and came after the commit `read` by the review that stands. False when there
+    is none; None when it cannot be told. The head is asked by name: Azure Repos gives the commits
+    of one push no order.
+
+    `known` is what the factory left on the branch since that review, in order, with "" for each
+    time it moved the branch and the forge could not name the commit. As many commits as there are
+    of those may be the factory's own, so that many unexplained ones name nobody.
+
+    MEASURED AGAINST WHO THE FACTORY IS (`ours`, else `bot`), NEVER AGAINST THE COMMIT READ: a
+    review somebody asked for after a person's push read that person's commit.
+
+    `read` MAY BE GONE: a branch the factory put on a new base goes on from the commit it left
+    there. Gone with nothing of the factory's in its place, somebody amended, rebased or squashed
+    what was read, and only the head says who; a head that is the factory's own does not."""
+    shas = [c.sha for c in commits]
+    at = max((shas.index(s) for s in ([read] if read in shas else known) if s in shas), default=-1)
+    after = commits[at + 1:] if at >= 0 else [c for c in commits if c.sha == head]
+    factory = CommitHand(sha=read, author_name=bot.name, author_email=bot.email,
+                         committer_name=bot.name, committer_email=bot.email)
+    theirs = []
+    for c in after:
+        if c.sha in known:
+            continue
+        if not ours and not (c.author_name or c.author_email):
+            return None     # a forge that names only the account that pushed, and not ours
+        if all_the_factorys([factory, c], first_read=read, ours=ours) is False:
+            theirs.append(c)
+    if len(theirs) > list(known).count(""):
+        return next((c for c in theirs if c.sha == head), theirs[-1])
+    return None if theirs or at < 0 else False
+
+
+def made_by(commit: CommitHand, bot: BotIdentity) -> str:
+    """Who made `commit`, for a person to read: its author, or its committer where the author is
+    not said (Azure Repos names who pushed) or is the factory, whose commit somebody amended or
+    rebased."""
+    hands = [(commit.author_name, commit.author_email, commit.author_login),
+             (commit.committer_name, commit.committer_email, commit.committer_login)]
+    said = [h for h in hands if any(h)]
+    name, email, login = next(
+        (h for h in said if not _matches(h[0], h[1], bot.name, bot.email)),
+        said[0] if said else ("", "", ""))
+    return " ".join(x for x in (name, f"<{email}>" if email else "") if x) or login or "unknown"

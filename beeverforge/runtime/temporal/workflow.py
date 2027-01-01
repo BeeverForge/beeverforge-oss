@@ -398,6 +398,14 @@ def _the_head_a_pass_pushed(passed: RunResult) -> str:
     return ""
 
 
+def _the_commit_it_read(result: RunResult) -> str:
+    """The commit the review in `result` read, or "" when nothing names it. `read_at` and
+    `read_commit` are named only where a session or the policy merges; where a person does, it is
+    the head the run or the pass pushed with its review."""
+    return (result.read_at or result.read_commit or result.validated_head
+            or _the_head_a_pass_pushed(result))
+
+
 def _who_is_named(parked: RunResult, author: str) -> str:
     """Whom a park's notice is addressed to: the card's creator, as ` @name` — or nobody, for a
     park that is the operators' alone (`RunResult.operators_only`), which the creator can do
@@ -2516,8 +2524,12 @@ class JobWorkflow:
         #: list in place. Reset here, explicitly, like every other mutable field in this method.
         self._pushed_heads: list[str] = []
         self._awaiting_approval = False
-        #: the commit a person pushed that the card was told of, once (`_a_person_pushed`)
-        self._outside_told = ""
+        #: OF THE VERDICT THAT STANDS (`_remember_verdict`): the commit it read, the heads the
+        #: factory left on the branch since ("" for one the forge could not name), and what the
+        #: card was told, once, of a person's push after it (`_a_person_pushed`)
+        self._verdict_of = ""
+        self._left_since: list[str] = []
+        self._outside = ""
         # Single-line strict (ADR-0010): when the floor is HELD on a non-progressing job — an
         # impediment (spec/cost/validation/review/e2e/merge/CI/auth/crash) or a rate-limit pause —
         # `_paused` carries the reason for the panel, and `_action` is the operator's decision.
@@ -3685,6 +3697,8 @@ class JobWorkflow:
             return  # an earlier pass's push is still unread: only a reading of it lowers the marker
         if self._verdict and result.code_changed is False:
             self._verdict = {k: v for k, v in self._verdict.items() if k != "stale"}
+            if self._outside:   # …as a person left it, which is not as the review read it
+                self._the_reviewed_code_is_gone(self._outside)
 
     def _remember_verdict(self, result: RunResult) -> None:
         """Keep the reviewer's reading and the gate results where a query can reach them.
@@ -3701,6 +3715,12 @@ class JobWorkflow:
         if projected is None:
             return  # nothing was measured — say nothing rather than an empty verdict
         self._verdict = projected
+        self._verdict_of, self._outside = _the_commit_it_read(result), ""
+        left = result.validated_head or _the_head_a_pass_pushed(result)
+        self._left_since = [left] if left else []
+        if result.review is not None and result.pr_url and not self._verdict_of:
+            workflow.logger.warning("which commit this review read is not known, so a push onto %s "
+                                    "after it will not be noticed", result.pr_url)
 
     async def _flag_review_findings(self, params: JobParams, result: RunResult) -> None:
         """Something just merged. If the independent review REJECTED it or raised anything
@@ -5868,6 +5888,7 @@ class JobWorkflow:
                             self._the_factory_moved_the_head = False
                         else:
                             self._the_factory_moved_the_head = True
+                        self._left_since.append(moved)
                         self._it_moves_soon()
                     await self._rest(_CI_POLL, heard)  # let the update re-trigger CI
                 elif mstate == "dirty":
@@ -8514,10 +8535,10 @@ class JobWorkflow:
 
     async def _a_person_pushed(self, params: JobParams, result: RunResult, pr_url: str) -> None:
         """A COMMIT THAT IS NOT THE FACTORY'S WAS PUSHED ONTO THE PULL REQUEST OF A CARD THAT WAITS
-        FOR A PERSON, after the commit the review read (ADR-0003: the verdict in front of a person
-        is of what is there). The verdict is marked out of date, on the card and on the board, ONCE
-        (a verdict already out of date, or told for that commit, is not told again), naming the
-        commit and who made it as git records it. NO PASS IS USED, nothing is armed or read, and
+        FOR A PERSON, after the commit the review read or in its place (ADR-0003: the verdict in
+        front of a person is of what is there). The verdict is marked out of date, on the card and
+        on the board, ONCE for each verdict (one already out of date is not told again), naming
+        the commit and who made it. NO PASS IS USED, nothing is armed or read, and
         the branch is as the person left it: the factory does not review, repair or vouch for it.
 
         ASKED ONLY OF A CARD WHOSE GATE IS A PERSON'S AND WHOSE VERDICT STANDS READ: not while a
@@ -8528,8 +8549,7 @@ class JobWorkflow:
         PATCHED: an activity in a loop with jobs sitting in it; a job whose history predates it
         replays unchanged. The mark is a field and the words an ordinary say, so it is replay-safe
         beyond the one activity."""
-        read = self._as_it_was_last_read(result).read_at or result.read_commit or ""
-        if (result.auto_merge or not params.review or not self._verdict or not read
+        if (result.auto_merge or not params.review or not self._verdict or not self._verdict_of
                 or self._verdict.get("stale") or self._unread or self._a_pass_is_out
                 or self._hand is not None or self._held_pass is not None
                 or not workflow.patched(_A_PERSONS_PUSH_IS_SEEN)):
@@ -8537,19 +8557,19 @@ class JobWorkflow:
         try:
             pushed = await workflow.execute_activity(
                 a_commit_from_outside,
-                WhoseCommitsInput(project=params.project, pr_url=pr_url, first_read=read,
-                                  known=list(self._pushed_heads)),
+                WhoseCommitsInput(project=params.project, pr_url=pr_url,
+                                  first_read=self._verdict_of, known=list(self._left_since)),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=AGAIN)
         except ActivityError as exc:
             workflow.logger.warning("#%s: whether a person pushed onto %s could not be told (%s)",
                                     params.issue, pr_url, describe(exc, limit=200))
             return
-        if pushed is None or pushed.commit == self._outside_told:
+        if pushed is None:
             return
-        self._outside_told = pushed.commit
-        who = f"{pushed.commit[:10]} by {pushed.author}"
-        self._the_reviewed_code_is_gone(tl_voice.say(
-            tl_voice.NARRATION, "review.pushed.stale", params.language, why=who))
+        who = f"{pushed.commit[:10]} · {pushed.author}"
+        self._outside = tl_voice.say(
+            tl_voice.NARRATION, "review.pushed.stale", params.language, why=who)
+        self._the_reviewed_code_is_gone(self._outside)
         await self._say_who_acts("review.pushed", why=who)
 
     async def _it_came_pushed_to_after_its_review(self, params: JobParams,

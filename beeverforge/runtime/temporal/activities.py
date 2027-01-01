@@ -6410,38 +6410,34 @@ async def only_the_factorys(inp: WhoseCommitsInput) -> str | bool | None:
 @activity.defn
 async def a_commit_from_outside(inp: WhoseCommitsInput) -> OutsideCommit | None:
     """WHETHER SOMEBODY PUSHED ONTO A PULL REQUEST AFTER THE COMMIT THE REVIEW READ (`first_read`
-    here is that commit): the newest commit that is not the factory's, and who made it as git
-    records it. None for every other answer: the head is the one that was read, every newer
-    commit is the factory's (`only_the_factory_pushed`), or the forge could not say — a failed or
-    unreadable lookup is "cannot tell", and nothing is written on it. Read-only; asks the forge
-    only for its head, its commits and the identity it pushes as."""
+    here is that commit, `known` what the factory left on the branch since): the newest commit that
+    is not the factory's, and who made it. None for every other answer: the head is the one that
+    was read, every newer commit is the factory's (`newest_from_outside`), or it cannot be told,
+    which is logged and nothing is written on it. Read-only; asks the forge only for its head, its
+    commits and the identity it pushes as."""
     from beeverforge.adapters.forge.base import change_refs_of, commits_of, whoami_of
-    from beeverforge.orchestrator.only_the_factory_pushed import all_the_factorys
+    from beeverforge.credentials import bot_identity
+    from beeverforge.orchestrator.only_the_factory_pushed import made_by, newest_from_outside
 
+    found, why, bot = None, "the newest commit does not say", bot_identity()
     try:
         forge = _forge_for(ProjectRegistry().get(inp.project))
         refs = await asyncio.to_thread(change_refs_of, forge, pr=inp.pr_url)
-        if refs is None or not inp.first_read or refs.head == inp.first_read:
+        if refs is not None and refs.head == inp.first_read:
             return None
-        commits = await asyncio.to_thread(commits_of, forge, pr=inp.pr_url)
-        shas = [c.sha for c in commits or []]
-        if not commits or refs.head not in shas or inp.first_read not in shas:
-            return None
-        ours = await asyncio.to_thread(whoami_of, forge) or ""
+        commits = refs and await asyncio.to_thread(commits_of, forge, pr=inp.pr_url)
+        if not commits or refs.head not in {c.sha for c in commits}:
+            why = "the forge did not say its head, or its commits up to that head"
+        else:
+            ours = await asyncio.to_thread(whoami_of, forge) or ""
+            found = newest_from_outside(commits, head=refs.head, read=inp.first_read,
+                                        known=inp.known, bot=bot, ours=ours)
     except Exception as exc:  # cannot tell is not a push: say why, go on
-        activity.logger.warning("whose head %s is could not be read (%s)", inp.pr_url,
-                                str(exc)[:200])
-        return None
-    at = shas.index(inp.first_read)
-    ground = commits[at]
-    for c in reversed(commits[at + 1:]):
-        if c.sha in inp.known:
-            continue
-        if all_the_factorys([ground, c], first_read=ground.sha, ours=ours) is False:
-            who = " ".join(x for x in (
-                c.author_name, f"<{c.author_email}>" if c.author_email else "") if x)
-            return OutsideCommit(commit=c.sha, author=who or c.author_login or "unknown")
-    return None
+        why = str(exc)[:200]
+    if found is None:
+        activity.logger.warning("who pushed onto %s since the review read %s cannot be told (%s)",
+                                inp.pr_url, inp.first_read[:10], why)
+    return OutsideCommit(commit=found.sha, author=made_by(found, bot)) if found else None
 
 
 @activity.defn
