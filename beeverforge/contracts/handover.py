@@ -30,6 +30,7 @@ import shlex
 from collections.abc import Sequence
 
 from beeverforge.contracts.criteria import TEST, fixed_at_the_start, is_a_test_path
+from beeverforge.contracts.decision import fenced_blocks
 from beeverforge.contracts.review_threads import REVIEW_THREADS
 
 #: The key the block is written under: the one word that tells it from any other json in a message.
@@ -41,7 +42,10 @@ PROVEN_BY = "proven_by"
 NAMES_PER_CRITERION = 3
 NAME_MAX = 4096
 
-_BLOCK = re.compile(r"(?<![ \t])[ \t]*```(?:json)?\s*(\{.*?\})\s*```[ \t]*\n?", re.DOTALL)
+#: A block's two ends, with the blanks before the fence and the line's end after it, which go with
+#: a block that is taken out. Looked for one after the other (`decision.fenced_blocks`).
+_OPENS = re.compile(r"(?<![ \t])[ \t]*```(?:json)?\s*(?=\{)")
+_CLOSES = re.compile(r"\}\s*```[ \t]*\n?")
 _CRITERION = re.compile(r"^\s*(?:criterion)?\s*#?(\d{1,3})\s*$", re.IGNORECASE)
 
 
@@ -64,7 +68,7 @@ def _name(value: object) -> str:
 def parse_proven_by(text: str) -> dict[int, list[str]] | None:
     """`{criterion, from 1: [its tests]}` from the LAST fenced json block of `text` carrying
     `proven_by` — `{}` for a block that names nothing, None when there is no such block."""
-    for raw in reversed(_BLOCK.findall(text or "")):
+    for _start, _end, raw in reversed(list(fenced_blocks(text or "", _OPENS, _CLOSES))):
         block = _load(raw)
         if block is None:
             continue
@@ -82,8 +86,13 @@ def without_proven_by(text: str) -> str:
     """`text` without the platform's own blocks: the pull request carries the builder's account of
     its work, each criterion's test is said where the plan is, and what became of a review thread
     on the thread itself (#1273)."""
-    return _BLOCK.sub(lambda m: "" if _load(m.group(1)) is not None
-                      or f'"{REVIEW_THREADS}"' in m.group(1) else m.group(0), text or "").rstrip()
+    text = text or ""
+    kept, read = [], 0
+    for start, end, body in fenced_blocks(text, _OPENS, _CLOSES):
+        if _load(body) is not None or f'"{REVIEW_THREADS}"' in body:
+            kept.append(text[read:start])
+            read = end
+    return "".join([*kept, text[read:]]).rstrip()
 
 
 def the_cards_tests(card) -> dict[int, str]:

@@ -68,6 +68,17 @@ _FENCE_OPENS = re.compile(r"```(?:json)?\s*(?=\{)")
 _FENCE_CLOSES = re.compile(r"\}\s*```")
 
 
+def fenced_blocks(text: str, opens: re.Pattern = _FENCE_OPENS,
+                  closes: re.Pattern = _FENCE_CLOSES) -> Iterator[tuple[int, int, str]]:
+    """`(start, end, body)` of each fenced json block of `text`, in order, read once: after an
+    opening fence with no closing one no later opening has one either. `opens` ends before the
+    body's `{`, and `closes` starts at its `}`."""
+    opened = opens.search(text)
+    while opened and (closed := closes.search(text, opened.end() + 1)):
+        yield opened.start(), closed.end(), text[opened.end():closed.start() + 1]
+        opened = opens.search(text, closed.end())
+
+
 def json_objects(text: str) -> Iterator[dict]:
     """The json objects an agent's output holds, the LAST first: those in its fenced ```json blocks,
     or — when there is no fenced block — the one from the first `{` to the last `}`. What does not
@@ -80,11 +91,7 @@ def json_objects(text: str) -> Iterator[dict]:
     heartbeats and were ended (seen on 0.1.3). The first `{` and the last `}` are the only ends that
     pattern could return, and after an opening fence with no closing one no later opening has one
     either, so each is looked for once."""
-    blocks: list[str] = []
-    opened = _FENCE_OPENS.search(text)
-    while opened and (closed := _FENCE_CLOSES.search(text, opened.end() + 1)):
-        blocks.append(text[opened.end():closed.start() + 1])
-        opened = _FENCE_OPENS.search(text, closed.end())
+    blocks = [body for _start, _end, body in fenced_blocks(text)]
     if not blocks and (first := text.find("{")) >= 0:  # maybe a bare object
         blocks = [text[first:text.rfind("}") + 1]]
     for raw in reversed(blocks):  # last valid one wins

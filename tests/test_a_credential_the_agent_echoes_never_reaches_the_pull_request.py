@@ -608,3 +608,57 @@ def test_plain_prose_is_quoted_exactly_as_before(repo: Path, tmp_path: Path, pro
 
     words = machine._pass_words(AgentRunResult(ok=True, summary=said))
     assert words == machine._neutralised(" ".join(said.split())), words
+
+
+# ── a secret after a flag, and a shared-access signature ────────────────────────────────────────
+
+FLAG_VALUE = "Madeup" + "9value" + "Zz"
+
+
+@pytest.mark.parametrize("before, after", [
+    ("tool --password ", " --port 8080"),
+    ("tool --passwd ", ""),
+    ("tool --token ", " done"),
+    ("tool --api-key ", ""),
+    ("tool --client-secret ", ""),
+    ("tool --secret-access-key ", ""),
+    ("tool --secret '", "' --verbose"),
+    ('tool --db-password "', '" --verbose'),
+    ("docker login -u ana -p ", " registry.example.test"),
+    ("az login --service-principal -u ana -p=", " --tenant t"),
+    ("sshpass -p ", " ssh ana@host.example.test"),
+])
+def test_a_secret_given_after_a_flag_is_withheld_and_the_rest_of_the_line_stays(before, after):
+    assert model.scrub_credentials(before + FLAG_VALUE + after) == (
+        before + WITHHELD_CREDENTIAL + after)
+
+
+@pytest.mark.parametrize("said", [
+    "tool -p 8080",
+    "docker run -p 8080:8080 app",
+    "mkdir -p build/v2/output-files",
+    "docker login ghcr.example.test && docker run -p 8080:8080 app",
+    "ssh login@host.example.test -p 22022",
+    "tool --token-file /run/tokens/file2.txt",
+    "tool --max-tokens 120000000",
+    "tool --password-stdin registry2.example.test",
+    "tool --token --output=Results2",
+    "tool --secret id=npmrc2,src=.npmrc",
+    "tool --token $FORGE_TOKEN_2",
+    "the --password flag is required",
+])
+def test_a_flag_that_gives_no_secret_is_left_as_written(said):
+    assert model.scrub_credentials(said) == said
+
+
+@pytest.mark.parametrize("piece", ["--token-", "login ", "-", "sshpass -p ", "?sig="])
+def test_flags_and_signatures_are_searched_in_time_linear_in_their_size(piece):
+    linear(model.scrub_credentials, lambda n: piece * (n // len(piece)), 50_000)
+
+
+def test_the_signature_of_a_shared_access_address_is_withheld_and_the_address_stays():
+    signature = "Mad3up" * 6 + "%2Fsig%3D"
+    address = "https://files.example.test/box/proof.log?sv=2026-01-01&sig=" + signature + "&sp=r"
+
+    assert model.scrub_credentials(address) == address.replace(signature, WITHHELD_CREDENTIAL)
+    assert model.scrub_credentials("?sig=short123") == "?sig=short123"

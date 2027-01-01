@@ -163,6 +163,10 @@ _SIGNED_PARAMETER = re.compile(
 #: are prose. `X-Amz-Credential=` is a key id and a scope, quoted as written (see
 #: `_SECRET_NAMED_VALUE`). THE COST, ACCEPTED: a signature that is not 64 hex is not read.
 _PRESIGNED_SIGNATURE = re.compile(r"(\bX-Amz-Signature=)[0-9a-f]{64}(?![0-9a-f])", re.IGNORECASE)
+#: The signature of a shared-access address (`…&sig=<base64, percent-encoded>`): the whole of what
+#: makes the link work, under a name no secret word matches. 32 characters at least, so a short
+#: `sig=` (a function's signature, a flag of somebody's own) is left alone.
+_SHARED_ACCESS_SIGNATURE = re.compile(r"([?&]sig=)[A-Za-z0-9%+/=_-]{32,}")
 #: An environment variable whose value is a secret, by its name.
 _SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|PRIVATE|CREDENTIAL|KEY_CONTENT", re.I)
 #: The value after a SECRET-NAMED name — an assignment (`export OPENAI_API_KEY=…`, `password=…`),
@@ -248,6 +252,16 @@ _WHOLE_VALUE = (
 _SECRET_NAMED_VALUE = re.compile(
     r"(?<![\w-])(?=[\w-]*?(?:" + _SECRET_NAME.pattern + r"|API-KEY))([\w-]++)"
     r"([\"']?[ \t]*[:=][ \t]*[\"'`]?)" + _WHOLE_VALUE, re.IGNORECASE)
+#: A secret given to a command's flag after a BLANK (`=` is `_SECRET_NAMED_VALUE`'s), under the
+#: same floor. The name must END in the secret word, so `--token-file` and `--max-tokens` name no
+#: secret. `--secret id=…` names a build secret, and a value that is the next flag is not one.
+_SECRET_FLAG_VALUE = re.compile(
+    r"((?<![\w-])--(?:[\w-]*?-)?(?:password|passwd|token|secret|api-?key|(?:secret|access|private)-key)"
+    r"[ \t]+[\"']?)(?!--|id=)" + _WHOLE_VALUE, re.IGNORECASE)
+#: `-p` is a port, a path or a directory to most commands, so it is a password only after
+#: `sshpass` or a `login` on the same command (not past a `|`, `;` or `&`).
+_LOGIN_PASSWORD = re.compile(
+    r"((?<![\w-])(?:sshpass|login)(?![\w-])[^\n|;&]{0,200}?[ \t]-p[ \t=]+[\"']?)" + _WHOLE_VALUE)
 WITHHELD_CREDENTIAL = "[credential withheld]"
 
 
@@ -277,7 +291,10 @@ def scrub_credentials(text: str, *, userinfo: str = "") -> str:
     text = _SCHEMELESS_AUTHORIZATION.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
     text = _SIGNED_PARAMETER.sub(lambda m: (m.group(1) or m.group(2)) + WITHHELD_CREDENTIAL, text)
     text = _PRESIGNED_SIGNATURE.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
+    text = _SHARED_ACCESS_SIGNATURE.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
     text = _SECRET_NAMED_VALUE.sub(_secret_named_value_withheld, text)
+    text = _SECRET_FLAG_VALUE.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
+    text = _LOGIN_PASSWORD.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
     text = _CREDENTIAL_SHAPES.sub(WITHHELD_CREDENTIAL, text)
     for secret in _secrets_of_this_process():
         if secret in text:

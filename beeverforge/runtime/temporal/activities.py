@@ -2418,12 +2418,13 @@ def _parse_verdict(text: str) -> PreflightVerdict | None:
     import re as _re
 
     from beeverforge.areas import keeping_a_directory
+    from beeverforge.contracts.decision import fenced_blocks
 
     try:
-        blocks = _re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, _re.DOTALL)
+        blocks = [body for _start, _end, body in fenced_blocks(text)]
         raw = blocks[-1] if blocks else None
         if raw is None:  # maybe bare JSON without a fence
-            m = _re.search(r"\{[^{}]*\"verdict\"[\s\S]*\}", text)
+            m = _re.search(r"\{[^{}]*\"verdict\"[\s\S]*\}", text[:text.rfind("}") + 1])
             raw = m.group(0) if m else None
         if raw is None:
             return None

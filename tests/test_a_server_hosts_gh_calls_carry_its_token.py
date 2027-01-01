@@ -166,6 +166,13 @@ def test_the_app_is_asked_on_the_api_of_its_own_host(monkeypatch, named, base):
     assert asked == [("POST", f"{record}/access_tokens"), ("GET", record), ("GET", record)]
 
 
+def test_the_local_stand_in_is_asked_over_plain_http_as_gh_asks_it(monkeypatch):
+    monkeypatch.setenv("GH_HOST", "github.localhost")
+
+    assert github_host.api_base() == "http://api.github.localhost"
+    assert github_host.api_address() == "api.github.localhost"
+
+
 @pytest.mark.parametrize("named, address", [(None, "reaches api.github.com —"),
                                             (SERVER, f"reaches {SERVER}/api/v3 —")])
 def test_the_doctors_remedy_names_the_api_that_was_asked(monkeypatch, named, address):

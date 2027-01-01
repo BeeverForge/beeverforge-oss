@@ -114,7 +114,11 @@ def okf_subpath(source_repo: str) -> Path:
     repositories of the same bare name in a multirepo product (`owner/name` -> `owner--name`) —
     without that helper's project-name prefix, which exists for a cache SHARED across projects and
     is redundant here: this path already lives inside one project's own context repository."""
-    flat = (source_repo or "unknown").strip().strip("/").replace("/", "--")
+    # the registry may hold a pasted address, and this name is published: no userinfo in it but
+    # the `git` of an SSH remote, which is no credential
+    written = (source_repo or "unknown").strip()
+    named = re.sub(r"^([A-Za-z][\w+.-]*://)(?!git@)[^/]*@", r"\1", written)
+    flat = named.strip("/").replace("/", "--")
     return Path(OKF_DIRNAME) / OKF_REPOS_DIRNAME / flat
 
 

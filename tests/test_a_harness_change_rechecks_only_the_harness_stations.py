@@ -384,6 +384,16 @@ def test_a_reader_says_what_the_poller_will_do_and_opens_no_box(tmp_path, monkey
     assert ran == ["claude --version"]
 
 
+def test_box_status_says_the_same_as_the_gate_of_a_host_proof_whose_harness_moved(
+        tmp_path, monkeypatch):
+    project, _ = _a_gated_host_project(tmp_path, monkeypatch)
+
+    status = bp.status(project)
+
+    assert status.state == "expired" and "claude 2.1.0 → claude 2.1.1" in status.reason
+    assert str(bp.gate_reason(project, sandbox="worktree")) == status.reason
+
+
 def test_box_status_says_the_same_as_the_gate_of_an_image_proof_whose_harness_moved(
         tmp_path, monkeypatch):
     from beeverforge.runtime import toolbox as tb

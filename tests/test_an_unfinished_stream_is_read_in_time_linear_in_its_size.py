@@ -27,7 +27,11 @@ from beeverforge.contracts import (
     parse_handoff,
     parse_missing_material,
 )
+from beeverforge.contracts.handover import parse_proven_by, without_proven_by
+from beeverforge.contracts.review_threads import _claims
 from beeverforge.contracts.run import AgentRunResult
+from beeverforge.runtime.temporal.activities import _parse_verdict
+from beeverforge.techlead.loop import _last_json
 from tests import linear_growth, the_git_bed
 from tests.a_product_with_its_context import a_card, a_code_repository, a_runner
 from tests.linear_growth import linear
@@ -159,3 +163,52 @@ def test_options_that_are_not_a_list_are_no_question_and_raise_nothing(options):
     bad = "\n```json\n" + json.dumps({"question": "q", "options": options}) + "\n```"
     assert parse_decision(bad) is None
     assert parse_decision(ASKED + bad).question == QUESTION["question"]
+
+
+# ── a hand-over, a thread's answer, a diagnosis and a sizer's verdict are fenced blocks too ───────────────────────
+
+def _claimed(text: str) -> dict:
+    return _claims([text])
+
+
+FENCED_READERS = [parse_proven_by, without_proven_by, _parse_verdict, _last_json, _claimed]
+
+
+@pytest.mark.parametrize("piece", ["```{", "```json\n{ \n", "```{} ", '{"verdict" '],
+                         ids=["openers", "fences that never close", "closers with no fence",
+                              "a bare object that never closes"])
+@pytest.mark.parametrize("read", FENCED_READERS, ids=lambda f: f.__name__)
+def test_the_fenced_blocks_of_a_hand_over_and_of_a_verdict_are_read_linearly(read, piece):
+    linear(read, _repeated(piece), 4_000)
+
+
+def _block(**said) -> str:
+    return "```json\n" + json.dumps(said) + "\n```"
+
+
+def test_the_last_hand_over_block_is_read_and_only_the_platforms_blocks_are_taken_out():
+    first, last = _block(proven_by={"1": "a.py"}), _block(proven_by={"2": ["b.py::t"]})
+    other, threads = _block(a={"b": 1}), _block(review_threads={})
+    text = f"Done.\n  {first}  \n{other}\nThen {last}\n{threads}\nEnd. ```{{ never closed"
+
+    assert parse_proven_by(text) == {2: ["b.py::t"]}
+    assert without_proven_by(text) == f"Done.\n{other}\nThenEnd. ```{{ never closed"
+    assert parse_proven_by("```{" + '"proven_by": {"1": "c.py"}}```') == {1: ["c.py"]}
+    assert parse_proven_by("no block") is None and without_proven_by("no block ") == "no block"
+
+
+def test_a_thread_answer_and_a_diagnosis_are_the_last_block_that_reads():
+    threads, other = _block(review_threads={"T1": "fixed"}), _block(a={"b": 1})
+
+    assert _claimed(f"{_block(review_threads={})}{threads}\n{other} ```{{ open") == {"T1": "fixed"}
+    assert _claimed("no block") == {} and _claimed("") == {}
+    assert _last_json(f"{threads} {other} ```{{not json}}```") == {"a": {"b": 1}}
+    assert _last_json('so: {"a": {"b": 2}} it is') == {"a": {"b": 2}}
+    assert _last_json("} none {") is None and _last_json("") is None
+
+
+def test_the_sizers_verdict_is_the_last_fenced_block_or_else_the_bare_object():
+    fit, split = _block(verdict="fit"), _block(verdict="split")
+
+    assert _parse_verdict(f"{fit} {split}\nprose").verdict == "split"
+    assert _parse_verdict('so: {"verdict": "unclear"} it is').verdict == "unclear"
