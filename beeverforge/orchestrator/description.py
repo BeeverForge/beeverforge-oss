@@ -38,6 +38,7 @@ from beeverforge.contracts import ReviewResult
 from beeverforge.contracts.run import PassAccount, SetupRepair
 from beeverforge.orchestrator.machine import (
     _COST_LINE,
+    _PLAN_SAID,
     _REVIEW_HEADING,
     _account_lines,
     _fit_to_forge,
@@ -55,6 +56,25 @@ NO_LONGER_LOOSENS = ("This change no longer loosens the project's own checks: a 
 _LOOSENS = "**This change loosens the project's own checks**"
 _REPAIR = "The card's workspace could not be prepared:"
 _CRITERIA_HEADING = "## How each criterion is proven"
+#: What follows a criterion that was read as proven and could not be looked at this time.
+_NOT_READ_AGAIN = " (as last read: it could not be read again)"
+
+
+def _keeping_what_was_read(fresh: list[str], standing: list[str]) -> list[str]:
+    """`fresh` with each criterion that only could not be looked at, and that `standing` calls
+    proven, saying what stands: a read that failed is not a criterion that is not proven."""
+    proven = {}
+    for row in standing:
+        criterion, _, said = row.partition(" — ")
+        if said.startswith(_PLAN_SAID["proven"].partition("{")[0]):
+            proven[criterion] = row
+    out = []
+    for row in fresh:
+        criterion, _, said = row.partition(" — ")
+        if said == _PLAN_SAID["tests-unread"] and criterion in proven:
+            row = proven[criterion].removesuffix(_NOT_READ_AGAIN) + _NOT_READ_AGAIN
+        out.append(row)
+    return out
 
 
 def _paths(diff: str) -> set[str]:
@@ -173,7 +193,7 @@ def the_criteria(rows: list[str], lines: list[str] | None) -> list[str]:
                 if rows[i].startswith(("## ", _COST_LINE))), len(rows))
     while end > start + 1 and not rows[end - 1].strip():
         end -= 1
-    fresh = list(lines)
+    fresh = _keeping_what_was_read(list(lines), rows[start:end])
     if fresh and not fresh[0].strip():
         fresh = fresh[1:]       # the section's own blank row above it is already in `rows`
     return rows[:start] + fresh + rows[end:]

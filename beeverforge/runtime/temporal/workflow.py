@@ -866,6 +866,11 @@ _UNNAMED = "somebody the forge did not name"
 #: current`): a command at every look that reads a new head and before a merge the policy makes, so
 #: a job whose history predates it replays without it (TMPRL1100).
 _THE_DESCRIPTION_SAYS_WHAT_IS_TRUE_NOW = "the-description-says-what-is-true-now"
+#: THE MARKER OF A REFRESH THAT NAMES NO REVIEW AND NAMES THE LATEST ONE (`_the_description_is_
+#: current`), suffixed with the time it was asked for: it named the first review of the run, which
+#: a later reading had replaced. One id a time, asked only where the two differ, so a job that made
+#: such a call before this replays it as it was and names the latest at the ones still to come.
+_THE_DESCRIPTION_NAMES_THE_LATEST = "the-description-names-the-latest-review"
 
 #: `the_pr_ending` fails while nothing changed, and this asks it again each minute, for as long as
 #: the job waits. No backoff: the wait it exists to end is a person's, and it may end any minute.
@@ -2729,6 +2734,11 @@ class JobWorkflow:
         self._merged_note = ""
         self._merged_by = ""
         self._described: tuple = ()      # what the pull request's description was last made to say
+        # THE REVIEW THAT STANDS, when it is newer than the run's (None: the result's is it), and
+        # the tests as a reading last looked for them: what a refresh of the description says
+        self._latest_review: ReviewResult | None = None
+        self._latest_named = 0          # refreshes that found a review newer than the run's
+        self._tests_last_read: dict = {}
         # SINCE WHEN THE MERGE WATCH LOOKS OFTEN (`_it_moves_soon`): when it began, or when
         # something last made the pull request move. `_moves` counts those, and `_landing_itself`
         # is whether the machine's own order of this head already counted.
@@ -3294,6 +3304,7 @@ class JobWorkflow:
         """
         if getattr(result, "review", None) is None:
             return False
+        self._latest_review = result.review
         self._remember_verdict(result)
         # THE GATES DID NOT COME WITH IT, AND SILENCE WOULD BE THE OLD MISTAKE. A repair pass runs
         # one agent and pushes; it does not re-run the sandbox gates, so the fresh verdict carries
@@ -4675,7 +4686,8 @@ class JobWorkflow:
                 "window, nothing will", params.issue, state)
 
     async def _the_description_is_current(self, params: JobParams, result: RunResult, pr_url: str,
-                                          *, review: ReviewResult | None = None) -> None:
+                                          *, review: ReviewResult | None = None,
+                                          read: RunResult | None = None) -> None:
         """THE PULL REQUEST'S DESCRIPTION SAYS WHAT IS TRUE NOW. It is composed once, when the
         pull request opens, and a pass that undid what the builder's repair loosened, or a re-read
         that approved what a review rejected, left it saying the opposite at the merge. Asked at
@@ -4683,13 +4695,24 @@ class JobWorkflow:
         state (`orchestrator/description.py`): the latest verdict, whether the change still
         loosens anything (re-read from its diff), whether the repair was undone, the passes.
 
+        NO `review` NAMED IS THE LATEST ONE (`_latest_review`), never the run's first. `read` is the
+        reading of the head that was just made: the criteria are composed from the tests as a
+        reading last looked for them, since a pass hands over names nobody has looked for.
+
         ONCE PER STATE: asked again with nothing changed, it is not asked. BEST-EFFORT: a merge
         never waits on a description, and a failed refresh is said in the log. PATCHED, as one
         marker for every place that asks (memoised per id for the run), because it is a new
         command on paths jobs are already sitting in (TMPRL1100)."""
         if not pr_url or not workflow.patched(_THE_DESCRIPTION_SAYS_WHAT_IS_TRUE_NOW):
             return
+        if review is None and self._latest_review not in (None, result.review):
+            self._latest_named += 1
+            if workflow.patched(f"{_THE_DESCRIPTION_NAMES_THE_LATEST}-{self._latest_named}"):
+                review = self._latest_review
         review = review or result.review
+        if read is not None:
+            self._tests_last_read = {f: getattr(read, f) for f in ("tests_changed", "named_tests")
+                                     if getattr(read, f) is not None}
         state = (pr_url, review.model_dump_json() if review is not None else "",
                  self._head_reads, self._adjust_passes, self._lead_passes,
                 len(self._asked_passes))
@@ -4703,6 +4726,7 @@ class JobWorkflow:
                                    review=review, setup_repair=result.setup_repair,
                                    passes=[*result.agent_passes, *self._asked_passes],
                                    proof_of=result.model_copy(update={
+                                       **self._tests_last_read,
                                        "agent_account": "", "agent_passes": []})),
                 start_to_close_timeout=timedelta(minutes=3), retry_policy=AGAIN)
         except ActivityError as exc:
@@ -6377,6 +6401,8 @@ class JobWorkflow:
             result.auto_merge = bool(result.auto_merge
                                      or (got.auto_merge and not self._after_a_pass))
             result.held_by, result.review = got.held_by, got.review or result.review
+            if got.review is not None:
+                self._latest_review = None
             self._remember_verdict(result)
             if not result.auto_merge:
                 await self._it_is_theirs_now(params, result)
@@ -6676,6 +6702,7 @@ class JobWorkflow:
             result.agent_passes = [*result.agent_passes, *rep.agent_passes]
             for field in _WHAT_A_HEAD_IS:
                 setattr(result, field, getattr(rep, field))
+            self._tests_last_read = {}
         return rep
 
     #: How many `adjust` passes one job may spend WHEN ITS PROJECT SAYS NOTHING. Mirrors
@@ -7407,7 +7434,8 @@ class JobWorkflow:
         if read.validations:
             result.validations = list(read.validations)     # …on which it ran the gates itself
         # …AND THE DESCRIPTION CATCHES UP WITH THE READING, before anything the policy merges on it
-        await self._the_description_is_current(params, result, pr_url, review=read.review)
+        await self._the_description_is_current(params, result, pr_url, review=read.review,
+                                               read=read)
         if not decides:
             return None
         # AFTER A PASS ONLY A NEW REVIEW OF THE FACTORY'S OWN CORRECTION DECIDES, and only one that
@@ -8821,6 +8849,7 @@ class JobWorkflow:
                     # the LATEST reading rather than the first — and a job that never reaches a
                     # pull request still carries what its gates said.
                     self._remember_verdict(result)
+                    self._latest_review, self._tests_last_read = None, {}
                     # WHAT THE CARD DELIVERS INTO THE PRODUCT'S CONTEXT REPOSITORY (T7), kept from
                     # the run that wrote it until it is filed
                     # …EACH ATTEMPT'S REPLACING THE LAST'S: documents an earlier attempt held, which
