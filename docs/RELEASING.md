@@ -165,11 +165,12 @@ the code it describes, and the release only assembles the lines, by a command.
 - A pull request that closes no numbered issue may use its card's key instead,
   `changes/ABC-12.fix.md`, which is known before the pull request exists. The assembly gives the
   line the number of the pull request that added the file: the one GitHub links the commit to, in
-  the nightly release, and the one the merge's subject names when `assemble` is run by hand. That
-  needs the history, so a shallow clone is refused with the command that completes it, and a merge
-  whose subject names no pull request with the name to give the file. After a version pull request
-  is reverted, the line keeps the number of the pull request that first added the file. `preview`
-  and a candidate's page show the key and say why, and never fail for it.
+  the list `--merged` gives it, and the one the merge's subject names when there is no such list or
+  the commit is not in it. That needs the history, so a shallow clone is refused with the command
+  that completes it, and a merge whose subject names no pull request with the name to give the
+  file. After a version pull request is reverted, the line keeps the number of the pull request
+  that first added the file. `preview` and a candidate's page show the key and say why, and never
+  fail for it.
 - `<type>` is the group of the notes a reader looks in:
 
   | type | heading on the page | for |
