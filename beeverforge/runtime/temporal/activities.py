@@ -1573,9 +1573,10 @@ def _on_its_way(body: str, most: int) -> str:
     words the brief uses, so the box never reads a comment that ended where it did not."""
     if len(body) <= most:
         return body
-    mark = " [… cut: kept {:,} of {:,} characters]"
-    kept = max(most - len(mark.format(most, len(body))), 0)
-    return body[:kept] + mark.format(kept, len(body))
+    from beeverforge.adapters.agent.base import CUT_MARK
+
+    kept = max(most - len(CUT_MARK.format(most, len(body))), 0)
+    return body[:kept] + CUT_MARK.format(kept, len(body))
 
 
 def _the_said_env(said: list[dict]) -> dict[str, str]:
@@ -1597,7 +1598,9 @@ def _the_said_env(said: list[dict]) -> dict[str, str]:
     kept = [(n, {k: _on_its_way(whole[n], _SAID_ENV_EACH) if k == "body"
                  else str(c.get(k) or "")[:8000]
                  for k in ("author", "created_at", "body", "standing")
-                 if k != "standing" or k in c})
+                 if k != "standing" or k in c}
+             # SAID BESIDE THE WORDS: a brief that cuts them again still counts what was written
+             | ({"whole": len(whole[n])} if len(whole[n]) > _SAID_ENV_EACH else {}))
             for n, c in enumerate(given)]
 
     def handed() -> list[dict]:
@@ -1626,6 +1629,8 @@ def _the_said_env(said: list[dict]) -> dict[str, str]:
                 c["body"], past = before, most
             else:
                 fits = most
+        if c["body"] == whole[n]:
+            c.pop("whole", None)
     return ({"BEEVERFORGE_SAID_SINCE": json.dumps(handed(), ensure_ascii=False)}
             if given else {})
 

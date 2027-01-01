@@ -296,7 +296,9 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
     before it. `known` is what it is told of what the platform remembers (`recollection.told`),
     `asked` what the platform asked them and is open (`open_questions.told`), `bearing` what people
     said that bears on this message (`said_on_this`). `looking` says the page they write from, in
-    the room all the rest leaves: it is given the bytes of this message without it."""
+    the room all the rest leaves: it is given the bytes of this message without it. THE PROMPT
+    BUDGET IS ITS ONLY BOUND: a session's message is handed on standard input and is never an
+    argument of a command line (`claude_code.converse`), so nothing here is said again shorter."""
     parts = []
     if opens:
         parts.append(_who_you_are(ex))

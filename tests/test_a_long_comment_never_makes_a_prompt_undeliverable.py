@@ -16,6 +16,7 @@ WHAT IS HELD HERE, through each adapter's real command and a whole turn of the r
 # ruff: noqa: F811 — `session` and `git_bed` are fixtures, imported by name
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 from beeverforge.adapters.agent import base
-from beeverforge.adapters.agent.base import AgentContext, CardComment
+from beeverforge.adapters.agent.base import AgentContext, CardComment, SessionTurn
 from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
 from beeverforge.adapters.agent.codex import CodexAdapter
 from beeverforge.adapters.agent.kimi import KimiAdapter
@@ -39,6 +40,7 @@ from beeverforge.techlead import comments, conversation
 from beeverforge.util import room
 from tests.a_product_session import ADMIN, git_bed, session  # noqa: F401
 from tests.a_scripted_session import Scripted
+from tests.test_a_conversation_is_one_session_that_goes_on import World
 from tests.test_a_persons_comment_on_a_card_is_answered_on_the_card import SINCE, said
 from tests.test_a_question_on_a_card_is_answered_never_carried_out import _Recorded
 
@@ -278,6 +280,29 @@ def told(session, monkeypatch):
         assert "é" * 1_500 in run.message and around in run.message
         return run.message, room.size(run.message) + run.instructions.stat().st_size
     return over
+
+
+@pytest.mark.parametrize("words", sorted(WORDS))
+def test_a_sessions_message_is_read_on_standard_input_and_never_is_an_argument(
+        tmp_path, monkeypatch, words):
+    """Against a program that stands where the CLI does and keeps its command line and its input."""
+    message = WORDS[words][:160_000]
+    world = World(tmp_path, monkeypatch)
+    (tmp_path / "plan.json").write_text('[{"say": "done"}]')
+    page_ = tmp_path / "role.md"
+    page_.write_text("the role")
+    agent = world.module._agent
+    sandbox, _ground = world.module._workspace()
+
+    ran = agent.converse(
+        SessionTurn(message=message, session="s-1", home=tmp_path / "home", instructions=page_,
+                    tools=("true",), seconds=60),
+        sandbox=sandbox, workspace=Workspace(path=str(world.view), branch="main",
+                                             base_branch="main"))
+
+    [run] = [json.loads(line) for line in (tmp_path / "runs.jsonl").read_text().splitlines()]
+    assert ran.ok and run["message"] == message
+    assert max(len(arg) for arg in run["argv"]) < 1_000
 
 
 @pytest.mark.parametrize("before", ["said before", "и" * 24_000], ids=["little", "much"])

@@ -165,6 +165,10 @@ class HowToTest(BaseModel):
     minutes: int = 0
 
 
+#: What a comment handed short ends with: the characters kept, and the characters written.
+CUT_MARK = " [… cut: kept {:,} of {:,} characters]"
+
+
 class CardComment(BaseModel):
     """One thing a person said on the card since its last run (K7): who said it, when, the words,
     and WHETHER THEY INSTRUCT (`standing`, one of `contracts.ticket.INSTRUCTS`, decided by
@@ -175,6 +179,14 @@ class CardComment(BaseModel):
     at: str = ""
     text: str = ""
     standing: str = ""
+    #: how many characters the person wrote, when `text` is only the beginning of them: it was cut
+    #: on its way to a remote box (`activities._the_said_env`). 0 for one handed as it was written
+    whole: int = 0
+
+    @property
+    def length(self) -> int:
+        """How many characters the person wrote."""
+        return max(self.whole, len(self.text))
 
     @property
     def instructs(self) -> bool:
@@ -184,9 +196,15 @@ class CardComment(BaseModel):
     @classmethod
     def of(cls, said: dict) -> CardComment:
         """From a comment as the run is handed it (`endings.instruction_for`): `{author, body,
-        created_at, standing}`."""
+        created_at, standing}`. One cut on its way says `whole` too, and its mark is taken off
+        here: the brief puts its own, which counts what the person wrote."""
+        text, whole = str(said.get("body") or ""), said.get("whole")
+        whole = whole if isinstance(whole, int) else 0
+        kept = text.rfind(CUT_MARK[:CUT_MARK.index("{")])
+        if whole and kept >= 0 and text[kept:] == CUT_MARK.format(kept, whole):
+            text = text[:kept]
         return cls(author=str(said.get("author") or ""), at=str(said.get("created_at") or ""),
-                   text=str(said.get("body") or ""), standing=str(said.get("standing") or ""))
+                   text=text, standing=str(said.get("standing") or ""), whole=whole)
 
 
 #: How much of what people said on the card since its last run a brief carries (K7): the newest
@@ -1633,11 +1651,11 @@ def _said_line(c: CardComment, text: str) -> str:
     return f"- {who}{why}, {when}:\n{text}"
 
 
-def _cut_at(text: str, most: int) -> str:
-    """`text` whole up to `most` characters; past it, its beginning and how much of it that is."""
-    if len(text) <= most:
-        return text
-    return text[:most] + f" [… cut: kept {most:,} of {len(text):,} characters]"
+def _cut_at(c: CardComment, most: int) -> str:
+    """The words of `c` whole up to `most` characters; past it, or when they were cut before they
+    came here, their beginning and how much that is of what the person wrote."""
+    text = c.text[:most]
+    return text if len(text) == c.length else text + CUT_MARK.format(len(text), c.length)
 
 
 def _kept_of(said: list[CardComment], limit: int) -> list[CardComment]:
@@ -1647,7 +1665,7 @@ def _kept_of(said: list[CardComment], limit: int) -> list[CardComment]:
     kept: list[CardComment] = []
     used = 0
     for c in reversed(said):
-        line = len(_said_line(c, _cut_at(c.text, SAID_ONE_MAX_CHARS)))
+        line = len(_said_line(c, _cut_at(c, SAID_ONE_MAX_CHARS)))
         if kept and used + line > limit:
             break
         kept.append(c)
@@ -1658,7 +1676,7 @@ def _kept_of(said: list[CardComment], limit: int) -> list[CardComment]:
 def _floor_of(said: list[CardComment], limit: int) -> int:
     """The bytes of the words a section hands whatever room the prompt has: each kept comment up to
     `SAID_ONE_MAX_CHARS`."""
-    return sum(_size(_cut_at(c.text, SAID_ONE_MAX_CHARS)) for c in _kept_of(said, limit))
+    return sum(_size(_cut_at(c, SAID_ONE_MAX_CHARS)) for c in _kept_of(said, limit))
 
 
 def _said_floor(said: list[CardComment]) -> int:
@@ -1688,13 +1706,14 @@ def _bounded(said: list[CardComment], nonce: str, limit: int, *, kind: str = _A_
             floor = _size(c.text[:most])
             most = max(most, chars_within(c.text, floor + spare))
             spare -= _size(c.text[:most]) - floor
-        if len(c.text) > most:
-            cuts.append(most)      # only of a comment KEPT: one left out is never also "cut"
-        lines.append(_said_line(c, _cut_at(c.text, most)))
+        if c.length > min(most, len(c.text)):
+            # only of a comment KEPT: one left out is never also "cut"
+            cuts.append(min(most, len(c.text)))
+        lines.append(_said_line(c, _cut_at(c, most)))
     left = len(said) - len(kept)
     out = _fenced(nonce, *reversed(lines), kind=kind)
     if left:
-        chars = sum(len(c.text) for c in said[:left])
+        chars = sum(c.length for c in said[:left])
         out.append(f"[left out {left} earlier comment(s), {chars:,} characters, for this "
                    f"section's bound of {limit:,}]")
     if cuts:

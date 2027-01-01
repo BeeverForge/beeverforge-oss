@@ -106,6 +106,28 @@ def test_a_comment_too_long_for_a_variable_is_cut_on_its_way_with_the_words_of_t
     assert kept > 31_000, "alone, it has the variable to itself"
 
 
+@pytest.mark.parametrize("standing", [REQUESTER, ""])
+def test_a_comment_cut_again_by_the_brief_still_says_how_long_it_was_written(standing):
+    """Cut on its way to a remote box, and again by a brief with little room: the mark counts what
+    the person wrote, never what was left of it after the first cut."""
+    [handed] = _travels(("y" * 60_000, standing))
+    context = _context().model_copy(
+        update={"said_since": [CardComment.of(handed)], "prompt_budget": 1})
+
+    brief = base.ticket_brief(context)
+
+    assert "y" * 3_000 + " [… cut: kept 3,000 of 60,000 characters]" in brief
+    assert brief.count("[… cut:") == 1
+
+
+def test_a_mark_a_person_wrote_is_their_words_and_one_handed_whole_says_no_length():
+    theirs = "see this [… cut: kept 9 of 99 characters]"
+    [handed] = _travels((theirs, REQUESTER))
+
+    assert "whole" not in handed and CardComment.of(handed).text == theirs
+    assert CardComment.of({**handed, "whole": "many"}).length == len(theirs)
+
+
 @pytest.mark.parametrize("text", ["y" * 20_000, 'a "quote"\n' * 2_000],
                          ids=["plain", "taking more room as JSON"])
 def test_two_very_long_instructions_both_reach_a_remote_boxs_builder(text):
