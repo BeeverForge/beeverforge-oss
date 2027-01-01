@@ -773,18 +773,6 @@ async def main() -> None:
             "tech-lead rounds and the product sweep may not be scheduled at all. Nothing will "
             "report their absence; check the Temporal UI.", exc)
 
-    # THE CLAIMS THIS DEPLOYMENT HOLDS WITH NO JOB RUNNING ARE RELEASED (#750), before a worker
-    # polls: a claim whose job ended while the worker was down, or whose release failed, holds its
-    # card against every deployment sharing the board, and no clock ever frees it. Never fatal, and
-    # never silent: each release is one line, and a forge that did not answer is said.
-    from beeverforge.runtime import claims as _claims
-
-    try:
-        await _claims.release_orphans(client)
-    except Exception as exc:  # noqa: BLE001 — serving jobs matters more than reconciling claims
-        log.error("COULD NOT RECONCILE THE CLAIMS THIS DEPLOYMENT HOLDS (%s) — doctor lists any "
-                  "held with no job running, and `claim_release` frees one", exc)
-
     # (A second, watch-only reconcile stood here. `ensure_all` above already calls
     # `ensure_techlead_watch`, and has since f1d9fb2 — the duplicate was added on a mistaken
     # reading that nothing called it, and reconciled half of what the line above reconciles.)
@@ -807,7 +795,29 @@ async def main() -> None:
     logs.announce(log, f"beeverforge worker up · {address()} · ns={namespace()} · "
                        f"queue={TASK_QUEUE}{_former_queue_said(queues)} · "
                        f"long work on {', '.join(KIND_QUEUES)}")
-    await serve(workers, channels)
+
+    # THE CLAIMS THIS DEPLOYMENT HOLDS WITH NO JOB RUNNING ARE RELEASED (#750): a claim whose job
+    # ended while the worker was down, or whose release failed, holds its card against every
+    # deployment sharing the board, and no clock ever frees it. BESIDE THE WORKERS, NOT BEFORE
+    # THEM: each release is a slow forge call, and a worker that waited for a long list took no
+    # work meanwhile. A job that claims a card again holds it under its own run, and each release
+    # names the holder it listed, deployment AND run, so it never removes that claim. Never fatal,
+    # and never silent: each release is one line, and a forge that did not answer is said.
+    from beeverforge.runtime import claims as _claims
+
+    async def reconcile_claims() -> None:
+        try:
+            await _claims.release_orphans(client)
+        except Exception as exc:  # noqa: BLE001 — serving jobs matters more than reconciling claims
+            log.error("COULD NOT RECONCILE THE CLAIMS THIS DEPLOYMENT HOLDS (%s) — doctor lists "
+                      "any held with no job running, and `claim_release` frees one", exc)
+
+    reconciling = asyncio.create_task(reconcile_claims())  # held, so it is not collected
+    try:
+        await serve(workers, channels)
+    finally:
+        reconciling.cancel()
+        await asyncio.gather(reconciling, return_exceptions=True)
 
 
 async def born() -> None:

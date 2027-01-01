@@ -1741,14 +1741,19 @@ class ClaimFailed(RuntimeError):
     is raised, and the job ends on it rather than guessing."""
 
 
+class ClaimVanished(ClaimFailed):
+    """A create refused because the claim existed, and no claim there when it was read: somebody
+    released it in between. `runtime/claims.claim` asks once more."""
+
+
 def settled(existing: Holder | None, me: Holder) -> Claimed | HeldBy:
     """What a row answers once its create was refused because the claim exists: `Claimed` when the
-    claim is this deployment's, `HeldBy` when it is another's. A claim whose holder cannot be read
-    is neither, and raises — the rows share this so no row decides it differently."""
+    claim is this deployment's, `HeldBy` when it is another's. `existing` None is a claim released
+    between the two (`ClaimVanished`) — an unread one raises in the row's own read. The rows share
+    this so no row decides it differently."""
     if existing is None:
-        raise ClaimFailed("the card's claim exists, but the deployment holding it could not be "
-                          "read from it — remove the claim ref by hand once no deployment works "
-                          "the card")
+        raise ClaimVanished("the card's claim was refused because one was there, and it was gone "
+                            "when read — it was released in between")
     if existing.deployment == me.deployment:
         return Claimed(holder=existing)
     return HeldBy(holder=existing)
