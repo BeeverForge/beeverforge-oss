@@ -196,7 +196,8 @@ an issue its description closes, because that number is another change's. Three 
 keep their name all the same. A backport carries the fragment `main` merged with the original; a
 fix made on a release branch itself does not, and is asked. A revert of a version pull request puts
 back, as `main` held it before, every fragment the release removed. And a pull request may rename a
-merged one: its type corrected, or its card's key replaced by a number.
+merged one: its type corrected, or its card's key replaced by a number. A fragment
+named by a key whose type is corrected still names the pull request that added it.
 
 **The label `no-release-note`** exempts a pull request that changes nothing a reader of the notes
 would notice: documents only, tests only, process changes, and the release's own pull requests (a

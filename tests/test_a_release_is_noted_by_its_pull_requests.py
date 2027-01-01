@@ -27,6 +27,7 @@ Now each pull request carries its line as a FRAGMENT, `changes/<issue>.<type>.md
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -909,6 +910,21 @@ def test_a_card_s_second_pull_request_after_a_release_has_its_own_number(history
 
     assert done.returncode == 0, done.stderr
     assert "- The second (#9702)." in done.stdout, done.stdout
+
+
+@pytest.mark.parametrize("types", [("fix", "behaviour"), ("fix", "behaviour", "fix")])
+def test_a_key_fragment_whose_type_is_corrected_keeps_its_pull_request(history, types):
+    """A later pull request renames the file, its line edited or not: the notes still name the one
+    that delivered the change, under the corrected type."""
+    _add(history, f"ABC-12.{types[0]}.md", "A line.", "The change (#9700)")
+    for number, (was, now) in enumerate(itertools.pairwise(types), start=9705):
+        (history / "changes" / f"ABC-12.{was}.md").unlink()
+        _add(history, f"ABC-12.{now}.md", f"A line, {now}.", f"Its type is {now} (#{number})")
+
+    done = _run(history, *ASSEMBLE)
+
+    assert done.returncode == 0, done.stderr
+    assert f"- A line, {types[-1]} (#9700)." in done.stdout, done.stdout
 
 
 def _release(repo: Path, *merged: str) -> None:

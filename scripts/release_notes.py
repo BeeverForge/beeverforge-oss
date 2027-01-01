@@ -189,11 +189,12 @@ def _git(*args: str) -> str:
                           timeout=60, check=True).stdout.strip()
 
 
-def _moves(path: Path) -> list[_Move]:
-    """Each time `path` was added or removed, newest first. Raises when git cannot say."""
+def _moves(path: Path, until: str = "HEAD") -> list[_Move]:
+    """Each time `path` was added or removed up to `until`, newest first. Raises when git cannot
+    say."""
     shown, moves = path.as_posix(), []
     for commit in _git("-c", "log.showRoot=true", "log", "--first-parent", "-m", "--raw",
-                       "--no-abbrev", "--no-renames", "--format=%x00%H%x09%s", "--", shown,
+                       "--no-abbrev", "--no-renames", "--format=%x00%H%x09%s", until, "--", shown,
                        CHANGELOG.as_posix()).split("\0")[1:]:
         head, *lines = commit.split("\n")
         did = {name: about.split() for about, _, name in
@@ -203,6 +204,17 @@ def _moves(path: Path) -> list[_Move]:
             moves.append(_Move(*head.split("\t", 1), status == "A",
                                after if status == "A" else before, CHANGELOG.as_posix() in did))
     return moves
+
+
+def _was_named(path: Path, sha: str) -> Path | None:
+    """The fragment of the same card that the commit `sha`, which added `path`, took away: a later
+    pull request corrected its type by renaming it, and delivered nothing."""
+    # `show`, which looks at this one commit: `log` would walk back to one that removed a file
+    gone = _git("show", "--first-parent", "-m", "--name-only", "--diff-filter=D", "--no-renames",
+                "--format=", sha, "--", path.parent.as_posix()).splitlines()
+    before = [Path(name) for name in gone
+              if (was := _NAME.match(Path(name).name)) and was["ref"] == path.name.split(".")[0]]
+    return before[0] if len(before) == 1 else None
 
 
 def _is_shallow() -> bool:
@@ -226,7 +238,9 @@ def added_by(path: Path, commits: dict[str, int] | None = None) -> tuple[int | N
     THE NEWEST COMMIT THAT ADDED IT: a release removes the file, and a second pull request of the
     same card adds it again. EXCEPT ONE THAT PUTS BACK WHAT A RELEASE REMOVED: reverting the
     version pull request (docs/RELEASING.md, step 3) adds every fragment again, and delivered
-    none of them, so the commit that added it before is the answer. ON THE FIRST PARENTS, which
+    none of them, so the commit that added it before is the answer. AND EXCEPT ONE THAT CORRECTED
+    ITS TYPE, which renames the file: the line is still of the pull request that added it under
+    the type it had. ON THE FIRST PARENTS, which
     are the merges into `main`. A HISTORY THAT IS CUT OFF ANSWERS WRONG, NOT NOTHING: the oldest
     commit of a shallow clone seems to add every file there is, and its subject names another pull
     request; and a revert whose release lies before the cut seems to add its files for the first
@@ -240,10 +254,16 @@ def added_by(path: Path, commits: dict[str, int] | None = None) -> tuple[int | N
                       f"because {cause}: {remedy}")
 
     try:
-        moves = _moves(path)
-        while _puts_back(moves) and moves[1].noted:
-            moves = moves[2:]
-        found = moves[0] if moves and moves[0].added else None
+        named_so, until = path, "HEAD"
+        while True:
+            moves = _moves(named_so, until)
+            while _puts_back(moves) and moves[1].noted:
+                moves = moves[2:]
+            found = moves[0] if moves and moves[0].added else None
+            before = _was_named(named_so, found.sha) if found else None
+            if before is None:
+                break
+            named_so, until = before, f"{found.sha}^"
         cut = found is not None and found is moves[-1] and _is_shallow()
     except (OSError, subprocess.SubprocessError) as exc:
         said = (getattr(exc, "stderr", "") or str(exc)).strip().splitlines()[0]
