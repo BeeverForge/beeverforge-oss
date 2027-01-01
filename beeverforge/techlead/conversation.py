@@ -1385,9 +1385,10 @@ def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS,
         who = author_as_read(c)
         when = str(getattr(c, "created_at", "") or "").strip() or "(undated)"
         body = str(getattr(c, "body", "") or "").strip()
-        # `room` is bytes past `body_chars`; two of them go to each line, indented below
-        shown = body_chars if room is None else max(body_chars, chars_within(
-            body, size(body[:body_chars]) + room - 2 * body[body_chars:].count("\n")))
+        shown = body_chars
+        if room is not None:    # bytes past `body_chars`, of the lines as they are indented below
+            rest = body[body_chars:].replace("\n", "\n  ")
+            shown += len(rest[:chars_within(rest, room)].replace("\n  ", "\n"))
         if len(body) > shown:
             body = body[:shown].rstrip() + " …(comment truncated)"
         lines = "\n".join(f"  {line}" for line in body.splitlines()) if body else "  (empty)"

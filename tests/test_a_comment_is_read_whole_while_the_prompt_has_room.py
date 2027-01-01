@@ -388,6 +388,17 @@ def test_what_short_comments_do_not_use_goes_to_the_long_one(monkeypatch, lines)
     assert cut.count("comment truncated") == 1 and 29_000 < cut.count("y") < 31_000
 
 
+def test_a_log_of_many_lines_is_cut_where_its_room_ends():
+    """The lines that are not shown take no room: 3,000 of them in 6,000 bytes show about 5,500."""
+    log = "\n".join("z" * 18 for _ in range(3_000))
+
+    text = conversation.render_comments(_jobs(log)[0]["comments"], room=6_000)
+
+    before = conversation.render_comments(_jobs(log)[0]["comments"])
+    assert "comment truncated" in text and 5_000 < text.count("z") < 6_000
+    assert room.size(text) <= room.size(before) + 6_000
+
+
 @pytest.mark.parametrize(("room_", "asked", "each"), [
     (100, [], 0), (100, [10, 20], 20), (100, [10, 90], 90), (100, [10, 91], 90),
     (100, [0, 80, 70], 50), (0, [5, 5], 0)])
