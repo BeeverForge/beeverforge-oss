@@ -596,6 +596,8 @@ def box_knobs(project) -> dict:
     # operator actually set are passed, so an absent block leaves every default exactly where it
     # was and no project that exists today moves.
     declared = getattr(project, "box", None)
+    from beeverforge.adapters.sandbox import box_ca
+
     knobs = {
         key: value
         for key in ("network", "cache_volume", "cpus", "memory")
@@ -639,6 +641,8 @@ def box_knobs(project) -> dict:
     from beeverforge.orchestrator import operator_guidelines
 
     knobs.update(operator_guidelines.box_knobs())
+    # AND SO ARE THE EXTRA ROOT CERTIFICATES its network needs the box to trust
+    knobs.update(box_ca.knobs())
     return knobs
 
 

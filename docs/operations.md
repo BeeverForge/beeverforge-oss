@@ -796,6 +796,48 @@ the two variables to add to `.env.compose` for the worker's own **runtime** call
 `requests` read `certifi`'s bundle rather than the system store, so an image alone does not fix
 them.
 
+#### Handing the boxes a root without rebuilding them
+
+`docker/extra-ca/` works at build time, for the images this repository builds. A box that runs a
+published sandbox image, or a project's own `box.image`, never saw that directory. For those, name
+one PEM file of root certificates on the worker:
+
+```
+BEEVERFORGE_BOX_CA_FILE=/var/lib/beeverforge-work/extra-ca.pem
+```
+
+Every box a job or a box proof starts, and the onboarding's rehearsal, then trusts them beside the
+image's own roots:
+
+- the file is mounted read-only at `/opt/beeverforge-ca/extra-ca.pem`, and `NODE_EXTRA_CA_CERTS`
+  names it;
+- `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO` each name a bundle
+  made in the box as it starts, under `/tmp/beeverforge-ca/`: the image's system roots plus yours,
+  so public HTTPS keeps working. The system bundle is looked for where Debian, Ubuntu, Alpine,
+  RHEL, Fedora and SUSE keep it. Nothing is fetched;
+- a variable the image already sets to a file of certificates keeps them: its bundle is that file
+  plus yours. One the image sets to a missing or empty file is left as it is;
+- a variable `box.env` hands the box is left exactly as handed;
+- an image with no system bundle gets `NODE_EXTRA_CA_CERTS` alone.
+
+`beeverforge box prove` says which of these happened, as `extra CA`, and counts what each variable's
+file holds, as `trust store`. A tool with a CA setting of its own (a `cert` line in `pip.conf`, a
+Java keystore) does not read these variables.
+
+**The file.** An absolute path to certificates only, readable by the box's user (`chmod 644`: a
+certificate is public). A file that is missing, empty, not PEM or that holds a private key stops the
+worker's start and every box's, and `beeverforge doctor` says why. The host's Docker daemon mounts
+it, so a containerised worker must see it **at the same absolute path as the host does**: under
+`BEEVERFORGE_WORK_DIR` it does already.
+
+**What is not covered.** A box on another machine (`fargate`) is not handed the file, and the box
+that runs no image (`worktree`) trusts what its machine trusts: `doctor` says so on both. Preview
+containers and the worker's own calls are not affected.
+
+**Which to use.** `BEEVERFORGE_BOX_CA_FILE` when jobs run in a published or a project's own image.
+`docker/extra-ca/` when you build the images and the build itself must get through the proxy, or the
+worker and the toolbox need the root too. Both can be set.
+
 ### …and one where port 80 does not finish
 
 The same networks tend to inspect 443 and throttle 80, which is what Debian's mirrors use by

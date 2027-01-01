@@ -1737,7 +1737,10 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
         pull credential, which this list does not pass either. ADR-0037's addendum of 2026-11-16
         records what the rehearsal gets: the job's minted credential (none, for a local box), and
         neither `box.env` nor the pull credential (#581). Nor what `box.setup_identity_env` hands
-        the job's `setup:` (#570)."""
+        the job's `setup:` (#570).
+
+        The deployment's extra root certificates are mounted as in a job's box (`box_ca`): public,
+        no credential, and without them the round could not reach what the job reaches."""
         knobs = {
             key: value
             for key in ("network", "cache_volume", "cpus", "memory")
@@ -1747,6 +1750,9 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
 
         if volume := (os.environ.get("BEEVERFORGE_TOOLBOX_VOLUME") or "").strip():
             knobs["toolbox"] = volume
+        from beeverforge.adapters.sandbox import box_ca
+
+        knobs.update(box_ca.knobs())
         # WHO READS THE PROJECT'S PACKAGE FEEDS, as a job's box has it: the credential is handed to
         # the `setup:` of this round alone (`handed_to`), never to the agent's passes
         if (named := getattr(getattr(project, "box", None), "feeds", None)) is not None:

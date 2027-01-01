@@ -52,6 +52,7 @@ from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters.credential import foundry, package_feeds
+from beeverforge.adapters.sandbox import box_ca
 from beeverforge.adapters.sandbox.base import (
     DaemonTimedOut,
     OutputBuffer,
@@ -709,6 +710,10 @@ class ContainerSandbox(SandboxAdapter):
         #: What `setup:` alone is handed (registry `box.setup_identity_env`, #570): the variable
         #: and who mints the token. `setup_credential.lent` is the one door that asks for it.
         setup_credential: SetupCredential | None = None,
+        #: The deployment's extra root certificates, as a path on the worker (`box_ca`): mounted
+        #: read-only and named to every command. Read from the environment by the composition
+        #: root, like `toolbox`, never from a project.
+        ca_file: str | None = None,
     ) -> None:
         bad = [v for v in extra_env if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v or "")]
         if bad:
@@ -745,6 +750,9 @@ class ContainerSandbox(SandboxAdapter):
         self.hands_feeds = False
         self._image_environment: dict[str, str] | None = None
         self.setup_credential, self.handed = setup_credential, None
+        self.ca_file = (ca_file or "").strip()
+        #: What the running box was told to trust; None while there is none, or no `ca_file`.
+        self.trust: box_ca.Trust | None = None
         # concurrency = 1 for now, so a single-job handle on the instance is fine.
         self._container: str | None = None
         self._host_clone: Path | None = None
@@ -987,6 +995,10 @@ class ContainerSandbox(SandboxAdapter):
         is testable without a docker daemon."""
         safe = branch.replace("/", "-")
         self._repo_path = repo_path
+        self.trust = None
+        # BEFORE ANYTHING IS MADE, and at every start: the file can change under a running worker
+        if self.ca_file and (why := box_ca.problem(self.ca_file)):
+            raise box_ca.BoxCaRefused(why)
         self._pull_if_absent()
         # WHERE the clone lives decides whether the box can see it at all. `docker run -v <path>`
         # is resolved by the DAEMON, and under docker-out-of-docker the worker is itself a
@@ -1085,6 +1097,8 @@ class ContainerSandbox(SandboxAdapter):
             run_cmd += ["-v", f"{self.lent}:{PRODUCT_MOUNT}:ro"]
         if self.cache_volume:
             run_cmd += ["-v", f"{self.cache_volume}:/cache"]
+        if self.ca_file:
+            run_cmd += box_ca.mount_args(self.ca_file)
         passing = self._passthrough()
         for var in passing:
             run_cmd += ["-e", var]  # value inherited from the daemon client env
@@ -1120,6 +1134,14 @@ class ContainerSandbox(SandboxAdapter):
             _host(["docker", "rm", "-f", cname])
             shutil.rmtree(host_clone, ignore_errors=True)
             raise RuntimeError(refusal)
+        if self.ca_file:
+            rc, out = _host(["docker", "exec", cname, *box_ca.script_args(passing)])
+            try:
+                self.trust = box_ca.read(rc, out, box=cname)
+            except box_ca.BoxCaRefused:
+                _host(["docker", "rm", "-f", cname])
+                shutil.rmtree(host_clone, ignore_errors=True)
+                raise
 
         self._container, self._host_clone = cname, host_clone
         # A NEW container is a new HOME: the image may differ from the last job's (ADR-0037 D4
@@ -1341,6 +1363,9 @@ class ContainerSandbox(SandboxAdapter):
         # burn n identical attempts on one dead credential (audit CRITICAL). Also covers a
         # pool-only deploy where no auth var existed yet at prepare() time.
         env_flags: list[str] = []
+        # THE EXTRA ROOTS FIRST, so a name `box.env` passes below wins: docker takes the last
+        for name, path in (self.trust.bundles if self.trust else {}).items():
+            env_flags += ["-e", f"{name}={path}"]
         fed = package_feeds.for_a_command(self, workspace)
         passing = {**fed, **self._passthrough()}  # a value the operator supplied is theirs
         for var in passing:

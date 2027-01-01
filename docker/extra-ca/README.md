@@ -37,6 +37,21 @@ by accident. That is a convenience and not a secret: a root CA is public by cons
 the thing every client must already trust. Commit yours deliberately if your deployment prefers
 it in the tree.
 
+## When the image is not built here
+
+This directory is read when an image is built. A box that runs a published sandbox image, or a
+project's own `box.image`, gets nothing from it. For those, name one PEM file of certificates on the
+worker:
+
+```
+BEEVERFORGE_BOX_CA_FILE=/var/lib/beeverforge-work/extra-ca.pem
+```
+
+Use this directory when the **build** must get through your network, or when the worker, the harness
+toolbox or the CLI image need the root. Use the setting when the **jobs' boxes** need it at run time,
+whatever image they run. `docs/operations.md`, "Handing the boxes a root without rebuilding them",
+says what a box is given.
+
 ## The other half of a corporate network
 
 A network that re-signs TLS usually also throttles plain HTTP, and Debian's mirrors use it by
