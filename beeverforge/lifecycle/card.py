@@ -313,6 +313,28 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
     return Transition(card=card, event=event, refused=card_raced(ref=card, language=language))
 
 
+def would_refuse(project, card: str, event: CardEvent, *, tracker=None) -> Transition | None:
+    """What the door would refuse `event` on `card` with, as the board holds the card now: None
+    when it would take it. IT READS AND NOTHING ELSE. For a caller whose event is written later by
+    somebody else and who must not start what could not be recorded (`ProductModule.grant_pass`:
+    the job records). Not for an event judged from the card's record (`READ_FROM_THE_RECORD`,
+    `OBSERVED`), which this does not read."""
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.lifecycle.ports import Ports
+    from beeverforge.product.voice import card_refused
+
+    card = canonical_ref(card)
+    seen = Ports(project, tracker=tracker).seen(card)
+    card = seen.ref or card
+    if seen.cannot_tell:
+        return Transition(card=card, event=event, refused=seen.cannot_tell, unread=seen.unread)
+    if allowed(seen.state, event, open_card=seen.open) is None:
+        return None
+    return Transition(card=card, event=event, before=seen.state, refused=card_refused(
+        event.value, state=(seen.state.value if seen.state else ""), ref=card,
+        language=getattr(project, "language", None), column=seen.column))
+
+
 def _delivery_written(history: record.History) -> bool:
     """Whether the platform already wrote `history`'s card as finished: its last move is a
     delivery, or a close somebody made through the platform. A close SEEN on the vendor's screen

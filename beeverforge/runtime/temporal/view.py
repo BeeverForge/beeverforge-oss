@@ -2530,8 +2530,9 @@ class NoGrant(RuntimeError):
         super().__init__(why)
 
 
-#: How long the job is given to say what became of a grant: it checks one seal and answers
-_GRANT_ASKS, _GRANT_PAUSE = 60, 0.25
+#: How long the job is given to say what became of a grant: it checks one seal and answers. The
+#: asks are bounded in number and in seconds, since a query nobody answers takes long by itself
+_GRANT_ASKS, _GRANT_PAUSE, _GRANT_WAIT = 60, 0.25, 30.0
 
 
 @_a_write
@@ -2541,8 +2542,10 @@ async def grant_pass(client: Client, project: str, issue: str, *, reason: str, b
     `gate_seal.KeyRefused` for a key that cannot be read, and as `merge_gate` for a card no job
     ever ran for.
 
-    WHAT THE JOB SAID IS WHAT IS ANSWERED: the grant is signalled, then asked for by its seal, so
-    nothing is reported, or recorded by the caller, that the job did not take."""
+    WHAT THE JOB SAID IS WHAT IS ANSWERED: the grant is signalled, then asked for by its seal. The
+    job records what it takes on the card, so nothing is recorded here. ONCE THE SIGNAL IS
+    DELIVERED nothing says "nothing was granted" but the job: a query that fails is an answer not
+    given yet, and asks that run out are `UNCONFIRMED`."""
     from beeverforge import gate_seal
 
     gate = await merge_gate(client, project, issue)
@@ -2556,17 +2559,32 @@ async def grant_pass(client: Client, project: str, issue: str, *, reason: str, b
         raise NoGrant(CANNOT_HEAR, total) from exc
     seal = gate_seal.seal(gate_seal.GRANT_PASS, handle.id, reason, by)
     await handle.signal(JobWorkflow.grant_pass, args=[reason, by, seal])
+    came = None
+    clock = asyncio.get_running_loop()
+    give_up = clock.time() + _GRANT_WAIT
     for _ in range(_GRANT_ASKS):
-        came = await handle.query(JobWorkflow.pass_grant, seal)
-        if came is not None:
+        try:
+            came = await handle.query(JobWorkflow.pass_grant, seal)
+        except Exception as exc:  # noqa: BLE001 — the signal is delivered: not said yet
+            log.warning("the grant on %s#%s could not be asked after (%s)", project, issue,
+                        str(exc)[:160])
+        if came is not None or clock.time() >= give_up:
             break
         await asyncio.sleep(_GRANT_PAUSE)
-    else:
+    if came is None:
         raise NoGrant(UNCONFIRMED, total)
     if came:
         raise NoGrant(came, total)
-    now = await handle.query(JobWorkflow.awaiting_merge) or {}
-    return {name: now.get(name) for name in ("adjust_passes", "granted_passes")}
+    try:
+        now = await handle.query(JobWorkflow.awaiting_merge) or {}
+    except Exception as exc:  # noqa: BLE001 — granted: only the numbers are unread
+        log.warning("the passes of %s#%s could not be read after its grant (%s)", project, issue,
+                    str(exc)[:160])
+        now = {}
+    # …and what cannot be read is what the gate said before, plus the one granted
+    return {"adjust_passes": now.get("adjust_passes") or total + 1,
+            "granted_passes": (now.get("granted_passes")
+                               or int((gate or {}).get("granted_passes") or 0) + 1)}
 
 
 class GatesAreRed(RuntimeError):

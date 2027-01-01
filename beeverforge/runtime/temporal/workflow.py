@@ -141,6 +141,7 @@ with workflow.unsafe.imports_passed_through():
         answer_review_threads,
         back_up_product_state,
         card_adjusted,
+        card_pass_granted,
         card_question_sweep,
         check_ci_status,
         check_deploy_status,
@@ -281,6 +282,7 @@ with workflow.unsafe.imports_passed_through():
         MergeCheckInput,
         MergedInput,
         OnboardInput,
+        PassGrantedInput,
         PlaceInput,
         PrDescriptionInput,
         PreflightInput,
@@ -2635,6 +2637,8 @@ class JobWorkflow:
         #: became of each grant sent, by its seal: "" granted, else why not (`pass_grant`)
         self._granted = 0
         self._grant_answers: dict[str, str] = {}
+        #: grants taken whose record on the card is still being written
+        self._grants_unwritten = 0
         self._apart = False
         #: the review threads a pass answered whose reply or resolve is still to be made (#1273)
         self._threads_left: list[ThreadAnswer] = []
@@ -2912,6 +2916,9 @@ class JobWorkflow:
         the product (`view.grant_pass`). Without it, a card whose passes are spent could only be
         merged as it is or discarded, and the number its job was started with could not be changed.
 
+        THE JOB THAT TAKES IT RECORDS IT (`card_pass_granted`), so a grant is on the card whatever
+        the person who asked got to hear.
+
         ONLY AT THE MERGE GATE WITH NONE LEFT, and never past the ceiling of `adjust_passes`: the
         seam asks the same before it sends, and this is what holds when two were sent at once.
         `seal` is checked as every answer of a gate is (`_gate_sealed`).
@@ -2939,6 +2946,39 @@ class JobWorkflow:
         self._merge_wait = {**self._merge_wait, **self._what_the_gate_says_of_passes(params),
                             "note": " — ".join(filter(None, [
                                 note, f"{by} granted one more pass"]))}
+        await self._record_the_grant(params, by=by, reason=reason)
+
+    async def _record_the_grant(self, params: JobParams, *, by: str, reason: str) -> None:
+        """`pass_granted` on the card. Counted until it is written, so that nothing that takes the
+        card off its gate runs first (`_the_grants_are_written`). One that cannot be written is
+        logged, and never breaks the job: the pass was given."""
+        self._grants_unwritten += 1
+        try:
+            why = await workflow.execute_activity(
+                card_pass_granted,
+                PassGrantedInput(project=params.project, issue=params.issue, by=by, reason=reason),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+        except ActivityError as exc:
+            why = describe(exc)
+        finally:
+            self._grants_unwritten -= 1
+        if why:
+            workflow.logger.error("BEEVERFORGE_PASS_GRANTED_UNRECORDED project=%s card=#%s by=%s "
+                                  "(%s)", params.project, params.issue, by, why)
+
+    async def _the_grants_are_written(self) -> None:
+        """Wait for every grant taken to be on the card, before the card leaves its merge gate or
+        the job ends. No command of its own: a job that took none does not wait."""
+        if self._grants_unwritten:
+            await workflow.wait_condition(lambda: not self._grants_unwritten)
+
+    async def _the_grants_are_written_as_it_ends(self) -> None:
+        """The same wait for a job ending cancelled or failed, made AFTER its clean-up, its journal
+        line and its claim: none of them depends on the record. Shielded, and a cancellation that
+        reaches it is dropped, so that the job still ends with what ended it."""
+        if self._grants_unwritten:
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(self._the_grants_are_written())
 
     @workflow.query
     def pass_grant(self, seal: str) -> str | None:
@@ -4640,17 +4680,20 @@ class JobWorkflow:
             await self._journal_outcome(params, JobState.ON_HOLD.value, A_CANCELLED_JOB,
                                         shield=True)
             await self._release_claim(params, shield=True)  # stopped: the card is free (#750)
+            await self._the_grants_are_written_as_it_ends()
             raise
         except Exception as exc:
             await self._cleanup(params, shield=False)  # failed after retries → stop tasks
             await self._journal_outcome(params, JobState.FAILED.value, describe(exc, limit=200))
             await self._release_claim(params)  # failed: the card is free (#750)
+            await self._the_grants_are_written_as_it_ends()
             raise
         # A JOB THAT ENDED FOR REFINEMENT holds nothing: it is journalled as what it is — the card
         # awaits refinement with the product owner, not an operator's park to dismiss — and its
         # claim is released like any ending's. Only the activity's input and a release on a new
         # path change, which replay records (`_ends_for_refinement` is patched)
         refined = getattr(result, "hold_cause", "") == REFINEMENT_ENDED
+        await self._the_grants_are_written()
         await self._journal_outcome(params, AWAITING_REFINEMENT if refined else result.state.value,
                                     result.note or "", pr_url=result.pr_url or "")
         if refined or result.state not in _PARKS_KEEP_THE_CLAIM:
@@ -4881,6 +4924,7 @@ class JobWorkflow:
         status = status or await self._pr_status(params, pr_url)
         if status not in ("merged", "closed"):
             return None
+        await self._the_grants_are_written()
         self._the_ending_is_acted_on()
         # THE TECH LEAD'S OWN MERGE, SEEN FIRST BY THIS LOOK, is the job's on its own word, as
         # `_a_person_merged_it` holds it: the forge's name is not asked
@@ -6783,6 +6827,7 @@ class JobWorkflow:
         `held` is an answer already consumed and sealed, whose pass a working tree held (#623):
         it is acted on again WITHOUT the seal check, because a seal is single-use and this one was
         spent when the person answered. The stored `_gate` is left for the next look."""
+        await self._the_grants_are_written()    # a merge or a discard takes the card off the gate
         if held is not None:
             gate = held
         else:
@@ -8520,7 +8565,9 @@ class JobWorkflow:
             if answered is not None:
                 return answered
         try:
-            return await self._ci_merge_loop(params, result)
+            over = await self._ci_merge_loop(params, result)
+            await self._the_grants_are_written()
+            return over
         except _ItEnded:
             # SEEN BY THE QUESTION ASKED ON ITS OWN, and answered as the watch's own look would
             if self._pr_end == "merged":

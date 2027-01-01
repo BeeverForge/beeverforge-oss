@@ -7553,11 +7553,13 @@ class ProductModule:
         """Grant ONE more pass to a card waiting at its merge gate with none left.
 
         A PRODUCT ADMIN'S ALONE (`may_act`), never the requester's: it spends beyond the number
-        the operator declared. The grant is the act of the card's door (`pass_granted`), so the
-        card keeps who, when and why, and one the job did not take records nothing."""
-        from beeverforge.lifecycle import CardEvent, transition
+        the operator declared. This asks and answers; the JOB that takes the grant records it on
+        the card (`pass_granted`: who, when and why), so one it did not take records nothing and
+        one it took is recorded whatever was heard here."""
+        from beeverforge.lifecycle import CardEvent
+        from beeverforge.lifecycle.card import would_refuse
         from beeverforge.product import adjust
-        from beeverforge.product.voice import card_note, grant_said
+        from beeverforge.product.voice import grant_said
 
         number = canonical_ref(number)
         lang = getattr(self.project, "language", None)
@@ -7569,25 +7571,16 @@ class ProductModule:
         if not may_act(self.project, actor, via=self._via):
             return WriteResult(ok=False, refusal=NOT_YOURS, ref=f"#{number}", detail=grant_said(
                 "not_yours", ref=number, language=lang, approvers=approvers_of(self.project)))
-        came: list = []
-
-        def the_grant() -> WriteResult | None:
-            got = adjust.grant_pass(self.project, number, reason=said, by=actor)
-            came.append(got)
-            if got.ok:
-                return None
+        # ASKED BEFORE THE JOB IS: a card the door would not take this on gets no pass either,
+        # or the job would give one that its record could not keep
+        held = would_refuse(self.project, f"#{number}", CardEvent.PASS_GRANTED,
+                            tracker=self._tracker())
+        if held is not None:
+            return _the_door_said(held, ref=f"#{number}")
+        got = adjust.grant_pass(self.project, number, reason=said, by=actor)
+        if not got.ok:
             return _the_gate_said(got.why, ref=f"#{number}", detail=grant_said(
                 got.why, ref=number, passes=got.passes, ceiling=got.ceiling, language=lang))
-
-        moved = transition(
-            self.project, f"#{number}", CardEvent.PASS_GRANTED, by=actor, why=said,
-            facts={"note": card_note("pass_granted", who=actor, why=said, language=lang)},
-            act=the_grant, tracker=self._tracker())
-        if moved.answer is not None:
-            return moved.answer
-        if moved.refused:
-            return _the_door_said(moved, ref=f"#{number}")
-        [got] = came
         got.detail = grant_said("granted", ref=number, passes=got.passes, language=lang)
         return got
 

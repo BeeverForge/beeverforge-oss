@@ -4946,10 +4946,12 @@ _GRANT_SAID = {
         "en": ("the factory did not accept the seal of this request. Nothing was granted to "
                "{ref}; whoever runs the factory should run `beeverforge doctor`.")},
     "unconfirmed": {
-        "pt-BR": ("pedi a passada para o {ref} e a fábrica não respondeu a tempo. Confira o "
-                  "cartão antes de pedir de novo."),
-        "en": ("the pass was asked for on {ref} and the factory did not answer in time. Look at "
-               "the card before asking again.")},
+        "pt-BR": ("o pedido de mais uma passada para o {ref} foi entregue e ainda não se sabe se "
+                  "o trabalho a aceitou. Se aceitou, o registro do cartão vai mostrar: confira "
+                  "antes de pedir de novo."),
+        "en": ("the request for one more pass on {ref} was delivered and it is not known yet "
+               "whether its job took it. If it did, the card's record will show it: look there "
+               "before asking again.")},
 }
 
 
@@ -6414,7 +6416,8 @@ _CARD_DONE_TO = {
               "released": "liberado para produção", "picked_up": "começado",
               "instructed": "instruído por um comentário",
               "amended": "com uma frase atualizada",
-              "held_behind": "retido atrás de outro cartão", "hold_lifted": "liberado da espera"},
+              "held_behind": "retido atrás de outro cartão", "hold_lifted": "liberado da espera",
+              "pass_granted": "autorizado a mais uma passagem"},
     "en": {"discarded": "discarded", "skipped": "skipped", "stopped": "stopped",
            "closed": "closed", "withdrawn": "withdrawn", "removed": "removed",
            "reopened": "reopened", "filed": "filed", "promoted": "queued",
@@ -6427,7 +6430,8 @@ _CARD_DONE_TO = {
            "released": "released to production", "picked_up": "started",
            "instructed": "instructed by a comment",
            "amended": "amended in one sentence",
-           "held_behind": "held behind another card", "hold_lifted": "let go of its wait"},
+           "held_behind": "held behind another card", "hold_lifted": "let go of its wait",
+           "pass_granted": "granted one more pass"},
 }
 _CARD_REFUSED = {
     "pt-BR": "O {ref} está {where} — não pode ser {done} a partir daí. Nada foi alterado.",

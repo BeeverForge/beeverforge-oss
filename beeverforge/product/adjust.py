@@ -303,7 +303,9 @@ def answer_gate(project, card: str, *, answer: str, instruction: str = "", by: s
 
 def grant_pass(project, card: str, *, reason: str, by: str) -> Granted:
     """Grant ONE more pass to the job waiting on `card` with none left (`view.grant_pass`), through
-    `answer_gate`'s loop and with its reasons. NEVER RAISES: `why` says why none was granted."""
+    `answer_gate`'s loop and with its reasons. NEVER RAISES: `why` says why none was granted, or
+    that the job did not say (`UNCONFIRMED`). `UNREACHABLE` is only ever a grant that was not
+    sent: past the signal `view.grant_pass` answers for itself."""
     from beeverforge.contracts.refs import canonical_ref
 
     name, card = str(getattr(project, "name", "") or ""), canonical_ref(card)

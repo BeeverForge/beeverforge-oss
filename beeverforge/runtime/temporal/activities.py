@@ -138,6 +138,7 @@ from beeverforge.runtime.temporal.io import (
     MergedInput,
     OnboardInput,
     OverheardInput,
+    PassGrantedInput,
     PlaceInput,
     PrDescriptionInput,
     PreflightInput,
@@ -8154,6 +8155,38 @@ async def card_adjusted(inp: AdjustedInput) -> str:
         activity.logger.warning("the adjust pass of %s#%s was not recorded as such (%s)",
                                 inp.project, inp.issue, str(exc)[:160])
         return "unrecorded"
+
+
+@activity.defn
+async def card_pass_granted(inp: PassGrantedInput) -> str:
+    """`pass_granted` through the card's door, by the job that TOOK the grant: who gave it, when and
+    why, and the same said on the card. Returns "" once recorded, else why the door will not.
+
+    RAISES for what another try can mend (a card or a record that cannot be read or written), so
+    the engine tries again; the event id makes a second try one record. A deployment that keeps no
+    record at all is applied once, like every transition there."""
+    def _apply() -> str:
+        from beeverforge.contracts.refs import canonical_ref
+        from beeverforge.lifecycle import CardEvent, record, transition
+        from beeverforge.product.voice import card_note
+
+        project = ProjectRegistry().get(inp.project)
+        keeps = True
+        try:
+            # READ FIRST: the door applies what it cannot record, and a retry would say it again
+            record.read(record.keyed_sink(), inp.project, canonical_ref(inp.issue))
+        except record.Unrecordable:
+            keeps = False
+        moved = transition(
+            project, inp.issue, CardEvent.PASS_GRANTED, by=inp.by, why=inp.reason,
+            facts={"note": card_note("pass_granted", who=inp.by, why=inp.reason,
+                                     language=getattr(project, "language", None))},
+            tracker=_tracker_for(project), event_id=_this_activitys_event("pass_granted"))
+        if moved.unread or (keeps and not moved.refused and not moved.recorded):
+            raise RuntimeError(moved.refused or "the card's record could not be written")
+        return moved.refused or ("" if moved.recorded else "this deployment keeps no card record")
+
+    return await asyncio.to_thread(_apply)
 
 
 @activity.defn

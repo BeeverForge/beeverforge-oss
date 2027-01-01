@@ -623,6 +623,16 @@ class ConflictPassInput(CiRepairInput):
     unread: bool = False
 
 
+class PassGrantedInput(BaseModel):
+    """The job took a product admin's grant of one more pass: the card's door records
+    `pass_granted` with who and why."""
+
+    project: str
+    issue: str
+    by: str
+    reason: str
+
+
 class AdjustedInput(BaseModel):
     """A person's adjust pass rewrote the pull request (#413, #448): the card's door records
     `adjusted`, the live preview is rebuilt from the new head, and the requester is told the pass

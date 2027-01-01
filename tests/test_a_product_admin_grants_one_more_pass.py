@@ -23,15 +23,30 @@ import test_a_new_head_at_the_gate_is_read_and_decided as head
 import test_the_merge_gate_is_heard_on_every_path as gate
 from gate_answers import answer_merge_gate
 from temporalio import activity
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import CancelledError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 from test_a_new_head_at_the_gate_is_read_and_decided import _fresh  # noqa: F401
 
+from beeverforge import gate_seal
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import WAIT, CiDecision
-from beeverforge.runtime.temporal.io import JobParams, PromoteInput
+from beeverforge.contracts.run import KeptWork
+from beeverforge.lifecycle.ports import Ports
+from beeverforge.product.voice import card_refused, grant_said
+from beeverforge.runtime import kept
+from beeverforge.runtime.temporal import view, vocabulary
+from beeverforge.runtime.temporal.activities import card_pass_granted
+from beeverforge.runtime.temporal.io import (
+    AdjustInput,
+    ClaimInput,
+    HoldSyncInput,
+    JobParams,
+    PassGrantedInput,
+    PromoteInput,
+)
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 
 pytestmark = pytest.mark.owns_its_engine
@@ -64,7 +79,8 @@ async def mock_promote(inp: PromoteInput) -> RunResult:
     return RunResult(ticket_id=inp.issue, state=JobState.AWAITING_PROD_APPROVAL)
 
 
-MOCKS = [*head.MOCKS, mock_wake, mock_who_acts, mock_promote]
+#: `card_pass_granted` is the real one: it writes the card's record through the card's door
+MOCKS = [*head.MOCKS, mock_wake, mock_who_acts, mock_promote, card_pass_granted]
 
 
 @pytest.fixture(params=sorted(SHAPES))
@@ -73,6 +89,7 @@ def shape(request, tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
     monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
     from beeverforge.adapters.board import build_board
@@ -122,8 +139,11 @@ async def env(monkeypatch):
         await e.shutdown()
 
 
-def _worker(env):
-    return Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS)
+def _worker(env, *instead):
+    """The job's worker, each of `instead` in the place of the activity of its name."""
+    named = {getattr(a, "__temporal_activity_definition").name: a for a in (*MOCKS, *instead)}
+    return Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow],
+                  activities=list(named.values()))
 
 
 async def _start(env, shape, **job):
@@ -167,6 +187,15 @@ def _recorded(shape) -> list:
     return [row for row in history.rows if row.event == "pass_granted"]
 
 
+async def _on_the_record(shape):
+    """The one `pass_granted` of the card, once its job has written it and said it there."""
+    async def look():
+        # the row is written first and the comment after it: both, or neither is read yet
+        return _recorded(shape) if any(shape.note in c for c in _comments(shape)) else None
+    [row] = await gate._until("the grant on the card's record", look)
+    return row
+
+
 async def _spent(env, shape, **job):
     """A job of a project allowing one pass, that pass asked for and made."""
     h = await _start(env, shape, adjust_passes=1, **job)
@@ -192,12 +221,12 @@ async def test_one_grant_is_one_more_pass_on_the_same_pull_request(env, shape, c
         assert (after["adjust_passes"], after["granted_passes"]) == (2, 1)
         assert after["pr_url"] == before["pr_url"] and shape.offers not in after["note"]
         assert len(head._ADJUSTS) == 1, "the grant ran a pass by itself"
+        row = await _on_the_record(shape)
 
         # the card says who, why, whole
         [note] = [c for c in _comments(shape) if shape.note in c]
         assert ADMIN in note and all(line in note for line in WHY.splitlines())
         # …its record says who and when
-        [row] = _recorded(shape)
         assert row.by == ADMIN and row.ts and row.why == WHY
         # …and the audit line says who asked for which card, the reason as its length
         [line] = [r.getMessage() for r in caplog.records
@@ -391,3 +420,353 @@ async def test_a_commit_pushed_from_outside_is_not_read_by_the_waiting_job(env, 
         assert len(head._READS) == reads and len(head._ADJUSTS) == 1
         assert "commit" not in (await h.query(JobWorkflow.awaiting_merge))["note"]
         await h.terminate("done")
+
+
+# ── the job records the grant it took, whatever the person who asked got to hear ────────────────
+
+class _Wire:
+    """The job's handle as the act holds it, with what the network does to a grant: `held` keeps
+    the signal back for the test to deliver later; after it, `lost` says which queries raise."""
+
+    def __init__(self, handle, *, lost=lambda query, nth: False, held: list | None = None):
+        self._handle, self._lost, self._held = handle, lost, held
+        self._sent, self._asked = False, {}
+
+    def __getattr__(self, name):
+        return getattr(self._handle, name)
+
+    async def signal(self, signal, *, args):
+        self._sent = True
+        if self._held is not None:
+            self._held.append(args)
+            return
+        await self._handle.signal(signal, args=args)
+
+    async def query(self, query, *args):
+        if self._sent:
+            nth = self._asked[query.__name__] = self._asked.get(query.__name__, 0) + 1
+            if self._lost(query.__name__, nth):
+                raise RuntimeError("the worker is restarting")
+        return await self._handle.query(query, *args)
+
+
+def _on_a_bad_wire(monkeypatch, **wire):
+    real = view.job_handle
+    monkeypatch.setattr(view, "job_handle", lambda *a: _Wire(real(*a), **wire))
+    monkeypatch.setattr(view, "_GRANT_ASKS", 3)
+
+
+def _said(shape, reason: str) -> str:
+    return grant_said(reason, ref=shape.ref, language=shape.language)
+
+
+async def _is_recorded_with_who_and_why(shape):
+    row = await _on_the_record(shape)
+    assert (row.by, row.why) == (ADMIN, WHY)
+    assert any(shape.note in c and ADMIN in c for c in _comments(shape))
+
+
+async def test_one_query_lost_after_the_signal_is_asked_again_and_the_grant_is_told(
+        env, shape, monkeypatch):
+    async with _worker(env):
+        h = await _spent(env, shape)
+        _on_a_bad_wire(monkeypatch, lost=lambda query, nth: query == "pass_grant" and nth == 1)
+
+        out = await _act(shape, ADMIN)
+
+        assert out.ok, out.message
+        assert (out.data["passes"], out.data["granted"]) == (2, 1)
+        await _is_recorded_with_who_and_why(shape)
+        await h.terminate("done")
+
+
+async def test_a_job_that_cannot_be_asked_after_the_signal_is_never_said_to_have_given_nothing(
+        env, shape, monkeypatch):
+    async with _worker(env):
+        h = await _spent(env, shape)
+        _on_a_bad_wire(monkeypatch, lost=lambda query, nth: True)
+
+        out = await _act(shape, ADMIN)
+
+        assert not out.ok, out.message
+        assert _said(shape, "unconfirmed") in out.message
+        assert _said(shape, "unreachable") not in out.message
+        await _until_left(h, 1)
+        await _is_recorded_with_who_and_why(shape)
+        await h.terminate("done")
+
+
+async def test_a_grant_the_job_takes_after_the_person_stopped_waiting_is_still_on_the_card(
+        env, shape, monkeypatch):
+    held: list = []
+    async with _worker(env):
+        h = await _spent(env, shape)
+        _on_a_bad_wire(monkeypatch, held=held)
+
+        out = await _act(shape, ADMIN)
+
+        assert not out.ok and _said(shape, "unconfirmed") in out.message, out.message
+        assert _recorded(shape) == []
+
+        [args] = held
+        await h.signal(JobWorkflow.grant_pass, args=args)
+        await _until_left(h, 1)
+        await _is_recorded_with_who_and_why(shape)
+        await h.terminate("done")
+
+
+async def test_a_grant_the_job_confirmed_is_told_though_its_numbers_cannot_be_read(
+        env, shape, monkeypatch):
+    async with _worker(env):
+        h = await _spent(env, shape)
+        _on_a_bad_wire(monkeypatch, lost=lambda query, nth: query == "awaiting_merge")
+
+        out = await _act(shape, ADMIN)
+
+        assert out.ok, out.message
+        assert (out.data["passes"], out.data["granted"]) == (2, 1)
+        await _is_recorded_with_who_and_why(shape)
+        await h.terminate("done")
+
+
+async def _sent_to_the_job(h) -> str:
+    """A sealed grant sent straight to the job, past the act's own look: what the job makes of it."""
+    seal = gate_seal.seal(gate_seal.GRANT_PASS, h.id, WHY, ADMIN)
+    await h.signal(JobWorkflow.grant_pass, args=[WHY, ADMIN, seal])
+
+    async def answered():
+        came = await h.query(JobWorkflow.pass_grant, seal)
+        return None if came is None else (came,)
+    return (await gate._until("the grant judged", answered))[0]
+
+
+async def test_no_pass_is_granted_while_a_pass_is_running(env, shape):
+    over = asyncio.Event()
+
+    @activity.defn(name="adjust_pr")
+    async def still_running(inp: AdjustInput) -> RunResult:
+        await over.wait()
+        return await head.mock_adjust(inp)
+
+    async with _worker(env, still_running):
+        h = await _start(env, shape, adjust_passes=1)
+        await _until_left(h, 1)
+        await answer_merge_gate(h, "adjust", "move the button", ASKER)
+
+        async def running():
+            return (await h.query(JobWorkflow.awaiting_merge) or {}).get("working")
+        await gate._until("the pass running", running)
+
+        out = await _act(shape, ADMIN)
+        assert not out.ok and _said(shape, vocabulary.PASS_RUNNING) in out.message, out.message
+        assert await _sent_to_the_job(h) == vocabulary.PASS_RUNNING
+
+        over.set()
+        after = await _until_left(h, 0, passes=1)
+        assert after["adjust_passes"] == 1 and "granted_passes" not in after, after
+        assert _recorded(shape) == []
+        await h.terminate("done")
+
+
+async def test_no_pass_is_granted_once_the_change_has_merged(env, shape):
+    async with _worker(env):
+        h = await _spent(env, shape, promote=True)
+        before = await _merged_to_the_last_gate(h)
+
+        out = await _act(shape, ADMIN)
+        assert not out.ok and _said(shape, vocabulary.NOT_AT_THE_GATE) in out.message, out.message
+        assert await _sent_to_the_job(h) == vocabulary.NOT_AT_THE_GATE
+
+        after = await h.query(JobWorkflow.release_wait)
+        assert after["adjust_passes"] == before["adjust_passes"] == 1, after
+        assert _recorded(shape) == []
+        await h.terminate("done")
+
+
+async def test_a_used_grant_still_counts_in_the_job_started_from_the_kept_work(env, shape):
+    async with _worker(env):
+        h = await _spent(env, shape)
+        assert (await _act(shape, ADMIN)).ok
+        await _until_left(h, 1)
+        await answer_merge_gate(h, "adjust", "the granted one", ASKER)
+        await _until_left(h, 0, passes=2)
+        work = KeptWork(**(await h.query("what_it_did"))["work"])
+        await h.terminate("its job ended with no answer")
+
+        assert kept.keep(shape.name, shape.ref, work)
+        h = await _start(env, shape, adjust_passes=1, **kept.for_the_next_job(shape.name,
+                                                                              shape.ref))
+        g = await _until_left(h, 0)
+
+        assert (g["adjust_passes"], g["granted_passes"]) == (2, 1), g
+        await h.terminate("done")
+
+
+async def test_the_card_leaves_its_gate_only_once_the_grant_is_on_its_record(env, shape):
+    written = asyncio.Event()
+
+    @activity.defn(name="card_pass_granted")
+    async def slow(inp: PassGrantedInput) -> str:
+        await written.wait()
+        return await card_pass_granted(inp)
+
+    async with _worker(env, slow):
+        h = await _spent(env, shape)
+        assert (await _act(shape, ADMIN)).ok
+        await answer_merge_gate(h, "discard", "", ASKER)
+        await asyncio.sleep(1)
+        assert gate._CLOSED == [] and _recorded(shape) == []
+
+        written.set()
+        await h.result()
+        assert gate._CLOSED
+        await _is_recorded_with_who_and_why(shape)
+
+
+async def test_a_record_that_fails_once_is_written_by_the_next_try(env, shape):
+    tries: list = []
+
+    @activity.defn(name="card_pass_granted")
+    async def fails_once(inp: PassGrantedInput) -> str:
+        tries.append(inp)
+        if len(tries) == 1:
+            raise RuntimeError("the store did not answer")
+        return await card_pass_granted(inp)
+
+    async with _worker(env, fails_once):
+        h = await _spent(env, shape)
+        assert (await _act(shape, ADMIN)).ok
+        await _is_recorded_with_who_and_why(shape)
+        assert len(tries) == 2
+        await h.terminate("done")
+
+
+async def test_a_record_that_cannot_be_written_is_logged_and_the_job_goes_on(env, shape, caplog):
+    @activity.defn(name="card_pass_granted")
+    async def never(inp: PassGrantedInput) -> str:
+        raise RuntimeError("the store is gone")
+
+    async with _worker(env, never):
+        h = await _spent(env, shape)
+        assert (await _act(shape, ADMIN)).ok
+        await _until_left(h, 1)
+        await answer_merge_gate(h, "discard", "", ASKER)
+        await h.result()
+
+    assert any("BEEVERFORGE_PASS_GRANTED_UNRECORDED" in r.getMessage() for r in caplog.records)
+
+
+# ── a card its record could not keep the grant on gets none ────────────────────────────────────
+
+async def _grants_signalled(h) -> int:
+    return sum(1 for e in (await h.fetch_history()).events
+               if e.workflow_execution_signaled_event_attributes.signal_name == "grant_pass")
+
+
+async def _nothing_was_sent(h, shape):
+    assert await _grants_signalled(h) == 0
+    g = await h.query(JobWorkflow.awaiting_merge)
+    assert (g["adjust_passes"], g["adjusts_left"]) == (1, 0) and "granted_passes" not in g, g
+    assert _recorded(shape) == []
+
+
+def _moved_to_the_backlog(shape):
+    from beeverforge.adapters.board import build_board
+
+    build_board(shape.project).set_column(issue=f"#{shape.ref}", issue_url="", name="Backlog")
+
+
+def _closed(shape):
+    shape.tracker.close_ticket(f"#{shape.ref}", reason="closed by hand", delivered=False)
+
+
+@pytest.mark.parametrize(("by_hand", "state"), [(_moved_to_the_backlog, "backlog"),
+                                                (_closed, "closed")])
+async def test_a_card_the_board_no_longer_holds_is_given_no_pass(env, shape, by_hand, state):
+    async with _worker(env):
+        h = await _spent(env, shape)
+        by_hand(shape)
+
+        out = await _act(shape, ADMIN)
+
+        assert not out.ok and out.code == "conflict", out.message
+        assert card_refused("pass_granted", state=state, ref=shape.ref,
+                            language=shape.language) in out.message
+        assert "pass_granted" not in out.message, "the refusal shows the event's own name"
+        await _nothing_was_sent(h, shape)
+        await h.terminate("done")
+
+
+async def test_a_board_that_cannot_be_read_gives_no_pass(env, shape, monkeypatch):
+    async with _worker(env):
+        h = await _spent(env, shape)
+        monkeypatch.setattr(Ports, "_where", lambda self: None)
+
+        out = await _act(shape, ADMIN)
+
+        assert not out.ok and out.code != "conflict", out.message     # a failure, not a no
+        await _nothing_was_sent(h, shape)
+        await h.terminate("done")
+
+
+async def test_a_grant_is_recorded_once_and_by_the_job_alone(env, shape):
+    written = asyncio.Event()
+
+    @activity.defn(name="card_pass_granted")
+    async def slow(inp: PassGrantedInput) -> str:
+        await written.wait()
+        return await card_pass_granted(inp)
+
+    async with _worker(env, slow):
+        h = await _spent(env, shape)
+        assert (await _act(shape, ADMIN)).ok
+        assert _recorded(shape) == [], "the act wrote a record of its own"
+
+        written.set()
+        await _is_recorded_with_who_and_why(shape)
+        await answer_merge_gate(h, "discard", "", ASKER)
+        await h.result()
+        assert len(_recorded(shape)) == 1
+
+
+async def test_a_cancelled_job_ends_without_waiting_for_the_record_of_its_grant(env, shape):
+    written = asyncio.Event()
+    journal: list[str] = []
+    released: list[str] = []
+
+    @activity.defn(name="card_pass_granted")
+    async def slow(inp: PassGrantedInput) -> str:
+        await written.wait()
+        return await card_pass_granted(inp)
+
+    @activity.defn(name="claim_card")
+    async def claimed(inp: ClaimInput) -> str:
+        return ""
+
+    @activity.defn(name="release_claim")
+    async def release(inp: ClaimInput) -> str:
+        released.append(inp.issue)
+        return ""
+
+    @activity.defn(name="record_outcome")
+    async def journalled(inp: HoldSyncInput) -> str:
+        journal.append(inp.state)
+        return ""
+
+    async with _worker(env, slow, claimed, release, journalled):
+        h = await _spent(env, shape, shared_board=True)
+        assert (await _act(shape, ADMIN)).ok
+
+        await h.cancel()
+
+        async def ended_but_for_the_record():
+            return (journal, released) if journal and released else None
+        await gate._until("the journal line and the claim's release", ended_but_for_the_record)
+        assert (journal, released) == ([JobState.ON_HOLD.value], [shape.ref])
+        assert _recorded(shape) == []
+
+        written.set()
+        with pytest.raises(WorkflowFailureError) as ended:
+            await h.result()
+        assert isinstance(ended.value.cause, CancelledError), ended.value.cause
+        await _is_recorded_with_who_and_why(shape)
