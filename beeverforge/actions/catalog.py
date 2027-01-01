@@ -3760,7 +3760,7 @@ async def _what_a_stop_leaves_open(found, pr: str) -> str:
         return ""
     said = f" The stop does not close its pull request {pr}: it stays open, with what was pushed."
 
-    def withdraw() -> str:
+    def disarmed() -> str:
         from beeverforge.adapters.forge.base import arming_of, disable_auto_merge_unless_anothers
 
         _, _, forge = _forge_and_manifest(found.name)
@@ -3774,7 +3774,7 @@ async def _what_a_stop_leaves_open(found, pr: str) -> str:
         return f"{theirs}." if theirs else " Its automatic merge was withdrawn."
 
     try:
-        return said + await asyncio.to_thread(withdraw)
+        return said + await asyncio.to_thread(disarmed)
     except Exception as exc:  # noqa: BLE001 — the job is already ended: say what is not known
         log.warning("BEEVERFORGE_STOP_LEFT_A_MERGE_UNREAD %s %s (%s)", found.name, pr,
                     str(exc)[:160])
