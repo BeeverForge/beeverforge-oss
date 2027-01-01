@@ -491,7 +491,7 @@ def rerun(attempt: int, given: str, actor: str, *, repo: str,
     remedy = ("Nothing was written as the release App. Re-run ALL of this run's jobs, which asks "
               "whose go it has again; once its version pull request merged, the release is "
               "finished by hand (docs/RELEASING.md, \"The night, by itself\")")
-    if not given.isdigit():
+    if not given.isdecimal():       # `isdigit` takes "²", which `int` refuses
         raise Stop(f"this job was not told in which attempt of the run its go was given "
                    f"(`{given}`), so it has none. {remedy}")
     if attempt == int(given):
@@ -723,7 +723,7 @@ def _number(given: str | None, name: str) -> int | None:
     else stops the run with a reason (review of 4160808), not with argparse's usage."""
     if given is None or not given.strip():
         return None
-    if not given.strip().isdigit():
+    if not given.strip().isdecimal():
         raise Stop(f"the input `{name}` is `{given}`, which is not a pull request's or an "
                    f"issue's number; leave it empty when you start the workflow by hand")
     return int(given)

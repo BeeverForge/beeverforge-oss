@@ -183,6 +183,22 @@ def test_a_write_by_this_process_drops_the_shared_copy(gh, clock, write):
     assert shown_columns(tracker.board)["7"] == "Done"
 
 
+def test_a_body_write_that_times_out_drops_the_shared_copy_too(gh, clock, monkeypatch):
+    """GitHub may have taken a write the call stopped waiting for."""
+    def late(argv, *args, **kwargs):
+        if argv[1:3] == ["issue", "edit"]:
+            raise subprocess.TimeoutExpired(argv, 60)
+        return gh(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", late)
+    tracker = _tracker()
+    shown_columns(tracker.board)
+    with pytest.raises(subprocess.TimeoutExpired):
+        tracker.update_body("7", "a body")
+    gh.status = "Done"
+    assert shown_columns(tracker.board)["7"] == "Done"
+
+
 def test_a_read_that_was_in_flight_during_a_write_is_not_kept(gh, clock):
     board = _tracker().board
     gh.during_board_read = lambda: gp.drop_shared_board_after(["issue", "close"])

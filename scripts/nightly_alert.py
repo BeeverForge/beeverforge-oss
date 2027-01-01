@@ -4,7 +4,7 @@ import json
 import os
 import re
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from scripts.nightly_release import ZONE, night_of, triggered
@@ -44,9 +44,16 @@ def alert(event: dict, now: datetime, trigger: str) -> str | None:
             return None
         return (f"A execução automática terminou com estado `{run['conclusion']}`. "
                 f"[Ver a execução]({ACTIONS}/runs/{int(run['id'])})")
-    local = now.astimezone(ZONE)
+    # THE NIGHT OF THE FIRING, NOT OF THE HOUR THE RUN STARTED: GitHub starts a scheduled run
+    # late, past Lisbon's midnight too, and the new day's deadline has not passed then.
+    hour = int(event["schedule"].split()[1])
+    fired = now.astimezone(UTC).replace(hour=hour, minute=7, second=0, microsecond=0)
+    if fired > now:
+        fired -= timedelta(days=1)
+    local = fired.astimezone(ZONE)
     deadline = local.replace(hour=6, minute=0, second=0, microsecond=0).astimezone(UTC)
-    if event["schedule"] != f"7 {deadline.hour} * * *" or now < deadline:
+    # of the two schedules, summer's and winter's, only the one on that night's deadline speaks
+    if deadline.hour != hour:
         return None
     if published(night_of(deadline), deadline):
         return None

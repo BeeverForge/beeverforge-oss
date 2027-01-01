@@ -41,14 +41,20 @@ compose)
     *" ps -aq --status exited "*) cat "$STATE/exited" 2>/dev/null ;;
     *" ps -aq "*) cat "$STATE/running" "$STATE/exited" 2>/dev/null ;;
     *" ps -q "*) cat "$STATE/running" 2>/dev/null ;;
-    *" --dry-run "*) echo " DRY-RUN MODE -  Container bf-worker-1  $CHANGE" >&2 ;;
+    *" --dry-run "*)
+        # a line for each worker, each by its own name; a retired one is on its way out
+        for id in $(cat "$STATE/running" 2>/dev/null); do
+            said=$CHANGE
+            ! has "$id" retired || said=Stopping
+            echo " DRY-RUN MODE -  Container bf-worker-$id  $said" >&2
+        done ;;
     *" --scale "*) [ -z "$SCALE_FAILS" ] || exit 1; echo new >> "$STATE/running" ;;
     esac ;;
 exec) [ "$2" != "$CANNOT" ] || exit 1 ;;
 inspect)
     case "$3" in
     *RestartPolicy*) if has "$4" retired; then echo no; else echo unless-stopped; fi ;;
-    *.Name*) echo /bf-worker-1 ;;
+    *.Name*) echo "/bf-worker-$4" ;;
     *container-number*) echo 2 ;;
     *State.Running*) if has "$4" running; then echo true; else echo false; fi ;;
     esac ;;
@@ -62,6 +68,7 @@ exit 0
 """
 
 _CURL = r"""#!/bin/sh
+printf '%s\n' "$*" >> "$STATE/curls"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
 [ -n "$out" ] || exit 0
@@ -199,6 +206,22 @@ def test_an_idle_worker_that_ends_at_once_is_removed_at_once(tmp_path):
     assert "rm old" in run.calls
     assert "takes no new work" not in run.said
     assert "exec worker beeverforge preflight" in run.said
+
+
+@needs_a_posix_shell
+def test_the_installer_waits_on_a_path_the_core_answers(tmp_path):
+    """The panel serves `/` with no core behind it, so what is waited for must be the core's."""
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api import app
+
+    run = Install(tmp_path)
+
+    asked = [word.split("localhost:8787")[1]
+             for line in (run.state / "curls").read_text().splitlines()
+             for word in line.split() if word.startswith("http://localhost:")]
+    assert asked == ["/healthz"]
+    assert TestClient(app.app).get(asked[0]).status_code == 200
 
 
 @needs_a_posix_shell

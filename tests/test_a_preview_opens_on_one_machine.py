@@ -292,8 +292,10 @@ def test_s1_opens_at_its_preview_host_through_a_host_process_panel(tmp_path, mon
             assert panel.poll() is None, panel.stdout.read().decode()[-2000:]
             assert time.monotonic() < deadline, "the panel never listened"
             time.sleep(0.5)
-        card = httpx.get(f"http://127.0.0.1:{panel_port}/api/preview/acme/12",
-                         headers={"host": f"localhost:{panel_port}"}, timeout=60).json()
+        answer = httpx.get(f"http://127.0.0.1:{panel_port}/api/preview/acme/12",
+                           headers={"host": f"localhost:{panel_port}"}, timeout=60)
+        assert answer.status_code == 200, (answer.status_code, answer.text)
+        card = answer.json()
         assert card["live"] is True, card
         web = next(s for s in card["services"] if s["name"] == "web")
         assert httpx.URL(web["url"]).host == "web--acme--12.preview.localhost"

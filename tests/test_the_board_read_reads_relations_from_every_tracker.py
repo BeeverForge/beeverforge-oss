@@ -12,6 +12,7 @@ The shapes are the vendors' documented ones: GitHub's GraphQL schema (`Issue.par
 # ruff: noqa: F811 — the `deployment` fixture is imported, and pytest asks for it by name
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -174,6 +175,26 @@ def test_a_card_carries_its_parent_two_children_and_a_dependency_elsewhere(deplo
     other = cards[f"{ref[:-1]}2"]
     assert (other["parent"], other["children"], other["depends_on"]) == (None, [], [])
     assert other["relations_read"] is True
+
+
+def test_what_a_card_says_it_waits_for_joins_the_trackers_own_link(deployment):
+    class Saying(GitHub):
+        def _gh(self, args, timeout: int = 60, *, stdin=None):
+            done = super()._gh(args, timeout, stdin=stdin)
+            if args[0] != "issue":
+                return done
+            rows = json.loads(done.stdout)
+            for row in rows:
+                if row["number"] == 1:
+                    row["body"] = "---\ndepends_on: [7]\n---\n"
+            done.stdout = json.dumps(rows)
+            return done
+
+    _place(deployment, Saying(), "1", 3)
+
+    card = next(c for c in _board()["cards"] if c["ref"] == "1")
+
+    assert card["depends_on"] == ["7", "acme/api#4"]
 
 
 def test_a_jira_link_orders_nothing_the_pickup_does_not_know_of():

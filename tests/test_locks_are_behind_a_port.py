@@ -215,16 +215,22 @@ from beeverforge.product import semaphore
 
 project = Project(name="books", repo_path="/t",
                   product=ProductConfig(docs_repo="acme/books-docs"))
+
+def tell(path, text):
+    # whoever waits for the file reads it at once, so it appears whole
+    part = path.with_name(path.name + ".part")
+    part.write_text(text)
+    part.replace(path)
 """
 
 _HOLDER = _PROJECT + """
 ready, go, done = map(pathlib.Path, sys.argv[1:4])
 with semaphore.held(project, timeout=20):
-    ready.write_text("held")
+    tell(ready, "held")
     until = time.monotonic() + 30
     while not go.exists() and time.monotonic() < until:
         time.sleep(0.02)
-    done.write_text("done")
+    tell(done, "done")
 """
 
 _CONTENDER = _PROJECT + """
@@ -234,14 +240,14 @@ try:
         first = "acquired"
 except semaphore.Busy:
     first = "busy"
-first_out.write_text(first)
+tell(first_out, first)
 if first == "busy":
     until = time.monotonic() + 30
     while not done_file.exists() and time.monotonic() < until:
         time.sleep(0.02)
     with semaphore.held(project, timeout=20):
         pass
-    second_out.write_text("acquired")
+    tell(second_out, "acquired")
 """
 
 

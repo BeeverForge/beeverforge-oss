@@ -65,11 +65,11 @@ something it did not.
 | `client.release` | the API runs another release than the suite's (the finding names both and the `pip install` that matches) |
 | `client.credential` | the deployment asks for a credential and none was given, or the one given is refused (exit 2: the run's configuration, not the API's answer) |
 | `client.dependency` | `whoami` answered `503`: a dependency the API needs (the identity provider, the durable engine) cannot answer right now, so nothing was held (exit 1: the deployment's state, not a bad secret) |
-| `client.refusal-401` | no credential, or one nobody issued, is not the contract's `401 {"detail": "unauthorized"}` |
+| `client.refusal-401` | with a credential given: no credential, or one nobody issued, is not the contract's `401 {"detail": "unauthorized"}`. A deployment that answers `200` to both is open, and the run notes that its 401 was not checked |
 | `client.route` | a route the manifest names is not a route of the API, or not with that method |
 | `client.field` | a field the manifest names is not one the route's answer declares |
 | `client.event`, `client.event-field` | an event kind no stream of the release sends, or a field its data does not declare |
-| `client.answer-status` | a read answered a status its description does not name, beyond the `401`, `403` and `503` the contract names for every route |
+| `client.answer-status` | a read answered a status its description does not name, beyond the `401`, `403` and `503` the contract names for every route; or `whoami` answered the credential, or a run without one, something other than `200`, `401` or `503` |
 | `client.answer-model` | a read said yes with a body that is not the release's model for it |
 | `client.refusal-by-name` | a read refused without a `detail` sentence |
 | `client.stream` | `/api/v1/events` is not served, does not answer as an event stream, ends, or goes silent with no keepalive |
@@ -91,7 +91,7 @@ to have the success bodies checked as well.
 
 **The credential.** `--token-env` names the environment variable that holds the credential. The
 credential itself is never an argument, so it never reaches a process list or a CI log. Without
-one, the deployment must answer without one: the suite says the 401 was not checked, and against a
+one, the deployment must answer `200` without one: the suite says the 401 was not checked, and against a
 deployment that asks for one it fails `client.credential`, exit 2, as it does with a credential
 the API refuses.
 

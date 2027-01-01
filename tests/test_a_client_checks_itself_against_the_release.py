@@ -347,6 +347,28 @@ def test_a_credentialed_run_holds_the_401_of_no_credential_on_its_own(gated):
     assert "with no credential answered 200" in _said(report)
 
 
+def test_a_credentialed_run_against_an_open_deployment_says_its_401_was_not_checked(empty):
+    report = check_client(empty, _manifest(("GET", "/api/v1/projects", [])),
+                          credential="any-credential")
+
+    assert report.findings == [], _said(report)
+    assert any("not checked" in n for n in report.notes), report.notes
+
+
+@pytest.mark.parametrize("status", [302, 403, 404, 500])
+def test_without_a_credential_only_a_200_is_an_open_deployment(empty, status):
+    def neither(request):
+        if request.url.path == "/api/v1/whoami":
+            return httpx.Response(status, json={"detail": "no"})
+        return None
+
+    report = check_client(_through(empty, neither), _manifest(("GET", "/api/v1/projects", [])))
+
+    assert _rules(report) == ["client.answer-status"], _said(report)
+    assert f"answered {status}" in _said(report)
+    assert not any("not checked" in n for n in report.notes), report.notes
+
+
 def test_the_whole_front_end_is_the_size_the_guide_says():
     ours = read_manifest(str(WHOLE))
     said = re.search(r"(\d+) routes and (\d+) event\s+kinds", GUIDE.read_text(encoding="utf-8"))

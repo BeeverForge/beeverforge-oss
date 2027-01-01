@@ -300,7 +300,8 @@ def _check_release(http: httpx.Client, credential: str | None, report: Report) -
 
 def _check_refusals(http: httpx.Client, credential: str | None, report: Report) -> None:
     """No credential, and one nobody issued, are both the contract's 401 — asked of `whoami`, the
-    read every credential may make. Without a credential to present the deployment must be open.
+    read every credential may make. Without a credential to present the deployment must be open,
+    and only a 200 says it is. An open deployment has no 401 to hold: that is noted.
 
     A 503 is none of these: the contract gives it to every route for a dependency that cannot
     answer right now (the gate raises it before any 401 when the identity provider cannot be
@@ -315,14 +316,23 @@ def _check_refusals(http: httpx.Client, credential: str | None, report: Report) 
                 "client.credential", "the API asks for a credential and none was given: name the "
                                      "environment variable that holds one with --token-env",
                 "a run without a credential against a gated deployment checks nothing"))
+        elif bare.status_code == 200:
+            _open_deployment(report)
         else:
-            report.notes.append("the deployment answers without a credential, so its 401 was not "
-                                "checked: run against a deployment with a credential configured "
-                                "for that")
+            report.findings.append(_finding(
+                "client.answer-status", f"GET /api/v1/whoami with no credential answered "
+                                        f"{bare.status_code} {bare.text[:200]!r}, neither 200 "
+                                        f"nor the contract's 401",
+                "an answer that is neither does not say whether the deployment is open"))
         return
     stranger = http.get("/api/v1/whoami", headers=_headers(NOT_ISSUED))
     report.asked += 1
-    for what, answer in (("no credential", bare), ("a credential nobody issued", stranger)):
+    refusals = (("no credential", bare), ("a credential nobody issued", stranger))
+    # open only when BOTH are let in: one that refuses a stranger has a gate, and must hold it
+    if bare.status_code == stranger.status_code == 200:
+        _open_deployment(report)
+        refusals = ()
+    for what, answer in refusals:
         body = _json(answer)
         if answer.status_code != 401 or not isinstance(body, dict) or body.get(
                 "detail") != "unauthorized":
@@ -351,6 +361,11 @@ def _check_refusals(http: httpx.Client, credential: str | None, report: Report) 
                                     f"credential given, neither 200 nor its refusal (401)",
             "a client asks whoami which screen to draw; an answer that is neither leaves it "
             "guessing"))
+
+
+def _open_deployment(report: Report) -> None:
+    report.notes.append("the deployment answers without a credential, so its 401 was not "
+                        "checked: run against a deployment with a credential configured for that")
 
 
 def _unavailable(answer: httpx.Response, report: Report) -> bool:
