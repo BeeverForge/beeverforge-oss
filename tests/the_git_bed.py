@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import ast
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -275,23 +276,32 @@ def git_bed(request, tmp_path_factory, _git_asks_this_suite_who_it_is) -> Bed:
 SAID_AT_MOST = 4000
 
 
-class GitFailed(subprocess.CalledProcessError):
-    """A `CalledProcessError` whose text carries what git said: the standard one keeps the captured
-    output and prints only the exit code, so a failure that does not repeat cannot be explained."""
+@functools.cache
+def git_failed() -> type[subprocess.CalledProcessError]:
+    """The `CalledProcessError` whose text carries what git said: the standard one keeps the
+    captured output and prints only the exit code, so a failure that does not repeat cannot be
+    explained.
 
-    def __str__(self) -> str:
-        said = (self.stderr or "").strip() or (self.output or "").strip() or "(nothing)"
-        if len(said) > SAID_AT_MOST:
-            said = f"[...]{said[-SAID_AT_MOST:]}"
-        return f"{shlex.join(self.cmd)}\nexit code {self.returncode}; git said:\n{said}"
+    MADE WHEN FIRST ASKED FOR, NOT WHEN THIS MODULE IS READ. A test module that defines a workflow
+    is read again inside the engine's sandbox, and this module with it; the sandbox refuses a class
+    built on `subprocess` there, so a class statement here failed such a workflow before it ran."""
+
+    class GitFailed(subprocess.CalledProcessError):
+        def __str__(self) -> str:
+            said = (self.stderr or "").strip() or (self.output or "").strip() or "(nothing)"
+            if len(said) > SAID_AT_MOST:
+                said = f"[...]{said[-SAID_AT_MOST:]}"
+            return f"{shlex.join(self.cmd)}\nexit code {self.returncode}; git said:\n{said}"
+
+    return GitFailed
 
 
 def _run_git(*args: str, env: dict | None = None) -> str:
-    """Every git command the bed runs: its output, or `GitFailed`."""
+    """Every git command the bed runs: its output, or the error `git_failed` makes."""
     cmd = ["git", *args]
     done = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if done.returncode:
-        raise GitFailed(done.returncode, cmd, done.stdout, done.stderr)
+        raise git_failed()(done.returncode, cmd, done.stdout, done.stderr)
     return done.stdout
 
 

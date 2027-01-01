@@ -43,7 +43,7 @@ def test_a_failed_init_of_the_bare_origin_is_told_the_same_way(tmp_path, monkeyp
 def test_a_flood_of_words_is_cut_to_its_end(tmp_path):
     words = "x" * (3 * the_git_bed.SAID_AT_MOST) + "fatal: the reason"
 
-    told = str(the_git_bed.GitFailed(128, ["git", "push"], "", words))
+    told = str(the_git_bed.git_failed()(128, ["git", "push"], "", words))
 
     assert "fatal: the reason" in told
     assert len(told) < 2 * the_git_bed.SAID_AT_MOST
