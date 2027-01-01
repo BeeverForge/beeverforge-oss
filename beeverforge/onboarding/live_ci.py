@@ -97,12 +97,13 @@ def _dead_for(proposal: ManifestProposal, value, dead: set[str],
               retired: dict[str, list[str]]) -> set[str]:
     """The files that no longer speak for `value`: the disabled ones, and the retired templates
     unless every command of it still runs. A template a living pipeline includes too does not
-    speak for a command that only the disabled one's values make."""
+    speak for a command that only the disabled one's values make. An empty list holds no command: it
+    was read from its files alone, and goes with them."""
     commands = _listed(value)
-    if len(_still_run(proposal, value, dead)) == len(commands):
+    if commands and len(_still_run(proposal, value, dead)) == len(commands):
         return dead
     gone = dead | set(retired)
-    if all(_runners(proposal, command) for command in commands):
+    if commands and all(_runners(proposal, command) for command in commands):
         gone |= {_norm(template) for template in proposal.included_by}
     return gone
 

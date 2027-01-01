@@ -369,3 +369,14 @@ def test_a_shared_templates_command_has_the_value_the_running_pipeline_gives_it(
     field = proposal.fields["validate.test"]
     assert field.value == "pytest -q -m new"
     assert "ci/steps.yml" in field.note and OLD in field.note
+
+
+@pytest.mark.parametrize(("runs", "asked"), [("steps: []\n", True), (_INCLUDES, False)],
+                         ids=["the disabled one alone", "a running one too"])
+def test_no_install_read_in_a_retired_template_alone_is_a_question(tmp_path, runs, asked):
+    """An empty list is an answer: the pipeline installs nothing."""
+    proposal = _read(tmp_path, old=_INCLUDES, new=runs, steps="steps:\n  - script: pytest -q\n")
+
+    setup = proposal.fields["setup"]
+    assert setup.value == (None if asked else [])
+    assert (OLD in setup.note) is asked

@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from beeverforge.onboarding import script_lines
@@ -138,18 +139,42 @@ def _block(block: Any) -> Iterator[tuple[str | None, Any]]:
             yield _ANY, _UNKNOWN
 
 
+def _under(node: Any, key: str) -> Iterator[tuple[Any, bool]]:
+    """What a mapping may hold under `key`, each with whether the file says so: a key that is an
+    expression writes what it holds into the mapping only when it applies, and a text in the place
+    of a mapping is an expression that may hold anything."""
+    if isinstance(node, str):
+        yield node, False
+    elif isinstance(node, dict):
+        if key in node:
+            yield node[key], True
+        for name, held in node.items():
+            if str(name).startswith("${{"):
+                yield from ((found, False) for found, _ in _under(held, key))
+
+
+def _legs(matrix: Any) -> Iterator[Any]:
+    """The variables of every leg of a matrix, those an expression writes into it included."""
+    if isinstance(matrix, str):
+        yield matrix
+    for name, held in matrix.items() if isinstance(matrix, dict) else ():
+        if str(name).startswith("${{"):
+            yield from _legs(held)
+        else:
+            yield held
+
+
 def _sets(node: Any) -> Iterator[tuple[str | None, Any]]:
     """`_block` of a pipeline's, a stage's or a job's own variables, and `_UNKNOWN` for each one
     the legs of a job's matrix give a value: the job runs once with every one of them."""
     if not isinstance(node, dict):
         return
-    yield from _block(node.get("variables"))
-    strategy = node.get("strategy")
-    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
-    if isinstance(matrix, str):
-        yield _ANY, _UNKNOWN
-    for leg in matrix.values() if isinstance(matrix, dict) else ():
-        yield from _unsaid(leg)
+    for block, said in _under(node, "variables"):
+        yield from _block(block) if said else _unsaid(block)
+    for strategy, _ in _under(node, "strategy"):
+        for matrix, _ in _under(strategy, "matrix"):
+            for leg in _legs(matrix):
+                yield from _unsaid(leg)
 
 
 def _scoped(held: dict[str, Any], node: Any) -> dict[str, Any]:
@@ -255,11 +280,19 @@ def is_filled(command: str) -> bool:
         {m.lower() for m in _MACRO.findall(command)} - _PROGRAMS)
 
 
+def apart(one: dict[str, Any], other: dict[str, Any]) -> set[str]:
+    """The variables that two places do not give one value."""
+    return {name for name in {*one, *other}
+            if one.get(name, _UNKNOWN) != other.get(name, _UNKNOWN)}
+
+
 def open_template(ref: str, passed: dict[str, Any], *, inside: Opened, entry: Opened,
-                  elsewhere: Elsewhere | None, load: Callable[[Path], Any],
-                  like: Callable) -> tuple[Opened | None, str]:
+                  elsewhere: Elsewhere | None, load: Callable[[Path], Any], like: Callable,
+                  without: Mapping[tuple[str, str], set[str]] = MappingProxyType({}),
+                  ) -> tuple[Opened | None, str]:
     """The file `ref` names from `inside`, filled in, or `(None, why it could not be read)`. `entry`
-    is the pipeline itself: its aliases hold in every file it reaches."""
+    is the pipeline itself: its aliases hold in every file it reaches. `without` names, for a file
+    by its repository and path, the variables it is not given."""
     path, _, alias = ref.partition("@")
     root, repository, beside = inside.root, inside.repository, posixpath.dirname(inside.rel)
     if alias == SELF:
@@ -279,15 +312,17 @@ def open_template(ref: str, passed: dict[str, Any], *, inside: Opened, entry: Op
         root, repository, beside = opened, name, ""
     # THE SERVICE READS A PATH FROM THE FILE THAT NAMES IT; people also write it from the root
     tried = [path.lstrip("/"), posixpath.join(beside, path.lstrip("/"))]
-    for target in dict.fromkeys((root / rel).resolve() for rel in tried):
+    for target in dict.fromkeys((root / one).resolve() for one in tried):
         if not target.is_relative_to(root.resolve()) or not target.is_file():
             continue
         doc = load(target)
         if not isinstance(doc, dict):
             return None, "it is there, and is not a file this pass can parse"
-        given = given_to(ref, inside)
-        return Opened(filled(doc, passed, given, like),
-                      target.relative_to(root.resolve()).as_posix(), root, repository,
+        rel = target.relative_to(root.resolve()).as_posix()
+        kept_out = without.get((repository, rel), ())
+        given = {name: value for name, value in given_to(ref, inside).items()
+                 if name not in kept_out}
+        return Opened(filled(doc, passed, given, like), rel, root, repository,
                       aliases_of(doc), given), ""
     return None, (f"the repository `{repository}` holds no such file" if repository else
                   "it is not a readable file in this repository")

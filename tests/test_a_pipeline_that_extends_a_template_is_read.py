@@ -499,10 +499,30 @@ _OWN = "    variables:\n      mode: Release\n"
     (f"jobs:\n  - job: a\n    variables: ${{{{ parameters.more }}}}\n{_RUNS}", None),
     (f"jobs:\n  - job: a\n    variables:\n      - name: ${{{{ parameters.one }}}}\n"
      f"        value: Fast\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    ${{{{ if eq(1, 1) }}}}:\n      variables: {{mode: Release}}\n{_RUNS}",
+     None),
+    (f"jobs:\n  - job: a\n    ${{{{ if eq(1, 1) }}}}:\n      variables: {{other: Release}}\n{_RUNS}",
+     "dotnet test -c Debug"),
+    (f"stages:\n- stage: s\n  ${{{{ if eq(1, 1) }}}}:\n    ${{{{ if eq(2, 2) }}}}:\n"
+     f"      variables:\n      - group: release\n  jobs:\n  - job: a\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    ${{{{ insert }}}}: ${{{{ parameters.more }}}}\n{_RUNS}", None),
+    (f"jobs:\n  - ${{{{ if eq(1, 1) }}}}:\n    - job: b\n      variables: {{mode: Release}}\n"
+     f"      steps: []\n  - job: a\n{_RUNS}", "dotnet test -c Debug"),
+    (f"jobs:\n  - job: a\n    strategy: ${{{{ parameters.legs }}}}\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    ${{{{ if eq(1, 1) }}}}:\n      strategy:\n        matrix:\n"
+     f"          one: {{mode: Release}}\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    strategy:\n      matrix:\n        ${{{{ if eq(1, 1) }}}}:\n"
+     f"          one: {{mode: Release}}\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    strategy:\n      ${{{{ if eq(1, 1) }}}}:\n        matrix:\n"
+     f"          one: {{other: Release}}\n{_RUNS}", "dotnet test -c Debug"),
 ], ids=["the pipeline's", "the job's", "the job's, listed", "the stage's", "another job's",
         "under a condition", "worked out as it runs", "of a matrix", "of a group",
         "of a variables template", "of a group under a condition", "then a group",
-        "after a group", "an expression", "a name that is an expression"])
+        "after a group", "an expression", "a name that is an expression",
+        "a condition around the block", "a condition around a block of others",
+        "a condition in a condition", "an expression in the job", "a condition around another job",
+        "an expression for the strategy", "a condition around the strategy",
+        "a condition around a leg", "a condition around a matrix of others"])
 def test_a_variable_has_the_value_of_the_place_that_sets_it(tmp_path, jobs, command):
     root = _write(tmp_path / "r", {"azure-pipelines.yml": f"variables:\n  mode: Debug\n{jobs}"})
 
@@ -543,6 +563,25 @@ def test_a_template_is_given_what_holds_at_every_place_that_names_it(tmp_path, r
         assert f"audit-licences.sh {mode or '$(mode)'}" in said
 
 
+@pytest.mark.parametrize(("one", "other", "mode", "kind"), [
+    (_OWN, _OWN, "Release", "unit"), (_OWN, "", None, "unit"), ("", "", "Debug", "unit"),
+    ("", _GROUP, None, None)], ids=["the same", "two values", "the pipeline's", "a group in one"])
+def test_a_template_that_two_files_name_is_given_what_both_give_it(
+        tmp_path, one, other, mode, kind):
+    root = _write(tmp_path / "r", {
+        "azure-pipelines.yml": "variables:\n  mode: Debug\n  kind: unit\njobs:\n"
+                               "  - template: ci/a.yml\n  - template: ci/b.yml\n",
+        "ci/a.yml": _names("steps.yml", one), "ci/b.yml": _names("steps.yml", other),
+        "ci/steps.yml": "steps:\n  - script: npm run lint -- $(kind)\n  - template: more.yml\n",
+        "ci/more.yml": "steps:\n  - script: dotnet test -c $(mode)\n"})
+
+    proposal = infer(root)
+
+    assert proposal.fields["validate.lint"].value == (kind and f"npm run lint -- {kind}")
+    assert proposal.fields["validate.test"].value == (mode and f"dotnet test -c {mode}")
+    assert any("a value no file gives" in q for q in proposal.questions) is (mode is None)
+
+
 def test_a_job_that_names_no_template_takes_nothing_from_one_that_does(tmp_path):
     root = _write(tmp_path / "r", {
         "azure-pipelines.yml": "variables:\n  mode: Debug\n" + _names("ci/steps.yml", "")
@@ -565,6 +604,26 @@ def test_a_template_reached_through_one_of_the_projects_own_is_given_what_holds_
                                 required=["azure-pipelines.yml"]).steps)
 
     assert "audit-licences.sh Release" in said
+
+
+@pytest.mark.parametrize(("other", "said"), [
+    (_OWN, ["Release"]), ("    variables:\n      mode: Fast\n", ["Release", "Fast"])],
+    ids=["the same", "two values"])
+def test_a_step_that_two_files_run_with_two_values_is_two_steps(tmp_path, other, said):
+    root = _write(tmp_path / "r", {
+        "azure-pipelines.yml": "resources:\n  repositories:\n    - repository: templates\n"
+                               "      type: git\n      name: Acme/ci\njobs:\n"
+                               "  - template: ci/a.yml\n  - template: ci/b.yml\n",
+        "ci/a.yml": _names("steps.yml@templates", _OWN),
+        "ci/b.yml": _names("steps.yml@templates", other)})
+    templates = _write(tmp_path / "t", {
+        "steps.yml": "steps:\n  - script: ./tools/audit-licences.sh $(mode)\n"
+                     "    displayName: Licences\n"})
+
+    steps = forge_steps.read(root, box=[], elsewhere=_opens(templates),
+                             required=["azure-pipelines.yml"]).steps
+
+    assert [s.commands for s in steps] == [(f"./tools/audit-licences.sh {m}",) for m in said]
 
 
 def test_a_condition_in_a_template_gives_no_value_to_the_templates_it_names(tmp_path):

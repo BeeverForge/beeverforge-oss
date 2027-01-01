@@ -902,9 +902,23 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
     entry = pipeline_templates.Opened(
         pipeline_templates.filled(doc, {}, {}, _like, conditions=False), rel, repo,
         aliases=pipeline_templates.aliases_of(doc))
+    #: What a template that two files name is not given: the variables they do not agree on
+    without: dict[tuple[str, str], set[str]] = {}
+    while (found := _azure_pass(entry, rank, target, elsewhere, without)) is None:
+        pass
+    return found
+
+
+def _azure_pass(entry: pipeline_templates.Opened, rank: int, target: str,
+                elsewhere: pipeline_templates.Elsewhere | None,
+                without: dict[tuple[str, str], set[str]],
+                ) -> tuple[list[_Cmd], list[tuple[str, str, int]], list[_Cmd]] | None:
+    """What `_read_azure` answers, or None when a template turned out to be named with two values
+    of one variable: `without` holds it then, and the files are read again."""
     unread: list[tuple[str, str, int]] = []
     left_out: list[_Cmd] = []
-    reached: set[tuple[str, str]] = set()
+    reached: dict[tuple[str, str], dict[str, Any]] = {}
+    settled = True
 
     def runnable(found: list[_Cmd], ref: str, *, ours: bool = True) -> list[_Cmd]:
         # WHEREVER IT IS WRITTEN, a value no file gives is one nothing in the box expands
@@ -918,6 +932,7 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
     out = runnable(_azure_file(entry, rank, target), "")
 
     def follow(inside: pipeline_templates.Opened, depth: int, runs_in: tuple[str, str]) -> None:
+        nonlocal settled
         for ref, passed, job in pipeline_templates.calls_in(inside.doc):
             here = (inside.said, job) if job or not runs_in[0] else runs_in
             if depth >= _DEEPEST_TEMPLATE:
@@ -925,24 +940,28 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
                 continue
             opened, why = pipeline_templates.open_template(
                 ref, passed, inside=inside, entry=entry, elsewhere=elsewhere, load=_load_yaml,
-                like=_like)
+                like=_like, without=without)
             # A TEMPLATE THAT EXISTS AND DOES NOT PARSE IS STILL A TEMPLATE WE DID NOT READ: its
             # steps would otherwise vanish, and the report say the pipeline has none
             if opened is None:
                 unread.append((ref, why, 0))
                 continue
-            if (opened.repository, opened.rel) in reached:
+            file = (opened.repository, opened.rel)
+            if file in reached:
+                if names := pipeline_templates.apart(reached[file], opened.variables):
+                    without.setdefault(file, set()).update(names)
+                    settled = False
                 continue
-            reached.add((opened.repository, opened.rel))
+            reached[file] = opened.variables
             found = runnable(_azure_file(opened, rank, target, here), ref,
                              ours=not opened.repository)
             for cmd in found:
-                cmd.via = rel
+                cmd.via = entry.rel
             out.extend(found)
             follow(opened, depth + 1, here)
 
     follow(entry, 0, ("", ""))
-    return out, unread, left_out
+    return (out, unread, left_out) if settled else None
 
 
 #: How many templates a pipeline is followed through, one inside the other.

@@ -378,8 +378,9 @@ def read(repo: Path | str, *, box: Iterable[str | tuple[str, str]], forge_only: 
     declared = [(" ".join(str(d.step).split()).lower(), str(d.reason)) for d in forge_only]
     used: set[str] = set()
     out: list[Step] = []
-    # ONE STEP ONCE, however many pipelines share the template it is in
-    for step in {(s.file, s.line, s.name): s for s in found}.values():
+    # ONE STEP ONCE, however many pipelines share the template it is in, and once for each command
+    # that the values of those who name it make of it
+    for step in {(s.file, s.line, s.name, s.commands): s for s in found}.values():
         kind = next((k for c in step.commands if (k := kind_of(c))), "")
         missing = [c for c in step.commands
                    if not _installs(c) and not runs.holds(c, step.where)]

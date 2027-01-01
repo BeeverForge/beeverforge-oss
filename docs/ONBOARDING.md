@@ -508,7 +508,7 @@ are read where the pipeline writes them. A command that still holds a `$(name)` 
 gives a value to is left out, whether the project's own files or another repository's hold it, and
 the pull request says how many were. A variable that a stage or a job sets again has that value
 inside it alone, and one that a group, a template of variables, a condition or a matrix may set is
-taken as given no value.
+taken as given no value. So is one that two places give the same template different values.
 
 **A command is proposed as the pipeline runs it, or not at all.** Where a script sets a variable on
 the lines above a command, onboarding follows those lines when they only put plain words in
