@@ -58,6 +58,12 @@ PROBE = textwrap.dedent('''
         await asyncio.Event().wait()
 
 
+    def test_puts_a_clock_of_its_own_in_place(monkeypatch):
+        import time
+
+        monkeypatch.setattr(time, "monotonic", lambda: next(iter(())))
+
+
     async def test_ends():
         await asyncio.sleep(0)
 ''')
@@ -84,11 +90,15 @@ def test_a_test_that_never_ends_is_failed_by_name_and_the_others_still_run(tmp_p
     for failed in ("test_waits_for_ever", "test_catches_its_failure_and_goes_on",
                    "test_is_never_set_up", "test_hangs_again_on_its_way_out"):
         assert any(f"{probe.name}::{failed}" in line for line in summary), said
-    assert "3 failed, 1 passed" in done.stdout, said
+    # the one that put its own clock in place ended whole, and so did the one after it
+    assert "3 failed, 2 passed" in done.stdout, said
+    assert not [line for line in summary
+                if "test_puts_a_clock_of_its_own_in_place" in line or "::test_ends" in line], said
     # what follows a phase that was cut gets a tenth of the limit
     assert "test_hangs_again_on_its_way_out did not end: its tear-down" in done.stdout, said
     assert "(limit 0.2s, set by --test-limit)" in done.stdout, said
-    assert f"{probe.name}::test_waits_for_ever did not end: its call was still running" in said, said
+    assert f"{probe.name}::test_waits_for_ever did not end: its call was still running" \
+           in done.stdout, said
     # where it waited, which the thread's own stack does not say for an async test
     assert f"{probe.name}:{PROBE.splitlines().index('    await asyncio.Event().wait()') + 1} " \
            "in test_waits_for_ever" in done.stdout, said

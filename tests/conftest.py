@@ -1142,6 +1142,10 @@ def pytest_configure(config) -> None:
 #: the phase; one attached from outside needs `--test-limit=0`.
 TEST_LIMIT_SECONDS = 600
 _WAS_CUT = pytest.StashKey[bool]()
+#: The clock and the alarm the limit is kept with, as they were when this file was read: a test that
+#: puts its own `time.monotonic` or `signal.signal` in their place still has them there while its
+#: tear-down begins, and the limit would be counting on the test's.
+_CLOCK, _ON_SIGNAL, _ALARM_IN = time.monotonic, signal.signal, getattr(signal, "setitimer", None)
 
 
 def _where_the_tasks_wait(test_file: str) -> list[str]:
@@ -1172,7 +1176,7 @@ def _within_the_limit(item, phase: str):
         return (yield)
     if item.stash.get(_WAS_CUT, False):
         limit /= 10
-    started = time.monotonic()
+    started = _CLOCK()
     failure: list[str] = []
 
     def over(_signum, frame) -> None:
@@ -1180,22 +1184,22 @@ def _within_the_limit(item, phase: str):
             item.stash[_WAS_CUT] = True
             failure.append("\n".join([
                 f"{item.nodeid} did not end: its {phase} was still running after "
-                f"{time.monotonic() - started:.0f}s (limit {limit:g}s, set by --test-limit).",
+                f"{_CLOCK() - started:.0f}s (limit {limit:g}s, set by --test-limit).",
                 *_where_the_tasks_wait(str(item.path)),
                 "the main thread stood at:",
                 "".join(traceback.format_stack(frame, limit=8)).rstrip(),
             ]))
         pytest.fail(failure[0], pytrace=False)
 
-    before = signal.signal(signal.SIGALRM, over)
+    before = _ON_SIGNAL(signal.SIGALRM, over)
     # AND AGAIN, until the phase ends: the event loop logs and drops what is raised inside one of
     # its callbacks, and a clean-up can wait for ever too
-    signal.setitimer(signal.ITIMER_REAL, limit, min(limit, 10))
+    _ALARM_IN(signal.ITIMER_REAL, limit, min(limit, 10))
     try:
         result = yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, before)
+        _ALARM_IN(signal.ITIMER_REAL, 0)
+        _ON_SIGNAL(signal.SIGALRM, before)
     if failure:  # something caught it and went on; the test still did not end in time
         pytest.fail(failure[0], pytrace=False)
     return result
@@ -1220,7 +1224,7 @@ def pytest_runtest_teardown_within_the_limit(item):
 def pytest_enter_pdb() -> None:
     """A person at a `breakpoint()` or `--pdb` is not a test that hangs."""
     if hasattr(signal, "SIGALRM"):
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        _ALARM_IN(signal.ITIMER_REAL, 0)
 
 
 @pytest.hookimpl(trylast=True)
