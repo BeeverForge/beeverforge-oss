@@ -1236,7 +1236,8 @@ def own_pull_request(title: str, branch: str, base: str, head: str, *,
         version;
       - for a final version, `CHANGELOG.md` gains one section above the ones it had, headed
         `## x.y.z (date)` as `release_notes.py assemble` heads it and carrying the reference of
-        each fragment it removes, and `changes/` loses fragments and nothing else;
+        each fragment it removes (for one named by a card's key, its line with the number of a
+        pull request), and `changes/` loses fragments and nothing else;
       - nothing else is added, changed or removed.
     Which words the notes use is not read: `assemble` wrote them, from the fragments.
 
@@ -1337,14 +1338,19 @@ def own_pull_request(title: str, branch: str, base: str, head: str, *,
                                 f"headed `## {version} (date)`")
             for path, named in removed:
                 ref = named["ref"]
-                if named["key"]:
-                    # numbered by the pull request that added it, as `release_notes.py` does
-                    subject = run([*git, "log", "-1", "--first-parent", "-m", "--diff-filter=A",
-                                   "--format=%s", start, "--", path.as_posix()]).strip()
-                    merged = re.search(r"\(#(\d+)\)$", subject)
-                    ref = merged[1] if merged else ref
                 reference = f"#{ref}" if ref.isdigit() else ref
-                if f"({reference})" not in section:
+                if named["key"]:
+                    # BY ITS LINE, with the number of a pull request, whichever it is. The
+                    # assembly reads that number from GitHub's links or from the history
+                    # (`release_notes.py`, `added_by`), and a second reading of it here would
+                    # differ from the first for a rebase, a merge commit or a reverted release.
+                    line = show(start, path).strip().removeprefix("- ").splitlines()[0].rstrip()
+                    end = line[-1] if line.endswith((".", ":")) else ""
+                    carried = re.search(rf"^- {re.escape(line.removesuffix(end))} \(#\d+\)"
+                                        rf"{re.escape(end)}$", section, re.MULTILINE)
+                else:
+                    carried = f"({reference})" in section
+                if not carried:
                     problems.append(f"it removes the fragment of {reference}, and the new section "
                                     f"of `{CHANGELOG.as_posix()}` does not carry it")
     return version, problems

@@ -6,12 +6,14 @@ The version pull request is made by the release's own writers: `declare` for the
 and `scripts/release_notes.py assemble`, run for real, for the notes and the fragments it
 removes. Its branches:
 
-  · `main`, which declares `BEFORE` and holds three fragments, one named by a card's key; `main-moved`, one commit past it;
+  · `main`, which declares `BEFORE` and holds three fragments, one named by a card's key;
+    `main-moved`, one commit past it;
   · `version/0.3.12`, the version pull request, and `version/0.3.13.dev0` on it, the
     development version's;
   · `more/…`, the version pull request and one commit more (`more/submodule` adds a submodule
     and a `.gitmodules` that says to ignore it; `more/contract` changes the integration contract
     beyond its release), and `fewer/…`, one that leaves out something the release writes;
+    `linked`, whose key-named fragment has the number GitHub links its commit to;
     `dev/notes`, the development version's with notes.
 """
 
@@ -87,9 +89,9 @@ def _declared(where: Path, version: str, *, api: bool = True, contract: bool = T
         _write(where, {"docs/reference/integration-contract.json": _contract(version)})
 
 
-def _assembled(where: Path) -> None:
-    subprocess.run([sys.executable, str(NOTES), "assemble", VERSION, "--date", "2026-12-15"],
-                   cwd=where, capture_output=True, text=True, check=True)
+def _assembled(where: Path, *merged: str) -> None:
+    subprocess.run([sys.executable, str(NOTES), "assemble", VERSION, "--date", "2026-12-15",
+                    *merged], cwd=where, capture_output=True, text=True, check=True)
 
 
 def _build(bed: the_git_bed.Bed, where: Path) -> None:
@@ -155,6 +157,22 @@ def _build(bed: the_git_bed.Bed, where: Path) -> None:
     (where / "changes" / "70876.fix.md").unlink()
     _assembled(where)
     _commit(where, f"{TITLE}, whose notes leave a fragment out")
+
+    git(where, "switch", "-q", "-c", "fewer/key", "main")
+    _declared(where, VERSION)
+    (where / "changes" / "ABC-12.fix.md").unlink()
+    _assembled(where)
+    _commit(where, f"{TITLE}, whose notes leave the card's fragment out")
+
+    # AS THE NIGHT ASSEMBLES: by GitHub's link, which a rebase merge's subject does not say
+    git(where, "switch", "-q", "-c", "linked", "main")
+    _declared(where, VERSION)
+    merged = where.parent / "merged.json"
+    merged.write_text(json.dumps({"since": "v0.3.11", "pulls": [], "issues": [],
+                                  "commits": {git(where, "rev-parse", "main"): 71000}}))
+    _assembled(where, "--merged", str(merged))
+    merged.unlink()
+    _commit(where, TITLE)
 
     git(where, "switch", "-q", "-c", "fewer/api", "main")
     _declared(where, VERSION, api=False)

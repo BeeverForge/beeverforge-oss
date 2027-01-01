@@ -167,8 +167,9 @@ the code it describes, and the release only assembles the lines, by a command.
   line the number of the pull request that added the file: the one GitHub links the commit to, in
   the nightly release, and the one the merge's subject names when `assemble` is run by hand. That
   needs the history, so a shallow clone is refused with the command that completes it, and a merge
-  whose subject names no pull request with the name to give the file. `preview` and a candidate's
-  page show the key and say why, and never fail for it.
+  whose subject names no pull request with the name to give the file. After a version pull request
+  is reverted, the line keeps the number of the pull request that first added the file. `preview`
+  and a candidate's page show the key and say why, and never fail for it.
 - `<type>` is the group of the notes a reader looks in:
 
   | type | heading on the page | for |
@@ -191,7 +192,8 @@ again when its labels or its description change. It fails when the pull request 
 fragment and does not carry the label `no-release-note`, and it names every fragment that is
 malformed. It refuses a fragment the pull request adds under a number that is neither its own nor
 an issue its description closes, because that number is another change's. A backport is not asked
-this: it carries the fragment of the original.
+this: it carries the fragment of the original. Nor is a fragment put back as `main` held it before:
+reverting a version pull request restores every fragment the release removed, under its own name.
 
 **The label `no-release-note`** exempts a pull request that changes nothing a reader of the notes
 would notice: documents only, tests only, process changes, and the release's own pull requests (a

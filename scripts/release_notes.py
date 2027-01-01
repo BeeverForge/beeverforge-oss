@@ -44,7 +44,8 @@ WHAT EACH COMMAND IS FOR (docs/RELEASING.md, "The release notes"):
             version's notes in CHANGELOG.md, with no fragment left over in the pull request
             that declares it. `--event FILE` is the pull request as GitHub described it to the
             workflow: a fragment it adds, named by a number, is then named by its own number or
-            by an issue its description closes, never by a guess (`_foreign_numbers`)
+            by an issue its description closes, never by a guess (`_foreign_numbers`). One that
+            the history shows put back as it was, as a revert does, keeps its name
   preview   before a release: the notes the fragments make now, as `assemble` would write them;
             nothing is written
   assemble  the final's version pull request: the version's section goes to the top of
@@ -170,6 +171,50 @@ class Fragment:
         return (0, int(self.ref), "") if self.ref.isdigit() else (1, 0, self.ref)
 
 
+@dataclass(frozen=True)
+class _Move:
+    """One commit that put `path` on the first parents of HEAD, or took it off them."""
+    sha: str
+    subject: str
+    added: bool
+    #: the file's content, as git names it: what was added, or what was taken off
+    blob: str
+    #: whether the commit writes CHANGELOG.md too: a removal that does is a release's assembly
+    noted: bool
+
+
+def _git(*args: str) -> str:
+    # a subject that is not UTF-8 is somebody else's commit, and no reason to read none
+    return subprocess.run(["git", *args], capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=60, check=True).stdout.strip()
+
+
+def _moves(path: Path) -> list[_Move]:
+    """Each time `path` was added or removed, newest first. Raises when git cannot say."""
+    shown, moves = path.as_posix(), []
+    for commit in _git("-c", "log.showRoot=true", "log", "--first-parent", "-m", "--raw",
+                       "--no-abbrev", "--no-renames", "--format=%x00%H%x09%s", "--", shown,
+                       CHANGELOG.as_posix()).split("\0")[1:]:
+        head, *lines = commit.split("\n")
+        did = {name: about.split() for about, _, name in
+               (line.partition("\t") for line in lines if line.startswith(":"))}
+        if shown in did and did[shown][4] in ("A", "D"):
+            _, _, before, after, status = did[shown]
+            moves.append(_Move(*head.split("\t", 1), status == "A",
+                               after if status == "A" else before, CHANGELOG.as_posix() in did))
+    return moves
+
+
+def _is_shallow() -> bool:
+    return _git("rev-parse", "--is-shallow-repository") == "true"
+
+
+def _puts_back(moves: list[_Move]) -> bool:
+    """Whether the newest move adds the very file the one before it removed."""
+    return (len(moves) > 1 and moves[0].added and not moves[1].added
+            and moves[0].blob == moves[1].blob)
+
+
 def added_by(path: Path, commits: dict[str, int] | None = None) -> tuple[int | None, str]:
     """The number of the pull request that added `path`, or None and one sentence: why it is not
     known, and what to do about it.
@@ -179,9 +224,13 @@ def added_by(path: Path, commits: dict[str, int] | None = None) -> tuple[int | N
     Without it the number is the one GitHub's merge wrote in the subject.
 
     THE NEWEST COMMIT THAT ADDED IT: a release removes the file, and a second pull request of the
-    same card adds it again. ON THE FIRST PARENTS, which are the merges into `main`. A HISTORY
-    THAT IS CUT OFF ANSWERS WRONG, NOT NOTHING: the oldest commit of a shallow clone seems to add
-    every file there is, and its subject names another pull request. So that commit is no answer.
+    same card adds it again. EXCEPT ONE THAT PUTS BACK WHAT A RELEASE REMOVED: reverting the
+    version pull request (docs/RELEASING.md, step 3) adds every fragment again, and delivered
+    none of them, so the commit that added it before is the answer. ON THE FIRST PARENTS, which
+    are the merges into `main`. A HISTORY THAT IS CUT OFF ANSWERS WRONG, NOT NOTHING: the oldest
+    commit of a shallow clone seems to add every file there is, and its subject names another pull
+    request; and a revert whose release lies before the cut seems to add its files for the first
+    time. So in a shallow clone the oldest commit that adds the file is no answer.
     """
     shown = path.as_posix()
     rename = f"`{shown.replace(path.name.split('.')[0], '<number>', 1)}`"
@@ -190,30 +239,28 @@ def added_by(path: Path, commits: dict[str, int] | None = None) -> tuple[int | N
         return None, (f"{shown}: the number of the pull request that added it is not known, "
                       f"because {cause}: {remedy}")
 
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], capture_output=True, text=True, timeout=60,
-                              check=True).stdout.strip()
-
     try:
-        found = git("-c", "log.showRoot=true", "log", "-1", "--first-parent", "-m",
-                    "--diff-filter=A", "--format=%H%x09%P%x09%s", "--", shown)
-        sha, parents, subject = found.split("\t", 2) if found else ("", "", "")
-        cut = bool(sha) and not parents and git("rev-parse", "--is-shallow-repository") == "true"
+        moves = _moves(path)
+        while _puts_back(moves) and moves[1].noted:
+            moves = moves[2:]
+        found = moves[0] if moves and moves[0].added else None
+        cut = found is not None and found is moves[-1] and _is_shallow()
     except (OSError, subprocess.SubprocessError) as exc:
         said = (getattr(exc, "stderr", "") or str(exc)).strip().splitlines()[0]
         return unknown(f"git cannot read the history here ({said})",
                        f"run this in a clone of the repository, or rename the file {rename}")
-    if not sha:
+    if found is None:
         return unknown("no commit here adds the file",
                        f"run this once its pull request is merged, or rename the file {rename}")
-    if commits and sha in commits:
-        return commits[sha], ""
     if cut:
-        return unknown("this checkout's history is cut off before the commit that added it",
-                       "fetch the rest with `git fetch --unshallow`")
-    named = _MERGED_BY.search(subject)
+        return unknown("this checkout's history is cut off, and what it keeps does not show which "
+                       "commit added it first", "fetch the rest with `git fetch --unshallow`")
+    if commits and found.sha in commits:
+        return commits[found.sha], ""
+    named = _MERGED_BY.search(found.subject)
     if not named:
-        return unknown(f"the subject of {sha[:7]}, which added it, names none ({subject!r})",
+        return unknown(f"the subject of {found.sha[:7]}, which added it, names none "
+                       f"({found.subject!r})",
                        f"rename the file {rename}, after that pull request")
     return int(named[1] or named[2]), ""
 
@@ -491,24 +538,40 @@ def read_event(path: Path) -> PullRequest:
                        pull["base"]["ref"] == repository["default_branch"])
 
 
+def _put_back(path: Path) -> bool | None:
+    """Whether the change at HEAD puts back a fragment as `main` held it before, as the revert of
+    a version pull request does; None when the history here cannot say."""
+    try:
+        return _puts_back(_moves(path)) or (None if _is_shallow() else False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def _foreign_numbers(added: list[Path], pull: PullRequest) -> list[str]:
     """A sentence for each fragment this pull request ADDS that is named by a number which is
     neither an issue it closes nor its own: another pull request's, guessed.
 
     A BACKPORT IS NOT ASKED: its cherry-pick carries the fragment the original merged with
-    (docs/RELEASING.md, "A fix on a release branch")."""
+    (docs/RELEASING.md, "A fix on a release branch"). NOR IS A FRAGMENT PUT BACK as `main` held
+    it: nobody guessed its number, and the revert of a version pull request puts back every one
+    the release removed (step 3 there)."""
     problems = []
     for path in added if pull.into_main else []:
         named = _NAME.match(path.name)
         if not named or not named["ref"].isdigit() \
                 or int(named["ref"]) in (pull.number, *pull.closes):
             continue
+        if back := _put_back(path):
+            continue
         ref, kind, folder = named["ref"], named["type"], FRAGMENTS.as_posix()
         problems.append(f"{path.as_posix()}: #{ref} is neither this pull request (#{pull.number}) "
                         f"nor an issue its description closes, so the notes would name another "
                         f"change. Name the file `{folder}/{pull.number}.{kind}.md`, or by the key "
                         f"of its card, `{folder}/<key>.{kind}.md`; if the pull request does close "
-                        f"#{ref}, write `Closes #{ref}` in its description")
+                        f"#{ref}, write `Closes #{ref}` in its description"
+                        + (". Whether it puts back a fragment a release removed, which may keep "
+                           "its name, cannot be read from the history here"
+                           if back is None else ""))
     return problems
 
 

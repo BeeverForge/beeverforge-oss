@@ -42,8 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # the merge commit and its parents: HEAD^1 is the base the pull request merges into
-          fetch-depth: 2
+          # the merge commit, its parents (HEAD^1 is the base the pull request merges into), and
+          # the history before them: it says that a fragment is put back, as the revert of a
+          # version pull request does, and not added under another change's number
+          fetch-depth: 0
 
       - name: the pull request carries a release-note fragment, or the label that exempts it
         env:
