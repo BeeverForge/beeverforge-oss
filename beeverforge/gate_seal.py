@@ -68,6 +68,9 @@ MERGE_GATE = "human_merge_gate"
 #: worker's product role, which releases through the same key (`view.another_change`); a kind of
 #: its own, so a seal over a release can never send a change back, nor the other way round.
 NOT_YET = "not_yet"
+#: One more pass for one card waiting at its merge gate (`JobWorkflow.grant_pass`). A kind of its
+#: own: a seal over an answer of the gate never grants a pass, nor the other way round.
+GRANT_PASS = "grant_pass"
 #: What `beeverforge doctor` seals to ask the WORKER whether it would accept this process's answers
 #: (`GateKeyProbeWorkflow`). A kind of its own, so a probe's seal can never answer a gate.
 PROBE = "gate_key_probe"

@@ -477,6 +477,7 @@ TOLD_OF_A_STOP = {
     "runtime/temporal/view.py::set_aside_at_the_gate": "only whether the job is at its merge",
     "runtime/temporal/view.py::the_lead_says": "only who has the stop",
     "runtime/temporal/view.py::act_job": "the options' keys, for a wrong answer",
+    "runtime/temporal/view.py::grant_pass": "its passes",
 }
 
 

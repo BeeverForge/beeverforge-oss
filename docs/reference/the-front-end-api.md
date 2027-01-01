@@ -504,6 +504,13 @@ sizes.
 The card's `parked`, where it is offered, carries `limit` too: the most characters
 `product_resume_parked` takes as `instruction` for the next attempt of a stopped card.
 
+**One more pass, granted.** A card waiting at its merge gate publishes `adjust_passes` (the passes it
+may have, grants included), `adjusts_left` and, only once one was granted, `granted_passes`. Offer
+the grant when `adjusts_left` is `0`, `adjust_passes` is below 10, no pass is running, the merge is
+a person's, and `GET /api/v1/may?project=<p>&card=<n>` allows `product_grant_pass`. It takes
+`project`, `number` and `reason` (at most 300 characters) through `POST /api/act/product_grant_pass`
+and answers `passes` and `granted`; a refusal says why in `detail`.
+
 **One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
 drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's
 controls (`started`, `finished`, `removes`, `open`, `words`) — and nothing of the board: no columns,
