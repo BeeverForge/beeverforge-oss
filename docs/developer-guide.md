@@ -1,12 +1,10 @@
 # The developer's guide: why the agent was told this, and where you may change it
 
-This page is for whoever reads, configures or bends the platform rather than runs it. It is
-**executable**: every command below starting with `$ beeverforge` is run by the suite
-(`tests/test_the_developer_guide_runs.py`), from the repository's root, and what it prints must
-equal the block under it — and every path written in backticks exists in this repository. A
-guide about a surface that is meant to change often rots fastest of all, so this one is held to
-the rule the rest of the tree is held to: a rule in prose is the weak form, a rule a guard checks
-is the strong one.
+This guide shows how BeeverForge builds the instructions an agent receives. To check the
+examples, install the CLI as described in [CONTRIBUTING.md](../CONTRIBUTING.md) and run the
+commands from the repository root. Leave `BEEVERFORGE_GUIDELINES_DIR` unset except in the
+operator example. Compare each command's output with the block below it. The last example
+deliberately passes a URL to show how the CLI rejects it.
 
 It is organised by reader, not by feature. Two readers have a door today; two do not yet, and
 the last section says what is missing before they do.
@@ -137,8 +135,8 @@ project, and `explain` prints the row as `refused`. A path that is not there pri
 
 ### With the operator's directory
 
-The operator's tier appears only when the variable is set. The suite sets it to the example
-directory `docs/examples/operator-guidelines`:
+To include the operator's tier for one command, point `BEEVERFORGE_GUIDELINES_DIR` at the
+example directory as shown below.
 
 ```console
 $ BEEVERFORGE_GUIDELINES_DIR=docs/examples/operator-guidelines beeverforge explain docs/examples/profiled-project
