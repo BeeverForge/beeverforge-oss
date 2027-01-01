@@ -67,6 +67,13 @@ module that asked for it runs (`tests/the_tree_read_once.py`: ~260 MB, dropped w
 is in another file), so a box running `-n 12` should budget that per worker at its peak, not for
 the whole run.
 
+**A test that never ends fails by name.** A test whose set-up, call or tear-down is still running
+after ten minutes fails, saying its node id, how long it ran and where it waited, and the rest of the
+run goes on. What follows of a test so cut gets a tenth of the limit. The limit is
+`--test-limit=SECONDS`; `0` turns it off, which a debugger attached from outside needs
+(`breakpoint()` and `--pdb` turn it off by themselves). It needs `SIGALRM`, so there is none on
+Windows.
+
 **The `whole_tree` marker.** A test that walks or parses this repository's own tree (`rglob`,
 `os.walk` or `git ls-files` over the checkout, directly or through a helper) carries
 `@pytest.mark.whole_tree`, or `pytestmark = pytest.mark.whole_tree` where every test in the module
