@@ -2302,6 +2302,19 @@ def workflow_paths_named(ticket: Ticket) -> list[str]:
 FINDING_LIMIT = 600
 
 
+def _cut_to_a_finding(said: str) -> str:
+    """`said` cut at a word to `FINDING_LIMIT`, with a mark that it was cut."""
+    if len(said) <= FINDING_LIMIT:
+        return said
+    return said[:FINDING_LIMIT].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
+def _no_further_repair(words: str) -> str:
+    """What a hold says when red gates were given no repair after one that changed nothing."""
+    return ("The last repair changed nothing on the branch and the gates, run again, still fail, "
+            f"so no further repair was made. {words}")
+
+
 def _changed_nothing(ticket: Ticket, branch: str, finding: RefinementFinding | None = None,
                      account: str = "") -> str:
     """The finding of a pass that changed nothing, in one of two voices that never both speak.
@@ -2327,9 +2340,7 @@ def _changed_nothing(ticket: Ticket, branch: str, finding: RefinementFinding | N
         return (f"the agent finished its pass and changed nothing on `{branch}`, so “{title}” has "
                 f"no change delivered: {finding.text}")
     kind = deliverable_of(ticket)
-    said = " ".join(_without_credentials(account or "").split())
-    if len(said) > FINDING_LIMIT:
-        said = said[:FINDING_LIMIT].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    said = _cut_to_a_finding(" ".join(_without_credentials(account or "").split()))
     left = (f" Its last words: “{said}”" if said else
             " It left no account of what it looked at or what it would need.")
     if kind != "code":
@@ -4432,6 +4443,8 @@ class JobRunner:
 
             # Bounded repair loop (D-12): let the agent fix failing validations.
             attempts = 0
+            idle = ""       # what the hold says of a repair that changed nothing
+            unchanged = None  # the last repair, when it left the tree as it found it
             # A GATE THAT FAILS ONLY ON TESTS THAT READ WHAT `_commit` DROPPED is not a diff to
             # repair (#1122): no edit of the code makes a test read a workflow the bot may not
             # push. Asked after every gate run, so the loop below never spends a repair on it.
@@ -4451,8 +4464,14 @@ class JobRunner:
                 and not self._over_effort()
                 and not self._a_secret_is_on_the_forge(ws, validations)
             ):
+                # NO TREE IS REPAIRED TWICE. Asked here, where everything else would have bought
+                # another repair of it.
+                if unchanged is not None:
+                    idle = _no_further_repair(self._last_words_of(unchanged))
+                    break
                 attempts += 1
                 self._set_state(ticket, JobState.REPAIRING)
+                before = self._head(ws)
                 rep = self._repair(ws, self._build_context(ticket, ws),
                                    _gates_brief(validations, compared))
                 for action in rep.actions:
@@ -4480,6 +4499,7 @@ class JobRunner:
                 self._commit(ws, ticket)
                 passes.append(PassAccount(kind=f"gate repair {attempts}", words=_pass_words(rep),
                                           head=self._head(ws)))
+                unchanged = rep if self._repaired_nothing(ws, before, rep, total_cost) else None
                 touched, validations, needs_workflow, compared = self._gates_on_a_repair(
                     ticket, ws, base, compared)
 
@@ -4538,6 +4558,8 @@ class JobRunner:
                          "exit_code": v.exit_code,
                          "output_tail": _withheld(v.output_tail, secrets)}
                         for v in red])
+                    if idle:
+                        reason += "\n\n" + idle
                     reason += "\n\n" + _failing_gates_said(validations, secrets)
                     reason += self._not_compared_said(base)
                     if compared and compared.base_red:
@@ -6326,6 +6348,7 @@ class JobRunner:
         self._account_for_gates_that_could_not_run(validations)
         spent, attempts = rep.cost_usd or 0.0, 0
         fixes: list[PassAccount] = []
+        idle, unchanged = "", None
         # A FAILURE THE BASE HAS TOO IS NOT THE PASS'S (#1143), asked after every gate run as the
         # first pass asks it
         compared = self._compare_with_base(ticket, ws, base, validations, False)
@@ -6338,8 +6361,12 @@ class JobRunner:
             and not self._over_effort()
             and not self._a_secret_is_on_the_forge(ws, validations)
         ):
+            if unchanged is not None:       # as in `run`: no tree is repaired twice
+                idle = _no_further_repair(self._last_words_of(unchanged))
+                break
             attempts += 1
             self._set_state(ticket, JobState.REPAIRING)
+            before = self._head(ws)
             fix = self._repair(ws, self._build_context(ticket, ws),
                                _gates_brief(validations, compared))
             for action in fix.actions:
@@ -6357,6 +6384,7 @@ class JobRunner:
             self._commit(ws, ticket)
             fixes.append(PassAccount(kind=f"adjust gate repair {attempts}",
                                      words=_pass_words(fix), head=self._head(ws)))
+            unchanged = fix if self._repaired_nothing(ws, before, fix, spent) else None
             _, validations, _, compared = self._gates_on_a_repair(
                 ticket, ws, base, compared, dropped=False)
         if _all_passed(validations):
@@ -6376,6 +6404,7 @@ class JobRunner:
             ticket, owner,
             f"{reason}. Nothing was pushed: the pull request and its preview are as they were"
             + self._not_compared_said(base)
+            + (f"\n\n{idle}" if idle else "")
             # WHICH TESTS, under the sentence and never in it (#1250)
             + "".join(f"\n\n{said}" for said in [
                 _failing_gates_said(validations, self._in_the_gates_reach())] if said),
@@ -7564,6 +7593,32 @@ class JobRunner:
         that could not be read is not a clean one."""
         rc, status = self.sandbox.run(workspace=ws, command="git status --porcelain", timeout=60)
         return rc == 0 and not status.strip() and self._unchanged(ws, base)
+
+    def _repaired_nothing(self, ws: Workspace, before: str, rep: AgentRunResult,
+                          cost: float) -> bool:
+        """Whether a repair pass FINISHED and left the tree as it found it: the branch at `before`,
+        the commit it was at when the pass began, once its work is committed, and nothing left in
+        the working tree. A fact git says, never what the builder says; what git cannot say is
+        a change. A pass that did not finish, or that took the job to its cost or effort limit,
+        keeps the end it has.
+
+        The gates still run once after it, since the red may have been where they run and not in
+        the tree; red again, no other repair is paid for."""
+        if not (rep.ok and before) or self._over_cost_ceiling(cost) or self._over_effort():
+            return False
+        if self._head(ws) != before:
+            return False
+        rc, status = self.sandbox.run(workspace=ws, command="git status --porcelain", timeout=60)
+        return rc == 0 and not status.strip()
+
+    def _last_words_of(self, rep: AgentRunResult) -> str:
+        """What the builder said in a pass that changed nothing, for the hold's note: its
+        missing-material finding where it gave one, else its final message, carried and never
+        judged, with credentials and what reached the gates' environment withheld."""
+        finding = _finding_of(rep)
+        said = finding.text if finding else without_proven_by(final_text(rep))
+        said = _cut_to_a_finding(" ".join(_withheld(said, self._in_the_gates_reach()).split()))
+        return f"The builder said: “{said}”" if said else "The builder left no account of why."
 
     def _unchanged(self, ws: Workspace, base: str) -> bool:
         """Whether the job's branch is the base it started from — True only when git SAID so: a
