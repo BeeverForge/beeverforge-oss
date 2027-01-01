@@ -375,7 +375,8 @@ def test_a_reader_that_is_only_behind_still_gets_the_last_sentence(monkeypatch):
         def poll(self, most):
             during.append(os.get_blocking(w))
             waiting.set()
-            return self.real.poll(most)
+            assert most == 1000, "the guard itself never waits without a limit"
+            return self.real.poll(None)  # …and here the reader's own pace ends the wait, no clock
 
     monkeypatch.setattr(session_guard, "select", SimpleNamespace(poll=Poll, POLLOUT=select.POLLOUT))
     r, w = os.pipe()
