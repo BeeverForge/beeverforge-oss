@@ -204,7 +204,8 @@ class Answer:
 def _spent(res) -> dict[str, object]:
     """The pass's own numbers, as the adapter reported them. Absent fields stay absent — a zero
     would read as "this was free", which is the one thing it never is."""
-    fields = ("cost_usd", "num_turns", "input_tokens", "output_tokens", "model", "harness")
+    fields = ("cost_usd", "num_turns", "input_tokens", "output_tokens", "cache_read_tokens",
+              "cache_creation_tokens", "model", "harness")
     return {f: getattr(res, f, None) for f in fields if getattr(res, f, None) is not None}
 
 
@@ -228,7 +229,9 @@ def _record_chat_spend(project, spend: dict[str, object]) -> None:
             ts=datetime.now(UTC).isoformat(), kind="agent_run", role="chat",
             model=str(spend.get("model") or ""), harness=str(spend.get("harness") or ""),
             cost_usd=spend.get("cost_usd"), num_turns=spend.get("num_turns"),
-            input_tokens=spend.get("input_tokens"), output_tokens=spend.get("output_tokens")))
+            input_tokens=spend.get("input_tokens"), output_tokens=spend.get("output_tokens"),
+            cache_read_tokens=spend.get("cache_read_tokens"),
+            cache_creation_tokens=spend.get("cache_creation_tokens")))
     except Exception as exc:  # noqa: BLE001 — a lost row is a bad day, a lost answer is worse
         log.warning("could not record what the tech-lead's answer cost (%s)", str(exc)[:160])
 

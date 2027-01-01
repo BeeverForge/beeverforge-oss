@@ -115,7 +115,8 @@ _FINAL_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 _FINAL = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _CANDIDATE = re.compile(r"^\d+\.\d+\.\d+-?rc\.?\d+")
 _FRAGMENT = re.compile(
-    r"^(?P<ref>[0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\.(?P<type>[a-z]+)\.md$"
+    r"^(?P<ref>[0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|(?P<key>[A-Z][A-Z0-9]*-[0-9]+))"
+    r"\.(?P<type>[a-z]+)\.md$"
 )
 
 #: The fragment types a patch may carry by themselves, and the ones it may carry only beside one
@@ -799,6 +800,8 @@ def merged_since(previous: str, ref: str, *, repo: str,
     issues its description closes, and a commit no pull request merged by its short sha.
     `issues`: every issue those pull requests close, by its own title, in the order delivered,
     once, with every pull request that closed it.
+    `commits`: the pull request that put each commit on `main`, by its whole sha, which is how the
+    notes number a fragment named by a card's key.
 
     A COMMIT'S PULL REQUEST IS THE ONE GITHUB LINKS IT TO, NOT THE NUMBER ITS SUBJECT ENDS WITH
     (#1211). A subject is text its author writes: a squash merge ends with its pull request's
@@ -816,11 +819,13 @@ def merged_since(previous: str, ref: str, *, repo: str,
     pulls: list[dict] = []
     closed: dict[int, list[int]] = {}
     listed: set[int] = set()
+    commits: dict[str, int] = {}
     for sha, _author, subject in merges(merged_commits(previous, ref, run=run)):
         made = merged_into_main(sha, repo=repo, run=run)
         if not made:
             pulls.append({"sha": sha[:7], "title": subject})
             continue
+        commits[sha] = int(made[0]["number"])
         for pull in made:
             number = int(pull["number"])
             if number in listed:
@@ -830,7 +835,7 @@ def merged_since(previous: str, ref: str, *, repo: str,
             pulls.append({"number": number, "title": pull["title"], "issues": issues})
             for issue in issues:
                 closed.setdefault(issue, []).append(number)
-    return {"since": previous, "pulls": pulls,
+    return {"since": previous, "pulls": pulls, "commits": commits,
             "issues": [{"number": issue, "title": issue_title(issue, repo=repo, run=run),
                         "pulls": by} for issue, by in closed.items()]}
 
@@ -1231,7 +1236,8 @@ def own_pull_request(title: str, branch: str, base: str, head: str, *,
         version;
       - for a final version, `CHANGELOG.md` gains one section above the ones it had, headed
         `## x.y.z (date)` as `release_notes.py assemble` heads it and carrying the reference of
-        each fragment it removes, and `changes/` loses fragments and nothing else;
+        each fragment it removes (for one named by a card's key, its line with the number of a
+        pull request), and `changes/` loses fragments and nothing else;
       - nothing else is added, changed or removed.
     Which words the notes use is not read: `assemble` wrote them, from the fragments.
 
@@ -1265,8 +1271,9 @@ def own_pull_request(title: str, branch: str, base: str, head: str, *,
         path = Path(name)
         if path in writes and did == "M":
             continue
-        if final and did == "D" and path.parent == FRAGMENTS and _FRAGMENT.match(path.name):
-            removed.append(_FRAGMENT.match(path.name).group("ref"))
+        named = _FRAGMENT.match(path.name)
+        if final and did == "D" and path.parent == FRAGMENTS and named:
+            removed.append((path, named))
             continue
         problems.append(f"it {_DID.get(did[:1], 'changes')} `{name}`, which the release does "
                         f"not write")
@@ -1329,9 +1336,21 @@ def own_pull_request(title: str, branch: str, base: str, head: str, *,
                     rf"## {re.escape(version)} \(\d{{4}}-\d{{2}}-\d{{2}}\)\n", section):
                 problems.append(f"the section `{CHANGELOG.as_posix()}` gains is not one section "
                                 f"headed `## {version} (date)`")
-            for ref in removed:
+            for path, named in removed:
+                ref = named["ref"]
                 reference = f"#{ref}" if ref.isdigit() else ref
-                if f"({reference})" not in section:
+                if named["key"]:
+                    # BY ITS LINE, with the number of a pull request, whichever it is. The
+                    # assembly reads that number from GitHub's links or from the history
+                    # (`release_notes.py`, `added_by`), and a second reading of it here would
+                    # differ from the first for a rebase, a merge commit or a reverted release.
+                    line = show(start, path).strip().removeprefix("- ").splitlines()[0].rstrip()
+                    end = line[-1] if line.endswith((".", ":")) else ""
+                    carried = re.search(rf"^- {re.escape(line.removesuffix(end))} \(#\d+\)"
+                                        rf"{re.escape(end)}$", section, re.MULTILINE)
+                else:
+                    carried = f"({reference})" in section
+                if not carried:
                     problems.append(f"it removes the fragment of {reference}, and the new section "
                                     f"of `{CHANGELOG.as_posix()}` does not carry it")
     return version, problems

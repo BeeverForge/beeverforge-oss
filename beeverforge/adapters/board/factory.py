@@ -361,7 +361,8 @@ def board_names(*, hosted: bool = True) -> list[str]:
     return names
 
 
-def build_board(project, *, token: str | None = None, token_provider=None) -> BoardAdapter | None:
+def build_board(project, *, token: str | None = None, token_provider=None,
+                bare: bool = False) -> BoardAdapter | None:
     """The project's board, or `None` when it has no board configured.
 
     `None` is a first-class answer, not a failure: a board is OPTIONAL (a deployment can run
@@ -374,6 +375,13 @@ def build_board(project, *, token: str | None = None, token_provider=None) -> Bo
     (board_owner/board_number set): that is a project configured for a provider this deployment
     cannot build, and leaving it pointing at nothing is the confusing-permission-error shape the
     module docstring refuses. Without those options an unknown kind is tickets-only, as before.
+
+    With neither a `token` nor a `token_provider`, the factory's own provider is used
+    (`factory.provider_of_its_own`); either one passed is what the board uses.
+
+    `bare` says the caller resolves no credential ON PURPOSE: it wants a link or a constant of
+    the row, which are built from coordinates the registry already holds, and must not pay a
+    sign-in, or lose its answer to one that fails, for a thing no credential is needed for.
 
     `token_provider` is a callable resolved at each USE rather than here — the same idiom the forge
     and tracker already take. Two reasons it belongs on the board too: an App installation token
@@ -388,6 +396,10 @@ def build_board(project, *, token: str | None = None, token_provider=None) -> Bo
 
     builder = BOARDS.get(kind) or plugins.builder(AXIS, kind, builtin=BOARDS)
     if builder is not None:
+        if not bare and not token and token_provider is None:
+            from beeverforge.factory import provider_of_its_own
+
+            token_provider = provider_of_its_own(project, "tracker")
         return builder(project, token=token, token_provider=token_provider, options=options)
 
     owner, number = options.get("board_owner"), options.get("board_number")
@@ -406,7 +418,7 @@ def build_polled_board(project) -> BoardAdapter | None:
     """`build_board` with the credential the pickup reads the board with (#1466): the project's
     tracker token, else the deployment's provider for its vendor, minted only when a read needs it.
 
-    `build_board(project)` alone holds no credential, and a worker whose only one is
+    `build_board(project)` alone does not pass the project's token, and a worker whose only one is
     `BEEVERFORGE_BOT_TOKEN` has no `gh` login to answer for it."""
     from beeverforge.adapters import board as boards
     from beeverforge.credentials import tracker_token_for

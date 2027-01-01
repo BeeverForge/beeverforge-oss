@@ -51,6 +51,8 @@ class _Agent:
 
     def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
         self.briefs.append(("repair", ticket_brief(context, failures=failure_log)))
+        # each pass writes something: no other follows one that changed nothing
+        (workspace.path / "notes.txt").write_text(f"pass {len(self.briefs)}\n")
         if len(self.briefs) == 3:
             (workspace.path / "broken").unlink()
             (workspace.path / "feature.py").write_text("VALUE = 42\n")

@@ -55,6 +55,28 @@ def test_an_error_line_of_the_worker_or_the_engine_is_found():
     assert found == [f"worker: {broke}", f"engine: {engine}"]
 
 
+#: as the engine wrote it, on a query whose asker had gone
+_NO_TRAILER = ('level=ERROR msg="ContextMetadataInterceptor: Failed to set trailer" '
+               'error="rpc error: code = Internal desc = transport: SendHeader called multiple times" '
+               'fullMethod=/temporal.server.api.historyservice.v1.HistoryService/QueryWorkflow')
+
+
+def test_the_engines_trailer_line_of_a_query_nobody_waits_for_is_expected():
+    assert across.unexpected_errors({"engine": _NO_TRAILER}) == []
+
+
+@pytest.mark.parametrize(("seen", "instead"), [
+    ("Failed to set trailer", "Failed to set header"),
+    ("SendHeader called multiple times", "the connection is draining"),
+    ("HistoryService/QueryWorkflow", "HistoryService/RecordWorkflowTaskStarted"),
+])
+def test_a_line_that_differs_from_the_expected_trailer_line_is_found(seen, instead):
+    other = _NO_TRAILER.replace(seen, instead)
+
+    assert other != _NO_TRAILER
+    assert across.unexpected_errors({"engine": other}) == [f"engine: {other}"]
+
+
 def _read(tmp_path, monkeypatch, *, cards, events=(), jobs=(), requirements=None):
     board, metrics = tmp_path / "board.db", tmp_path / "metrics.db"
     with sqlite3.connect(board) as db:

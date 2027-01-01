@@ -126,8 +126,10 @@ typically **lint · security · type · tests · migrations** (whatever the mani
 are *mechanical* — they prove the change **runs and passes**. A failing gate triggers the
 **bounded repair loop** (ADR-0001 D-12): the executor gets a few attempts (`repair_max_attempts`,
 5 by default) to fix it from the real failure output; still failing after that → `on_hold` for a
-human, carrying the logs. Where the red gate runs `pytest`, each attempt is checked first on the
-tests it can have changed; every gate then runs in full, and only that run passes the station.
+human, carrying the logs. After an attempt that finishes and changes nothing on the branch,
+the gates run once more; still failing, no further attempt is made and the card is held with what
+the executor said. Where the red gate runs `pytest`, each attempt is checked first on the tests it
+can have changed; every gate then runs in full, and only that run passes the station.
 
 ### 6. Review — does it actually solve the ticket, correctly? (ADR-0001 D-5)
 The gates prove *"it runs"*; the **review** is the *semantic* judgement: **an independent

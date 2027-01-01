@@ -557,6 +557,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # THE HISTORY, for a candidate's page: a fragment named by a card's key is numbered by
+          # the merge that added it. Without it the page is still written, with the key.
+          fetch-depth: 0
 
       # THE TRACKED FILES ARE THE RELEASE ASSETS, VERBATIM. Not generated, not rewritten with the
       # version substituted in — `docker-compose.yml` reads `${BEEVERFORGE_VERSION:-main}` and the

@@ -129,6 +129,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # Every declared source has a bundle with concepts the product role reads (#493).
     # Nobody asks for a session on a harness that cannot hold one: no line (what `classic` is).
     "product_conversation": lambda: None,
+    # No extra root certificates named (`BEEVERFORGE_BOX_CA_FILE` unset): no line.
+    "box_ca": lambda: None,
     # Nobody asks for a tech lead session on a harness that cannot hold one: no line.
     "tech_lead_session": lambda: None,
     "knowledge_bundle": lambda: (True, "acme/web: bundle of 2026-11-20, 3 concept(s)", ""),

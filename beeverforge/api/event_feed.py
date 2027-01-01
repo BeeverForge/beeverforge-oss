@@ -55,8 +55,10 @@ LOG_POSITIONS = 1024
 LOG_SEEN = 8192
 
 #: How many sections of the floor this process remembers the last telling of: the project list,
-#: and each project's messages.
-FLOOR_SECTIONS = 1024
+#: and each project's messages. Past it the oldest is forgotten and told again as new, on every
+#: tick, so it stands well above the projects of one deployment; a project's messages are kept as
+#: a digest, which is what lets it.
+FLOOR_SECTIONS = 16384
 
 #: The `product` an unfiltered stream-wide `resync` names. `resync` belongs to a product in the
 #: schema, so a stream not narrowed to one names every product with this key.
@@ -200,6 +202,8 @@ class EventFeed:
                 continue
             key = (name, "" if name == "projects" else project)
             said = json.dumps(frame[name], sort_keys=True, default=str)
+            if name == "chat":  # only compared: see `FLOOR_SECTIONS`
+                said = hashlib.sha256(said.encode("utf-8", "replace")).hexdigest()
             last = self._last_floor.get(key)
             if last is not None and last[0] == said:
                 if last[1] <= since:
@@ -207,7 +211,8 @@ class EventFeed:
                 continue
             fresh[name], told[key] = frame[name], said
             if last is not None:
-                before[name] = json.loads(last[0])
+                # a digest differs from the messages it stands for, which are new here anyway
+                before[name] = json.loads(last[0]) if name == "projects" else last[0]
         head = {k: v for k, v in frame.items() if k not in ("projects", "chat")}
         made = None
         if fresh:

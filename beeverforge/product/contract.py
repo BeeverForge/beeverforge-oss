@@ -84,6 +84,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 from beeverforge.contracts import criteria, refinement
+from beeverforge.contracts.handover import in_the_file, the_cards_tests
 from beeverforge.product import readiness
 
 log = logging.getLogger("beeverforge.product.contract")
@@ -108,6 +109,11 @@ NEED_IN_ANOTHER_REPOSITORY = "need_in_another_repository"
 #: of reach, and what stood in the way is what the card says (#1609).
 NEED_WHERE_IT_WAS_READ = "need_where_it_was_read"
 CHECK_NOT_EXECUTABLE = "check_not_executable"
+#: …a test named for a criterion that the end of the run could never count: a kind of file no gate
+#: of the project runs, or a test already there that the project's list of its tests leaves out
+NEED_TEST_NOT_RUN = "test_no_gate_runs"
+NEED_TEST_NOT_LISTED = "test_not_listed"
+UNSEEN_TESTS = (NEED_TEST_NOT_RUN, NEED_TEST_NOT_LISTED)
 DELIVERABLE_NO_PLACE = "deliverable_no_place"
 WAIT_UNDECIDED = "wait_undecided"
 WAIT_CONTRADICTED = "wait_contradicted"
@@ -1103,11 +1109,46 @@ def validate(card, reach: Reach, *, writing: bool = False) -> Contract:
         missing.extend(given.missing)
         if given.suspected:
             complete = False
+    if not writing:
+        # A TEST THE CARD NAMES THAT THE END COULD NEVER COUNT: found at the start, not after the
+        # build. At a door only: a writer is told by the start check's own floor
+        missing.extend(item for n, test in the_cards_tests(card).items() if test
+                       and (item := unseen_test(test, reach.gates, criterion=n)) is not None)
     placed = _deliverable_has_a_place(card, reach)
     if placed is not None:
         missing.append(placed)
     return Contract(missing=tuple(_unique(missing)), complete=complete and not missing,
                     problems=problems, warnings=warnings, suspected=suspected)
+
+
+def _the_file_named(test: str) -> str:
+    """The file a named test is kept in, as far as its name tells the kind of file it is: what
+    follows a path in a sentence — the comma of a list, a full stop — is no part of it. "" for a
+    name with no extension (a folder, a word): its kind is not known, and nothing is said of what
+    cannot be told."""
+    path = in_the_file(test)[0].strip().rstrip(",;:.)]`'\"“”‘’ ")
+    return path if "." in path.rpartition("/")[2].strip(".") else ""
+
+
+def unseen_test(test: str, gates: Sequence[str] | None, *, criterion: int,
+                listed: bool | None = None, theirs: bool = True) -> Missing | None:
+    """What the card lacks when the end of its run could never count `test`, by the end's own rule
+    (`criteria.gates_that_prove`), from what is known before the run — None when it could, or when
+    it cannot be told. `theirs`: the card names the test, so it is the card's to correct; else the
+    factory's. A project with no gate that runs tests is the start check's to say
+    (`readiness.PROJECT_GAP`), never said twice here."""
+    path = _the_file_named(test)
+    if not path or not criteria.test_gates(gates) or criteria.gates_that_prove(path, listed, gates):
+        return None
+    kind = NEED_TEST_NOT_LISTED if criteria.gates_that_run(path, gates) else NEED_TEST_NOT_RUN
+    names = ", ".join(g.split(":", 1)[0].strip() for g in gates or ())
+    what = (("test", path), ("gates", names))
+    item = Missing(needed="", looked=(f"the project's gates ({names})",), criterion=criterion,
+                   who=TECH_LEAD if theirs else OPERATORS,
+                   cause=refinement.CARD_CONTENT if theirs else refinement.PLATFORM_CAPABILITY,
+                   kind=kind, what=what,
+                   proposed=_PROPOSES["en"][kind] if theirs else "")
+    return replace(item, needed=_needed(item))
 
 
 def _the_requirement_is_not_handed(card, reach: Reach) -> Missing | None:
@@ -1226,6 +1267,11 @@ _NEEDS = {
                            "the builder will have carries “{identifier}” in its name{types}",
         NEED_IN_ANOTHER_REPOSITORY: "what is in `{repository}`, another of the product's "
                                     "repositories: give the card that repository ({found})",
+        NEED_TEST_NOT_RUN: "a test the end of the run can count: no gate of the project runs "
+                           "the kind of file `{test}` is (its gates: {gates})",
+        NEED_TEST_NOT_LISTED: "a test the end of the run can count: `{test}` is in the "
+                              "repository, and the project's list of its tests names other files "
+                              "of its kind and not this one",
         NEED_WHERE_IT_WAS_READ: "what is in `{repository}`, and that is the repository the card "
                                 "has and the one it was read in, so nothing is out of reach: "
                                 "correct on the card what stood in the way ({found})",
@@ -1236,6 +1282,11 @@ _NEEDS = {
     "pt-BR": {
         NEED_IN_ANOTHER_REPOSITORY: "do que está em `{repository}`, outro repositório do produto: "
                                     "indique esse repositório no cartão ({found})",
+        NEED_TEST_NOT_RUN: "um teste que o fim da execução possa contar: nenhuma verificação "
+                           "do projeto roda o tipo de arquivo de `{test}` (verificações: {gates})",
+        NEED_TEST_NOT_LISTED: "um teste que o fim da execução possa contar: `{test}` está no "
+                              "repositório, e a lista de testes do projeto cita outros arquivos "
+                              "do mesmo tipo e não este",
         NEED_WHERE_IT_WAS_READ: "do que está em `{repository}`, e esse é o repositório que o "
                                 "cartão tem e onde foi lido, logo nada está fora de alcance: "
                                 "corrija no cartão o que ficou no caminho ({found})",
@@ -1256,13 +1307,21 @@ _PROPOSES = {
                               "data), and cite it on the card as `context:<path>`.",
            NEED_IN_ANOTHER_REPOSITORY: "Give the card the repository `{repository}`.",
            NEED_WHERE_IT_WAS_READ: "The card has `{repository}` and was read in it. Correct on "
-                                   "the card what the check found in the way."},
+                                   "the card what the check found in the way.",
+           NEED_TEST_NOT_RUN: "Name for the criterion a test one of the project's gates runs, "
+                              "or another proof.",
+           NEED_TEST_NOT_LISTED: "Name for the criterion a test the project's list of its tests "
+                                 "names, or another proof."},
     "pt-BR": {NEED_NOT_SUPPLIED: "Anexe o material {identifier} ao requisito nos documentos do "
                                  "produto (ou faça commit dele nos dados de teste do repositório) "
                                  "e cite-o no cartão como `context:<caminho>`.",
               NEED_IN_ANOTHER_REPOSITORY: "Indique no cartão o repositório `{repository}`.",
               NEED_WHERE_IT_WAS_READ: "O cartão tem `{repository}` e foi lido nele. Corrija no "
-                                      "cartão o que a verificação encontrou no caminho."},
+                                      "cartão o que a verificação encontrou no caminho.",
+              NEED_TEST_NOT_RUN: "Indique para o critério um teste que alguma verificação do "
+                                 "projeto rode, ou outra prova.",
+              NEED_TEST_NOT_LISTED: "Indique para o critério um teste que a lista de testes do "
+                                    "projeto cite, ou outra prova."},
 }
 
 

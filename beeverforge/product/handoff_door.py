@@ -38,7 +38,7 @@ from beeverforge.contracts.handoff import (
     MAX_TOTAL_BYTES,
 )
 from beeverforge.locks import lock_beside
-from beeverforge.product import importing
+from beeverforge.product import events, importing
 from beeverforge.util.filelock import replace_atomically
 
 log = logging.getLogger("beeverforge.product.handoff_door")
@@ -278,6 +278,14 @@ def _waiting(box: Path) -> int:
                and (box / str(one.get("reference"))).is_dir())
 
 
+def _no_room(record: dict) -> dict:
+    # not kept: the same archive is taken once a person has imported one of those that wait —
+    # so no reference is given, which the status read would not find
+    return {**record, "reference": "", "state": REFUSED,
+            "sentence": f"{MAX_WAITING} submissions already wait for a person in this "
+                        f"product; send it again once one of them has been imported"}
+
+
 def submit(project, archive: Path) -> dict:
     """`archive` submitted to `project`: its record, waiting for a person or refused with the
     sentence. Writes nothing outside the product's import inbox."""
@@ -291,11 +299,7 @@ def submit(project, archive: Path) -> dict:
     record = {"project": project.name, "reference": ref, "import_id": "", "digest": "",
               "submitted_at": datetime.now(UTC).isoformat(timespec="seconds")}
     if _waiting(box) >= MAX_WAITING:
-        # not kept: the same archive is taken once a person has imported one of those that wait —
-        # so no reference is given, which the status read would not find
-        return {**record, "reference": "", "state": REFUSED,
-                "sentence": f"{MAX_WAITING} submissions already wait for a person in this "
-                            f"product; send it again once one of them has been imported"}
+        return _no_room(record)
     (box / _STAGING).mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(dir=box / _STAGING))
     try:
@@ -307,14 +311,21 @@ def submit(project, archive: Path) -> dict:
             kept = _write_record(path, {**record, "state": REFUSED, "sentence": exc.sentence})
             _forget_old_refusals(box)
             return kept
-        try:
-            os.rename(staging, box / ref)
-        except OSError:
-            if not (box / ref).is_dir():
-                raise
-            # the same archive sent twice at once: the other call's folder holds these bytes
-        return _write_record(path, {**record, "state": WAITING, "sentence": "",
-                                    "digest": brought.digest})
+        # COUNTED AGAIN, AND KEPT, AS ONE STEP: others passed the count above while this one
+        # was unpacked
+        with lock_beside(box / ".waiting").held(timeout=_WAIT_SECONDS):
+            held = _read_record(path)
+            if not (held and held.get("state") == WAITING and (box / ref).is_dir()) \
+                    and _waiting(box) >= MAX_WAITING:
+                return _no_room(record)
+            try:
+                os.rename(staging, box / ref)
+            except OSError:
+                if not (box / ref).is_dir():
+                    raise
+                # the same archive sent twice at once: the other call's folder holds these bytes
+            return _write_record(path, {**record, "state": WAITING, "sentence": "",
+                                        "digest": brought.digest})
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -331,7 +342,8 @@ def submission(project, ref: str) -> dict | None:
 def settle(project, brought: importing.Brought, result) -> None:
     """What an import a person said yes to means for the submissions that brought the same files:
     landed, with the import's id — or refused, when the product already holds all of it and no
-    import was ever recorded. Never raises: the import stands whatever this did."""
+    import was ever recorded. A landed one's folder is removed and its record stays. Never raises:
+    the import stands whatever this did."""
     try:
         if not getattr(result, "ok", False):
             return
@@ -346,10 +358,17 @@ def settle(project, brought: importing.Brought, result) -> None:
             change = {"state": REFUSED, "sentence": str(getattr(result, "detail", "") or "")}
         else:
             return
-        for path in (importing.inbox(project) / _RECORDS).glob("sub-*.json"):
+        box = importing.inbox(project)
+        # kept while the room is still to be told: running the import again tells it, from here
+        spent = bool(ident) and not events.import_still_to_tell(project, ident)
+        for path in (box / _RECORDS).glob("sub-*.json"):
             held = _read_record(path)
-            if held and held.get("state") == WAITING and held.get("digest") == brought.digest:
-                _write_record(path, {**held, **change})
+            if not held or held.get("digest") != brought.digest:
+                continue
+            if held.get("state") == WAITING:
+                held = _write_record(path, {**held, **change})
+            if spent and held.get("state") == LANDED and _REFERENCE.fullmatch(path.stem):
+                shutil.rmtree(box / path.stem, ignore_errors=True)
     except Exception:  # noqa: BLE001 — a status that stayed behind is said again by a later import
         log.warning("[%s] the submissions were not settled after an import",
                     getattr(project, "name", "?"), exc_info=True)

@@ -178,7 +178,27 @@ def test_a_submission_waits_for_a_person_and_lands_only_on_their_yes(door):
     status = _status(door, ref).json()["data"]
     assert status["state"] == "landed" and status["import_id"], status
     assert status["import_id"] in _main(door, status["import_id"])
+    assert not (door.inbox / ref).exists(), "a landed submission's folder stayed"
+    assert (door.inbox / ".submissions" / f"{ref}.json").is_file()
     assert _submit(door, _zip()).json()["data"]["state"] == "landed"
+    assert not (door.inbox / ref).exists()
+
+
+def test_a_landed_submission_keeps_its_folder_until_the_room_has_been_told(door, monkeypatch):
+    from beeverforge.product import events
+
+    ref = _submit(door, _zip()).json()["data"]["reference"]
+    shown = _import(door, ref).json()["data"]
+    with monkeypatch.context() as unreached:
+        unreached.setattr(events, "imported", lambda *_a, **_kw: False)
+        assert _import(door, ref, yes=True, token=shown["token"]).status_code == 200
+    assert _status(door, ref).json()["data"]["state"] == "landed"
+    assert (door.inbox / ref).is_dir(), "the retry that tells the room has nothing to read"
+
+    again = _import(door, ref, yes=True)
+
+    assert again.status_code == 200, again.text
+    assert not (door.inbox / ref).exists()
 
 
 def _main(door, ident: str) -> str:
@@ -256,6 +276,7 @@ def test_two_submissions_at_once_are_one(door, tmp_path, monkeypatch):
         return found
 
     monkeypatch.setattr(handoff_door, "examine", both_unpacked)
+    monkeypatch.setattr(handoff_door, "MAX_WAITING", 1)  # one submission is not two of them
     archive = tmp_path / "a.zip"
     archive.write_bytes(_zip())
     with ThreadPoolExecutor(2) as pool:
@@ -264,6 +285,32 @@ def test_two_submissions_at_once_are_one(door, tmp_path, monkeypatch):
 
     assert [r["state"] for r in records] == ["waiting", "waiting"]
     assert records[0]["reference"] == records[1]["reference"]
+    assert not list((door.inbox / ".staging").iterdir())
+
+
+def test_submissions_unpacked_at_once_do_not_pass_the_waiting_limit(door, tmp_path, monkeypatch):
+    import threading
+
+    together = threading.Barrier(2)
+    examine = handoff_door.examine
+
+    def both_unpacked(*args, **kwargs):
+        found = examine(*args, **kwargs)
+        together.wait(timeout=10)  # both have passed the first count
+        return found
+
+    monkeypatch.setattr(handoff_door, "examine", both_unpacked)
+    monkeypatch.setattr(handoff_door, "MAX_WAITING", 1)
+    archives = []
+    for n in range(2):
+        archives.append(tmp_path / f"{n}.zip")
+        archives[n].write_bytes(_zip(_files() | {"design/more.md": f"{n}\n"}))
+    with ThreadPoolExecutor(2) as pool:
+        records = list(pool.map(
+            lambda one: handoff_door.submit(door.project, one), archives))
+
+    assert sorted(r["state"] for r in records) == ["refused", "waiting"]
+    assert len([p for p in door.inbox.iterdir() if p.name.startswith("sub-")]) == 1
     assert not list((door.inbox / ".staging").iterdir())
 
 

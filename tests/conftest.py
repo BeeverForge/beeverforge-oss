@@ -1125,6 +1125,28 @@ def pytest_configure(config) -> None:
     _the_shard(config)
 
 
+def on_the_daemon_and_not_slow(items) -> list[str]:
+    """The tests that carry the `docker` group and would still run with the unit tests.
+
+    The group keeps the tests on the real Docker daemon on one worker, one after another, and only
+    the run of the slow ones reads it (`--dist loadgroup`). A grouped test that is not `slow` runs
+    with the unit tests, spread over every worker, where tests that share a container's name take
+    it from each other: five of them failed other pull requests' checks that way, at random."""
+    return [item.nodeid for item in items
+            if any((mark.args[0] if mark.args else mark.kwargs.get("name")) == "docker"
+                   for mark in item.iter_markers("xdist_group"))
+            and not item.get_closest_marker("slow")
+            and not item.get_closest_marker(OWNS_ITS_ENGINE)]
+
+
+def pytest_collection_modifyitems(config, items) -> None:
+    loose = on_the_daemon_and_not_slow(items)
+    if loose:
+        raise pytest.UsageError(
+            "in the `docker` group and not `slow`, so it would run beside the unit tests on every "
+            "worker at once: mark it @pytest.mark.slow too. " + ", ".join(loose[:5]))
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_runtest_teardown(item, nextitem) -> None:
     """A TEST MODULE'S TREES GO WITH IT (#619). When the next test is in another file, or there is

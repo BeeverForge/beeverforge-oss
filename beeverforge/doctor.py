@@ -559,6 +559,9 @@ class Probes:
     #: `BEEVERFORGE_GATE_OVERLAY` applied, is unset, or was refused before it could tighten the
     #: floor. None = an older Probes; the check is skipped.
     gate_overlay: Callable[[], object] | None = None
+    #: `(ok, message, remedy, note)` of the extra root certificates the boxes are handed
+    #: (`box_ca`), or None when the deployment names none. None = an older Probes, too.
+    box_ca: Callable[[], tuple[bool, str, str, str] | None] | None = None
     #: How this machine searches and reads a product (`ReadingState`) — None for a project with no
     #: product module, whose documents nobody reads (#337). None = an older Probes, too.
     product_reading: Callable[[], ReadingState] | None = None
@@ -793,6 +796,8 @@ def diagnose(probes: Probes) -> Report:
                                  lambda: _operator_guidelines(probes)))
     if probes.gate_overlay:
         findings.append(_guarded("gate_overlay", lambda: _gate_overlay(probes)))
+    if probes.box_ca:
+        findings.extend(_box_ca_lines(probes))
     findings.append(_guarded("quality_floor", lambda: _floor(probes)))
     if probes.ci_checks:
         findings.append(_guarded("ci_declared", lambda: _ci_declared(probes)))
@@ -2072,6 +2077,43 @@ def _operator_guidelines(p: Probes) -> Finding:
     if r:
         detail += f" + {r} reference doc{'' if r == 1 else 's'}"
     return Finding("op_guidelines", True, f"{tier.dir}{ver}: {detail}")
+
+
+def _box_ca_state() -> tuple[bool, str, str, str] | None:
+    """What the doctor says of `BEEVERFORGE_BOX_CA_FILE`, or None when it is unset. Never the
+    file's content, nor the setting's value."""
+    from beeverforge.adapters.sandbox import box_ca
+    from beeverforge.adapters.sandbox.registry import installed_box_traits
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    path = box_ca.configured()
+    if not path:
+        return None
+    if why := box_ca.problem(path):
+        return (False, f"{why} — the worker does not start, and no box does",
+                f"point {box_ca.ENV_VAR} at a readable PEM file of certificates, or unset it", "")
+    traits = installed_box_traits(default_sandbox())
+    held = f"{box_ca.ENV_VAR} names {box_ca.count(path)} certificate(s)"
+    if traits.remote or not traits.honours_image:
+        why = ("this deployment's box runs on another machine, which is not handed the file"
+               if traits.remote else
+               "this deployment's box runs no image, so nothing is mounted in it")
+        return (True, f"{held}, and they are NOT handed to its box: {why}", "",
+                f"{box_ca.ENV_VAR} reaches no box here: {why}")
+    return (True, f"{held}, handed to every box a job or a box proof starts", "", "")
+
+
+def _box_ca_lines(p: Probes) -> list[Finding]:
+    """One line about the extra root certificates, and none where the deployment names none."""
+    try:
+        answer = p.box_ca()
+    except Exception as exc:  # noqa: BLE001 — a failed probe is a finding, not a crash
+        return [Finding("box_ca", False, f"could not check box_ca: {type(exc).__name__}",
+                        "check the setting and this deployment's box kind")]
+    if answer is None:
+        return []
+    ok, message, remedy, note = answer
+    return [Finding("box_ca", ok, message, remedy, note=note)]
 
 
 def _gate_overlay(p: Probes) -> Finding:
@@ -4502,6 +4544,7 @@ def probes_for(project) -> Probes:
         # same tier `build_context` feeds the agent, reported before the first ticket.
         operator_guidelines=lambda: _operator_guidelines_tier(),
         gate_overlay=lambda: _gate_overlay_state(),
+        box_ca=lambda: _box_ca_state(),
         product_reading=_reading_probe if getattr(project, "product", None) else None,
         search_measure=_search_measure_probe if getattr(project, "product", None) else None,
         product_conversation=(lambda: _conversation_probe(project)

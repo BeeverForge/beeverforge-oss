@@ -919,6 +919,14 @@ def gates_that_run(path: str, gates) -> list[str]:
     return out
 
 
+def gates_that_prove(path: str, listed: bool | None, gates) -> list[str]:
+    """The gates of `gates` that show a test kept in `path` was run: ONE RULE, asked where the end
+    checks a named test and where the start asks whether the end could ever see it. `listed` is
+    what the project's own list of its tests says of the file (None: it says nothing of it): a
+    list that names other files of its kind and not this one says no gate runs it."""
+    return [] if listed is False else gates_that_run(path, gates)
+
+
 #: A PATH THAT IS A TEST: under a tests folder, or named as one in the common conventions.
 _A_TEST_PATH = re.compile(
     r"(?:^|/)(?:tests?|specs?|__tests__|e2e|testing)/|(?:^|/)test_[^/]+$|_test\.[^/]+$|"

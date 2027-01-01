@@ -16,6 +16,9 @@ Now each pull request carries its line as a FRAGMENT, `changes/<issue>.<type>.md
             removed, and what it prints is what the release page carries
   page      a final's page reads CHANGELOG.md, a candidate's the fragments, and neither ever
             fails the release run, which by then has published the images under the tag
+  a key     a fragment named by its card's key is numbered by the pull request that added it, in
+            real git: squashed, merged, rebased, added twice, put back by the revert of a version
+            pull request, and in a shallow clone
   the CI    `.github/workflows/release-note.yml`'s own step, run in a repository whose HEAD is
             a pull request's merge commit, as GitHub builds it
   the docs  every command they give is one the script has; the types and the label are its own
@@ -24,6 +27,7 @@ Now each pull request carries its line as a FRAGMENT, `changes/<issue>.<type>.md
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -34,6 +38,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+
+from tests import the_git_bed
+
+git_bed = the_git_bed.git_bed
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "release_notes.py"
@@ -69,8 +77,12 @@ def tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def _declares(version: str) -> str:
+    return f'[project]\nname = "beeverforge"\nversion = "{version}"\n'
+
+
 def _declare(tree: Path, version: str) -> None:
-    (tree / "pyproject.toml").write_text(f'[project]\nname = "beeverforge"\nversion = "{version}"\n')
+    (tree / "pyproject.toml").write_text(_declares(version))
 
 
 def _fragment(tree: Path, name: str, text: str) -> Path:
@@ -107,7 +119,8 @@ def test_a_pull_request_without_one_is_told_how_to_carry_it(tree):
     done = _check(tree, [("M", "beeverforge/cli.py")])
 
     assert done.returncode == 1, done.stdout
-    assert "changes/<issue>.<type>.md" in done.stderr and f"`{LABEL}`" in done.stderr
+    assert "changes/<issue>.<type>.md" in done.stderr
+    assert "changes/<key>.<type>.md" in done.stderr and f"`{LABEL}`" in done.stderr
     assert all(name in done.stderr for name in TYPES), done.stderr
     assert "CONTRIBUTING.md" in done.stderr, "the sentence does not say where the example is"
 
@@ -128,6 +141,7 @@ def test_the_label_exempts_a_pull_request_and_no_other_label_does(tree):
 @pytest.mark.parametrize("name, text, said", [
     ("531.feature.md", "A line.", "`feature` is not a type of release note"),
     ("notes.md", "A line.", "is named `changes/<issue>.<type>.md`"),
+    ("abc-12.fix.md", "A line.", "by its card's key, `changes/<key>.<type>.md`"),
     ("531.fix.txt", "A line.", "is named `changes/<issue>.<type>.md`"),
     ("531.fix.md", "", "is empty"),
     ("531.fix.md", "A sentence wrapped the way an editor\nwraps it at a hundred columns.", "line 2"),
@@ -388,10 +402,11 @@ _NONE: dict = {"issues": []}
     {"since": "v0.6.0", "pulls": [], "issues": [{"number": 1, "title": "x\ny", "pulls": [2]}]},
     {"since": "v0.6.0", "pulls": [], "issues": [{"number": 1, "title": "x", "pulls": []}]},
     {"since": "v0.6.0", "pulls": [], "issues": [{"number": 1, "title": "x", "pulls": ["#2"]}]},
+    {"since": "v0.6.0", "pulls": [], "commits": {"a" * 40: "9550"}, **_NONE},
 ], ids=["not json", "no since", "since not a tag", "no pulls", "number not a number",
         "title of two lines", "issue not a number", "neither", "no issues",
         "issue's number not a number", "issue's title of two lines", "issue closed by nothing",
-        "issue's pull request not a number"])
+        "issue's pull request not a number", "a commit's pull request not a number"])
 def test_a_list_the_assembly_cannot_read_is_refused_and_nothing_is_written(tree, listed):
     _fragment(tree, "9540.fix.md", "A line.")
     path = tree / "merged.json"
@@ -571,11 +586,13 @@ def test_the_check_runs_on_every_pull_request_and_again_when_its_labels_change()
 
     types = set(triggers["pull_request"]["types"])
     assert {"opened", "synchronize", "reopened", "labeled", "unlabeled"} <= types, types
+    assert "edited" in types, "a description edited to close an issue, or not to, is not read again"
     assert workflow["permissions"] == {"contents": "read"}, "the check needs no write, nor a token"
     assert _the_step()["env"]["LABELS"] == "${{ toJSON(github.event.pull_request.labels.*.name) }}"
     steps = workflow["jobs"]["release-note"]["steps"]
     [checkout] = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout")]
-    assert checkout["with"]["fetch-depth"] == 2, "HEAD^1, the base, is not fetched"
+    assert checkout["with"]["fetch-depth"] == 0, (
+        "the history, which says that a revert puts a fragment back, is not fetched")
 
 
 def _pull_request(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -583,7 +600,8 @@ def _pull_request(tmp_path: Path, files: dict[str, str]) -> Path:
     over: the base is the first parent, the pull request the second."""
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
-    shutil.copy(SCRIPT, repo / "scripts" / SCRIPT.name)
+    for script in (SCRIPT, SCRIPT.with_name("nightly_release.py")):
+        shutil.copy(script, repo / "scripts" / script.name)
     (repo / "README.md").write_text("x\n")
 
     def git(*args: str) -> None:
@@ -603,6 +621,24 @@ def _pull_request(tmp_path: Path, files: dict[str, str]) -> Path:
     return repo
 
 
+def _event(where: Path, number: int, body: str | None, base: str = "main") -> Path:
+    """The file of a `pull_request` event, as far as the check reads one."""
+    path = where / "event.json"
+    path.write_text(json.dumps({
+        "pull_request": {"number": number, "body": body, "base": {"ref": base}},
+        "repository": {"full_name": "an-owner/a-repo", "default_branch": "main"}}))
+    return path
+
+
+def _run_the_step(repo: Path, scratch: Path, labels: list[str], event: Path):
+    """The workflow's own command, with what its `env` and the runner give it."""
+    scratch.mkdir()
+    return subprocess.run(["bash", "-e", "-c", _the_step()["run"]], cwd=repo,
+                          capture_output=True, text=True, timeout=60,
+                          env={**os.environ, "LABELS": json.dumps(labels),
+                               "GITHUB_EVENT_PATH": str(event), "RUNNER_TEMP": str(scratch)})
+
+
 @pytest.mark.parametrize("files, labels, passes", [
     ({"changes/531.fix.md": "A line.\n", "beeverforge/x.py": "x = 1\n"}, [], True),
     ({"beeverforge/x.py": "x = 1\n"}, [], False),
@@ -613,15 +649,43 @@ def _pull_request(tmp_path: Path, files: dict[str, str]) -> Path:
 def test_the_workflow_step_reads_the_pull_request_s_own_files_and_labels(
         tmp_path, files, labels, passes):
     repo = _pull_request(tmp_path, files)
-    scratch = tmp_path / "runner"
-    scratch.mkdir()
 
-    done = subprocess.run(["bash", "-e", "-c", _the_step()["run"]], cwd=repo,
-                          capture_output=True, text=True, timeout=60,
-                          env={**os.environ, "LABELS": json.dumps(labels),
-                               "RUNNER_TEMP": str(scratch)})
+    done = _run_the_step(repo, tmp_path / "runner", labels, _event(tmp_path, 9800, "Closes #531"))
 
     assert (done.returncode == 0) is passes, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("name, body, passes", [
+    ("9800.fix.md", None, True),                        # its own number; GitHub's empty description
+    ("9531.fix.md", "Closes #9531", True),
+    ("ABC-12.fix.md", "", True),
+    ("9787.fix.md", "", False),                         # the next number, guessed
+    ("9787.fix.md", "After #9787. Closes #9531", False),  # named, and not closed
+])
+def test_the_workflow_step_refuses_a_number_that_belongs_to_another_change(
+        tmp_path, name, body, passes):
+    """The command CI runs, not the script alone: the refusal existed once and no workflow asked
+    for it."""
+    repo = _pull_request(tmp_path, {f"changes/{name}": "A line.\n"})
+
+    done = _run_the_step(repo, tmp_path / "runner", [], _event(tmp_path, 9800, body))
+
+    assert (done.returncode == 0) is passes, done.stdout + done.stderr
+    if not passes:
+        assert f"changes/{name}" in done.stderr and "changes/9800.fix.md" in done.stderr
+
+
+def test_the_event_s_text_is_in_no_command_and_in_no_variable_too_small_for_it():
+    step = _the_step()
+    assert "${{" not in step["run"], "the event's text is written into the command"
+    assert not [name for name, value in step["env"].items() if "body" in value]
+
+
+def test_the_release_job_has_the_history_its_page_numbers_a_key_fragment_from():
+    job = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]["release"]
+    assert any("release-page-body.sh" in str(step.get("run", "")) for step in job["steps"])
+    [checkout] = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
+    assert checkout["with"]["fetch-depth"] == 0
 
 
 # ── the tree and its documents ──────────────────────────────────────────────────────────────────
@@ -679,3 +743,428 @@ def test_the_types_and_the_label_are_the_ones_the_documents_teach():
     setup = page[page.index("## One-time setup"):page.index("## The release tracking issue")]
     for text in (contributing, section, setup):
         assert f"`{LABEL}`" in text, "a document names a label the check does not read"
+
+
+# ── a fragment named by its card's key ────────────────────────────────────────────────────────
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=repo,
+        check=True, capture_output=True, text=True, timeout=60)
+    return done.stdout
+
+
+def _squash_merge(repo: Path, branch: str, number: int) -> None:
+    """What GitHub's squash merge leaves on main: one commit, its subject ending with `(#n)`."""
+    _git(repo, "merge", "-q", "--squash", branch)
+    _git(repo, "commit", "-q", "-m", f"A change (#{number})")
+
+
+@pytest.fixture
+def history(git_bed, tmp_path) -> Path:
+    """`tree` as a repository on `main` with its base commit, which holds no fragment."""
+    return the_git_bed.a_repository_with_files(git_bed, tmp_path / "history", {
+        "changes/.gitkeep": "", "CHANGELOG.md": PREAMBLE,
+        "pyproject.toml": _declares("0.7.0.dev0")})
+
+
+def _two_cards(tree: Path) -> None:
+    for key, number in (("ABC-12", 1794), ("ABC-13", 1792)):
+        _git(tree, "switch", "-q", "-c", key.lower(), "main")
+        _fragment(tree, f"{key}.fix.md", f"The line of the card {key.lower()} is this one.")
+        _git(tree, "add", "-A")
+        _git(tree, "commit", "-q", "-m", key)
+        _git(tree, "switch", "-q", "main")
+        _squash_merge(tree, key.lower(), number)
+
+
+def test_a_fragment_named_by_its_card_key_reads_the_number_of_the_pull_request_that_merged_it(history):
+    """Two cards add a fragment of the same type, and merge one after the other with no conflict:
+    the notes name each by its pull request's number and never print the key."""
+    _two_cards(history)
+
+    assert _git(history, "log", "--oneline").count("\n") == 3, "a merge did not go in"
+    assert not _git(history, "status", "--porcelain").strip()
+    done = _run(history, "preview", "0.7.0")
+
+    assert done.returncode == 0, done.stderr
+    assert "- The line of the card abc-12 is this one (#1794)." in done.stdout, done.stdout
+    assert "- The line of the card abc-13 is this one (#1792)." in done.stdout, done.stdout
+    assert done.stdout.index("#1792") < done.stdout.index("#1794"), "not in the pull requests' order"
+    assert "ABC-" not in done.stdout
+
+
+def test_the_assembly_gives_a_key_fragment_the_number_of_its_pull_request(history):
+    _two_cards(history)
+
+    done = _run(history, "assemble", "0.7.0", "--date", "2026-10-21")
+
+    assert done.returncode == 0, done.stderr
+    written = (history / "CHANGELOG.md").read_text()
+    assert "- The line of the card abc-13 is this one (#1792)." in written and "(#1794)" in written
+    assert "ABC-" not in written
+
+
+def test_a_key_fragment_whose_pull_request_cannot_be_read_is_refused_by_name(tree):
+    _fragment(tree, "ABC-7.fix.md", "Not merged anywhere.")
+
+    done = _run(tree, "assemble", "0.7.0", "--date", "2026-10-21")
+
+    assert done.returncode == 1, done.stdout
+    assert "changes/ABC-7.fix.md" in done.stderr and "pull request" in done.stderr, done.stderr
+
+
+ASSEMBLE = ("assemble", "0.7.0", "--date", "2026-10-21")
+
+
+def _add(repo: Path, name: str, text: str, subject: str) -> str:
+    """One commit that adds a fragment, and its sha."""
+    _fragment(repo, name, text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", subject)
+    return _git(repo, "rev-parse", "HEAD").strip()
+
+
+def _refused(done, name: str, *says: str) -> None:
+    """The assembly stopped with one sentence about `name`, and no traceback."""
+    assert done.returncode == 1, done.stdout
+    assert len(done.stderr.splitlines()) == 1 and name in done.stderr, done.stderr
+    assert all(said in done.stderr for said in says), done.stderr
+
+
+def test_a_shallow_clone_is_refused_with_the_command_that_completes_it(history, tmp_path_factory):
+    """The oldest commit of a shallow clone seems to add every file, so its subject named another
+    pull request, and the notes would have said so for good."""
+    _add(history, "ABC-12.fix.md", "A line.", "The change (#9794)")
+    (history / "README.md").write_text("x\n")
+    _git(history, "add", "-A")
+    _git(history, "commit", "-q", "-m", "Another change (#9799)")
+    shallow = tmp_path_factory.mktemp("clone") / "repo"
+    _git(history, "clone", "-q", "--depth", "1", history.as_uri(), str(shallow))
+
+    _refused(_run(shallow, *ASSEMBLE), "changes/ABC-12.fix.md", "cut off",
+             "`git fetch --unshallow`")
+    assert (shallow / "changes" / "ABC-12.fix.md").exists()
+
+    # THE CANDIDATE'S PAGE IS WRITTEN ALL THE SAME, and the run says what its line lacks
+    page = _page_from(shallow, "v0.7.0-rc.1")
+    assert page.returncode == 0, page.stderr
+    assert "- A line (ABC-12).\n" in page.stdout and "#9799" not in page.stdout, page.stdout
+    assert "::warning::changes/ABC-12.fix.md" in page.stderr, page.stderr
+    preview = _run(shallow, "preview", "0.7.0")
+    assert preview.returncode == 0 and "#9799" not in preview.stdout, preview.stdout
+    assert "--unshallow" in preview.stderr
+
+    # and the remedy is one
+    _git(shallow, "fetch", "-q", "--unshallow")
+    done = _run(shallow, *ASSEMBLE)
+    assert done.returncode == 0 and "- A line (#9794)." in done.stdout, done.stderr
+
+
+def test_a_merge_that_names_no_pull_request_is_refused_with_the_name_to_give_the_file(history):
+    _add(history, "ABC-12.fix.md", "A line.", "The change, pushed by hand")
+
+    done = _run(history, *ASSEMBLE)
+
+    _refused(done, "changes/ABC-12.fix.md", "The change, pushed by hand",
+             "`changes/<number>.fix.md`")
+    _git(history, "mv", "changes/ABC-12.fix.md", "changes/9794.fix.md")
+    assert _run(history, *ASSEMBLE).returncode == 0, "the remedy is not one"
+
+
+def test_a_merge_commit_numbers_the_fragment_as_a_squash_does(history):
+    _git(history, "switch", "-q", "-c", "card")
+    _add(history, "ABC-12.fix.md", "A line.", "A commit of the branch (#9143)")
+    _git(history, "switch", "-q", "main")
+    _git(history, "merge", "-q", "--no-ff", "card", "-m",
+         "Merge pull request #9794 from an-owner/card")
+
+    done = _run(history, *ASSEMBLE)
+
+    assert done.returncode == 0, done.stderr
+    assert "- A line (#9794)." in done.stdout, done.stdout
+
+
+def test_what_github_links_the_commit_to_is_believed_before_its_subject(history):
+    """A rebase merge keeps each commit's own subject, which may end with an issue's number or
+    with none (#1211). The nightly release reads the pull request from GitHub and hands it over."""
+    issue = _add(history, "ABC-12.fix.md", "A line.", "The change (#9143)")
+    none = _add(history, "ABC-13.fix.md", "Another line.", "The change, without a number")
+    listed = {**MERGED, "commits": {issue: 9154, none: 9155}}
+
+    done = _run(history, *ASSEMBLE, "--merged", _merged(history, listed))
+
+    assert done.returncode == 0, done.stderr
+    assert "- A line (#9154)." in done.stdout and "- Another line (#9155)." in done.stdout
+
+
+def test_a_card_s_second_pull_request_after_a_release_has_its_own_number(history):
+    """The release removes the file, and the same card's next pull request adds it again."""
+    _add(history, "ABC-12.fix.md", "The first.", "The first (#9700)")
+    (history / "changes" / "ABC-12.fix.md").unlink()
+    _add(history, ".gitkeep", "", "The package declares 0.6.0 (#9701)")
+    _add(history, "ABC-12.fix.md", "The second.", "The second (#9702)")
+
+    done = _run(history, *ASSEMBLE)
+
+    assert done.returncode == 0, done.stderr
+    assert "- The second (#9702)." in done.stdout, done.stdout
+
+
+@pytest.mark.parametrize("types", [("fix", "behaviour"), ("fix", "behaviour", "fix")])
+def test_a_key_fragment_whose_type_is_corrected_keeps_its_pull_request(history, types):
+    """A later pull request renames the file, its line edited or not: the notes still name the one
+    that delivered the change, under the corrected type."""
+    _add(history, f"ABC-12.{types[0]}.md", "A line.", "The change (#9700)")
+    for number, (was, now) in enumerate(itertools.pairwise(types), start=9705):
+        (history / "changes" / f"ABC-12.{was}.md").unlink()
+        _add(history, f"ABC-12.{now}.md", f"A line, {now}.", f"Its type is {now} (#{number})")
+
+    done = _run(history, *ASSEMBLE)
+
+    assert done.returncode == 0, done.stderr
+    assert f"- A line, {types[-1]} (#9700)." in done.stdout, done.stdout
+
+
+def _release(repo: Path, *merged: str) -> None:
+    """The version pull request, squash-merged."""
+    done = _run(repo, *ASSEMBLE, *merged)
+    assert done.returncode == 0, done.stderr
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "The package declares 0.7.0 (#9801)")
+    assert not list((repo / "changes").glob("*.md"))
+
+
+def _revert(repo: Path, number: int) -> None:
+    """The last commit on `main`, reverted by a pull request (docs/RELEASING.md, step 3)."""
+    _git(repo, "revert", "--no-commit", "HEAD")
+    _git(repo, "commit", "-q", "-m", f"Revert the last one (#{number})")
+
+
+def test_a_key_fragment_keeps_its_number_when_the_release_that_used_it_is_reverted(history):
+    """The revert adds every fragment again and delivered none of them, however often."""
+    _add(history, "ABC-12.fix.md", "A line.", "The change (#9794)")
+    for number in (9802, 9804):
+        _release(history)
+        _revert(history, number)
+
+    done = _run(history, *ASSEMBLE)
+
+    assert done.returncode == 0, done.stderr
+    assert "- A line (#9794)." in done.stdout, done.stdout
+
+
+def test_github_s_link_is_read_for_the_change_and_not_for_the_revert_of_its_release(history):
+    change = _add(history, "ABC-12.fix.md", "A line.", "The change, without a number")
+    listed = {**MERGED, "commits": {change: 9155}}
+    merged = ("--merged", _merged(history.parent, listed))
+    _release(history, *merged)
+    _revert(history, 9802)
+    listed["commits"][_git(history, "rev-parse", "HEAD").strip()] = 9802
+    _merged(history.parent, listed)
+
+    done = _run(history, *ASSEMBLE, *merged)
+
+    assert done.returncode == 0, done.stderr
+    assert "- A line (#9155)." in done.stdout, done.stdout
+
+
+def test_a_shallow_clone_that_begins_at_the_release_does_not_number_by_its_revert(
+        history, tmp_path):
+    """The release lies at the cut, so the revert is the first commit that seems to add the file."""
+    _add(history, "ABC-12.fix.md", "A line.", "The change (#9794)")
+    _release(history)
+    _revert(history, 9802)
+    shallow = tmp_path / "shallow"
+    _git(history, "clone", "-q", "--depth", "2", history.as_uri(), str(shallow))
+    revert = _git(shallow, "rev-parse", "HEAD").strip()
+    listed = _merged(tmp_path, {**MERGED, "commits": {revert: 9802}})
+
+    for more in ((), ("--merged", listed)):
+        _refused(_run(shallow, *ASSEMBLE, *more), "changes/ABC-12.fix.md", "cut off",
+                 "`git fetch --unshallow`")
+
+
+def test_a_change_that_was_reverted_and_merged_again_has_the_number_it_ships_under(history):
+    """No release removed the fragment, so the pull request that brings it again delivers it."""
+    _add(history, "ABC-12.fix.md", "A line.", "The change (#9794)")
+    _revert(history, 9795)
+    _revert(history, 9796)
+
+    done = _run(history, *ASSEMBLE)
+
+    assert "- A line (#9796)." in done.stdout, done.stdout + done.stderr
+
+
+def _of_a_pull_request(repo: Path) -> Path:
+    """`repo` with its last commit as a pull request, and HEAD the merge GitHub checks it at."""
+    (repo / "scripts").mkdir()
+    for script in (SCRIPT, SCRIPT.with_name("nightly_release.py")):
+        shutil.copy(script, repo / "scripts" / script.name)
+    _git(repo, "branch", "pull")
+    _git(repo, "switch", "-q", "--detach", "HEAD^1")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "the merge GitHub checks", "pull")
+    return repo
+
+
+@pytest.mark.parametrize("text, passes", [(None, True), ("Another change's line.", False)])
+def test_the_workflow_step_accepts_what_the_revert_of_a_version_pull_request_puts_back(
+        history, tmp_path, text, passes):
+    """The documented recovery: every fragment comes back under the number it had, none of them
+    the revert's, which no label exempts. Another text under such a number is not put back."""
+    _add(history, "9531.fix.md", "A line.", "The change (#9794)")
+    _add(history, "9640.behaviour.md", "Another line.", "Another change (#9795)")
+    _add(history, "ABC-12.fix.md", "A card's line.", "A card's change (#9796)")
+    _release(history)
+    _revert(history, 9802)
+    if text:
+        _fragment(history, "9531.fix.md", text)
+        _git(history, "commit", "-q", "-a", "--amend", "--no-edit")
+
+    done = _run_the_step(_of_a_pull_request(history), tmp_path / "runner", [],
+                         _event(tmp_path, 9802, "Reverts an-owner/a-repo#9801"))
+
+    assert (done.returncode == 0) is passes, done.stdout + done.stderr
+    assert ("changes/9531.fix.md: #9531 is neither" in done.stderr) is not passes, done.stderr
+    assert "9640" not in done.stderr
+
+
+def test_a_history_that_cannot_say_a_fragment_is_put_back_is_named_in_the_refusal(
+        history, tmp_path):
+    _add(history, "9531.fix.md", "A line.", "The change (#9794)")
+    _release(history)
+    _revert(history, 9802)
+    shallow = tmp_path / "shallow"
+    _git(history, "clone", "-q", "--depth", "2", history.as_uri(), str(shallow))
+
+    refused = _check_event(shallow, "9531.fix.md", 9802, "")
+    _git(shallow, "fetch", "-q", "--deepen", "1")
+    accepted = _check_event(shallow, "9531.fix.md", 9802, "")
+
+    assert refused.returncode == 1 and "cannot be read from the history" in refused.stderr
+    assert accepted.returncode == 0, accepted.stderr
+
+
+def test_the_check_accepts_a_key_fragment_before_its_pull_request_exists(tree):
+    _fragment(tree, "ABC-14.fix.md", "A line.")
+
+    done = _check(tree, [("A", "changes/ABC-14.fix.md")])
+
+    assert done.returncode == 0, done.stderr
+
+
+def _check_event(tree: Path, name: str, number: int, body: str | None, base: str = "main"):
+    return _run(tree, "check", "--event", str(_event(tree, number, body, base)),
+                stdin=f"A\tchanges/{name}\n")
+
+
+def _check_pull(tree: Path, name: str, number: int, closes: list[int]):
+    return _check_event(tree, name, number, "\n".join(f"Closes #{issue}" for issue in closes))
+
+
+@pytest.mark.parametrize("body, closes", [
+    ("Fixes: #9531.", True), ("resolved an-owner/a-repo#9531", True),
+    ("Closes https://github.com/an-owner/a-repo/issues/9531", True),
+    ("Closes #95310", False), ("Closes another/repo#9531", False), ("See #9531", False),
+    (None, False),
+])
+def test_the_issues_a_pull_request_closes_are_read_from_its_description(tree, body, closes):
+    _fragment(tree, "9531.fix.md", "A line.")
+
+    done = _check_event(tree, "9531.fix.md", 9800, body)
+
+    assert (done.returncode == 0) is closes, done.stderr
+    if not closes:
+        assert "`Closes #9531`" in done.stderr, "it does not say how an issue it closes is named"
+
+
+@pytest.mark.parametrize("name, passes", [
+    ("9531.fix.md", True),     # merged into `main`, and removed there by a release since
+    ("9640.fix.md", True),     # merged into `main`, and still there
+    ("9777.fix.md", False),    # never on `main`: a fix made on the branch itself, its number guessed
+])
+def test_a_release_branch_takes_a_fragment_main_held_and_no_guessed_number(
+        history, tmp_path, name, passes):
+    """docs/RELEASING.md, "A fix on a release branch": the cherry-pick brings the fragment, named
+    by the original's issue or pull request, into a pull request of another number."""
+    _git(history, "branch", "release/0.6")
+    _add(history, "9531.fix.md", "A line.", "The change (#9794)")
+    _release(history)
+    _add(history, "9640.fix.md", "Another line.", "Another change (#9795)")
+    clone = tmp_path / "clone"
+    _git(history, "clone", "-q", history.as_uri(), str(clone))
+    _git(clone, "switch", "-q", "release/0.6")
+    _fragment(clone, name, "A line.")
+
+    done = _check_event(clone, name, 9800, "Backport of #9532", base="release/0.6")
+
+    assert (done.returncode == 0) is passes, done.stderr
+    assert (f"changes/{name}" in done.stderr) is not passes, done.stderr
+
+
+def test_a_release_branch_s_fragment_that_main_cannot_be_asked_about_is_refused_with_why(tree):
+    _fragment(tree, "9531.fix.md", "A line.")
+
+    done = _check_event(tree, "9531.fix.md", 9800, "", base="release/0.6")
+
+    assert done.returncode == 1 and "cannot be read from the history here" in done.stderr
+
+
+def test_a_key_fragment_that_ends_with_its_pull_request_s_number_is_refused_before_it_merges(tree):
+    """The assembly refuses it, at night, when nobody is there to drop it."""
+    _fragment(tree, "ABC-12.fix.md", "A line (#9800).")
+
+    done = _check_event(tree, "ABC-12.fix.md", 9800, "")
+
+    assert done.returncode == 1 and "ends with its own reference" in done.stderr, done.stderr
+
+
+@pytest.mark.parametrize("written", ["not json", "{}", '{"pull_request": null}'])
+def test_an_event_that_cannot_be_read_fails_the_check_by_name(tree, written):
+    (tree / "broken.json").write_text(written)
+
+    done = _run(tree, "check", "--event", "broken.json", stdin="A\tchanges/9531.fix.md\n")
+
+    assert done.returncode == 2 and "broken.json" in done.stderr, done.stderr
+    assert "Traceback" not in done.stderr
+
+
+@pytest.mark.parametrize("name, closes, passes", [
+    ("1800.fix.md", [], True),            # the pull request's own number
+    ("531.fix.md", [531], True),          # an issue it closes
+    ("ABC-14.fix.md", [], True),        # a card's key
+    ("1787.fix.md", [], False),           # another pull request's number
+    ("1787.fix.md", [531], False),
+])
+def test_the_check_refuses_a_number_that_is_neither_an_issue_it_closes_nor_its_own(
+        tree, name, closes, passes):
+    _fragment(tree, name, "A line.")
+
+    done = _check_pull(tree, name, 1800, closes)
+
+    assert (done.returncode == 0) is passes, done.stderr
+    if not passes:
+        assert f"changes/{name}" in done.stderr
+        assert "changes/1800.fix.md" in done.stderr, "it does not say which name to use"
+        assert "changes/<key>.fix.md" in done.stderr, done.stderr
+
+
+@pytest.mark.parametrize("was, now, passes", [
+    (["531.fix.md"], ["531.behaviour.md"], True),     # its type was wrong
+    (["ABC-14.fix.md"], ["531.fix.md"], True),        # the assembly could not number its key
+    (["ABC-14.fix.md", "532.fix.md"], ["531.fix.md", "532.behaviour.md"], True),   # both at once
+    (["532.fix.md"], ["531.fix.md"], False),          # another number, as good as a guess
+    (["ABC-14.fix.md"], ["531.fix.md", "532.fix.md"], False),   # one renamed, one guessed
+])
+def test_a_later_pull_request_may_rename_a_fragment_that_merged(tree, was, now, passes):
+    for name in now:
+        _fragment(tree, name, "A line.")
+    changed = [*(f"D\tchanges/{name}" for name in was), *(f"A\tchanges/{name}" for name in now)]
+
+    done = _run(tree, "check", "--event", str(_event(tree, 1800, "")),
+                stdin="\n".join(changed) + "\n")
+
+    assert (done.returncode == 0) is passes, done.stderr
+    if not passes:
+        assert f"changes/{now[-1]}" in done.stderr, done.stderr
