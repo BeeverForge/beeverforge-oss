@@ -855,6 +855,17 @@
           ],
           "default": null,
           "title": "Options"
+        },
+        "look": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GateLook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "EngineJob",
@@ -1007,6 +1018,50 @@
         "decided"
       ],
       "title": "Fold",
+      "type": "object"
+    },
+    "GateLook": {
+      "additionalProperties": true,
+      "description": "What was looked at before a production gate. `stage` is the stage a person is asked to look\nat, `\"\"` when the project has none; `url` the address it declares for it, `\"\"` when it declares\nnone. `verified` is whether the promotion observed that stage: `false` means that no stage was\nverified before this gate, `null` that the run was recorded before this was said.",
+      "properties": {
+        "stage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stage"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        },
+        "verified": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verified"
+        }
+      },
+      "title": "GateLook",
       "type": "object"
     },
     "HelloData": {

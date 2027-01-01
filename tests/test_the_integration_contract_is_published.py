@@ -389,3 +389,12 @@ def test_the_committed_description_is_the_one_the_app_serves():
 
     committed = (ROOT / openapi.COMMITTED).read_text(encoding="utf-8")
     assert committed == openapi.render(), f"write it again: {openapi.COMMAND}"
+
+
+def test_the_committed_description_of_the_events_is_the_one_its_module_writes():
+    """Nothing else writes it: a change to a model an event carries left it behind once, and no
+    check said so."""
+    from beeverforge.api import events
+
+    committed = (ROOT / events.COMMITTED).read_text(encoding="utf-8")
+    assert committed == events.render(), "write it again: python -m beeverforge.api.events"
