@@ -272,3 +272,76 @@ def test_the_pollers_own_scan_asks_for_the_paths_and_starts_the_card_on_its_next
     _answered()
     assert shops._scan() == [shop.refs["W"]]
     assert asked == [(shop.refs["W"], "the scan")]
+
+
+# ── what asking for a card's paths leaves as it was ─────────────────────────────────────────────
+
+def _born_ready(w) -> str:
+    """A card whose contract is complete and names no code path, queued."""
+    front = ('---\ndepends_on: []\ndepends_on_decided_by: "tech-lead"\n'
+             'proves_with: ["reading"]\nneeds: [[]]\n---\n')
+    doors._commit(w.docs, "design-records/0001-totals.md", "# 1. Totals\n\nAccepted.\n",
+                  "the product keeps its design records in its documents")
+    return doors.queued(w, "Write the design record for the rounding of totals",
+                        ("The record says totals are rounded half up, and why.",), front=front)
+
+
+def _uncounted(two) -> None:
+    key = (two.w.project.name, two.waiting)
+    ready._TRIED.pop(key, None)
+    ready._SPENT.pop(key, None)
+
+
+def test_a_card_born_ready_still_starts_with_no_model_call_after_its_paths_were_asked_for(two):
+    born = _born_ready(two.w)
+    _scan(two, waiting=[born])
+    _answered()
+    two.model.prompts.clear()
+
+    out = doors.door(two.w, born)
+
+    assert out.ok and out.kind == ready.CONTRACT and two.model.prompts == []
+
+
+def test_a_proof_plan_that_cannot_be_written_when_only_the_paths_were_asked_for_is_not_said(
+        two, monkeypatch):
+    from beeverforge.product import criterion_kinds
+
+    def broken(raw, proofs):
+        raise ValueError("the front matter does not read")
+
+    monkeypatch.setattr("beeverforge.product.authoring.with_proves_with", broken)
+    criterion_kinds.HELD.clear()
+    _uncounted(two)
+
+    _asked_and_failed(two, monkeypatch, ready.TRIES + 1)
+
+    key = (two.w.project.name, two.waiting)
+    assert doors.comments(two.w, two.waiting) == [] and two.w.told == []
+    assert criterion_kinds.HELD.get(key) is None
+    assert ready._TRIED.get(key) is None and ready._SPENT.get(key) is None
+
+
+def test_waits_that_cannot_be_read_when_only_the_paths_were_asked_for_use_no_try(two, monkeypatch):
+    from beeverforge.runtime import circles
+
+    monkeypatch.setattr(circles, "of_a_card", lambda *a, **kw: (None, "the board did not answer"))
+    _uncounted(two)
+
+    _asked_and_failed(two, monkeypatch, ready.TRIES + 1)
+
+    assert ready._TRIED.get((two.w.project.name, two.waiting)) is None
+    assert two.w.told == [] and two.model.prompts == []
+
+
+@pytest.mark.parametrize(("lane", "hold_overlap"), [(1, None), (2, False)])
+def test_a_project_that_compares_no_paths_has_none_asked_for(two, lane, hold_overlap):
+    project = two.w.project.model_copy(update={"lane": lane, "hold_overlap": hold_overlap})
+    read = {ref: two.tracker.get_ticket(ref) for ref in (two.running, two.waiting)}
+
+    kept, held = asyncio.run(act.not_beside_an_overlapping_card(
+        project, lane, [two.running], [two.waiting], read, tracker=two.tracker,
+        queue_map=act._QueueMap({}, [], [], {}), record=False, ask_paths=True))
+
+    assert kept == [two.waiting] and held == {}
+    assert len(act._PREDICTED) == 0 and two.model.prompts == []

@@ -39,6 +39,7 @@ from datetime import UTC
 from temporalio.api.enums.v1 import PendingActivityState
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 
+from beeverforge.contracts.project import ADJUST_PASSES_CEILING
 from beeverforge.contracts.state import JobState
 from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
 from beeverforge.listeners import ENGINE, ENGINE_UI
@@ -56,9 +57,12 @@ from beeverforge.runtime.temporal.job_life import job_ends_by
 # here — and DEFINED in `vocabulary.py`, which the panel's page can import without `temporalio`.
 from beeverforge.runtime.temporal.vocabulary import (
     ATTENTION_STATES,
+    CANNOT_HEAR,
     MERGE_WAIT,
+    UNCONFIRMED,
     EngineUnreachable,
     the_lead_has_it,
+    why_no_grant,
 )
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 from beeverforge.runtime.told_note import park_told, told
@@ -824,6 +828,38 @@ async def _gate_refusal(client: Client, wf_id: str, run_id: str | None = None) -
         return ""
 
 
+def _address_told(url: str) -> str:
+    """The address a project declared for a stage, as a read gives it. It is free text: a userinfo
+    is taken out, and where it still holds something shaped like a credential its query and
+    fragment go too, or all of it. An ordinary address is given as declared."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
+
+    told = scrub_credentials(url)
+    if WITHHELD_CREDENTIAL not in told:
+        return told
+    bare = scrub_credentials(urlunsplit(urlsplit(url)._replace(query="", fragment="")))
+    return "" if WITHHELD_CREDENTIAL in bare else bare
+
+
+async def _gate_look(client: Client, wf_id: str, run_id: str | None = None) -> dict | None:
+    """`{stage, url, verified}` of a job at its production gate: what was looked at before it. A
+    job that holds no stage had none, so none was verified; `verified` is `None` where the run was
+    recorded before the result said. `None` when the job could not be asked."""
+    try:
+        said = await client.get_workflow_handle(wf_id, run_id=run_id).query(
+            JobWorkflow.where_to_look)
+        if not said:
+            return {"stage": "", "url": "", "verified": False}
+        return {"stage": str(said.get("stage") or ""),
+                "url": await asyncio.to_thread(_address_told, str(said.get("url") or "")),
+                "verified": said.get("verified")}
+    except Exception as exc:  # noqa: BLE001 — the card degrades, it never 500s
+        log.info("could not ask %s what was looked at (%s)", wf_id, str(exc)[:120])
+        return None
+
+
 async def _place(client: Client, wf) -> str:
     """Where a live job's place in its lane stands; one that does not answer holds it."""
     from beeverforge.runtime.lane_places import place_of
@@ -1061,6 +1097,7 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         return {**out, "error": f"job not found: {str(exc)[:120]}"}
     out["status"] = status_label(desc.status)
     out["title"] = await _memo_title(desc)
+    out["look"] = None  # said only of a job at its production gate, below
     out["temporal_url"] = temporal_url(wf_id, desc.run_id, namespace)
     start, close = getattr(desc, "start_time", None), getattr(desc, "close_time", None)
     out["runtime_ms"] = int((close - start).total_seconds() * 1000) if start and close else None
@@ -1092,6 +1129,8 @@ async def job_detail(client: Client, project: str, issue: str, namespace: str) -
         action = out["action"] = _without_the_failure(action)
         out["refused"] = (await _gate_refusal(client, wf_id)
                           if state == "awaiting_prod_approval" else "")
+        if state == "awaiting_prod_approval":
+            out["look"] = await _gate_look(client, wf_id)
         if action and action.get("pr_url"):
             out["pr_url"] = action["pr_url"]
         try:  # THE VERDICT IS A QUERY, so it exists long before the workflow completes
@@ -1822,6 +1861,8 @@ async def _enriched(client: Client, wf, namespace: str,
     # its refusal travels on the row.
     row["refused"] = (await _gate_refusal(client, wf.id, wf.run_id)
                       if row["state"] == "awaiting_prod_approval" else "")
+    row["look"] = (await _gate_look(client, wf.id, wf.run_id)
+                   if live and row["state"] == "awaiting_prod_approval" else None)
     # WHETHER `address` IS REAL AT THIS GATE (#330) is the forge's to say, and the job cannot:
     # a workflow does not know its project's forge row. Asked only of a job at a merge gate,
     # and asking builds the row without a call.
@@ -2278,8 +2319,11 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
         # the workflow's own cap and the caller had already been told "sent back for one pass" —
         # the requester's "not yet" confirmed, then dropped. `adjusts_left` absent is a job whose
         # binary predates the number: delivered, as before, and its own branch decides.
+        # a merge gate says whether it merges by itself; a park never does, and takes no grant
         raise AdjustsSpent(int(gate.get("adjust_passes") or 0),
-                           int(gate.get("factory_passes") or 0))
+                           int(gate.get("factory_passes") or 0),
+                           granted=int(gate.get("granted_passes") or 0),
+                           grantable="auto" in gate)
     if answer == "merge" and (red := [str(g) for g in gate.get("red_gates") or []]):
         if not override:
             raise GatesAreRed(red)
@@ -2507,9 +2551,77 @@ class AdjustsSpent(RuntimeError):
     of `RuntimeError` like `GateDeaf`, so a caller that knows neither still refuses; one that
     folds it into "not waiting on a merge" is wrong in the same way, and catches it first."""
 
-    def __init__(self, passes: int, factory: int = 0) -> None:
+    def __init__(self, passes: int, factory: int = 0, *, granted: int = 0,
+                 grantable: bool = False) -> None:
         self.passes, self.factory = passes, factory
+        self.granted, self.grantable = granted, grantable
         super().__init__(f"the {passes} extra passes this project allows for one change are spent")
+
+
+class NoGrant(RuntimeError):
+    """One more pass was not granted: `why` is one of `vocabulary.why_no_grant`'s reasons,
+    `total` the passes the card has and `ceiling` the most it may have."""
+
+    def __init__(self, why: str, total: int = 0) -> None:
+        self.why, self.total, self.ceiling = why, total, ADJUST_PASSES_CEILING
+        super().__init__(why)
+
+
+#: How long the job is given to say what became of a grant: it checks one seal and answers. The
+#: asks are bounded in number and in seconds, since a query nobody answers takes long by itself
+_GRANT_ASKS, _GRANT_PAUSE, _GRANT_WAIT = 60, 0.25, 30.0
+
+
+@_a_write
+async def grant_pass(client: Client, project: str, issue: str, *, reason: str, by: str) -> dict:
+    """Grant ONE more pass to the job waiting at its merge gate with none left. Returns the gate's
+    pass numbers afterwards, and nothing else of the gate; raises `NoGrant`,
+    `gate_seal.KeyRefused` for a key that cannot be read, and as `merge_gate` for a card no job
+    ever ran for.
+
+    WHAT THE JOB SAID IS WHAT IS ANSWERED: the grant is signalled, then asked for by its seal. The
+    job records what it takes on the card, so nothing is recorded here. ONCE THE SIGNAL IS
+    DELIVERED nothing says "nothing was granted" but the job: a query that fails is an answer not
+    given yet, and asks that run out are `UNCONFIRMED`."""
+    from beeverforge import gate_seal
+
+    gate = await merge_gate(client, project, issue)
+    total = int((gate or {}).get("adjust_passes") or 0)
+    if why := why_no_grant(gate):
+        raise NoGrant(why, total)
+    handle = job_handle(client, project, issue)
+    try:
+        await handle.query(JobWorkflow.pass_grant, "")
+    except Exception as exc:  # a worker from before grants: it would never read the signal
+        raise NoGrant(CANNOT_HEAR, total) from exc
+    seal = gate_seal.seal(gate_seal.GRANT_PASS, handle.id, reason, by)
+    await handle.signal(JobWorkflow.grant_pass, args=[reason, by, seal])
+    came = None
+    clock = asyncio.get_running_loop()
+    give_up = clock.time() + _GRANT_WAIT
+    for _ in range(_GRANT_ASKS):
+        try:
+            came = await handle.query(JobWorkflow.pass_grant, seal)
+        except Exception as exc:  # noqa: BLE001 — the signal is delivered: not said yet
+            log.warning("the grant on %s#%s could not be asked after (%s)", project, issue,
+                        str(exc)[:160])
+        if came is not None or clock.time() >= give_up:
+            break
+        await asyncio.sleep(_GRANT_PAUSE)
+    if came is None:
+        raise NoGrant(UNCONFIRMED, total)
+    if came:
+        raise NoGrant(came, total)
+    try:
+        now = await handle.query(JobWorkflow.awaiting_merge) or {}
+    except Exception as exc:  # noqa: BLE001 — granted: only the numbers are unread
+        log.warning("the passes of %s#%s could not be read after its grant (%s)", project, issue,
+                    str(exc)[:160])
+        now = {}
+    # …and what cannot be read is what the gate said before, plus the one granted
+    return {"adjust_passes": now.get("adjust_passes") or total + 1,
+            "granted_passes": (now.get("granted_passes")
+                               or int((gate or {}).get("granted_passes") or 0) + 1)}
 
 
 class GatesAreRed(RuntimeError):

@@ -34,6 +34,7 @@ repository.
 | `make` | the three targets above, and the guards that run the Makefile to read what it does | needed |
 | Docker CLI with Compose plugin | three tests run `docker compose config` over the deployment file; these do not need a daemon | those three tests skip without the CLI |
 | Docker daemon running | the installer's end-to-end container and the container box streaming across `docker exec`; the latter also needs the box image built. The live preview tests also BUILD the S1 sample product, so they need `node:20-slim`, `python:3.12-slim` and `postgres:16` from a reachable registry. One test builds the CLI image with a throwaway root certificate in a copy of its context, so it needs `python:3.12-slim`, `docker:28-cli` and `docker/compose-bin:v5.8.1` from a reachable registry, PyPI, and `openssl` on the host | those tests skip when the daemon does not answer, and each names the images it runs: the preview test that a unit network reaches nothing of the host needs `alpine:3`, the installer's end-to-end container `debian:12-slim`, and a test whose image cannot be pulled skips naming it; the live preview tests skip when S1 cannot be built, each naming the image it could not get (CI sets `TEST_REQUIRE_DOCKER=1`, under which the live preview tests fail instead, on a missing daemon too, and so does the preview test that a unit network reaches nothing of the host, which shares their guard and fails with the sentence naming its image when that image cannot be pulled; the other daemon tests still skip). The test that brings up a preview of the long journey's synthetic product (`make journey-product` generates it) and deploys its staging needs `python:3.12-slim` and `postgres:16`, and skips naming the one it cannot have; under `TEST_REQUIRE_DOCKER=1` it fails instead. The CLI image build skips naming the image it could not pull, or `openssl`; under `TEST_REQUIRE_DOCKER=1` a missing daemon or an image it cannot pull fails it instead. One test builds the worker image's `toolbox` stage to read the pinned codex's own `--help`, so it needs `debian:bookworm-slim`, nodejs.org and the npm registry; without a daemon it skips, naming docker and `CODEX_PINNED_BIN` (a codex-cli of the pinned version it reads instead); under `TEST_REQUIRE_DOCKER=1` it fails instead, and a build or a run that fails fails it. The checks that the worker and sandbox images run every Node consumer on the pinned Node, and carry no bundled `tar` below the pinned one, are opt-in: they run the images named by `TEST_WORKER_IMAGE` and `TEST_SANDBOX_IMAGE`, and skip without them or without a daemon. So is the check that every tool and agent CLI starts in the sandbox image at its pinned version, which needs both variables. The check that a preview with a `build:` section builds through the worker image's compose and buildx is opt-in: it runs the image named by `TEST_WORKER_IMAGE` on this machine's daemon, needs `busybox:latest`, and skips without the variable or a daemon |
+| Alpine's package repository, reachable from the daemon | the tests that run a job in a real container box and look at what its Python holds build small images on `alpine:3` with `apk add` | those tests skip, naming it |
 | `shellcheck` | `make lint` checks `install.sh`, `docker/install-addons.sh`, `docker/install-node.sh`, `docker/replace-bundled-tar.sh` and `scripts/*.sh` with a local shellcheck if there is one, else with `koalaman/shellcheck:stable` in Docker | with neither, `make lint` refuses by name and exits non-zero — it does not skip |
 | `sha256sum` | the tests that drive `install.sh` and assemble a release | those tests skip, naming the missing tool |
 | Node.js (`node`) | the test that runs the example page of `docs/reference/building-a-front-end.md` | it skips, saying `node is not on PATH` |
@@ -70,11 +71,10 @@ the whole run.
 `os.walk` or `git ls-files` over the checkout, directly or through a helper) carries
 `@pytest.mark.whole_tree`, or `pytestmark = pytest.mark.whole_tree` where every test in the module
 does; a walk of a `tmp_path` or a fixture directory is not marked. A gate on a small box — few CPUs,
-little memory — can add `-m "not whole_tree"` to leave those tests out. CI still runs them, in the
-same jobs as before (no job's selection mentions the marker), and a human merges only after that.
-`tests/test_a_whole_tree_test_carries_its_marker.py` fails on a tree-walking test without the marker
-and on a marked test that walks nothing, naming the file and the call, so write the marker when it
-tells you to rather than guessing.
+little memory — can add `-m "not whole_tree"` to leave those tests out, as the test gate in
+`.beeverforge/project.yaml` does. CI still runs them (no job's selection mentions the marker), and a
+human merges only after that. Nothing checks the marker itself: a tree-walking test without it
+passes, and the small box runs it. So add it yourself when you write such a test.
 
 **Each supported Python.** CI runs the unit tests of a pull request on every Python the classifiers of
 `pyproject.toml` list, and the engine and Docker tests on 3.12, except a release's own `version/`
@@ -122,8 +122,8 @@ contributor that is the wrong filter — those pages are your map:
 | [docs/developer-guide.md](docs/developer-guide.md) | why an agent is given the instructions it is given — `beeverforge explain` and the cascade it prints — and where a developer or an AI engineer may change them |
 
 The single most useful habit: before changing behaviour, find the test whose NAME states the
-property you are about to change. Tests here are named as sentences (`test_a_named_check_is_not_
-dropped.py`) precisely so that this search works.
+property you are about to change. Tests here are named as sentences
+(`tests/test_a_secret_is_found_before_the_first_push.py`) precisely so that this search works.
 
 ## The house rules, short
 
@@ -180,8 +180,8 @@ around the id carries the reasoning and the measurement, the id says which incid
 There is nothing to open, and nothing to update — do not strip them (a purge measured on
 2026-08-24 would also have eaten `#189` and `#412` where they are FORMAT EXAMPLES inside prompts),
 and do not add new ones from a tracker a contributor cannot see. What a user READS is a different
-matter: `--help` screens, conformance findings and log lines carry no card id, and
-`tests/test_no_card_id_reaches_a_stranger.py` holds that line.
+matter: `--help` screens, conformance findings and log lines carry no card id. No test checks that
+today, so read what you write.
 
 ## Extending a provider axis
 
@@ -259,11 +259,11 @@ real base and branch), subprocess gates, files, the container box (skipped by na
 daemon or image is available, like the real-daemon tests), and the poller, pre-flight and split
 loop through `beeverforge/testing/local_flow.py`. Only third-party services (forge, tracker,
 model) are faked, and only with fakes that pass the shared adapter contract tests,
-`tests/test_every_forge_yields_the_same_change_request_and_release_fields.py` and
-`tests/test_every_tracker_yields_the_same_work_item_fields.py`. The pull request lists the
-platform actions or reads the change relies on and how each failure is handled. A criterion
-never asks for a manual run, a run on a live lane or instance, or a run "recorded in the pull
-request": a developer cannot produce one, so the card would wait for a person. Live behaviour is
+`tests/test_every_forge_and_every_tracker_keeps_the_same_contract.py` and
+`tests/test_every_forge_yields_the_same_change_request_and_release_fields.py`. The pull request
+lists the platform actions or reads the change relies on and how each failure is handled. A
+criterion never asks for a manual run, a run on a live lane or instance, or a run "recorded in the
+pull request": a developer cannot produce one, so the card would wait for a person. Live behaviour is
 watched on the project's own running instances after release. What a part leaves undone goes
 into the next part's criteria, never a loose follow-up. A review finding inside the issue's
 scope is fixed in the same pull request, not filed as a new issue. The factory's planner,

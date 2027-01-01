@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from beeverforge.contracts.project import ADJUST_PASSES_CEILING
 from beeverforge.product.authoring import WriteResult
 
 log = logging.getLogger("beeverforge.product.adjust")
@@ -77,6 +78,9 @@ class Gate:
     #: tried may answer this gate with `merge` (`product/accept.py`). False for a job that does
     #: not say, which a person merges.
     look_only: bool = False
+    #: a product admin may grant one more pass here: a merge gate, below the ceiling. Never a
+    #: stop, and never the last gate
+    grantable: bool = False
     #: THE CHANGE IS ALREADY MERGED (#448 slice 4): the job waits at the LAST gate, before the
     #: product's users, and another pass is a NEW change of the card from the base — never a pass
     #: on the pull request, which is closed. Said differently to the person (`voice`), and
@@ -103,7 +107,8 @@ def read(gate: dict | None, *, card: str, deaf: str = "") -> Gate:
     passes, left = _count(gate.get("adjust_passes")), _count(gate.get("adjusts_left"))
     said = dict(card=card, pr_url=str(gate.get("pr_url") or ""), passes=passes, left=left,
                 factory=_count(gate.get("factory_passes")),
-                look_only=gate.get("auto_but_for_the_look") is True)
+                look_only=gate.get("auto_but_for_the_look") is True,
+                grantable="auto" in gate and (passes or 0) < ADJUST_PASSES_CEILING)
     if deaf:
         return Gate(why=DEAF, **said)
     if left == 0:
@@ -294,6 +299,54 @@ def answer_gate(project, card: str, *, answer: str, instruction: str = "", by: s
 
 
 # ── the pass, drafted from the conversation (ADR-0054 D1: never from the message alone) ─────────
+
+
+def grant_pass(project, card: str, *, reason: str, by: str) -> Granted:
+    """Grant ONE more pass to the job waiting on `card` with none left (`view.grant_pass`), through
+    `answer_gate`'s loop and with its reasons. NEVER RAISES: `why` says why none was granted, or
+    that the job did not say (`UNCONFIRMED`). `UNREACHABLE` is only ever a grant that was not
+    sent: past the signal `view.grant_pass` answers for itself."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    name, card = str(getattr(project, "name", "") or ""), canonical_ref(card)
+
+    async def _run() -> Granted:
+        from beeverforge import gate_seal
+        from beeverforge.product.release import _client
+        from beeverforge.runtime.temporal import view as tv
+
+        client = await _client()
+        try:
+            gate = await tv.grant_pass(client, name, card, reason=reason, by=by)
+        except gate_seal.KeyRefused as exc:  # before RuntimeError: it is not "not waiting"
+            log.error("BEEVERFORGE_GRANT_NOT_SEALED project=%s card=#%s by=%s (%s)", name, card,
+                      by, exc)
+            return Granted(ok=False, why=KEY_REFUSED)
+        except tv.NoGrant as exc:
+            return Granted(ok=False, why=exc.why, passes=exc.total, ceiling=exc.ceiling)
+        return Granted(ok=True, ref=f"#{card}", passes=_count(gate.get("adjust_passes")),
+                       granted=_count(gate.get("granted_passes")))
+
+    try:
+        from beeverforge.runtime.temporal.standing import from_a_thread
+
+        return from_a_thread(_run)
+    except Exception as exc:  # noqa: BLE001 — a person's act must never see a traceback
+        if no_such_workflow(exc):
+            return Granted(ok=False, why=NOT_WAITING)
+        log.error("BEEVERFORGE_GRANT_NOT_DELIVERED project=%s card=#%s by=%s (%s)", name, card,
+                  by, str(exc)[:200])
+        return Granted(ok=False, why=UNREACHABLE)
+
+
+@dataclass
+class Granted(WriteResult):
+    """A grant of one more pass, or why there was none (`why`, and the numbers it is said with)."""
+
+    why: str = ""
+    passes: int | None = None
+    ceiling: int = ADJUST_PASSES_CEILING
+    granted: int | None = None
 
 
 @dataclass

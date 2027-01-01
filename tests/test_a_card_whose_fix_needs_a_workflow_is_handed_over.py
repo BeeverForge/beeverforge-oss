@@ -75,6 +75,8 @@ class _WorkflowAgent:
 
     def repair(self, *, sandbox, workspace, context, failure_log) -> AgentRunResult:
         self.repairs += 1
+        # each pass writes something: no other follows one that changed nothing
+        (workspace.path / "notes.txt").write_text(f"pass {self.repairs}\n")
         return AgentRunResult(ok=True, cost_usd=0.01)
 
 

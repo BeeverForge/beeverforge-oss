@@ -103,6 +103,9 @@ merge_policy: human
 # max_cost_usd: 5.00     # per-token (API) billing only; leave unset on a Claude subscription
 
 # ── Setup: how to prepare the ephemeral sandbox before the agent runs ────────
+# It runs again before the gates when the Python packages are no longer as it left them: a package
+# the builder installed by hand is taken out first, so declare what the code needs in your files.
+# A box on the machine's own Python is left alone unless you ask for `setup_environment: clean`.
 setup:
   - "pip install -e '.[dev]'"
   # - "npm ci"

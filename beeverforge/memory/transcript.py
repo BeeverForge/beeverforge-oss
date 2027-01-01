@@ -441,6 +441,9 @@ class Turn:
     #: moment the reply was written. `None` for a line that is not an answer, and for every row
     #: written before it was measured - unknown, never zero.
     took_s: float | None = None
+    #: What a role's or the platform's line asked, as its row recorded it (`ASKS_MARK`); "" for a
+    #: person's line and for a row that does not say.
+    asks: str = ""
 
 
 @dataclass(frozen=True)
@@ -1160,6 +1163,7 @@ def _turn(row: dict) -> Turn:
                 filed=tuple(filed_rows(extra.get(FILED_MARK))),
                 performed=tuple(performed_rows(extra.get(PERFORMED_MARK))),
                 took_s=_took_of(extra),
+                asks=str(extra.get(ASKS_MARK) or ""),
                 folds=tuple(fold_rows(extra.get(FOLDS_MARK), length=len(str(extra.get("text", ""))
                                                                         .strip()))),
                 see_all=see_all_row(extra.get(SEE_ALL_MARK),

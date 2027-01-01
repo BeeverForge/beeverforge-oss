@@ -149,6 +149,10 @@ PROGRESS_MARKS: frozenset[JobState] = frozenset({
     JobState.ROLLING_BACK,
 })
 
+#: The progress marks no board column holds: a rate-limit pause resumes on its own and the card
+#: stays where it was. Every other mark has a column on every board.
+MARKS_WITHOUT_A_COLUMN: frozenset[JobState] = frozenset({JobState.PAUSED})
+
 
 class RiskLevel(StrEnum):
     """Per-component risk (ADR-0001 D-6). Drives how strong the human gate is."""

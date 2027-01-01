@@ -286,6 +286,10 @@ class Turn(EventData):
     #: beginning. Messages of one speaker answered in one turn are recorded as one line under the
     #: last one's `id`, so the others' ids are not in a later history.
     waiting: bool | None = None
+    #: The token of the proposal that waits for this reader's answer, on the one turn that asked
+    #: about it: the same as `staged.token`. There on no other turn, nor once it was answered,
+    #: replaced or lapsed, nor when the turn did not record what it asked.
+    asked: str | None = None
 
 
 class Relations(EventData):

@@ -56,8 +56,11 @@ from beeverforge.actions.base import (
     KEY_STORE_FULL,
     MEMORY_PRESENT,
     NOT_FOUND,
+    NOT_ROLE,
+    PASSWORD_NEEDED,
     PRODUCT,
     REQUESTER_UNKNOWN,
+    SIGN_IN_AGAIN,
     STEP_ALREADY,
     STEP_DONE,
     STEP_FAILED,
@@ -2464,6 +2467,8 @@ class _Approval:
     step_up: StepUp | None = None
     #: How this person makes a step-up again, for the refusal when it has gone stale.
     again: str = ""
+    #: The reason word of that refusal (`_what_a_step_up_wants`).
+    wants: str = ""
     #: How the approver was established when it was not by signing in: `APPROVERS_STORE` for a
     #: name and a password from the approver store. Empty for a signed-in person.
     via: str = ""
@@ -2501,7 +2506,7 @@ def _gone_stale(who: _Approval) -> Outcome | None:
     return refused(DENIED, f"production needs you to have proved who you are within the last "
                            f"{within} seconds, and by the time the release was sent your proof "
                            f"was more than {within} seconds old — nothing was released; "
-                           f"{who.again}")
+                           f"{who.again}", reason=who.wants)
 
 
 def _signs_in_by_redirect(provider: object) -> bool:
@@ -2552,6 +2557,15 @@ def _how_to_step_up(provider: object, *, has_password: bool) -> str:
             f"or type your own approver login and its password from the approver store, in this "
             f"release only; or whoever runs this deployment sets {STEP_UP_WINDOW_ENV}=0 to "
             f"approve with no step-up (tell the operator)")
+
+
+def _what_a_step_up_wants(provider: object, *, has_password: bool) -> str:
+    """The word of a step-up refusal, which a front end reads in place of the sentence: the same
+    three cases as `_how_to_prove_it`. Empty for a person with neither way, so the refusal is
+    `denied` and only its sentence says what they can do."""
+    if _signs_in_by_redirect(provider):
+        return SIGN_IN_AGAIN
+    return PASSWORD_NEEDED if has_password else ""
 
 
 #: The remedy of an approval the old way when this deployment's provider cannot step anybody up.
@@ -2611,7 +2625,8 @@ def _after_the_step_up(by: Actor, subject: Subject, allowed: list[str], *, proof
     notice = _read_as_step_up(subject.id) if typed else _not_used(subject.id) if sent else ""
     if answer is not None and answer.status == SATISFIED:
         _say_the_words(subject.id, sent=sent, read_as_proof=bool(typed))
-        return _Approval(subject.id, notice, answer, _how_to_step_up(provider, has_password=True))
+        return _Approval(subject.id, notice, answer, _how_to_step_up(provider, has_password=True),
+                         _what_a_step_up_wants(provider, has_password=True))
     has_password = _has_a_password(provider, subject)
     if login and password:
         from beeverforge.approvals import verify_approver
@@ -2634,13 +2649,15 @@ def _after_the_step_up(by: Actor, subject: Subject, allowed: list[str], *, proof
                                     f"{STEP_UP_WINDOW_ENV}=0 to approve with no step-up (tell "
                                     f"the operator){_after(notice)}")
     again = _how_to_step_up(provider, has_password=has_password)
+    wants = _what_a_step_up_wants(provider, has_password=has_password)
     if answer.status == EXPIRED:
         return refused(DENIED, f"production needs you to have proved who you are within the last "
                                f"{window} seconds, and your last proof is more than {window} "
-                               f"seconds old ({answer.reason}) — {again}{_after(notice)}")
+                               f"seconds old ({answer.reason}) — {again}{_after(notice)}",
+                       reason=wants)
     return refused(DENIED, f"production needs you to prove who you are again within the last "
                            f"{window} seconds, and that was refused: {answer.reason} — "
-                           f"{again}{_after(notice)}")
+                           f"{again}{_after(notice)}", reason=wants)
 
 
 def _after(notice: str) -> str:
@@ -2749,7 +2766,8 @@ def _who_approves(by: Actor, allowed: list[str], *, approver: str, password: str
             words = (", and the approver name and password that were sent were not used: they do "
                      "not approve for somebody signed in as somebody else" if sent else "")
             return refused(DENIED, f"{subject.id} is not an approver of this project{words} — "
-                                   f"ask whoever owns the host to grant the role")
+                                   f"ask whoever owns the host to grant the role",
+                           reason=NOT_ROLE, role="approver")
         # the dialog's password is the person's own, as a proof or the old way, only under their
         # own name, or none
         own = approver in ("", subject.id)
@@ -2983,7 +3001,9 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
         # standing note says the same sentence (`vocabulary.adjusts_spent_note`).
         from beeverforge.runtime.temporal.vocabulary import adjusts_spent_note
 
-        return None, refused(CONFLICT, f"#{issue}: {adjusts_spent_note(exc.passes, exc.factory)}.")
+        said = adjusts_spent_note(exc.passes, exc.factory, granted=exc.granted,
+                                  grantable=exc.grantable)
+        return None, refused(CONFLICT, f"#{issue}: {said}.")
     except tv.GatesAreRed as exc:
         # BOTH WAYS OUT, AND WHAT EACH DOES (#574): the failure may have been a passing one
         return None, refused(
@@ -3595,16 +3615,21 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     asked of an operator on the one surface this product promises they will never need.
 
     IT REFUSES A JOB THAT IS MERELY WAITING, and that refusal is the whole safety of the row.
-    A park has `resume`/`skip`; a merge gate has `merge`/`adjust`/`discard`; a production gate has
-    an authenticated approval. Terminating any of those would destroy a job a person was about to
-    advance, and would do it under a verb that sounds like tidying up. Every one of them is named
-    in the refusal, with the verb that fits, so the answer teaches the right gesture rather than
-    just withholding the wrong one.
+    A park has `resume`/`skip`; a merge gate that can hear an answer has `merge`/`adjust`/
+    `discard`; a production gate has an authenticated approval. Terminating any of those would
+    destroy a job a person was about to advance, and would do it under a verb that sounds like
+    tidying up. Every one of them is named in the refusal, with the verb that fits, so the answer
+    teaches the right gesture rather than just withholding the wrong one.
 
     IT IS NOT REVERSIBLE AND SAYS SO. `discard` can afford a softer sentence because `gh pr close`
     leaves the branch; a terminated workflow does not resume — the ticket goes back to the board
     and a fresh job starts from the beginning, losing whatever the run had in flight. Admin-gated
     for that reason.
+
+    A MERGE GATE THAT CAN HEAR NO ANSWER WAITS ON NOBODY (`view.gate_cannot_hear`): while a pass
+    works on the pull request every one of its answers refuses, so `stop` is what ends the job.
+    The pull request is not closed, and an automatic merge the platform armed on it is withdrawn,
+    since no job is left to stand behind it.
 
     THE TICKET IS SETTLED, NOT LEFT. A workflow terminated with nobody told is the wedged job's
     own failure mode repeated by hand: the floor frees, and the card sits wherever it was, with no
@@ -3656,12 +3681,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     # not refuse it, and a terminate was taken while the release ran. Refused for as long as it is
     # not the stuck job, by the rule that draws the button (`view.is_wedged`); past it, this is the
     # way out of a release that hangs.
-    at_work = await tv.what_it_says_of_its_work(handle)
-    # FROM THE START WHEN IT NAMES NO MOMENT, as the button counts (`view.hours_at_work`)
-    if at_work.get("releasing") and not tv.is_wedged(
-            {"action": None,
-             "start_time": at_work.get("since") or getattr(described, "start_time", None)},
-            live=True):
+    if await _a_release_runs(handle, described):
         return refused(
             CONFLICT,
             f"#{issue} is not stuck — its approved release is running, which is the platform "
@@ -3670,6 +3690,9 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
 
     why = str(reason or "").strip()[:280]
     claim = {"said": ""}
+    # READ BEFORE THE TERMINATE: the pull request the job leaves behind, when it stood at a merge
+    # wait that heard no answer
+    left_open = await _the_pull_request_at_the_merge_wait(handle)
 
     async def terminate() -> Outcome | None:
         try:
@@ -3703,9 +3726,10 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
         return done(
             f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
             + await _where_the_card_goes(found, issue, seen, by=by, tracker=tracker, board=board)
+            + await _what_a_stop_leaves_open(found, left_open)
             + (f" {claim['said']}" if claim["said"] else ""),
             project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=False,
-            worker=worker)
+            worker=worker, **({"pr_url": left_open} if left_open else {}))
     stood_at = why or await asyncio.to_thread(_what_it_stood_at, found, issue)
     ended = await asyncio.to_thread(_ended, found, issue, tracker, "stopped", by=by, why=stood_at)
     moved = await _through_the_door(found, issue, CardEvent.STOPPED, by=by, why=why,
@@ -3719,14 +3743,90 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     # next heartbeat, or not at all while it is gone — so the sentence says what the worker was
     # last heard doing, read from the description taken before the terminate, and claims no more.
     worker, told = _what_the_worker_hears(described, now=_now())
+    leaves = await _what_a_stop_leaves_open(found, left_open)
     return _after_the_door(moved, done(
         f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
         f"This does not resume: the ticket goes back to the board, and a fresh job starts from "
         f"the beginning once the card changes, a person says on it what the next run should do, "
         f"or a product admin starts it as it is — whatever that run had in flight is gone."
+        + leaves
         + (f" {claim['said']}" if claim["said"] else ""),
         project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=settled,
-        worker=worker))
+        worker=worker, **({"pr_url": left_open} if left_open else {})))
+
+
+async def _a_release_runs(handle, described) -> bool:
+    """Whether the job is running an approved release that is not the stuck job, which `stop`
+    refuses (`view.is_wedged`). `described` is the job's description, read by the caller."""
+    from beeverforge.runtime.temporal import view as tv
+
+    at_work = await tv.what_it_says_of_its_work(handle)
+    # FROM THE START WHEN IT NAMES NO MOMENT, as the button counts (`view.hours_at_work`)
+    return bool(at_work.get("releasing")) and not tv.is_wedged(
+        {"action": None,
+         "start_time": at_work.get("since") or getattr(described, "start_time", None)},
+        live=True)
+
+
+async def _the_pull_request_at_the_merge_wait(handle) -> str:
+    """The pull request of the merge wait this job stands at, else "" (none, or a job that cannot
+    say)."""
+    try:
+        wait = await handle.query("awaiting_merge")
+    except Exception as exc:  # noqa: BLE001 — the stop goes on; only the sentence is lost
+        log.info("stop: %s did not answer awaiting_merge (%s)", handle.id, str(exc)[:120])
+        return ""
+    return str((wait or {}).get("pr_url") or "")
+
+
+async def _what_a_stop_leaves_open(found, pr: str) -> str:
+    """What `stop` says of the pull request it leaves (`""` for none), after withdrawing an
+    automatic merge the platform armed on it. One somebody else armed is theirs, and said.
+
+    ONLY WHAT THE FORGE WAS READ TO SAY: "open" and "withdrawn" are read back, never assumed, since
+    `disable_auto_merge` is best-effort and a forge may fail it without raising."""
+    import asyncio
+
+    if not pr:
+        return ""
+    unread = (f" The stop does not close its pull request {pr}. Whether it is still open, or set "
+              f"to merge by itself, could not be read: check that on the forge.")
+
+    def disarmed() -> str:
+        from beeverforge.adapters.forge.base import arming_of, disable_auto_merge_unless_anothers
+
+        _, _, forge = _forge_and_manifest(found.name)
+        was = arming_of(forge, pr)
+        if was is None:
+            return unread
+        if not was.is_open:
+            return f" Its pull request {pr} is no longer open."
+        open_ = (f" The stop does not close its pull request {pr}: it stays open, with what was "
+                 f"pushed.")
+        if not was.armed:
+            return open_
+        try:
+            theirs = disable_auto_merge_unless_anothers(forge, pr)
+        except Exception as exc:  # noqa: BLE001 — what the forge shows next is what is said
+            theirs = ""
+            log.warning("BEEVERFORGE_ARMING_NOT_WITHDRAWN %s on %s (%s)", found.name, pr,
+                        str(exc)[:160])
+        if theirs:
+            return f"{open_} {theirs.removeprefix('. ')}."
+        now = arming_of(forge, pr)
+        if now is not None and not now.armed:
+            return f"{open_} Its automatic merge was withdrawn."
+        shows = ("the forge still shows it set" if now is not None else
+                 "whether it was withdrawn could not be read")
+        return (f"{open_} Its automatic merge was asked to be withdrawn and {shows}: it may still "
+                f"merge by itself, so check that on the forge.")
+
+    try:
+        return await asyncio.to_thread(disarmed)
+    except Exception as exc:  # noqa: BLE001 — the job is already ended: say what is not known
+        log.warning("BEEVERFORGE_STOP_LEFT_A_MERGE_UNREAD %s %s (%s)", found.name, pr,
+                    str(exc)[:160])
+        return unread
 
 
 def _now():
@@ -3803,7 +3903,7 @@ def _journal_the_stop(project, issue: str, *, by: Actor, why: str) -> None:
 #: defect the merge gate paid for (#68), reproduced inside the refusal that exists to prevent a
 #: worse mistake. The keys are still checked against `HUMAN_GATES` below, so a gate added later
 #: is refused rather than terminated; it simply gets its own name until somebody writes its
-#: sentence.
+#: sentence. A merge wait whose extra passes are spent names no `adjust`, which would refuse.
 _HOW_TO_ANSWER = {
     "awaiting_action": ("a person's decision", "resume` or `skip"),
     "awaiting_merge": ("a person's merge", "merge`, `adjust` or `discard"),
@@ -3828,9 +3928,35 @@ async def _what_it_is_waiting_on(handle) -> tuple[str, str] | None:
         except Exception as exc:  # noqa: BLE001 — a job that cannot answer is not a job at a gate
             log.info("stop: %s did not answer %s (%s)", handle.id, query, str(exc)[:120])
             continue
-        if answered:
-            return _HOW_TO_ANSWER.get(query, (f"whatever `{query}` reports", "the panel"))
+        if not answered or await _asks_nobody(handle, query, answered):
+            continue
+        what, how = _HOW_TO_ANSWER.get(query, (f"whatever `{query}` reports", "the panel"))
+        if query == "awaiting_merge" and isinstance(answered, dict) \
+                and answered.get("adjusts_left") == 0:
+            how = "merge` or `discard"
+        return what, how
     return None
+
+
+async def _asks_nobody(handle, query: str, answered) -> bool:
+    """Whether what `query` answered is something no person can answer: a merge wait that can hear
+    none (`view.gate_cannot_hear`), and the wait for a place in the lane of a pass on such a gate,
+    which reads as a park."""
+    from beeverforge.runtime.temporal import view as tv
+    from beeverforge.runtime.temporal.vocabulary import ITS_TURN
+
+    if not isinstance(answered, dict):
+        return False
+    if query == "awaiting_merge":
+        return bool(tv.gate_cannot_hear(answered))
+    if query != "awaiting_action" or answered.get("kind") != ITS_TURN:
+        return False
+    try:
+        wait = await handle.query("awaiting_merge")
+    except Exception as exc:  # noqa: BLE001 — read as a park, which `stop` refuses
+        log.info("stop: %s did not answer awaiting_merge (%s)", handle.id, str(exc)[:120])
+        return False
+    return bool(wait) and bool(tv.gate_cannot_hear(wait))
 
 
 # ── ask — the tech-lead answers a question, from any front end ──────────────────────────────────
@@ -9795,6 +9921,27 @@ async def _product_adjust(*, project: str, number: str, instruction: str, by: Ac
                 passes=result.passes, corrected=result.corrected)
 
 
+async def _product_grant_pass(*, project: str, number: str, reason: str, by: Actor) -> Outcome:
+    """Grant ONE more pass to a card waiting at its merge gate with none left.
+
+    A PRODUCT ADMIN'S, as the row's role says and the module checks again (`may_act`): the number
+    of passes is the operator's and stamped on the job, so without this nobody could give a card
+    in flight one more."""
+    import asyncio
+
+    module, _proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = str(number or "").strip().lstrip("#")
+    if not ref:
+        return refused(INVALID, "say which card.")
+    result = await asyncio.to_thread(
+        lambda: module.grant_pass(ref, actor=by.id, reason=str(reason or "")))
+    return _write_outcome(result, did=f"grant #{ref} one more pass", project=project, issue=ref,
+                          through="product", passes=getattr(result, "passes", None),
+                          granted=getattr(result, "granted", None))
+
+
 async def _product_resume_parked(*, project: str, number: str, by: Actor, instruction: str = "",
                                  criteria: str = "") -> Outcome:
     """Send a card whose work stopped and waits on a person back to work, with an instruction for
@@ -10738,10 +10885,18 @@ async def _card_move(*, project: str, issue: str, column: str, by: Actor) -> Out
         if job.cannot_tell:
             return refused(CONFLICT, job.cannot_tell)
         if job.running:
-            how = f"`{job.answer_it}`" if job.answer_it else "`resume` or `skip`"
+            if job.releasing:  # `stop` refuses it, so nothing is named
+                return refused(CONFLICT, f"{issue} is in {stage.column!r} and its job is running "
+                                         f"the approved release — wait for it to finish; "
+                                         f"queueing the card would not reach that job.")
+            if not job.answer_it:  # it waits on nobody: `stop` is what ends it
+                return refused(CONFLICT, f"{issue} is in {stage.column!r} and its job is still "
+                                         f"running, waiting on nobody — end it with `stop`; "
+                                         f"queueing the card would not reach that job.")
             return refused(CONFLICT, f"{issue} is in {stage.column!r} and its job is still "
                                      f"waiting on {job.waiting_on or 'a person'} — answer it with "
-                                     f"{how}; queueing the card would not reach that job.")
+                                     f"`{job.answer_it}`; queueing the card would not reach that "
+                                     f"job.")
         # NO JOB IS NOT NO REASON (ADR-0055, T1): a question waiting on its answer holds the card
         # too — moved either way, the question is asked of nobody — and so does a state that could
         # not be read. A MERGED CHANGE'S CARD IS NOT HELD HERE: a person may move it back to the
@@ -11358,6 +11513,8 @@ class _JobOnTheCard:
     waiting_on: str = ""
     answer_it: str = ""
     cannot_tell: str = ""
+    #: it waits on nobody because it runs an approved release, which `stop` does not end
+    releasing: bool = False
 
 
 async def _job_on_the_card(project: str, issue: str) -> _JobOnTheCard:
@@ -11440,7 +11597,13 @@ async def _job_on_the_card(project: str, issue: str) -> _JobOnTheCard:
     if waiting:
         what, how = waiting
         return _JobOnTheCard(running=True, waiting_on=what, answer_it=how)
-    return _JobOnTheCard(running=True)
+    try:
+        releasing = await _a_release_runs(handle, described)
+    except Exception as exc:  # noqa: BLE001 — a job that cannot say is not said to release
+        log.info("the job on %s#%s did not say whether it releases (%s)", project, issue,
+                 str(exc)[:120])
+        releasing = False
+    return _JobOnTheCard(running=True, releasing=releasing)
 
 
 #: How each kind of card the product role opens is named in a refusal, and where the change is
@@ -17441,7 +17604,8 @@ _PRODUCT_OWNER_ROWS = frozenset({
     "preview_own_shape", "product_accept", "product_align_card", "product_baseline",
     "product_break_down", "product_close_card", "product_confirm_capability",
     "product_correct", "product_correct_card", "product_correct_split", "product_document_audience",
-    "product_document_delete", "product_drop", "product_file_attachment", "product_import",
+    "product_document_delete", "product_drop", "product_file_attachment", "product_grant_pass",
+    "product_import",
     "product_promote", "product_propose", "product_record_decision", "product_refine_card",
     "product_release", "product_reorder", "product_resume_parked",
     "reopen_acceptance",
@@ -17882,7 +18046,9 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "issue"),
             optional=("reason",),
             choose_when="for a job nothing else can reach — wedged, holding the floor with no "
-                        "gate and no park to answer. It does NOT resume: the ticket goes back to "
+                        "gate and no park to answer, or at a merge wait that can hear no answer "
+                        "(a pass is working on its pull request, which is left open). It does "
+                        "NOT resume: the ticket goes back to "
                         "the board, losing whatever that run had in flight, and a fresh job starts "
                         "from the beginning once the card changes or a person says on it what the "
                         "next run should do (a product admin may start it as it is with "
@@ -17924,8 +18090,8 @@ CATALOG: dict[str, ActionSpec] = {
             name="approve_prod",
             summary="answer a job's production-release gate — the parked workflow is waiting on it",
             run=_approve_prod,
-            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, CONFLICT, UNAVAILABLE,
-                     FAILED),
+            refuses=(DENIED, SIGN_IN_AGAIN, PASSWORD_NEEDED, FOUR_EYES, REQUESTER_UNKNOWN,
+                     NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
             step_up=True,
@@ -17934,7 +18100,8 @@ CATALOG: dict[str, ActionSpec] = {
             name="promote",
             summary="run the staging→production promotion for a ticket in this process",
             run=_promote,
-            refuses=(DENIED, FOUR_EYES, REQUESTER_UNKNOWN, NOT_FOUND, UNAVAILABLE),
+            refuses=(DENIED, SIGN_IN_AGAIN, PASSWORD_NEEDED, FOUR_EYES, REQUESTER_UNKNOWN,
+                     NOT_FOUND, UNAVAILABLE),
             required=("project", "issue", "version"),
             optional=("comment", "approver", "password", "proof"),
             step_up=True,
@@ -18611,6 +18778,21 @@ CATALOG: dict[str, ActionSpec] = {
                         "is still wrong, from the card on the product view — the conversation "
                         "stages the same act for its yes, and the floor's `adjust` is the "
                         "operator's",
+        ),
+        ActionSpec(
+            name="product_grant_pass",
+            scope=PRODUCT,
+            summary="grant one more pass, past the project's number, to a card waiting at its "
+                    "merge gate with none left",
+            run=_product_grant_pass,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "number", "reason"),
+            per_card=True,
+            params={"reason": "why this card gets one more, in a sentence: written on the card "
+                              "with who granted it"},
+            choose_when="when the passes of a card waiting at its merge gate are spent and a "
+                        "product admin decides it is worth one more — the pass itself is then "
+                        "asked for as usual",
         ),
         ActionSpec(
             name="product_resume_parked",

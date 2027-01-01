@@ -64,7 +64,11 @@ with workflow.unsafe.imports_passed_through():
         nothing_ran_note,
     )
     from beeverforge.contracts.decision import SKIP
-    from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS, ADJUST_PASSES
+    from beeverforge.contracts.project import (
+        ADJUST_INSTRUCTION_CHARS,
+        ADJUST_PASSES,
+        ADJUST_PASSES_CEILING,
+    )
     from beeverforge.contracts.review import not_a_verdict
     from beeverforge.contracts.review_threads import ThreadAnswer
     from beeverforge.contracts.run import (
@@ -103,6 +107,7 @@ with workflow.unsafe.imports_passed_through():
         REFINEMENT_ENDED,
     )
     from beeverforge.contracts.tech_lead import answers_for_itself
+    from beeverforge.gate_seal import GRANT_PASS
 
     # a refresh of the code map's own limit, beside the round it bounds: plain `timedelta`s
     from beeverforge.knowledge.rounds import ROUND_CEILING as KNOWLEDGE_ROUND_CEILING
@@ -136,6 +141,7 @@ with workflow.unsafe.imports_passed_through():
         answer_review_threads,
         back_up_product_state,
         card_adjusted,
+        card_pass_granted,
         card_question_sweep,
         check_ci_status,
         check_deploy_status,
@@ -276,6 +282,7 @@ with workflow.unsafe.imports_passed_through():
         MergeCheckInput,
         MergedInput,
         OnboardInput,
+        PassGrantedInput,
         PlaceInput,
         PrDescriptionInput,
         PreflightInput,
@@ -335,6 +342,8 @@ with workflow.unsafe.imports_passed_through():
         LEAD_UNHEARD,
         LOOKED,
         LOOKING,
+        NOT_AT_THE_GATE,
+        SEAL_REFUSED,
         SILENT,
         TURN_IS_WAITED,
         WAITING,
@@ -342,6 +351,7 @@ with workflow.unsafe.imports_passed_through():
         merge_wait_note,
         pr_unverified_note,
         release_passes_spent_note,
+        why_no_grant,
     )
     from beeverforge.techlead import CODE as CAUSE_CODE
     from beeverforge.techlead import ENVIRONMENT as CAUSE_ENVIRONMENT
@@ -645,6 +655,8 @@ _THE_LEAD_HEARS_FIRST = "the-tech-lead-hears-first"
 _A_PERSONS = "a-persons"
 #: How long the job waits for the look that wakes the session; the round looks again by itself.
 _A_LOOK_ENDS_WITHIN = timedelta(minutes=2)
+#: A product admin's grant of one more pass at the merge gate (`JobWorkflow.grant_pass`)
+_A_PASS_IS_GRANTED_AT_THE_GATE = "a-pass-is-granted-at-the-gate"
 #: THE MARKER OF THE ONE PASS THAT BRINGS A MOVED BASE INTO A PULL REQUEST before a person is asked
 #: about the conflict, suffixed with the look that found it: a job that asked before this replays
 #: its question.
@@ -682,6 +694,12 @@ _THE_UNSETTLED_PASS_WAITS_FOR_WHAT_FOLLOWS = "an-unsettled-pass-waits-for-what-f
 #: for a LATER pass a restart cuts to answer for without asking the forge.
 _A_PUSHED_HEAD_IS_RECORDED = "a-pushed-head-is-recorded-for-a-later-pass-to-answer-for"
 _THE_WAIT_MARKS_THE_CARD = "a-wait-for-main-marks-the-card-a-persons"
+#: The gate of a card that waits for the main line is shown before the watch first looks at that
+#: line, so a person can order the merge in between. The first look then marked the card a person's
+#: over an order that stood, where the same order given a moment later kept the merge: whoever
+#: ordered it was told a day on that the merge was theirs, and was not told that a pass took the
+#: order back. Asked only of a job in that case, so no other history records it (TMPRL1100).
+_AN_ORDER_BEFORE_THE_FIRST_LOOK_STANDS = "an-order-before-the-first-look-stands"
 _A_SILENT_FORGE_KEEPS_THE_WATCH = "a-forge-that-does-not-answer-keeps-the-watch"
 _A_LONG_WAIT_IS_TOLD = "a-wait-for-main-of-a-day-is-told-once"
 _A_RED_CHECK_OF_ITS_OWN_ENDS_THE_WAIT = "a-red-check-of-its-own-ends-the-wait-for-main"
@@ -866,6 +884,11 @@ _UNNAMED = "somebody the forge did not name"
 #: current`): a command at every look that reads a new head and before a merge the policy makes, so
 #: a job whose history predates it replays without it (TMPRL1100).
 _THE_DESCRIPTION_SAYS_WHAT_IS_TRUE_NOW = "the-description-says-what-is-true-now"
+#: THE MARKER OF A REFRESH THAT NAMES NO REVIEW AND NAMES THE LATEST ONE (`_the_description_is_
+#: current`), suffixed with the time it was asked for: it named the first review of the run, which
+#: a later reading had replaced. One id a time, asked only where the two differ, so a job that made
+#: such a call before this replays it as it was and names the latest at the ones still to come.
+_THE_DESCRIPTION_NAMES_THE_LATEST = "the-description-names-the-latest-review"
 
 #: `the_pr_ending` fails while nothing changed, and this asks it again each minute, for as long as
 #: the job waits. No backoff: the wait it exists to end is a person's, and it may end any minute.
@@ -2621,6 +2644,12 @@ class JobWorkflow:
         #: number of a pass, unique for a change. A job begun before the split counts as it did:
         #: every pass against the person's (`_apart` False)
         self._person_passes = self._factory_passes = 0
+        #: passes a product admin granted beyond the project's number (`grant_pass`), and what
+        #: became of each grant sent, by its seal: "" granted, else why not (`pass_grant`)
+        self._granted = 0
+        self._grant_answers: dict[str, str] = {}
+        #: grants taken whose record on the card is still being written
+        self._grants_unwritten = 0
         self._apart = False
         #: the review threads a pass answered whose reply or resolve is still to be made (#1273)
         self._threads_left: list[ThreadAnswer] = []
@@ -2729,6 +2758,12 @@ class JobWorkflow:
         self._merged_note = ""
         self._merged_by = ""
         self._described: tuple = ()      # what the pull request's description was last made to say
+        # THE REVIEW THAT STANDS, when it is newer than the run's (None: the result's is it), and
+        # the tests as a reading last looked for them: what a refresh of the description says.
+        # None: a pass replaced the head and nothing has looked since (`_tests_as_last_looked`)
+        self._latest_review: ReviewResult | None = None
+        self._latest_named = 0          # refreshes that found a review newer than the run's
+        self._tests_last_read: dict | None = {}
         # SINCE WHEN THE MERGE WATCH LOOKS OFTEN (`_it_moves_soon`): when it began, or when
         # something last made the pull request move. `_moves` counts those, and `_landing_itself`
         # is whether the machine's own order of this head already counted.
@@ -2891,6 +2926,82 @@ class JobWorkflow:
         return (self._hand is not None or bool(self._aside) or (
             stop is not None and stop["over"] is not None
             and stop["told"] in ("", LEAD_ASKED)))
+
+    @workflow.signal
+    async def grant_pass(self, reason: str, by: str = "", seal: str = "") -> None:
+        """ONE MORE PASS FOR THIS CARD, past the project's number, from a person who administers
+        the product (`view.grant_pass`). Without it, a card whose passes are spent could only be
+        merged as it is or discarded, and the number its job was started with could not be changed.
+
+        THE JOB THAT TAKES IT RECORDS IT (`card_pass_granted`), so a grant is on the card whatever
+        the person who asked got to hear.
+
+        ONLY AT THE MERGE GATE WITH NONE LEFT, and never past the ceiling of `adjust_passes`: the
+        seam asks the same before it sends, and this is what holds when two were sent at once.
+        `seal` is checked as every answer of a gate is (`_gate_sealed`).
+
+        PATCHED although only a grant reaches here: a signal the engine already holds must not
+        make a history recorded without this handler issue a command it never recorded."""
+        if self._merge_wait is None or self._params is None:
+            self._grant_answers[seal] = NOT_AT_THE_GATE
+            return
+        if not workflow.patched(_A_PASS_IS_GRANTED_AT_THE_GATE):
+            return
+        if not await self._gate_sealed(GRANT_PASS, [reason, by], seal):
+            self._grant_answers[seal] = SEAL_REFUSED
+            return
+        params = self._params
+        why = why_no_grant(self.awaiting_merge(), turn=bool(self._place_turn))
+        self._grant_answers[seal] = why
+        if why:
+            return
+        spent = adjusts_spent_note(self._passes_allowed(params), self._factory_passes,
+                                   granted=self._granted)
+        self._granted += 1
+        # SAID AT ONCE: the next look at the checks rebuilds this, up to a quarter of an hour on
+        note = str(self._merge_wait.get("note") or "").replace(spent, "").strip(" —")
+        self._merge_wait = {**self._merge_wait, **self._what_the_gate_says_of_passes(params),
+                            "note": " — ".join(filter(None, [
+                                note, f"{by} granted one more pass"]))}
+        await self._record_the_grant(params, by=by, reason=reason)
+
+    async def _record_the_grant(self, params: JobParams, *, by: str, reason: str) -> None:
+        """`pass_granted` on the card. Counted until it is written, so that nothing that takes the
+        card off its gate runs first (`_the_grants_are_written`). One that cannot be written is
+        logged, and never breaks the job: the pass was given."""
+        self._grants_unwritten += 1
+        try:
+            why = await workflow.execute_activity(
+                card_pass_granted,
+                PassGrantedInput(project=params.project, issue=params.issue, by=by, reason=reason),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+        except ActivityError as exc:
+            why = describe(exc)
+        finally:
+            self._grants_unwritten -= 1
+        if why:
+            workflow.logger.error("BEEVERFORGE_PASS_GRANTED_UNRECORDED project=%s card=#%s by=%s "
+                                  "(%s)", params.project, params.issue, by, why)
+
+    async def _the_grants_are_written(self) -> None:
+        """Wait for every grant taken to be on the card, before the card leaves its merge gate or
+        the job ends. No command of its own: a job that took none does not wait."""
+        if self._grants_unwritten:
+            await workflow.wait_condition(lambda: not self._grants_unwritten)
+
+    async def _the_grants_are_written_as_it_ends(self) -> None:
+        """The same wait for a job ending cancelled or failed, made AFTER its clean-up, its journal
+        line and its claim: none of them depends on the record. Shielded, and a cancellation that
+        reaches it is dropped, so that the job still ends with what ended it."""
+        if self._grants_unwritten:
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(self._the_grants_are_written())
+
+    @workflow.query
+    def pass_grant(self, seal: str) -> str | None:
+        """What became of the grant sealed `seal`: "" granted, why not otherwise, None while the
+        job has not said. Asked by the seam, so nothing is recorded for a grant not taken."""
+        return self._grant_answers.get(seal)
 
     def _hears(self, answer: str) -> bool:
         """Whether `human_merge_gate` stores this answer: any of the gate's while the gate is
@@ -3224,8 +3335,9 @@ class JobWorkflow:
     def where_to_look(self) -> dict | None:
         """The stage a person is asked to confirm and the address they open — or None (#122).
 
-        `{"stage": "qa", "url": "https://qa.example.com"}`, with `url` EMPTY when the project
-        declares a stage worth confirming and no address for it.
+        `{"stage": "qa", "url": "https://qa.example.com", "verified": True}`, with `url` EMPTY
+        when the project declares a stage worth confirming and no address for it, and `verified`
+        `None` when the promotion's result did not say.
 
         WHY A QUERY, AND WHY THE WORKER CANNOT JUST LOOK IT UP: the address is declared in the
         client's `.beeverforge/project.yaml`, which exists in the BOX that ran the promotion and
@@ -3240,7 +3352,7 @@ class JobWorkflow:
         """What THIS platform's own review and gates concluded about the attempt in hand — or
         None before there is an attempt to report on (#121).
 
-        `{decision, score, summary, findings: [{severity, description, file}], gates: [{name,
+        `{decision, score, summary, findings: [{severity, description, file, line?}], gates: [{name,
         passed, advisory}], suppressions: [kinds]}`.
 
         WHY A QUERY AND NOT THE RESULT. The RunResult carries all of this and is readable only
@@ -3294,6 +3406,7 @@ class JobWorkflow:
         """
         if getattr(result, "review", None) is None:
             return False
+        self._latest_review = result.review
         self._remember_verdict(result)
         # THE GATES DID NOT COME WITH IT, AND SILENCE WOULD BE THE OLD MISTAKE. A repair pass runs
         # one agent and pushes; it does not re-run the sandbox gates, so the fresh verdict carries
@@ -3474,6 +3587,8 @@ class JobWorkflow:
         that may have pushed: the merge is a person's, and they are told, once a card and once for
         each order it took back (`_what_was_given_before`)."""
         self._a_pass_since_the_wait = True
+        if passed.code_changed is not False:
+            self._tests_last_read = None    # what was found of them was found at another head
         if (passed.pass_began_at and result.read_commit
                 and passed.pass_began_at != result.read_commit
                 and workflow.patched(_A_PASS_SAYS_WHERE_IT_BEGAN)):
@@ -4339,7 +4454,8 @@ class JobWorkflow:
             delivers=stop.delivers or self._delivers, spent_turns=self._spent_turns,
             decision=stop.decision, change=params.change, another_pass=params.another_pass,
             passes_spent=self._adjust_passes,
-            passes_asked=self._person_passes if self._apart else None)
+            passes_asked=self._person_passes if self._apart else None,
+            passes_granted=self._granted)
 
     @workflow.query
     def what_it_did(self) -> dict:
@@ -4585,17 +4701,20 @@ class JobWorkflow:
             await self._journal_outcome(params, JobState.ON_HOLD.value, A_CANCELLED_JOB,
                                         shield=True)
             await self._release_claim(params, shield=True)  # stopped: the card is free (#750)
+            await self._the_grants_are_written_as_it_ends()
             raise
         except Exception as exc:
             await self._cleanup(params, shield=False)  # failed after retries → stop tasks
             await self._journal_outcome(params, JobState.FAILED.value, describe(exc, limit=200))
             await self._release_claim(params)  # failed: the card is free (#750)
+            await self._the_grants_are_written_as_it_ends()
             raise
         # A JOB THAT ENDED FOR REFINEMENT holds nothing: it is journalled as what it is — the card
         # awaits refinement with the product owner, not an operator's park to dismiss — and its
         # claim is released like any ending's. Only the activity's input and a release on a new
         # path change, which replay records (`_ends_for_refinement` is patched)
         refined = getattr(result, "hold_cause", "") == REFINEMENT_ENDED
+        await self._the_grants_are_written()
         await self._journal_outcome(params, AWAITING_REFINEMENT if refined else result.state.value,
                                     result.note or "", pr_url=result.pr_url or "")
         if refined or result.state not in _PARKS_KEEP_THE_CLAIM:
@@ -4675,7 +4794,8 @@ class JobWorkflow:
                 "window, nothing will", params.issue, state)
 
     async def _the_description_is_current(self, params: JobParams, result: RunResult, pr_url: str,
-                                          *, review: ReviewResult | None = None) -> None:
+                                          *, review: ReviewResult | None = None,
+                                          read: RunResult | None = None) -> None:
         """THE PULL REQUEST'S DESCRIPTION SAYS WHAT IS TRUE NOW. It is composed once, when the
         pull request opens, and a pass that undid what the builder's repair loosened, or a re-read
         that approved what a review rejected, left it saying the opposite at the merge. Asked at
@@ -4683,13 +4803,24 @@ class JobWorkflow:
         state (`orchestrator/description.py`): the latest verdict, whether the change still
         loosens anything (re-read from its diff), whether the repair was undone, the passes.
 
+        NO `review` NAMED IS THE LATEST ONE (`_latest_review`), never the run's first. `read` is the
+        reading of the head that was just made: the criteria are composed from the tests as a
+        reading last looked for them, since a pass hands over names nobody has looked for.
+
         ONCE PER STATE: asked again with nothing changed, it is not asked. BEST-EFFORT: a merge
         never waits on a description, and a failed refresh is said in the log. PATCHED, as one
         marker for every place that asks (memoised per id for the run), because it is a new
         command on paths jobs are already sitting in (TMPRL1100)."""
         if not pr_url or not workflow.patched(_THE_DESCRIPTION_SAYS_WHAT_IS_TRUE_NOW):
             return
+        if review is None and self._latest_review not in (None, result.review):
+            self._latest_named += 1
+            if workflow.patched(f"{_THE_DESCRIPTION_NAMES_THE_LATEST}-{self._latest_named}"):
+                review = self._latest_review
         review = review or result.review
+        if read is not None:
+            self._tests_last_read = {f: getattr(read, f) for f in ("tests_changed", "named_tests")
+                                     if getattr(read, f) is not None}
         state = (pr_url, review.model_dump_json() if review is not None else "",
                  self._head_reads, self._adjust_passes, self._lead_passes,
                 len(self._asked_passes))
@@ -4703,11 +4834,21 @@ class JobWorkflow:
                                    review=review, setup_repair=result.setup_repair,
                                    passes=[*result.agent_passes, *self._asked_passes],
                                    proof_of=result.model_copy(update={
+                                       **self._tests_as_last_looked(result),
                                        "agent_account": "", "agent_passes": []})),
                 start_to_close_timeout=timedelta(minutes=3), retry_policy=AGAIN)
         except ActivityError as exc:
             workflow.logger.warning("#%s: the description of %s was not brought up to date (%s)",
                                     params.issue, pr_url, str(exc.cause or exc)[:160])
+
+    def _tests_as_last_looked(self, result: RunResult) -> dict:
+        """The tests `result` is described with: as the last reading found them, or, after a pass
+        that replaced the head, as not looked at."""
+        if self._tests_last_read is not None:
+            return self._tests_last_read
+        named = result.named_tests
+        return {"tests_changed": None, "named_tests": None if named is None else [
+            n.model_copy(update={"found": None}) for n in named]}
 
     async def _a_merge_the_forge_cannot_pin_holds(
             self, params: JobParams, result: RunResult, pr_url: str) -> RunResult | None:
@@ -4826,6 +4967,7 @@ class JobWorkflow:
         status = status or await self._pr_status(params, pr_url)
         if status not in ("merged", "closed"):
             return None
+        await self._the_grants_are_written()
         self._the_ending_is_acted_on()
         # THE TECH LEAD'S OWN MERGE, SEEN FIRST BY THIS LOOK, is the job's on its own word, as
         # `_a_person_merged_it` holds it: the forge's name is not asked
@@ -6084,8 +6226,10 @@ class JobWorkflow:
                     # PAST THE PROJECT'S PASSES, THE STANDING WAIT SAYS WHO DECIDES (#448) — on
                     # every look, not only in the one answer refused: this dict is rebuilt each
                     # round, and a note set by a refusal lasted until the next read of the checks
-                    if not auto and self._person_passes >= params.adjust_passes:
-                        said.append(adjusts_spent_note(params.adjust_passes, self._factory_passes))
+                    if not auto and self._person_passes >= self._passes_allowed(params):
+                        said.append(adjusts_spent_note(self._passes_allowed(params),
+                                                       self._factory_passes,
+                                                       granted=self._granted))
                     if self._re_review_said:
                         # WHY THE LAST RE-REVIEW READ NOTHING, until the next answer (K8)
                         said.append(self._re_review_said)
@@ -6232,8 +6376,12 @@ class JobWorkflow:
             # FROM A WAIT'S FIRST LOOK THE JOB'S OWN STATE SAYS THE MERGE IS A PERSON'S, however
             # the wait began (the walk, a repair, a watch a day on): nothing arms, and nothing
             # merges on a review from before. With a read-commit merge only the new
-            # review's yes, of the commit it read, with nothing of the card's own red, arms it
-            result.auto_merge = False
+            # review's yes, of the commit it read, with nothing of the card's own red, arms it.
+            # A PERSON'S ORDER THAT CAME BEFORE THIS LOOK STANDS, as one that comes after it does:
+            # the order of the two must not decide what the card and its people are told
+            result.auto_merge = bool(
+                self._order_stands and result.auto_merge
+                and workflow.patched(_AN_ORDER_BEFORE_THE_FIRST_LOOK_STANDS))
             if not self._after_a_pass and (result.read_commit is None or self._was_corrected):
                 self._after_a_pass = (AFTER_THE_WAIT if result.read_commit is None
                                       else A_REPAIR_PASS)
@@ -6377,6 +6525,8 @@ class JobWorkflow:
             result.auto_merge = bool(result.auto_merge
                                      or (got.auto_merge and not self._after_a_pass))
             result.held_by, result.review = got.held_by, got.review or result.review
+            if got.review is not None:
+                self._latest_review = None
             self._remember_verdict(result)
             if not result.auto_merge:
                 await self._it_is_theirs_now(params, result)
@@ -6676,6 +6826,7 @@ class JobWorkflow:
             result.agent_passes = [*result.agent_passes, *rep.agent_passes]
             for field in _WHAT_A_HEAD_IS:
                 setattr(result, field, getattr(rep, field))
+            self._tests_last_read = {}
         return rep
 
     #: How many `adjust` passes one job may spend WHEN ITS PROJECT SAYS NOTHING. Mirrors
@@ -6726,6 +6877,7 @@ class JobWorkflow:
         `held` is an answer already consumed and sealed, whose pass a working tree held (#623):
         it is acted on again WITHOUT the seal check, because a seal is single-use and this one was
         spent when the person answered. The stored `_gate` is left for the next look."""
+        await self._the_grants_are_written()    # a merge or a discard takes the card off the gate
         if held is not None:
             gate = held
         else:
@@ -6970,15 +7122,16 @@ class JobWorkflow:
         # project's number (#448).
         threads = answer == "address"
         by_the_factory = (held or {}).get("factory") is True and self._apart
-        if self._person_passes >= params.adjust_passes and not by_the_factory:
+        if self._person_passes >= self._passes_allowed(params) and not by_the_factory:
             # NEVER A BARE REFUSAL (#448). "2 adjust passes already spent" told the person what
             # they could not do and nothing about what happens instead; the wall is the project's
             # number, and past it the change is a person's to decide. Reached only by an answer
             # that raced the seam's own refusal (`view.answer_merge_gate`), which says the same.
             self._merge_wait = {"pr_url": pr_url, "auto": False,
                                 **self._what_the_gate_says_of_passes(params),
-                                "note": adjusts_spent_note(params.adjust_passes,
-                                                           self._factory_passes)}
+                                "note": adjusts_spent_note(self._passes_allowed(params),
+                                                           self._factory_passes,
+                                                           granted=self._granted)}
             return None
         go, ended = await self._its_turn(params, result)
         if not go:
@@ -7149,8 +7302,15 @@ class JobWorkflow:
         else:
             self._factory_passes -= 1
 
+    def _passes_allowed(self, params: JobParams) -> int:
+        """The passes a person may ask for on this card: the project's number, and each grant,
+        never past the ceiling of that number."""
+        if not self._granted:
+            return params.adjust_passes
+        return min(ADJUST_PASSES_CEILING, params.adjust_passes + self._granted)
+
     def _the_persons_passes_left(self, params: JobParams) -> int:
-        return max(0, params.adjust_passes - self._person_passes)
+        return max(0, self._passes_allowed(params) - self._person_passes)
 
     def _the_factory_may_send_a_pass(self, params: JobParams) -> bool:
         """What stops the Tech Lead's pass besides its own bound: a project that allows none, and
@@ -7160,7 +7320,8 @@ class JobWorkflow:
 
     def _what_the_gate_says_of_passes(self, params: JobParams) -> dict:
         """The person's count, and the factory's own apart (only a job that counts them apart)."""
-        return {"adjust_passes": params.adjust_passes,
+        return {"adjust_passes": self._passes_allowed(params),
+                **({"granted_passes": self._granted} if self._granted else {}),
                 "adjusts_left": self._the_persons_passes_left(params),
                 **({"factory_passes": self._factory_passes} if self._apart else {})}
 
@@ -7407,7 +7568,8 @@ class JobWorkflow:
         if read.validations:
             result.validations = list(read.validations)     # …on which it ran the gates itself
         # …AND THE DESCRIPTION CATCHES UP WITH THE READING, before anything the policy merges on it
-        await self._the_description_is_current(params, result, pr_url, review=read.review)
+        await self._the_description_is_current(params, result, pr_url, review=read.review,
+                                               read=read)
         if not decides:
             return None
         # AFTER A PASS ONLY A NEW REVIEW OF THE FACTORY'S OWN CORRECTION DECIDES, and only one that
@@ -7527,7 +7689,9 @@ class JobWorkflow:
             note = f"{what} — waiting for the checks"
             if not passes_left and not result.auto_merge:
                 # WHO DECIDES, from the first moment they may answer: the next look says it too
-                note = f"{note} — {adjusts_spent_note(params.adjust_passes, self._factory_passes)}"
+                spent = adjusts_spent_note(self._passes_allowed(params), self._factory_passes,
+                                           granted=self._granted)
+                note = f"{note} — {spent}"
             self._merge_wait = {
                 "pr_url": pr_url, "auto": bool(result.auto_merge), "note": note,
                 "can_review": not self._re_review_refusal(params),
@@ -8452,7 +8616,9 @@ class JobWorkflow:
             if answered is not None:
                 return answered
         try:
-            return await self._ci_merge_loop(params, result)
+            over = await self._ci_merge_loop(params, result)
+            await self._the_grants_are_written()
+            return over
         except _ItEnded:
             # SEEN BY THE QUESTION ASKED ON ITS OWN, and answered as the watch's own look would
             if self._pr_end == "merged":
@@ -8656,6 +8822,7 @@ class JobWorkflow:
             "another_pass": str(asked.get("instruction") or "")[:ADJUST_INSTRUCTION_CHARS],
             "passes_spent": self._adjust_passes, "takes_up": None,
             **({"passes_asked": self._person_passes} if self._apart else {}),
+            **({"passes_granted": self._granted} if self._granted else {}),
             "began": params.began or workflow.info().start_time.isoformat(),
             "change": params.change + 1}))
 
@@ -8688,6 +8855,7 @@ class JobWorkflow:
         self._person_passes = (params.passes_spent if params.passes_asked is None
                                else params.passes_asked)
         self._apart = params.passes_asked is not None
+        self._granted = params.passes_granted
         # THE CLAIM, BEFORE ANYTHING THE JOB SAYS, MOVES OR WRITES (#749): a project whose board
         # another deployment works too (`shared_board`) has its card claimed first, and a job that
         # finds it claimed elsewhere ends here — no narration, no title, no move, no comment.
@@ -8821,6 +8989,7 @@ class JobWorkflow:
                     # the LATEST reading rather than the first — and a job that never reaches a
                     # pull request still carries what its gates said.
                     self._remember_verdict(result)
+                    self._latest_review, self._tests_last_read = None, {}
                     # WHAT THE CARD DELIVERS INTO THE PRODUCT'S CONTEXT REPOSITORY (T7), kept from
                     # the run that wrote it until it is filed
                     # …EACH ATTEMPT'S REPLACING THE LAST'S: documents an earlier attempt held, which
@@ -9523,7 +9692,8 @@ class JobWorkflow:
         # Set before every return below, so the query answers for a job parked at the gate AND for
         # one that finished at its last stage.
         if staging.look_stage:
-            self._look = {"stage": staging.look_stage, "url": staging.look_at}
+            self._look = {"stage": staging.look_stage, "url": staging.look_at,
+                          "verified": staging.look_verified}
         if staging.state != JobState.AWAITING_PROD_APPROVAL:
             # ANNOUNCED LIKE EVERY OTHER STALL. This tail returned raw: staging could fail, the
             # approval window could elapse, the release could land, and not one message was sent.
@@ -9557,6 +9727,10 @@ class JobWorkflow:
         # ONCE, at the gate, so a run that parked here before the code existed replays deaf —
         # and publishes that it is (`release_wait`), so the seam refuses one by name.
         self._hears_not_yet = workflow.patched(_NOT_YET_AT_THE_LAST_GATE)
+        # A GRANT IS FOR THE PULL REQUEST IT WAS GIVEN AT, and that one is merged: what was not
+        # used of it goes, and what was used stays counted
+        self._granted = min(self._granted,
+                            max(0, self._person_passes - params.adjust_passes))
         self._release_wait = self._the_release_wait(params)
         another: dict | None = None
         try:

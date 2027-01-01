@@ -4869,12 +4869,99 @@ def the_factorys_own(n: int | None, language: str | None = None) -> str:
 
 def adjust_said(reason: str, *, ref: str, passes: int | None = None, length: int = 0,
                 limit: int = 0, language: str | None = None,
-                approvers: list[str] | None = None, factory: int | None = None) -> str:
+                approvers: list[str] | None = None, factory: int | None = None,
+                grantable: bool = False) -> str:
     """Why no pass was sent — or, for `corrected_anyway`, what stands although it was not — in the
     person's language. Every reason of `product/adjust.py::WHY` has one, and the module's own."""
     return _naming(_pick(_ADJUST_SAID[reason], language), approvers, language,
                    ref=ref_label(ref), passes=passes if passes is not None else "", length=length,
-                   limit=limit) + (the_factorys_own(factory, language) if reason == "spent" else "")
+                   limit=limit) + (
+        (the_factorys_own(factory, language)
+         + (_pick(_A_PASS_MAY_BE_GRANTED, language) if grantable else ""))
+        if reason == "spent" else "")
+
+
+#: said after `spent` at a merge gate below the ceiling: the third thing a person can do there
+_A_PASS_MAY_BE_GRANTED = {
+    "pt-BR": (" Quem administra este produto também pode liberar mais uma passada para este "
+              "cartão, dizendo o motivo."),
+    "en": (" Whoever administers this product may also grant this card one more pass, saying "
+           "why."),
+}
+
+#: A GRANT OF ONE MORE PASS (`ProductModule.grant_pass`): done, or why not and what stands
+_GRANT_SAID = {
+    "granted": {
+        "pt-BR": ("liberei mais uma passada para o {ref}: agora são {passes} no total. Peça a "
+                  "mudança ou os comentários da revisão quando quiser; nada roda sozinho."),
+        "en": ("one more pass is granted to {ref}: it has {passes} in all. Ask for the change, "
+               "or for the review comments to be addressed, when you are ready; nothing runs by "
+               "itself.")},
+    "empty": {
+        "pt-BR": "diga o motivo: ele fica escrito no cartão. Nada foi liberado para o {ref}.",
+        "en": "say why: the reason is written on the card. Nothing was granted to {ref}."},
+    "too_long": {
+        "pt-BR": ("o motivo tem {length} caracteres e o limite é {limit}. Nada foi liberado para "
+                  "o {ref}."),
+        "en": ("the reason is {length} characters and the limit is {limit}. Nothing was granted "
+               "to {ref}.")},
+    "not_yours": {
+        "pt-BR": ("só quem administra este produto libera mais uma passada para o {ref}: peça a "
+                  "{names}."),
+        "en": ("only somebody who administers this product grants one more pass to {ref}: ask "
+               "{names}.")},
+    "not_waiting": {
+        "pt-BR": ("o {ref} não está esperando uma pessoa para entrar no produto, então não há o "
+                  "que liberar."),
+        "en": "{ref} is not waiting on a person at its merge, so there is nothing to grant."},
+    "working": {
+        "pt-BR": ("uma passada está rodando no {ref} agora. Nada foi liberado: peça de novo "
+                  "quando ela terminar."),
+        "en": ("a pass is running on {ref} right now. Nothing was granted: ask again when it is "
+               "over.")},
+    "deaf": {
+        "pt-BR": ("o trabalho do {ref} começou antes de conseguir ouvir isso. Nada foi "
+                  "liberado."),
+        "en": "the job of {ref} started before it could hear this. Nothing was granted."},
+    "left": {
+        "pt-BR": "o {ref} ainda tem passada para usar, então não há o que liberar.",
+        "en": "{ref} still has a pass left, so there is nothing to grant."},
+    "ceiling": {
+        "pt-BR": ("o {ref} já tem {passes} passadas e o máximo é {ceiling}. Nada foi liberado: "
+                  "uma pessoa decide se ele entra como está ou é descartado."),
+        "en": ("{ref} already has {passes} passes and the most a card may have is {ceiling}. "
+               "Nothing was granted: a person decides whether it goes in as it is or is "
+               "discarded.")},
+    "unreachable": {
+        "pt-BR": "não consegui falar com a fábrica agora. Nada foi liberado para o {ref}.",
+        "en": "I could not reach the factory just now. Nothing was granted to {ref}."},
+    "key_refused": {
+        "pt-BR": ("a fábrica não está conseguindo assinar respostas agora. Nada foi liberado "
+                  "para o {ref}; quem cuida da fábrica precisa rodar `beeverforge doctor`."),
+        "en": ("the factory cannot sign answers just now. Nothing was granted to {ref}; whoever "
+               "runs the factory should run `beeverforge doctor`.")},
+    "seal": {
+        "pt-BR": ("a fábrica não aceitou a assinatura deste pedido. Nada foi liberado para o "
+                  "{ref}; quem cuida da fábrica precisa rodar `beeverforge doctor`."),
+        "en": ("the factory did not accept the seal of this request. Nothing was granted to "
+               "{ref}; whoever runs the factory should run `beeverforge doctor`.")},
+    "unconfirmed": {
+        "pt-BR": ("o pedido de mais uma passada para o {ref} foi entregue e ainda não se sabe se "
+                  "o trabalho a aceitou. Se aceitou, o registro do cartão vai mostrar: confira "
+                  "antes de pedir de novo."),
+        "en": ("the request for one more pass on {ref} was delivered and it is not known yet "
+               "whether its job took it. If it did, the card's record will show it: look there "
+               "before asking again.")},
+}
+
+
+def grant_said(reason: str, *, ref: str, passes: int | None = None, ceiling: int = 0,
+               length: int = 0, limit: int = 0, language: str | None = None,
+               approvers: list[str] | None = None) -> str:
+    """What a person reads of a grant of one more pass, in the project's language."""
+    return _naming(_pick(_GRANT_SAID[reason], language), approvers, language, ref=ref_label(ref),
+                   passes=passes if passes is not None else "", ceiling=ceiling, length=length,
+                   limit=limit)
 
 
 def adjust_sent(*, ref: str, instruction: str, number: int | None = None,
@@ -6146,6 +6233,7 @@ _CARD_NOTE = {
         "delivered": "_Entregue._{why}",
         "adjusted": "_Mais uma passagem, pedida {by_who}._{why}",
         "adjusted_unchanged": "_A passagem pedida {by_who} não mudou nada._{why}",
+        "pass_granted": "_Mais uma passagem liberada {by_who}._{why}",
         "filed": "_Registrado {by_who}._{why}",
         "promoted": "_Colocado na fila {by_who}._{why}",
         "reordered": "_Tirado da fila {by_who}: voltou para o backlog._{why}",
@@ -6185,6 +6273,7 @@ _CARD_NOTE = {
         "delivered": "_Delivered._{why}",
         "adjusted": "_One more pass, asked for {by_who}._{why}",
         "adjusted_unchanged": "_The pass asked for {by_who} changed nothing._{why}",
+        "pass_granted": "_One more pass granted {by_who}._{why}",
         "filed": "_Filed {by_who}._{why}",
         "promoted": "_Queued {by_who}._{why}",
         "reordered": "_Taken out of the queue {by_who}: back in the backlog._{why}",
@@ -6219,7 +6308,7 @@ def card_note(event: str, *, who: str, why: str = "", language: str | None = Non
         return card_close_note(who=who, reason=why, language=language)
     if event == "reopened":
         return card_reopen_note(who=who, language=language)
-    if event == "adjusted" and "\n" in why:     # a request of several lines reads as a quotation
+    if event in ("adjusted", "pass_granted") and "\n" in why:  # several lines read as a quote
         why = "\n\n" + _quoted(why)
     said = _pick(_CARD_NOTE_WHY, language).format(why=why) if why else ""
     return _pick(_CARD_NOTE, language)[event].format(
@@ -6327,7 +6416,8 @@ _CARD_DONE_TO = {
               "released": "liberado para produção", "picked_up": "começado",
               "instructed": "instruído por um comentário",
               "amended": "com uma frase atualizada",
-              "held_behind": "retido atrás de outro cartão", "hold_lifted": "liberado da espera"},
+              "held_behind": "retido atrás de outro cartão", "hold_lifted": "liberado da espera",
+              "pass_granted": "autorizado a mais uma passagem"},
     "en": {"discarded": "discarded", "skipped": "skipped", "stopped": "stopped",
            "closed": "closed", "withdrawn": "withdrawn", "removed": "removed",
            "reopened": "reopened", "filed": "filed", "promoted": "queued",
@@ -6340,7 +6430,8 @@ _CARD_DONE_TO = {
            "released": "released to production", "picked_up": "started",
            "instructed": "instructed by a comment",
            "amended": "amended in one sentence",
-           "held_behind": "held behind another card", "hold_lifted": "let go of its wait"},
+           "held_behind": "held behind another card", "hold_lifted": "let go of its wait",
+           "pass_granted": "granted one more pass"},
 }
 _CARD_REFUSED = {
     "pt-BR": "O {ref} está {where} — não pode ser {done} a partir daí. Nada foi alterado.",

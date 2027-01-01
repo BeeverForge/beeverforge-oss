@@ -30,6 +30,8 @@ and the floor in an interpreter where `temporalio` cannot be found, and asks eve
 
 from __future__ import annotations
 
+from beeverforge.contracts.project import ADJUST_PASSES_CEILING
+
 # The DOMAIN outcome (merged / needs_refinement / on_hold / paused / awaiting_approval /
 # failed) is what an operator actually needs — the raw Temporal status can't tell a clean
 # merge from a needs-refinement (both "completed"). These are the ones that wait for a person.
@@ -131,13 +133,47 @@ def _the_factorys_own(n: int) -> str:
             if n else "")
 
 
-def adjusts_spent_note(passes: int, factory: int = 0) -> str:
+#: Why a grant of one more pass was not taken (`why_no_grant`), read by the job, the seam every
+#: grant crosses and the sentences said of it (`product/voice.py::grant_said`).
+NOT_AT_THE_GATE, PASS_RUNNING, CANNOT_HEAR = "not_waiting", "working", "deaf"
+PASSES_LEFT, AT_THE_CEILING, SEAL_REFUSED = "left", "ceiling", "seal"
+#: …and the seam's own: the job did not say what became of it
+UNCONFIRMED = "unconfirmed"
+
+
+def why_no_grant(gate: dict | None, *, turn: bool = False) -> str:
+    """Why a card whose merge gate publishes `gate` takes no grant of one more pass, "" when it
+    does. ONE DEFINITION for the seam and the job: only a gate a person holds, with no pass
+    running and none left, below the ceiling of `adjust_passes`."""
+    if not gate or gate.get("auto"):
+        return NOT_AT_THE_GATE
+    if gate.get("working") or turn:
+        return PASS_RUNNING
+    if gate.get("gate_live") is False or gate.get("cannot_hear") or "adjusts_left" not in gate:
+        return CANNOT_HEAR
+    if gate["adjusts_left"] > 0:
+        return PASSES_LEFT
+    if int(gate.get("adjust_passes") or 0) >= ADJUST_PASSES_CEILING:
+        return AT_THE_CEILING
+    return ""
+
+
+def adjusts_spent_note(passes: int, factory: int = 0, *, granted: int = 0,
+                       grantable: bool = True) -> str:
     """What a gate whose passes are spent says to the floor: WHAT HAPPENS NEXT, never only what is
     refused (#448). "2 adjust passes already spent" was the whole sentence, and it named a wall and
     no door. ONE definition: the job's standing note, its refusal of an answer that raced the seam,
     and the floor row's refusal at the seam read it. The requester hears their own version, in the
-    project's language (`product/voice.py::adjust_said`)."""
-    return (f"the {passes} extra passes this project allows a person to ask for one change are "
+    project's language (`product/voice.py::adjust_said`).
+
+    `granted` of the `passes` were given beyond the project's number. `grantable` is False where
+    nobody can grant one (any stop but the merge gate), and the ceiling says so by itself."""
+    allows = (f"a person may ask for on this change, {granted} of them granted beyond the "
+              f"project's number," if granted
+              else "this project allows a person to ask for one change")
+    one_more = (" — or somebody who administers the product grants one more pass, with a reason "
+                "(`product_grant_pass`)" if grantable and passes < ADJUST_PASSES_CEILING else "")
+    return (f"the {passes} extra passes {allows} are "
             f"spent{_the_factorys_own(factory)} (`adjust_passes` in the registry) — a person "
             f"decides now: merge it as it is, or discard it and the card goes back to the "
-            f"backlog")
+            f"backlog{one_more}")

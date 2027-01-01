@@ -112,6 +112,9 @@ class AgentRunMetric(BaseModel):
     num_turns: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    #: None is "the harness did not say", never zero; so is a pass recorded before these existed
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
 
     # -- what the pass DID, not only what it cost (observability.trajectory) ---------------------
     # Cost and turns say how much was spent; these say on what. They are the instruments for the
@@ -394,6 +397,8 @@ class KeptWork(BaseModel):
     passes_spent: int = 0
     #: of those, the ones a person asked for; None when they were all counted together
     passes_asked: int | None = None
+    #: passes a product admin granted beyond the project's number
+    passes_granted: int = 0
 
 
 #: The handle a hold carries when Resume must start from the forge's copy of the branch and not
@@ -613,6 +618,10 @@ class RunResult(BaseModel):
     # recoveries + resumes) — the workflow carries it into each resume so the effort budget
     # (ADR-0013 D4) governs the TICKET, not one invocation.
     spent_turns: int = 0
+    #: THE RUN FOUND, BEFORE ANY PASS, THAT THE CARD COULD NOT HAVE STARTED, for a reason of the
+    #: factory's own: what it lacks (`contract.Missing.as_dict`). The worker records it as the start
+    #: check's own refusal (`activities._refused_as_a_start`). Empty on every other result
+    not_ready_missing: list[dict] = Field(default_factory=list)
     #: THE BUDGET THOSE TURNS ARE MEASURED AGAINST, stamped from the manifest the run was sized
     #: by (`JobRunner._charged`), so the job row says `turns_total` beside `effort_budget_turns`
     #: without the metrics writer re-reading the project's manifest (#507). None on a result from
@@ -968,6 +977,10 @@ class RunResult(BaseModel):
     #: sending somebody to a place nobody named.
     look_stage: str = ""
     look_at: str = ""
+    #: WHETHER `look_stage` WAS OBSERVED, or is only where a person looks: a chain that gates
+    #: production and walks no stage before it still names one. `None` from a run recorded before
+    #: the result said, which is not a "no".
+    look_verified: bool | None = None
     #: THE STAGE WHOSE DEPLOY STILL RUNS, when whoever called the promotion looks again
     #: (`PromotionRunner.waited`): nothing was held, and the next look goes on from there.
     stage_pending: str = ""

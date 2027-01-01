@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeeverForge",
-    "version": "0.4.8.dev0"
+    "version": "0.4.9.dev0"
   },
   "paths": {
     "/api/v1/preview/{project}/{unit}": {
@@ -1865,7 +1865,7 @@
     "/api/v1/metrics": {
       "get": {
         "summary": "Cost Metrics",
-        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it.",
+        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics), with the token counts and the\nshare of the input the prompt cache served (`cache_by_*`). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it.",
         "operationId": "cost_metrics_api_v1_metrics_get",
         "parameters": [
           {
@@ -1912,7 +1912,7 @@
     "/api/metrics": {
       "get": {
         "summary": "Cost Metrics",
-        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it.",
+        "description": "The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a\nper-task table, from the metrics table (observability.metrics), with the token counts and the\nshare of the input the prompt cache served (`cache_by_*`). `project` scopes it (defaults\nto the first project). Best-effort: empty series when the table is unset/unreadable, so the\nCosts view renders 'no data yet' instead of erroring.\n\nAND THE PROJECT'S AUTONOMY (#85), under `autonomy`, its sentences in the project's language —\na block of this route rather than a route of its own: what it measures is the operator's, like\nthe spend beside it.",
         "operationId": "cost_metrics_api_metrics_get",
         "deprecated": true,
         "parameters": [
@@ -7750,6 +7750,16 @@
               }
             ],
             "title": "Options"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateLook"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,
@@ -8142,6 +8152,47 @@
         "type": "object",
         "title": "GateAnswerWord",
         "description": "One answer a merge gate takes: the action's name, its button, and what to say while it is\nbeing sent."
+      },
+      "GateLook": {
+        "properties": {
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "GateLook",
+        "description": "What was looked at before a production gate. `stage` is the stage a person is asked to look\nat, `\"\"` when the project has none; `url` the address it declares for it, `\"\"` when it declares\nnone. `verified` is whether the promotion observed that stage: `false` means that no stage was\nverified before this gate, `null` that the run was recorded before this was said."
       },
       "GuidelinesRead": {
         "properties": {
@@ -8648,6 +8699,16 @@
               }
             ],
             "title": "Accepted"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateLook"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,
@@ -8736,6 +8797,16 @@
               }
             ],
             "title": "Failure Cut"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateLook"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,
@@ -9330,6 +9401,66 @@
             ],
             "title": "By Role"
           },
+          "cache_by_day": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache By Day"
+          },
+          "cache_by_model": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache By Model"
+          },
+          "cache_by_harness": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache By Harness"
+          },
+          "cache_by_role": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache By Role"
+          },
           "tasks": {
             "anyOf": [
               {
@@ -9425,6 +9556,86 @@
               }
             ],
             "title": "Tokens"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "cache_read_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Read Tokens"
+          },
+          "cache_creation_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Creation Tokens"
+          },
+          "cache_share": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Share"
+          },
+          "cache_unmeasured_runs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Unmeasured Runs"
+          },
+          "all_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "All Tokens"
           },
           "tasks": {
             "anyOf": [

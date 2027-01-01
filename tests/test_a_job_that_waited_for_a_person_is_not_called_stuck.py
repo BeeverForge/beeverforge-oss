@@ -35,6 +35,7 @@ from beeverforge.actions import catalog
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import WAIT, CiDecision
 from beeverforge.runtime.temporal import activities as acts
+from beeverforge.runtime.temporal import connection
 from beeverforge.runtime.temporal import view as tv
 from beeverforge.runtime.temporal.io import PromoteInput, ReleaseInput
 from beeverforge.runtime.temporal.vocabulary import MERGE_WAIT, WAITING
@@ -121,6 +122,41 @@ def test_stop_counts_a_running_release_as_the_button_does(monkeypatch, worked, s
     assert engine.ended is taken, engine.told
 
 
+class _ParkedBoard:
+    """The card where a job at its production gate leaves it, and through its release."""
+
+    def __init__(self, card: str) -> None:
+        self.card = card
+
+    def columns(self):
+        return {self.card: "Needs Tech Intervention"}
+
+
+def _move_the_card(monkeypatch, card: str):
+    """The real `card_move` of a card parked on the board, back to the backlog."""
+    proj = SimpleNamespace(name="shop", language="en", shared_board=False)
+    monkeypatch.setattr(catalog, "_board_pair", lambda name: (
+        proj, always._Tracker("in_progress"), _ParkedBoard(card), None))
+    monkeypatch.setattr(connection, "address", lambda: "the-test-engine")
+    return catalog._card_move(project="shop", issue=card, column="Backlog", by=always.BY)
+
+
+@pytest.mark.parametrize("worked, names_stop", [(1, False), (12, True)])
+def test_a_card_move_names_stop_over_a_release_only_once_stop_takes_it(
+        monkeypatch, worked, names_stop):
+    always._world(monkeypatch, "running", "in_progress")
+    since = _ago(worked)
+
+    async def query(self, name):
+        return {"since": since, "releasing": True} if name == "working" else None
+
+    monkeypatch.setattr(always._Handle, "query", query)
+
+    out = asyncio.run(_move_the_card(monkeypatch, "87"))
+
+    assert not out.ok and ("`stop`" in out.message) is names_stop, out.message
+
+
 # ── the real job ────────────────────────────────────────────────────────────────────────────────
 
 async def _row(env, monkeypatch, card: str, *, ran_for: timedelta = timedelta()) -> dict:
@@ -200,6 +236,10 @@ async def test_a_release_is_not_stuck_while_it_waits_nor_while_it_runs(env, monk
 
         refused = await stop("1")
         assert not refused.ok and "its approved release is running" in refused.message, refused
+        # …and the card's move does not send the person to the act that just refused
+        moved = await _move_the_card(monkeypatch, "1")
+        assert not moved.ok and "approved release" in moved.message, moved
+        assert "`stop`" not in moved.message, moved
         described = await lane._job("1").describe()
         assert described.status == WorkflowExecutionStatus.RUNNING
 

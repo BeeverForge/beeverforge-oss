@@ -304,7 +304,7 @@ def _container(**kw):
     from beeverforge.adapters.sandbox import ContainerSandbox
 
     known = ("project", "toolbox", "cache_volume", "cpus", "memory", "network", "extra_env",
-             "guidelines", "pull_credential", "feeds", "setup_credential")
+             "guidelines", "pull_credential", "feeds", "setup_credential", "ca_file")
     return ContainerSandbox(
         image=kw.get("image") or DEFAULT_BOX_IMAGE,
         **{k: kw[k] for k in known if kw.get(k) is not None},
