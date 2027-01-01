@@ -145,6 +145,7 @@ from beeverforge.orchestrator import (
     dotnet_tests,
     gate_evidence,
     gate_on_base,
+    hand_installed,
     integration,
     merge_conflict,
     read_again,
@@ -503,6 +504,10 @@ def _never_ran(validations: list[ValidationResult]) -> list[ValidationResult]:
     return [v for v in validations if v.unrunnable and not v.advisory]
 
 
+#: The red run of a `setup:` that had to run again before the gates and did not finish.
+_SETUP_AGAIN = "setup (run again)"
+
+
 def _out_of_time(validations: list[ValidationResult]) -> list[ValidationResult]:
     """The blocking gates stopped at their time, when nothing else is red; [] otherwise.
 
@@ -540,6 +545,10 @@ def _never_ran_reason(validations: list[ValidationResult], *, repaired: bool = F
     blocked = _never_ran(validations)
     if not blocked:
         return ""
+    if [v.name for v in blocked] == [_SETUP_AGAIN]:
+        return (f"nothing was proven about this diff: the gates did not run, because what was "
+                f"installed by hand had to be taken out and `setup:` run again, and that did not "
+                f"finish: {blocked[0].unrunnable}")
     named = "; ".join(f"`{v.name}` ({v.unrunnable})" for v in blocked[:3])
     more = f" and {len(blocked) - 3} more" if len(blocked) > 3 else ""
     tried = ("The repair pass made from what the gate printed did not change that — the command "
@@ -6780,6 +6789,55 @@ class JobRunner:
     # -- journal helpers --
 
     def _run_setup(self, ticket: Ticket, ws: Workspace, *, at_base: bool = False) -> None:
+        """`_set_up`, with what the environment holds read when it ends, and what was installed by
+        hand since the last one taken out before it starts (`hand_installed`): run again in an
+        environment that kept it, `setup:` would leave it there and it would pass for its own."""
+        clean = clean_environment.asked(self.manifest)
+        if not (clean or (self.manifest.setup and hand_installed.own_python(self.sandbox))):
+            self._set_up(ticket, ws, at_base=at_base)
+            return
+        record = getattr(self, "_held", None)
+        if record is not None and record.path != str(ws.path):
+            record = None
+        now = None if record is None else hand_installed.read(self.sandbox, ws)
+        taken: dict[str, str] = {}
+        if record is not None and now is not None:
+            taken = {k: now[k].name
+                     for k in hand_installed.differences(record.holds, now) if k in now}
+        try:
+            # a clean environment is made again whole (`_set_up`), so nothing is removed from it
+            if record is not None and not clean:
+                if now is None:
+                    raise SetupFailed("what the environment holds could not be read again, so "
+                                      "what was installed by hand cannot be taken out",
+                                      command="python3", agent_may_follow=False)
+                if stuck := hand_installed.take_out(self.sandbox, ws, record.holds, now):
+                    raise SetupFailed(
+                        "packages installed by hand could not be removed from the environment: "
+                        + hand_installed.named(stuck), command="pip uninstall",
+                        agent_may_follow=False)
+            self._set_up(ticket, ws, at_base=at_base)
+        except SetupFailed:
+            if record is not None:
+                record.stale = True
+                record.removed.update(taken)
+            elif (left := hand_installed.read(self.sandbox, ws)) is not None:
+                # what it left behind before the builder's turn: the mend's hand is told from it
+                self._held = hand_installed.Record(path=str(ws.path), holds=left, stale=True)
+            raise
+        after = hand_installed.read(self.sandbox, ws)
+        self._held = None
+        if after is not None:
+            removed = {**(record.removed if record else {}), **taken}
+            removed = {k: name for k, name in removed.items() if k not in after}
+            self._held = hand_installed.Record(
+                path=str(ws.path), holds=after, removed=removed,
+                head=self._head(ws) if removed else "")
+        if taken:
+            self._emit(ticket, "note", "installed by hand since `setup:` last ran, so taken out "
+                       "before `setup:` ran again: " + hand_installed.named(list(taken.values())))
+
+    def _set_up(self, ticket: Ticket, ws: Workspace, *, at_base: bool = False) -> None:
         """Run the manifest's `setup:` commands, stopping at the first failure.
 
         STOPPING IS THE POINT. Later commands presuppose the earlier ones — `dotnet build` after a
@@ -6838,6 +6896,46 @@ class JobRunner:
         # to widen from inside this PR.
         if at_base:
             self._census_before = self._take_census(ws)
+
+    def _setup_again_if_something_was_installed(self, ticket: Ticket,
+                                                ws: Workspace) -> SetupFailed | None:
+        """BEFORE THE GATES: `setup:` once more when the environment is not as it left it, so that a
+        green run is one of the committed files. One listing and nothing else when it is. The
+        failure, when that `setup:` did not finish."""
+        record = getattr(self, "_held", None)
+        if record is None or record.path != str(ws.path):
+            return None
+        # SOMETHING WAS TAKEN OUT AND THE CHANGE MOVED SINCE: it may declare it now, and a builder
+        # told to declare a package need not install it again
+        declared_since = bool(record.removed) and self._head(ws) != record.head
+        if not (record.stale or declared_since):
+            now = hand_installed.read(self.sandbox, ws)
+            if now is not None and not hand_installed.differences(record.holds, now):
+                return None
+        try:
+            self._run_setup(ticket, ws)
+        except SetupFailed as exc:
+            return exc
+        return None
+
+    def _setup_again_said(self, ticket: Ticket, failed: SetupFailed) -> ValidationResult:
+        """That `setup:`, as a red run: where a gate's failure goes, so does this one. The
+        repository's own files are a repair's to mend; anything else never ran."""
+        cause = whose(failed) if failed.command or failed.agent_may_follow else CREDENTIAL
+        ours = cause == REPOSITORY and failed.agent_may_follow
+        why = _without_credentials(str(failed))
+        record = getattr(self, "_held", None)
+        said = _withheld(failed.output or why, self._in_the_gates_reach())
+        tail = "\n".join([*said.splitlines()[-40:], hand_installed.said(
+            set(record.removed.values()) if record else set())]).strip()
+        result = ValidationResult(
+            name=_SETUP_AGAIN, command=_without_credentials(failed.command) or "setup",
+            exit_code=failed.exit_code or 1, passed=False, output_tail=tail,
+            unrunnable="" if ours else why.split("\n")[0])
+        self._emit(ticket, "validation", f"{_SETUP_AGAIN}: {'FAIL' if ours else 'COULD NOT RUN'}",
+                   command=result.command, exit_code=result.exit_code, gate=result.name,
+                   passed=False, advisory=False, output_tail=tail)
+        return result
 
     def _the_setup_credential(self, ticket: Ticket, ws: Workspace, *, at_base: bool):
         """What `setup:` runs inside (`setup_credential.lent`, #570): handed the token the project
@@ -10472,6 +10570,7 @@ class JobRunner:
         request body is written by `_pr_body`."""
         self._why_not_compared = ""
         if (_all_passed(validations) or _never_ran(validations) or needs_workflow
+                or getattr(self, "_setup_broke", False)
                 or _out_of_time(validations)):
             return None
         criteria = "\n".join(c.text for c in ticket.acceptance_criteria)
@@ -10911,9 +11010,31 @@ class JobRunner:
         # would raise there, caught silently by that stage's own broad `except Exception`.
         profile = getattr(self, "_profile", None)
         promoted = profile.promoted_gates(self._risk.level) if profile is not None else frozenset()
+        # NOT BEFORE A SCOPED CHECK: only a red is taken from it, and the whole gates follow
+        failed = None
+        if scoped is None and getattr(self, "_held", None) is not None:
+            failed = self._setup_again_if_something_was_installed(ticket, ws)
+        self._setup_broke = failed is not None
+        if failed is not None:      # no gate is run in an environment `setup:` did not finish
+            got = [self._setup_again_said(ticket, failed)]
+            if unpushed.secret_scans(self.manifest, touched):
+                self._scanned = ""
+            self._whole_run = self._a_whole_run(ws, got)
+            return touched, got
+        record = getattr(self, "_held", None)
+        note = hand_installed.said(set(record.removed.values())) if record else ""
         with check_base.told(self.sandbox, ws):
             got = self._run_validations(ws, touched, ticket, promoted_gates=promoted,
-                                        scoped=scoped, reach=self._in_the_gates_reach)
+                                        scoped=scoped, reach=self._in_the_gates_reach,
+                                        **({"note": note} if note else {}))
+        # WHAT THE GATES THEMSELVES INSTALL IS THE PROJECT'S, not somebody's hand
+        commands = [as_gate(g).command
+                    for g in applicable_validations(touched, self.manifest).values()]
+        if (record is not None and scoped is None
+                and clean_environment.installs_into_the_images_python(commands)):
+            after = hand_installed.read(self.sandbox, ws)
+            if after is not None:
+                record.holds = after
         # the head a declared secret scan passed on is pushed without a second one; asked of the
         # manifest in hand, as this method is also driven on a holder that has no method of ours
         if scans := unpushed.secret_scans(self.manifest, touched):
@@ -11084,7 +11205,10 @@ class JobRunner:
         *, promoted_gates: frozenset[str] = frozenset(),
         reach: Callable[[], tuple[str, ...]] = tuple,
         scoped: dict[str, Scoped | None] | None = None,
+        note: str = "",
     ) -> list[ValidationResult]:
+        # `note` is said at the end of what every red gate printed (`hand_installed.said`), where
+        # every reader of a tail looks.
         # `promoted_gates` ARRIVES AS A PARAMETER, NEVER A `self.` READ — see the comment at the
         # one production call site (`_validate`) for why: this method also runs as a plain
         # function against `onboarding.firstrun._GateHost`, which carries no profile and no risk
@@ -11143,6 +11267,11 @@ class JobRunner:
                            if tests else {})}
                 if whole := failures_said(said):
                     kept["failures"] = whole
+            if note and rc != 0:
+                vr.output_tail = f"{vr.output_tail}\n{note}"
+                if vr.failures:
+                    vr.failures = f"{vr.failures}\n{note}"
+                kept["output_tail"] = f"{kept['output_tail']}\n{note}"
             if vr.seconds is not None:
                 kept.update(seconds=vr.seconds, limit_seconds=vr.limit_seconds)
             if vr.tests is not None:
