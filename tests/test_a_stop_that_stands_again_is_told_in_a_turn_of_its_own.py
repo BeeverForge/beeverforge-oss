@@ -128,3 +128,12 @@ def test_the_row_of_a_cut_turn_nobody_ran_again_goes_in_a_day(
     _a_look_finds_nothing_stopped(project, later=timedelta(days=2))
 
     assert not session._read(session.home(project)).get("cut")
+
+
+def test_a_cut_turn_keeps_its_name_when_its_stop_was_given_up_before_it_was_run_again(tmp_path):
+    first = _told(tmp_path)
+    session._write(tmp_path, {"told": {}, "cut": session._read(tmp_path)["told"]})
+    session._row(tmp_path, STOP, lambda row: {**row, "given_up": "2026-01-02T00:00:00+00:00"})
+
+    assert _told(tmp_path, again=True) == first
+    assert session._read(tmp_path)["told"][STOP.key]["given_up"], "what a person was told stays"

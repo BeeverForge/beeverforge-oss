@@ -623,9 +623,9 @@ def _begin(at_home: Path, stop: Wake, *, again: bool) -> None:
 
     kept = _read(at_home)
     if stop.key in (cut := dict(kept.get("cut") or {})):
-        row = cut.pop(stop.key)
+        row = {**cut.pop(stop.key), **(kept.get("told") or {}).get(stop.key, {})}
         if again:       # it goes on as the turn it was; any other telling is a new one
-            kept["told"] = {stop.key: row, **(kept.get("told") or {})}
+            kept["told"] = {**(kept.get("told") or {}), stop.key: row}
         _write(at_home, {**kept, "cut": cut})
     _row(at_home, stop, change)
 

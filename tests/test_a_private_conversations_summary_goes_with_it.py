@@ -9,6 +9,7 @@ writes a summary is stood in for."""
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,7 @@ from beeverforge.product import distil as distillation
 from beeverforge.product import sessions
 from beeverforge.product.documents.record import distillate_of, span_marker_path
 from beeverforge.product.index.items import conversation_digest
+from beeverforge.product.index.retrieval import said_of
 from beeverforge.product.module import ProductModule
 from tests.test_the_memory_writes import (
     BRUNO,
@@ -216,3 +218,28 @@ def test_a_note_that_cannot_be_written_does_not_keep_the_conversations_key(produ
         sessions.delete(product, conversation=BRUNO)
 
     assert gone == [BRUNO]
+
+
+def test_one_deleted_while_the_model_read_it_is_not_written(product, base, tmp_path):
+    """Another project of the product may have taken the note out by then: nothing would ever take
+    this one out."""
+    later = datetime.now(UTC)
+    for role, text in (("person", "the job should run at six"), ("agent", "Understood.")):
+        later += timedelta(seconds=1)
+        transcript.record(product, thread=BRUNO, channel="panel", role=role, text=text,
+                          actor="bruno" if role == "person" else "", at=later.isoformat())
+    module = _writer(product, base, _checkout(base, tmp_path / "late"))
+
+    class _DeletedMeanwhile(_Distiller):
+        def distil(self, span):
+            if span.conversation == BRUNO:
+                sessions.delete(product, conversation=BRUNO)
+                sessions.take_summaries_out(product, module=module)
+            return super().distil(span)
+
+    distiller = _DeletedMeanwhile(product)
+    distillation.distil(product, module=module, root=tmp_path / "late", said=said_of(product),
+                        distiller=distiller, now=later + timedelta(days=1))
+
+    assert BRUNO in [span.conversation for span in distiller.spans], "the model did read it"
+    assert _whose(base) == {THE_ROOM}

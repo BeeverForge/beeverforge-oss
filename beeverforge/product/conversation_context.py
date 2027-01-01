@@ -108,9 +108,13 @@ def _the_asks_it_left_out(project, keys: set[str], kept: int, gaps: list[str]) -
     not in the list - and a list that is short for that reason says so, it is not "touched
     nothing"."""
     from beeverforge.memory import messages
+    from beeverforge.observability.query import records_of_kind
 
     try:
         history = messages.read(getattr(project, "name", "") or "")
+        # ONE ROW MORE than `read` takes: a store of exactly that many had nothing left out
+        cut = len(records_of_kind(getattr(project, "name", "") or "", messages.MESSAGE_KIND,
+                                  limit=messages.READ_LAST + 1)) > messages.READ_LAST
     except Exception as exc:  # noqa: BLE001 - the acts were read; only the count is missing
         log.info("BEEVERFORGE_CONTEXT_ACTS_NOT_COUNTED %s (%s)", getattr(project, "name", "?"),
                  str(exc)[:120])
@@ -119,7 +123,7 @@ def _the_asks_it_left_out(project, keys: set[str], kept: int, gaps: list[str]) -
                if m.kind == messages.ASKED and str(m.token).partition("|")[0] in keys)
     if asks > kept:
         gaps.append("only the latest staged act of the conversation is read; earlier ones are not")
-    elif len(history) >= messages.READ_LAST:
+    elif cut:
         gaps.append("only the newest staged acts of the product were read; older ones are not")
 
 
