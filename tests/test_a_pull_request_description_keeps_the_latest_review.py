@@ -240,6 +240,54 @@ def _criterion(body: str) -> str:
     return next(r for r in body.splitlines() if r.startswith("- 1. `test`"))
 
 
+def _the_hold(body: str) -> str:
+    return next(r for r in body.splitlines() if "The plan holds" in r)
+
+
+@pytest.mark.parametrize("handed", [(None, None), (TEST, "tests/test_other.py::test_adds"),
+                                    (TEST, None), (None, TEST)],
+                         ids=["no names", "another test", "only the first", "only the second"])
+async def test_a_second_pass_nobody_read_says_the_criterion_could_not_be_read_again(
+        env, monkeypatch, handed):
+    """The first pass is read and its tests found; the second changes the head and its reading comes
+    back with nothing; a person merges."""
+    @activity.defn(name="adjust_pr")
+    async def passes(inp: AdjustInput) -> RunResult:
+        name = handed[len(head._READS)]
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                         code_changed=True, validations=_gates(), validated_head="b" * 40,
+                         named_tests=[NamedTest(criterion=1, test=name)] if name else None)
+
+    @activity.defn(name="review_pr")
+    async def reads_once(inp: ReviewPassInput) -> RunResult:
+        head._READS.append(inp)
+        read = len(head._READS) == 1
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url,
+                         code_changed=False, review=LATER if read else None,
+                         named_tests=_named(True) if read else None)
+
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow],
+                      activities=_mocks(opens, passes, reads_once, spy_description)):
+        h = await gate._start(env.client)
+        await head._at_the_gate(h)
+        for reads in (1, 2):
+            await head._one_more_pass(h)
+            await head._at_the_gate(h, after=reads, of=head._READS)
+        await answer_merge_gate(h, "merge", "", "ana")
+        await head._merged(h)
+
+    forge = _opened()
+    monkeypatch.setattr(activities, "_forge_for", lambda _project: forge)
+    monkeypatch.setattr(activities, "ProjectRegistry", lambda: SimpleNamespace(get=lambda n: n))
+    for asked in _ASKED:    # what the job asked, written by the activity itself, in order
+        await ActivityEnvironment().run(activities.refresh_pr_description, asked)
+    said = _criterion(forge.body)
+    assert "proven — " in said and "NOT PROVEN" not in said, said
+    assert "could not be read again" in said, said
+    await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
+                   ).replay_workflow(await h.fetch_history())
+
+
 async def test_a_proven_criterion_nobody_could_look_at_again_keeps_what_was_read(monkeypatch):
     forge = _opened()
 
@@ -248,14 +296,16 @@ async def test_a_proven_criterion_nobody_could_look_at_again_keeps_what_was_read
     assert "proven — " in said and TEST in said and "NOT PROVEN" not in said, said
     assert "could not be read again" in said, said
     assert _criterion(await _refreshed(monkeypatch, forge, None)) == said, "it grew"
+    assert "could not be read again" in _the_hold(forge.body), (
+        "the plan holds the merge for what the rows above call proven")
 
 
 async def test_a_criterion_read_again_says_what_was_read_this_time(monkeypatch):
     forge = _opened()
     await _refreshed(monkeypatch, forge, None)
 
-    assert "could not be read again" not in _criterion(
-        await _refreshed(monkeypatch, forge, True))
+    body = await _refreshed(monkeypatch, forge, True)
+    assert "could not be read again" not in body, body
     assert "NOT PROVEN" in _criterion(await _refreshed(monkeypatch, forge, False)), (
         "a test that is gone is not carried over")
 

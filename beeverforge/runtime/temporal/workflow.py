@@ -2735,10 +2735,11 @@ class JobWorkflow:
         self._merged_by = ""
         self._described: tuple = ()      # what the pull request's description was last made to say
         # THE REVIEW THAT STANDS, when it is newer than the run's (None: the result's is it), and
-        # the tests as a reading last looked for them: what a refresh of the description says
+        # the tests as a reading last looked for them: what a refresh of the description says.
+        # None: a pass replaced the head and nothing has looked since (`_tests_as_last_looked`)
         self._latest_review: ReviewResult | None = None
         self._latest_named = 0          # refreshes that found a review newer than the run's
-        self._tests_last_read: dict = {}
+        self._tests_last_read: dict | None = {}
         # SINCE WHEN THE MERGE WATCH LOOKS OFTEN (`_it_moves_soon`): when it began, or when
         # something last made the pull request move. `_moves` counts those, and `_landing_itself`
         # is whether the machine's own order of this head already counted.
@@ -3485,6 +3486,8 @@ class JobWorkflow:
         that may have pushed: the merge is a person's, and they are told, once a card and once for
         each order it took back (`_what_was_given_before`)."""
         self._a_pass_since_the_wait = True
+        if passed.code_changed is not False:
+            self._tests_last_read = None    # what was found of them was found at another head
         if (passed.pass_began_at and result.read_commit
                 and passed.pass_began_at != result.read_commit
                 and workflow.patched(_A_PASS_SAYS_WHERE_IT_BEGAN)):
@@ -4726,12 +4729,21 @@ class JobWorkflow:
                                    review=review, setup_repair=result.setup_repair,
                                    passes=[*result.agent_passes, *self._asked_passes],
                                    proof_of=result.model_copy(update={
-                                       **self._tests_last_read,
+                                       **self._tests_as_last_looked(result),
                                        "agent_account": "", "agent_passes": []})),
                 start_to_close_timeout=timedelta(minutes=3), retry_policy=AGAIN)
         except ActivityError as exc:
             workflow.logger.warning("#%s: the description of %s was not brought up to date (%s)",
                                     params.issue, pr_url, str(exc.cause or exc)[:160])
+
+    def _tests_as_last_looked(self, result: RunResult) -> dict:
+        """The tests `result` is described with: as the last reading found them, or, after a pass
+        that replaced the head, as not looked at."""
+        if self._tests_last_read is not None:
+            return self._tests_last_read
+        named = result.named_tests
+        return {"tests_changed": None, "named_tests": None if named is None else [
+            n.model_copy(update={"found": None}) for n in named]}
 
     async def _a_merge_the_forge_cannot_pin_holds(
             self, params: JobParams, result: RunResult, pr_url: str) -> RunResult | None:

@@ -58,6 +58,10 @@ _REPAIR = "The card's workspace could not be prepared:"
 _CRITERIA_HEADING = "## How each criterion is proven"
 #: What follows a criterion that was read as proven and could not be looked at this time.
 _NOT_READ_AGAIN = " (as last read: it could not be read again)"
+#: The paragraph under the criteria that says the plan holds the merge, and what it adds where a
+#: row above reads proven only because its last reading stands.
+_THE_PLAN_HOLDS = "**The plan holds this merge for a person**"
+_HELD_BY_WHAT_WAS_NOT_READ = " That includes what could not be read again."
 
 
 def _keeping_what_was_read(fresh: list[str], standing: list[str]) -> list[str]:
@@ -68,11 +72,14 @@ def _keeping_what_was_read(fresh: list[str], standing: list[str]) -> list[str]:
         criterion, _, said = row.partition(" — ")
         if said.startswith(_PLAN_SAID["proven"].partition("{")[0]):
             proven[criterion] = row
-    out = []
+    out, kept = [], False
     for row in fresh:
         criterion, _, said = row.partition(" — ")
         if said == _PLAN_SAID["tests-unread"] and criterion in proven:
             row = proven[criterion].removesuffix(_NOT_READ_AGAIN) + _NOT_READ_AGAIN
+            kept = True
+        elif kept and row.startswith(_THE_PLAN_HOLDS):
+            row += _HELD_BY_WHAT_WAS_NOT_READ
         out.append(row)
     return out
 
