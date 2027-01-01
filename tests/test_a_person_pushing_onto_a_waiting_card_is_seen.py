@@ -74,9 +74,9 @@ JANE = ("Jane Human", "jane@example.com")
 # ═══ the activity, on real git ══════════════════════════════════════════════════════════════════
 
 def _git(where: Path, *args: str, who: tuple[str, str] = BOT,
-         committed_by: tuple[str, str] | None = None) -> str:
+         committed_by: tuple[str, str] | None = None, index: Path | None = None) -> str:
     by = committed_by or who
-    env_ = {**os.environ, "GIT_AUTHOR_NAME": who[0], "GIT_AUTHOR_EMAIL": who[1],
+    env_ = {**os.environ, **({"GIT_INDEX_FILE": str(index)} if index else {}), "GIT_AUTHOR_NAME": who[0], "GIT_AUTHOR_EMAIL": who[1],
             "GIT_COMMITTER_NAME": by[0], "GIT_COMMITTER_EMAIL": by[1]}
     return subprocess.run(["git", *args], cwd=where, env=env_, check=True, capture_output=True,
                           text=True).stdout.strip()
@@ -128,7 +128,11 @@ class _Forge:
     def update_branch(self, *, pr):
         """The base merged in as a hosted forge does it: made for the account that asked, and
         committed by the forge itself, which is not the identity the factory commits as."""
-        tree = _git(self.where, "merge-tree", "--write-tree", "main", self.branch)
+        # in an index of its own, and not by `git merge-tree --write-tree`, which git has since 2.38
+        index = Path(_git(self.where, "rev-parse", "--absolute-git-dir")) / "index-of-the-forge"
+        _git(self.where, "read-tree", "-i", "-m", "--aggressive",
+             _git(self.where, "merge-base", "main", self.branch), self.branch, "main", index=index)
+        tree = _git(self.where, "write-tree", index=index)
         made = _git(self.where, "commit-tree", tree, "-p", self.branch, "-p", "main", "-m", "up",
                     who=("the-app[bot]", "1+the-app[bot]@users.noreply.example.com"),
                     committed_by=("The Forge", "noreply@example.com"))
@@ -309,6 +313,16 @@ def test_the_words_of_who_pushed_mention_link_and_format_nothing_and_are_bounded
     assert len(told) <= 80 and told.isprintable() and not set(told) & set("@*`()#<>{}/:")
 
 
+@pytest.mark.parametrize("name, told", [
+    ("GH-12", "GH 12"), ("ABC-12", "ABC 12"), ("x gh-7 y", "x gh 7 y"), ("A_B2-34", "A_B2 34"),
+    ("ABC\u200b-12", "ABC -12"), ("ABC@-12", "ABC at -12"), ("Ana-Maria 2-b", "Ana-Maria 2-b")])
+def test_a_name_shaped_as_the_key_of_a_card_refers_to_none(name, told):
+    """GitHub links `GH-12`, and a tracker its own keys, `ABC-12`: letters, a hyphen, a number."""
+    bot = BotIdentity(name=BOT[0], email=BOT[1])
+    assert made_by(CommitHand(sha="1", author_name=name), bot) == told
+    assert made_by(CommitHand(sha="1", author_email=name), bot) == told
+
+
 @pytest.mark.parametrize("email", ["-@some-account", "_@ana", "jane@example.com", "@ana"])
 def test_no_address_is_posted_as_one_whatever_its_shape(email):
     told = made_by(CommitHand(sha="1", author_name="Jane", author_email=email),
@@ -390,7 +404,7 @@ def test_what_cannot_be_read_is_cannot_tell_names_nobody_and_is_logged(
 
 def test_where_no_commit_can_be_listed_the_factorys_own_move_is_not_logged(
         repo, monkeypatch, caplog):
-    """A local forge lists no commits. The head the factory itself left there is no question; one
+    """A forge that lists no commits. The head the factory itself left there is no question; one
     it did not leave is, and its line in the log is the only place that push shows."""
     read = _commit(repo, "a", BOT)
     left = _commit(repo, "b", BOT)
