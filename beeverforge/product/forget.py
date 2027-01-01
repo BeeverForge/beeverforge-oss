@@ -495,9 +495,10 @@ def _closed_cards(t: Target, *, keep_closed_cards: bool = False, **_flags) -> We
     if keep_closed_cards:
         return Went(CLOSED_CARDS, KEPT_BY_CHOICE, said="kept, as asked (--keep-closed-cards)")
     from beeverforge.adapters.tracker.base import removes
-    from beeverforge.adapters.tracker.registry import build_tracker, tracker_kind
+    from beeverforge.adapters.tracker.registry import tracker_kind
+    from beeverforge.runtime import start_scope
 
-    tracker = build_tracker(t.project)
+    tracker = start_scope.tracker_of(t.project)
     if not removes(tracker):
         return Went(CLOSED_CARDS, REFUSED,
                     said=f"the {tracker_kind(t.project) or '?'} board has no removal of its own, "

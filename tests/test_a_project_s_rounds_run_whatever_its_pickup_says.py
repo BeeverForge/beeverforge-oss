@@ -354,3 +354,36 @@ def test_the_panel_schedules_the_rounds_of_a_project_registered_with_pickup_off(
     steps = {s["step"]: s for s in answer["steps"]}
     assert asked == ["myapp"], answer
     assert steps["schedules"]["state"] == "done", steps["schedules"]
+
+
+def test_turning_rounds_off_ends_by_its_deadline_when_the_engine_answers_nothing(
+        tmp_path, monkeypatch, engine):
+    from beeverforge.runtime.temporal import deadlines, schedule
+
+    async def silent(*_a, **_k):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(schedule, "retire_project_rounds", silent)
+    monkeypatch.setattr(deadlines, "read_deadline", lambda: 0.05)
+    _register(tmp_path, monkeypatch, enabled=False)
+
+    outcome = _perform("project_set_rounds", rounds="off")
+
+    assert outcome.ok and "could not be changed" in outcome.message, outcome.message
+    assert "did not answer within" in outcome.message, outcome.message
+
+
+def test_turning_pickup_on_stands_when_the_scheduling_code_cannot_be_imported(
+        tmp_path, monkeypatch, engine):
+    import sys
+
+    import beeverforge.runtime.temporal as package
+    from beeverforge.runtime.temporal import schedule  # noqa: F401 — there to be taken away
+
+    _register(tmp_path, monkeypatch, enabled=False)
+    monkeypatch.delattr(package, "schedule")
+    monkeypatch.setitem(sys.modules, "beeverforge.runtime.temporal.schedule", None)
+
+    outcome = _perform("enable", enabled=True)
+
+    assert outcome.ok and "could not be scheduled now" in outcome.message, outcome.message

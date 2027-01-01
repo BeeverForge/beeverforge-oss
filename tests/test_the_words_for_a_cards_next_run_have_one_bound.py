@@ -156,6 +156,8 @@ class _Site(JiraTracker):
         self.writes: list[str] = []
 
     def _call(self, method: str, path: str, payload: dict | None = None) -> dict:
+        if path.startswith("search/jql"):        # the board's read: a search, never a write
+            return {"issues": [self._call("GET", "issue/DAR-7")], "isLast": True}
         if method != "GET":
             self.writes.append(f"{method} {path}")
         if method == "PUT" and path == "issue/DAR-7":
@@ -167,7 +169,7 @@ class _Site(JiraTracker):
         elif method == "GET" and path.startswith("issue/DAR-7"):
             return {"key": "DAR-7", "fields": {
                 "summary": "Relatório", "description": self.description,
-                "status": {"name": "To Do", "statusCategory": {"key": "new"}}}}
+                "status": {"name": "Backlog", "statusCategory": {"key": "new"}}}}
         return {}
 
 
@@ -180,7 +182,7 @@ def jira(tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
     site = _Site()
     monkeypatch.setattr("beeverforge.adapters.tracker.registry.build_tracker",
-                        lambda _project: site)
+                        lambda _project, **_credential: site)
     project = Project(name="faturas", repo_path=str(tmp_path), language="pt-BR",
                       tracker=ProviderRef(kind="jira", repo="DAR", options={}))
     return project, site
