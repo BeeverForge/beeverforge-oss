@@ -277,7 +277,8 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
     finishes one the daemon gave up on, until the box is gone, up to `REMOVE_PROGRESS_LIMIT` s, then
     refused. "No such container" is a removal that succeeded. Those repeats name the box BY ITS ID,
     read when the daemon first says so: the name is free once the box is gone, and a repeat by name
-    could remove the box the card was started again in.
+    could remove the box the card was started again in. An id that could not be read then is not
+    read later for the same reason: the name is only looked at until no box holds it.
 
     `sleep` and `clock` are the clocks the waits are read from, so a test waits on none. `at_start`
     says which removal this is: the leftover of an interrupted attempt, which keeps this job from
@@ -323,10 +324,8 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
             if words and not state and words not in last:  # another refusal, said once
                 last = f"; the daemon last said: {words}"
                 log.warning("the Docker daemon did not remove the box %s%s", cname, last)
-        else:
-            box = _id_of(cname)
-            if box is None:
-                break
+        elif _id_of(cname) is None:
+            break
         if clock() >= deadline:
             raise DaemonTimedOut(
                 f"the Docker daemon did not finish removing the {'leftover ' * at_start}box "

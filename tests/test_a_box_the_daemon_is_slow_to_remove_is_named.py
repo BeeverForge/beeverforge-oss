@@ -348,19 +348,33 @@ def _removed(daemon) -> list[str]:
     return [c[-1] for c in daemon.calls if c[:3] == ["docker", "rm", "-f"]]
 
 
-@pytest.mark.parametrize("ids", [[], [_TIMES_OUT], [(1, "Cannot connect to the Docker daemon")]],
-                         ids=["the-id-is-read", "asked-again-after-a-timeout", "after-an-error"])
-def test_the_removals_that_are_repeated_name_the_box_by_its_id(monkeypatch, ids):
+def test_the_removals_that_are_repeated_name_the_box_by_its_id(monkeypatch):
     """The name is free once the box is gone, and the card may be started again under it while this
     loop still runs: a repeat by name would remove that box."""
     daemon = _Going(_IN_PROGRESS, looks=2, slow=0)
-    daemon.ids = list(ids)
     waits: list[float] = []
     monkeypatch.setattr(box_mod, "_host", daemon)
 
     assert box_mod.remove_the_box(NAME, sleep=waits.append, at_start=False)[0] == 0
 
     assert _removed(daemon) == [NAME, _ID, _ID, _ID], daemon.calls
+
+
+@pytest.mark.parametrize("unread", [_TIMES_OUT, (1, "Cannot connect to the Docker daemon")],
+                         ids=["after-a-timeout", "after-an-error"])
+def test_an_id_read_late_is_not_removed_it_may_be_a_new_box_under_the_name(monkeypatch, unread):
+    """The id could not be read when the daemon said the removal was in progress. Ten seconds later
+    the name may hold the box the card was started again in, so the name is only looked at."""
+    daemon = _Going(_IN_PROGRESS, looks=None, slow=0)
+    daemon.ids = [unread, (0, f"{'9c1d' * 16}\n"),
+                  (1, f"Error response from daemon: No such container: {NAME}")]
+    monkeypatch.setattr(box_mod, "_host", daemon)
+    now: list[float] = []
+
+    assert box_mod.remove_the_box(NAME, sleep=now.append, clock=lambda: sum(now),
+                                  at_start=False)[0] == 0
+
+    assert _removed(daemon) == [NAME], daemon.calls
 
 
 def test_a_box_gone_before_its_id_was_read_is_not_removed_by_name_again(monkeypatch):
