@@ -997,10 +997,11 @@ with Trivy installed (on Linux, `sh scripts/install-trivy.sh <directory>`).
     from `main` only, so a workflow on another branch cannot read the key.
   - It is a bypass actor of `release tag creation` and of no other ruleset. Its pull requests
     merge under `main`'s rules like anybody's, and it cannot move or delete a tag.
-- **The BVL's App**, `bvl-beeverforge`, installed on this repository by an organisation owner, with
-  its reviewer in **Gate** mode, the check named `BVL OSS Review`, and `test` as the check it waits
-  for. `REVIEW` and `REVIEW_APP` in `scripts/nightly_release.py` are the name of that check and of
-  that App, and the release waits for the check from that App alone.
+- **The BVL's App**, installed on this repository by an organisation owner, with its reviewer in
+  **Gate** mode, the check named `BVL OSS Review`, and `test` as the check it waits for. `REVIEW` in
+  `scripts/nightly_release.py` is that name, and `REVIEW_APPS` the two Apps the release takes the
+  check from, and no other: `bvl-beeverforge`, and `beeverforge-verification-lab`, which the reviews
+  move to in January 2027. The rulesets name one of the two, and `main` merges on that one alone.
 - **The environment `release-by-hand`**, where a release a person started waits for its go. Its
   one rule is a required review by the team `release-managers`, and nobody else, deployed from
   `main` only. It holds no secret. `scripts/nightly_release.py go` reads it before the job names
