@@ -49,6 +49,6 @@ def test_the_total_stays_inside_the_prompt_budget(monkeypatch):
 
 
 def test_the_total_stays_inside_a_smaller_prompt_budget(monkeypatch):
-    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "30000")
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "66000")
     out = _card(monkeypatch, [NS(author="a", body="z" * 9000) for _ in range(9)])
-    assert len(out.encode()) < 30000
+    assert len(out.encode()) < 66000

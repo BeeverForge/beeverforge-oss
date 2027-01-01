@@ -77,13 +77,13 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from beeverforge.adapters.abilities import TRACKER
 from beeverforge.techlead import comment_room
 from beeverforge.util.bounded import BoundedDict
 from beeverforge.util.cut import first_of
-from beeverforge.util.room import chars_within, room_left, size
+from beeverforge.util.room import UNREAD, chars_within, room_left, size
 
 log = logging.getLogger("beeverforge.techlead.comments")
 
@@ -850,6 +850,10 @@ class World:
     #: THE NAMES THE BOARD'S COLUMNS GO BY: a column the reply names in quotes that is not the
     #: card's own is corrected to it (`_the_boards_column`)
     column_names: Callable[[], tuple[str, ...]] = lambda: ()
+    #: THE BYTES `reply` PUTS IN ITS PROMPT BESIDE THE ONE IT IS GIVEN, for a card and the acts it
+    #: is offered: the comment is quoted in what the budget leaves of both. Asked only of a comment
+    #: too long to be quoted whole in any case, and right before its `reply`
+    around: Callable[[str, tuple[str, ...]], int] = lambda card, can: 0
 
 
     def act(self, pending: Pending, act: str, *args) -> Done:
@@ -1083,15 +1087,22 @@ def _merged_now(world: World, pending: Pending, gate: dict | None, read: str,
             Reply(f"{read} {_say('merge_refused', language, why=said)}", "not_merged"))
 
 
-def _quoted_of(body: str, whole: bool, shown: str, language: str, at: str, rest: str) -> int:
+def _quoted_of(body: str, whole: bool, shown: str, language: str, at: str, rest: str,
+               around: Callable[[], int]) -> int:
     """How many characters of the comment the prompt quotes: `QUOTED` as it always was, or — when
     it is read under the rule (`whole`) — as many as the prompt's budget leaves once the rest of
-    the prompt is counted, never below `QUOTED` (`util.room`; a budget that cannot be read leaves
-    `QUOTED`, logged)."""
+    the prompt is counted, with what the answer puts beside it (`World.around`), never below
+    `QUOTED` (`util.room`; a budget that cannot be read or measured leaves `QUOTED`, logged)."""
     if not whole or len(body) <= QUOTED:
         return QUOTED
     fixed = size(_ASKED.format(card=shown, at=at or "an unknown time", body="",
                                language=language)) + size(_READ_IN_PART) + size(rest) + 200
+    try:
+        fixed += around()
+    except Exception as exc:  # noqa: BLE001 — what is quoted shrinks, the comment is answered
+        log.warning("%s — what the answer puts beside the comment on %s could not be measured "
+                    "(%s); its ceiling of before stands", UNREAD, shown, str(exc)[:200])
+        return QUOTED
     room = room_left(fixed, what=f"the comment on {shown}")
     return QUOTED if room is None else max(chars_within(body, room), QUOTED)
 
@@ -1159,7 +1170,8 @@ def reply_to(project, world: World, pending: Pending, *, whole: bool = False) ->
         rest += _ASKED_TO_START.format(ref=pending.card)
     else:
         rest += _CARRIES_NOTHING_OUT + (_HOW_TO_ASK if kind in _LIFTABLE else "")
-    quoted = _quoted_of(pending.body, whole, shown, language, pending.at, rest)
+    quoted = _quoted_of(pending.body, whole, shown, language, pending.at, rest,
+                        lambda: world.around(pending.card, can))
     prompt = _ASKED.format(card=shown, at=pending.at or "an unknown time",
                            body=first_of(pending.body, quoted, "this comment"), language=language)
     if len(pending.body) > quoted:
@@ -1293,12 +1305,22 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
 
         return asyncio.run(run())
 
+    #: the factory as `around` read it, for the reply that follows: one reading, not two
+    measured: dict[str, Any] = {}
+
+    def around(card: str, can: tuple[str, ...]) -> int:
+        from beeverforge.techlead import conversation
+
+        measured[card] = factory = conversation.factory_read(project, about_card=card)
+        return conversation.bytes_around(factory, can)
+
     def answered_by_the_tech_lead(prompt: str, can: tuple[str, ...]) -> tuple[str, str]:
         from beeverforge.techlead.conversation import answer as ask
 
         # ITS ROOM IS HELD ALREADY (`_ROOM`): a busy chat does not hold a card's answer back
         given = ask(project, prompt, can=can, in_its_own_room=True,
-                    about_card=_ABOUT.get(), language=language or None, whole=whole)
+                    about_card=_ABOUT.get(), language=language or None, whole=whole,
+                    factory=measured.pop(_ABOUT.get(), None))
         if getattr(given, "failed", ""):
             # its apology is for a chat; on a card it is not an answer, and its text carries what
             # went wrong inside (hosts, paths) — the log has it, the card never does
@@ -1547,7 +1569,8 @@ def live_world(project, tracker, *, reply: Callable | None = None, language: str
     return World(state_of=lambda card: card_state.of(project, card), lifted=lifted,
                  card_of=card_of, record_lines=record_lines, set_waits=set_waits,
                  settle_the_words=settle_the_words, column_names=column_names,
-                 reply=reply or answered_by_the_tech_lead, gate_of=gate_of,
+                 reply=reply or answered_by_the_tech_lead,
+                 around=(lambda card, can: 0) if reply else around, gate_of=gate_of,
                  orders=orders, may=may, send_back=send_back, go_on=go_on, start=start,
                  instructed=instructed, merge=lambda pending: on_the_floor("merge", pending),
                  choose=lambda pending, option: on_the_floor("resume", pending, choice=option))

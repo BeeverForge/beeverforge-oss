@@ -52,8 +52,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `orchestrator/size_rule.py::_MAX_RULE_CHARS` | `20000` | the project's size rule in a prompt | its end is cut, with a mark that says how much was left out | `said` | — |
 | `adapters/agent/base.py::SAID_SINCE_MAX_CHARS` | `8000` | instructions people left on the card since the last run, each counted at no more than `SAID_ONE_MAX_CHARS` | the oldest are left out, counted | `said` | — |
 | `adapters/agent/base.py::SAID_CONTEXT_MAX_CHARS` | `4000` | remarks on the card that instruct nobody, each counted at no more than `SAID_ONE_MAX_CHARS` | the oldest are left out, counted | `said` | — |
-| `adapters/agent/base.py::SAID_ONE_MAX_CHARS` | within the prompt's budget (never less than `3000`, which is also the bound where no budget bounds the pass, or it could not be measured: logged `BEEVERFORGE_ROOM_UNREAD`) | one comment among those | handed whole while the brief stays within the prompt budget; at the budget its end is cut, with a mark | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
-| `runtime/temporal/activities.py::SAID_ENV_MAX_CHARS` | `32000` | the same comments on their way to a remote box | remarks go first, then the oldest instructions; the box is told how many comments were left out. Each is first cut to 16,000 characters, with the brief's own mark (`[… cut: kept 16,000 of N characters]`); the box's brief then cuts it only at the prompt budget | `said` | — |
+| `adapters/agent/base.py::SAID_ONE_MAX_CHARS` | within the prompt's budget (never less than `3000`, which is also the bound where no budget bounds the pass, or it could not be measured: logged `BEEVERFORGE_ROOM_UNREAD`) | one comment among those | handed whole while the brief stays within the prompt budget, an instruction before the documents that can be left out and a remark after them; at the budget its end is cut, with a mark | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
+| `runtime/temporal/activities.py::SAID_ENV_MAX_CHARS` | `32000` | the same comments on their way to a remote box | remarks go first, then the oldest instructions; the box is told how many comments were left out. Which ones travel is decided with each at 8,000 characters at most; what that leaves of the bound goes to the longer ones, the newest instruction first. One that is cut carries the brief's own mark (`[… cut: kept N of M characters]`); the box's brief then cuts it only at the prompt budget | `said` | — |
 | `runtime/temporal/activities.py::DECIDED_ENV_MAX` | `32000` | what the first decision read, on its way to a remote box | nothing is handed and the box decides again | `logged` | — |
 | `adapters/agent/base.py::MAX_ARG_STRLEN` | `32 * 4096` | one argument of a Linux command line | the prompt travels another way, or is refused | `refused` | — |
 | `adapters/agent/claude_code.py::REHEARSAL_MAX_TURNS` | `40` | the turns of a pre-flight pass | the pass ends | `said` | — |
@@ -540,7 +540,6 @@ what an agent or a person acts on:
 | `techlead/diagnosis.py` | `body[:2000]` | the card a diagnosis reads | `said` |
 | `contracts/decision.py` | `[:800]` | the correction and the recommendation of a triage | `said` |
 | `contracts/decision.py` | `[:4000]` | the context of a question put to a person | `said` |
-| `runtime/temporal/activities.py` | `[:16000]` | one comment on its way to a remote box, now cut at 16,000 characters with the brief's mark; the box's brief then cuts it only at the prompt budget | `said` |
 | `runtime/temporal/workflow.py` | `[:400]` | why a job stopped, as its record keeps it | `said` |
 
 ## Defaults that still need a measurement

@@ -1530,43 +1530,70 @@ def _the_published_env(sentences: list[str]) -> dict[str, str]:
 SAID_ENV_MAX_CHARS = 32_000
 
 
-def _on_its_way(body: str) -> str:
-    """One comment as it travels to a remote box: whole — the brief it is rendered into cuts it
-    only where the prompt's budget is reached (`base.said_room`) — up to what the variable can
-    carry, and cut here with the same words the brief uses, so the box never reads a comment that
-    ended where it did not."""
-    most = SAID_ENV_MAX_CHARS // 2
+#: The characters each comment may take of that before any takes more.
+_SAID_ENV_EACH = 8_000
+
+
+def _on_its_way(body: str, most: int) -> str:
+    """`body` in at most `most` characters, the mark included: whole, or its beginning with the
+    words the brief uses, so the box never reads a comment that ended where it did not."""
     if len(body) <= most:
         return body
-    return body[:most] + f" [… cut: kept {most:,} of {len(body):,} characters]"
+    mark = " [… cut: kept {:,} of {:,} characters]"
+    kept = max(most - len(mark.format(most, len(body))), 0)
+    return body[:kept] + mark.format(kept, len(body))
 
 
 def _the_said_env(said: list[dict]) -> dict[str, str]:
     """What people said on the card since its last ending, for a remote box (K7) — JSON the box
     reads itself (`boxed_job.config_from_env`), each with whether it instructs (`standing`); the
     newest comments kept within the bound, and WHAT IS ONLY CONTEXT LEFT OUT FIRST: no flood of
-    remarks drops an instruction. Empty when nothing was said: a box is launched as before."""
+    remarks drops an instruction. Empty when nothing was said: a box is launched as before.
+
+    WHICH COMMENTS TRAVEL IS DECIDED FIRST, each at `_SAID_ENV_EACH` at most; what they leave of the
+    bound then goes to the ones that are longer, the instructions first and the newest of them
+    before the others. So a comment handed at length never pushes another one out, and one that is
+    alone travels as far as the variable goes: the box's brief cuts it at the prompt's budget."""
     import json
 
     from beeverforge.contracts.ticket import INSTRUCTS
 
-    kept = [{k: _on_its_way(str(c.get(k) or "")) if k == "body" else str(c.get(k) or "")[:8000]
-             for k in ("author", "created_at", "body", "standing") if k != "standing" or k in c}
-            for c in said or [] if isinstance(c, dict)]
-    every = len(kept)
+    given = [c for c in said or [] if isinstance(c, dict)]
+    whole = [str(c.get("body") or "") for c in given]
+    kept = [(n, {k: _on_its_way(whole[n], _SAID_ENV_EACH) if k == "body"
+                 else str(c.get(k) or "")[:8000]
+                 for k in ("author", "created_at", "body", "standing")
+                 if k != "standing" or k in c})
+            for n, c in enumerate(given)]
 
     def handed() -> list[dict]:
         """The comments that travel, and after them how many were left out: inside the bound."""
-        left = every - len(kept)
-        return kept + ([{"author": "the platform", "body":
+        left = len(given) - len(kept)
+        return [c for _, c in kept] + ([{"author": "the platform", "body":
                          f"{left} comment(s) on this card were left out on the way here: a box is "
                          f"handed {SAID_ENV_MAX_CHARS:,} characters of them. Read them on the "
                          f"card."}] if left else [])
 
-    while kept and len(json.dumps(handed(), ensure_ascii=False)) > SAID_ENV_MAX_CHARS:
-        kept.pop(next((i for i, c in enumerate(kept) if c.get("standing") not in INSTRUCTS), 0))
-    kept = handed()
-    return {"BEEVERFORGE_SAID_SINCE": json.dumps(kept, ensure_ascii=False)} if kept else {}
+    def over() -> int:
+        """How many characters past the bound, as they travel: a quote or a new line takes two."""
+        return len(json.dumps(handed(), ensure_ascii=False)) - SAID_ENV_MAX_CHARS
+
+    def instructs(c: dict) -> bool:
+        return c.get("standing") in INSTRUCTS
+
+    while kept and over() > 0:
+        kept.pop(next((i for i, (_, c) in enumerate(kept) if not instructs(c)), 0))
+    for n, c in sorted(kept, key=lambda one: (instructs(one[1]), one[0]), reverse=True):
+        fits, past = len(c["body"]), SAID_ENV_MAX_CHARS + 1
+        while len(whole[n]) > len(c["body"]) and past - fits > 1:
+            most = (fits + past) // 2
+            before, c["body"] = c["body"], _on_its_way(whole[n], most)
+            if over() > 0:
+                c["body"], past = before, most
+            else:
+                fits = most
+    return ({"BEEVERFORGE_SAID_SINCE": json.dumps(handed(), ensure_ascii=False)}
+            if given else {})
 
 
 def _the_names_env(names_tests: bool) -> dict[str, str]:

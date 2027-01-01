@@ -236,7 +236,8 @@ def _record_chat_spend(project, spend: dict[str, object]) -> None:
 def answer(project, question: str, *, cap: int | None = None,
            can: tuple[str, ...] = (), thread: str = "",
            in_its_own_room: bool = False, about_card: str = "",
-           language: str | None = None, whole: bool = False) -> Answer:
+           language: str | None = None, whole: bool = False,
+           factory: Factory | None = None) -> Answer:
     """The tech-lead's read-only answer about THIS project.
 
     Gathers a live factory-state snapshot from Temporal plus a shallow checkout of the repository
@@ -270,30 +271,28 @@ def answer(project, question: str, *, cap: int | None = None,
     `whole` is for a caller that began under the rule that a person's comment is read whole while
     the prompt has room: each comment of a parked card is handed up to its share of what
     the prompt's budget leaves, not cut at `_COMMENT_BODY_CHARS`.
+
+    `factory` is for a caller that had to know how much of the prompt the factory takes before it
+    wrote its question (`factory_read`, `bytes_around`): the same reading, not a second one.
     """
     if in_its_own_room:
         return _answer(project, question, cap=cap, can=tuple(can), thread=thread,
-                       about_card=about_card, language=language, whole=whole)
+                       about_card=about_card, language=language, whole=whole, factory=factory)
     with _ANSWER_SEM:
         return _answer(project, question, cap=cap, can=tuple(can), thread=thread,
-                       about_card=about_card, language=language, whole=whole)
+                       about_card=about_card, language=language, whole=whole, factory=factory)
 
 
 def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (),
             thread: str = "", about_card: str = "", language: str | None = None,
-            whole: bool = False) -> Answer:
+            whole: bool = False, factory: Factory | None = None) -> Answer:
 
     from beeverforge.adapters.agent import build_techlead
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
 
-    read = jobs_read(project)
-    jobs = read or []
-    if about_card:
-        jobs = jobs_about(project, jobs, about_card)
-    snapshot = state_snapshot(jobs)
-    if read is None:      # said out loud, or the snapshot reads as an idle factory
-        snapshot += "\n(The live jobs could not be read: this is NOT an idle factory.)"
+    factory = factory or _as_told(project, jobs_read(project), about_card)
+    read, jobs, snapshot = factory.read, factory.jobs, factory.snapshot
     # SILENCE IS NOT EVIDENCE OF SILENCE, and this is where that used to be an apology. The last
     # few comments on each parked ticket were read here — through `gh`, so on one provider only —
     # and reading them is how the tech-lead explained a re-scope, a hand-off, or a fix somebody
@@ -1300,10 +1299,43 @@ def author_as_read(comment) -> str:
 _PROMPT_AROUND = 6_000
 
 
+@dataclass(frozen=True)
+class Factory:
+    """The factory as one answer is told it."""
+
+    #: every job of the project, or None when the engine could not be asked
+    read: list[dict] | None
+    #: the ones this answer is about, and the text that says them
+    jobs: list[dict]
+    snapshot: str
+
+
+def _as_told(project, read: list[dict] | None, about_card: str) -> Factory:
+    jobs = read or []
+    if about_card:
+        jobs = jobs_about(project, jobs, about_card)
+    snapshot = state_snapshot(jobs)
+    if read is None:      # said out loud, or the snapshot reads as an idle factory
+        snapshot += "\n(The live jobs could not be read: this is NOT an idle factory.)"
+    return Factory(read, jobs, snapshot)
+
+
+def factory_read(project, *, about_card: str = "") -> Factory:
+    """The factory as `answer` tells it, read now: for a caller that measures it first."""
+    return _as_told(project, jobs_read(project), about_card)
+
+
+def bytes_around(factory: Factory, can: tuple[str, ...] = ()) -> int:
+    """The bytes `answer` puts beside its question and its thread: the snapshot, the guidance, the
+    comments of the parked cards at the length they have in any case, and what is not measured."""
+    return (size(factory.snapshot) + size(_guidance(can)) + size(comment_digest(factory.jobs))
+            + _PROMPT_AROUND)
+
+
 def _comment_room(jobs, question: str, snapshot: str, thread: str, can) -> int | None:
     """How many bytes each comment of a parked card may take of the prompt's budget: what
-    the question, the factory's snapshot, the thread and the guidance leave of it, shared by the
-    comments that are rendered. `None` — each is cut at `_COMMENT_BODY_CHARS` — when no budget
+    the question, the thread and everything else around them (`bytes_around`) leave of it, shared by
+    the comments that are rendered. `None` — each is cut at `_COMMENT_BODY_CHARS` — when no budget
     bounds the pass or it could not be read (`util.room`, logged).
 
     TOTAL, like the rendering it serves (`comment_digest`): it runs outside the guard that catches
@@ -1311,7 +1343,7 @@ def _comment_room(jobs, question: str, snapshot: str, thread: str, can) -> int |
     threads = {str(j.get("issue")): j["comments"] for j in jobs or []
                if parked(j) and isinstance(j.get("comments"), list)}
     shared = sum(len(said) for said in threads.values())
-    fixed = size(question) + size(snapshot) + size(thread) + size(_guidance(can)) + _PROMPT_AROUND
+    fixed = size(question) + size(thread) + bytes_around(Factory(None, jobs or [], snapshot), can)
     return room_left(fixed, what="the comments of the parked cards", shares=max(shared, 1))
 
 
@@ -1338,7 +1370,9 @@ def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS,
         who = author_as_read(c)
         when = str(getattr(c, "created_at", "") or "").strip() or "(undated)"
         body = str(getattr(c, "body", "") or "").strip()
-        shown = body_chars if room is None else max(body_chars, chars_within(body, room))
+        # two bytes more a line: each is indented below
+        shown = body_chars if room is None else max(
+            body_chars, chars_within(body, room - 2 * (body.count("\n") + 1)))
         if len(body) > shown:
             body = body[:shown].rstrip() + " …(comment truncated)"
         lines = "\n".join(f"  {line}" for line in body.splitlines()) if body else "  (empty)"

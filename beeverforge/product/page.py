@@ -61,9 +61,11 @@ _REF_MAX = 64
 #: or cannot be read.
 COMMENTS = 4
 COMMENT_CHARS = 3000
-#: Bytes of the role's prompt that this page does not measure (its instructions, the person's
-#: message), kept out of what the comments may take.
-_PROMPT_AROUND = 12_000
+#: Bytes of the role's prompt that this page does not measure, kept out of what the comments may
+#: take: 12,000 for its instructions and the person's message, and what a session is told in the
+#: same message of what was said before (`roles/session.py::PAST` and `MEANWHILE`,
+#: `roles/recollection.py::ELSEWHERE`).
+_PROMPT_AROUND = 12_000 + 24_000 + 8_000 + 4_000
 
 
 def _refusal(why: str) -> tuple[dict, str]:

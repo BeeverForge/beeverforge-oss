@@ -123,14 +123,16 @@ def _ticket_text(context: AgentContext) -> str:
     declares no guideline gets the text it always got."""
     own = context.model_copy(update={
         "documents": [d for d in context.documents if is_project_guideline(d.source)]})
-    fit = fit_documents(own, render=lambda kept, left_out: _rendered(own, kept, left_out))
+    fit = fit_documents(own, render=_rendered)
     say_what_was_left_out(fit)
-    return _rendered(own, fit.kept, fit.left_out)
+    return _rendered(own, fit.kept, fit.left_out, room=fit.room, spare=fit.spare)
 
 
 def _rendered(context: AgentContext, kept: list[InlinedDocument],
-              left_out: list[InlinedDocument]) -> str:
-    """The sizer's text with `kept` inlined and `left_out` named — the one the fit measures."""
+              left_out: list[InlinedDocument], *, room: int | None = None,
+              spare: int = 0) -> str:
+    """The sizer's text with `kept` inlined and `left_out` named — the one the fit measures. `room`
+    and `spare` are what the budget leaves for what people said (`said_since_section`)."""
     t = context.ticket
     parts = []
     if context.size_rule:
@@ -163,7 +165,8 @@ def _rendered(context: AgentContext, kept: list[InlinedDocument],
     parts += product_section(context.product, _brief_nonce(context, ""))
     # …AND WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN ENDED — the instruction the builder's
     # brief carries: the rehearsal reads what the builder will, or it calls it missing
-    parts += said_since_section(context.said_since, _brief_nonce(context, ""))
+    parts += said_since_section(context.said_since, _brief_nonce(context, ""), room=room,
+                                spare=spare)
     # …AND WHICH VERSION IT IS TO USE of what another repository published for it
     parts += published_section(context.published, _brief_nonce(context, ""))
     parts += other_repositories_section(context.other_repositories, _brief_nonce(context, ""))
