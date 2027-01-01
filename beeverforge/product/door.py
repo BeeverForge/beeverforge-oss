@@ -452,11 +452,23 @@ def _only_kept(arrival) -> bool:
                             in_reply_to=arrival.in_reply_to, asked=arrival.asked)
 
 
-async def _where(client, wid: str, message_id: str) -> dict | None:
-    """Where one message stands, as its conversation says — or None when it did not say in time."""
+def _open_run_only(open_only: bool) -> dict:
+    """What a query is handed so that a closed run, which still answers with what it last held,
+    is refused instead: the engine raises for a conversation that was closed."""
+    if not open_only:
+        return {}
+    from temporalio.common import QueryRejectCondition
+
+    return {"reject_condition": QueryRejectCondition.NOT_OPEN}
+
+
+async def _where(client, wid: str, message_id: str, *, open_only: bool = False) -> dict | None:
+    """Where one message stands, as its conversation says — or None when it did not say in time.
+    `open_only` as `watch` takes it."""
     try:
         return await client.get_workflow_handle(wid).query(QUERY, message_id,
-                                                           rpc_timeout=_ASK_WITHIN)
+                                                           rpc_timeout=_ASK_WITHIN,
+                                                           **_open_run_only(open_only))
     except Exception as exc:  # noqa: BLE001 — the message is enqueued; only the telling is late
         log.info("the conversation %s did not say where %s stands (%s)", wid, message_id,
                  str(exc)[:160])
@@ -473,17 +485,18 @@ class NotStarted(Exception):
     """The conversation has no workflow yet: nobody has written in it since the engine began."""
 
 
-async def watch(client, wid: str, cursor: int) -> dict:
+async def watch(client, wid: str, cursor: int, *, open_only: bool = False) -> dict:
     """What the conversation `wid` published and heard after `cursor`, and the role's presence in
     it now (`ConversationWorkflow.watch`) — for a transport that shows the whole conversation, the
     panel's socket (`api/product_chat.py`).
 
     RAISES `NotStarted` for a conversation nobody has written in yet, and what the engine raises
     for anything else: the caller tells "nothing here yet" from "the engine is not answering",
-    because the page says the two differently."""
+    because the page says the two differently. `open_only` refuses a closed conversation."""
     try:
         return await client.get_workflow_handle(wid).query(WATCH, int(cursor),
-                                                           rpc_timeout=_WATCH_WITHIN)
+                                                           rpc_timeout=_WATCH_WITHIN,
+                                                           **_open_run_only(open_only))
     except Exception as exc:  # noqa: BLE001 — sorted into the two answers the caller has
         from beeverforge.util.causes import first_message
 
@@ -491,6 +504,13 @@ async def watch(client, wid: str, cursor: int) -> dict:
         if "not found" in said or "notfound" in said:
             raise NotStarted(wid) from exc
         raise
+
+
+async def working(client, wid: str) -> dict:
+    """The turns at work in the open conversation `wid`, `{turn id: speaker}`, a turn past its
+    bound included (`ConversationWorkflow.working_for`). Raises what the engine raises."""
+    return dict(await client.get_workflow_handle(wid).query(
+        "working_for", rpc_timeout=_WATCH_WITHIN, **_open_run_only(True)) or {})
 
 
 # ── ending the turn that is running (#1016) ────────────────────────────────────────────────────

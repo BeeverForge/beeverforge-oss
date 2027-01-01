@@ -681,8 +681,11 @@ def in_a_box(repo, tmp_path, monkeypatch, image_of):
 
 
 def _on_a_daemon(test):
-    return pytest.mark.skipif(not _docker_and_compose(), reason="needs a Docker daemon")(
-        pytest.mark.xdist_group("docker")(test))
+    """`slow` as every test on the daemon is: the run that takes the slow ones keeps the `docker`
+    group on one worker, and these share one container name."""
+    return pytest.mark.slow(pytest.mark.skipif(
+        not _docker_and_compose(), reason="needs a Docker daemon")(
+        pytest.mark.xdist_group("docker")(test)))
 
 
 @_on_a_daemon

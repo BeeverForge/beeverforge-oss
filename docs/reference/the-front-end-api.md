@@ -504,6 +504,13 @@ sizes.
 The card's `parked`, where it is offered, carries `limit` too: the most characters
 `product_resume_parked` takes as `instruction` for the next attempt of a stopped card.
 
+**One more pass, granted.** A card waiting at its merge gate publishes `adjust_passes` (the passes it
+may have, grants included), `adjusts_left` and, only once one was granted, `granted_passes`. Offer
+the grant when `adjusts_left` is `0`, `adjust_passes` is below 10, no pass is running, the merge is
+a person's, and `GET /api/v1/may?project=<p>&card=<n>` allows `product_grant_pass`. It takes
+`project`, `number` and `reason` (at most 300 characters) through `POST /api/act/product_grant_pass`
+and answers `passes` and `granted`; a refusal says why in `detail`.
+
 **One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
 drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's
 controls (`started`, `finished`, `removes`, `open`, `words`) — and nothing of the board: no columns,
@@ -1069,6 +1076,29 @@ Every frame about one conversation also names it, as `conversation` (the convers
 everything that follows a subscription — `subscribed` onwards — and the `ack` and `refused` of what
 was asked of the subscribed conversation (#239). A client that follows several conversations routes
 by it.
+
+**What `history` carries after the recorded turns.** The transcript records a person's line when its
+turn begins, so a message can be taken (`ack` with `state: "queued"`) and not be in it for minutes.
+`history` carries those too: after the recorded turns, oldest first, each with `waiting: true`,
+`role: "person"`, the `id` its `said` frame carried, `actor`, `mine`, `text`, its `attachments`,
+`ts: ""` and `took_s: null`. It is shown to whoever is shown the conversation. They are read from the
+conversation itself, in the durable engine, so every API process answers the same, and a restart
+loses none. `earlier` never carries one.
+
+- A page draws them as sent and not yet taken up, and **replaces them with what the next `history`
+  says**; it matches by `id`, which the recorded turn and the `reply`'s `in_reply_to` carry too.
+- Messages one person has waiting are answered in one turn and recorded as **one** line, their texts
+  joined, under the last one's `id`: the other ids are not in a later `history`.
+- A message stops waiting when its turn is recorded or answered (a turn that was stopped or could not
+  be run is answered too), and a conversation that was forgotten has none.
+- A message the room said to somebody else waits for no turn and is never listed as waiting.
+- A message is listed only when the conversation itself says it is in line or being taken up. One
+  whose place could not be read is left out, never guessed.
+- The limits: the conversation keeps the last 32 messages it heard, the first 4000 characters of each
+  (less where the installation seals them), for as long as its current run. A turn that reached its
+  time bound while still waiting to be run is listed under its own `id` alone, without the others it
+  took with it. Reading what waits is given 2 seconds; when the engine does not answer (no worker
+  running) `history` carries the recorded turns alone, beside a `presence` of `offline`.
 
 **One typed description of every frame (#679).** The four streams above still send their frames
 in the shapes the table gives; the one stream that sends the envelope itself is `/api/v1/events`.

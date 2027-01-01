@@ -167,6 +167,9 @@ class JobParams(BaseModel):
     passes_spent: int = 0
     #: of those, the ones a person asked for; None when the run before counted them all together
     passes_asked: int | None = None
+    #: passes a product admin granted the card beyond `adjust_passes`, kept with what was spent:
+    #: a run that forgot them would count them spent against the project's number alone
+    passes_granted: int = 0
     change: int = 0
     #: WHERE THE PICKUP PLACED THE CARD when a poller scan started it (#507): the row's
     #: `queue_position`, its 1-based place among every card waiting in the pickup column when it
@@ -618,6 +621,16 @@ class ConflictPassInput(CiRepairInput):
     in_turn: bool = False
     #: the pass before this one ended with its worker, and may have pushed what no review read
     unread: bool = False
+
+
+class PassGrantedInput(BaseModel):
+    """The job took a product admin's grant of one more pass: the card's door records
+    `pass_granted` with who and why."""
+
+    project: str
+    issue: str
+    by: str
+    reason: str
 
 
 class AdjustedInput(BaseModel):

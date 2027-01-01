@@ -70,3 +70,12 @@ def last_lines(text: str, most: int) -> str:
     shown = most - 1
     said = f"[... {len(lines) - shown:,} earlier lines were cut here: the last {shown} are shown.]"
     return "\n".join([said, *lines[-shown:]])
+
+
+def kept(text, limit: int) -> str:
+    """A person's words, or the Tech Lead's, for a record of one line: the spaces folded, whole up
+    to `limit`, and past it cut by `line_within`, its mark inside the limit. Keeping what was kept
+    already changes nothing, and a text the previous release cut with no mark loads as it is. The
+    mark names no place for the rest: an answer given on a card is whole on the card, one given in
+    a conversation is whole there, and the Tech Lead's own is kept nowhere past its bound."""
+    return line_within(" ".join(str(text or "").split()), limit, "the text")

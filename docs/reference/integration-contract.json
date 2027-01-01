@@ -2025,6 +2025,32 @@
       "needs_admin": true,
       "installation": true
     },
+    "product_grant_pass": {
+      "required": [
+        "project",
+        "number",
+        "reason"
+      ],
+      "optional": [],
+      "refusals": [
+        "bad_parameters",
+        "out_of_scope",
+        "no_such_project",
+        "not_role",
+        "no_code_yet",
+        "engine_unreachable",
+        "raised",
+        "reported_nothing",
+        "invalid",
+        "denied",
+        "not_found",
+        "conflict",
+        "unavailable",
+        "failed"
+      ],
+      "needs_admin": true,
+      "installation": false
+    },
     "product_handoff_check": {
       "required": [
         "archive"

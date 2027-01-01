@@ -51,6 +51,7 @@ from beeverforge.runtime.temporal.activities import (
     available_slots,
     back_up_product_state,
     card_adjusted,
+    card_pass_granted,
     card_question_sweep,
     check_ci_status,
     check_deploy_status,
@@ -286,6 +287,8 @@ WORKER_ACTIVITIES = [
     # merge-gate answers' reason: a person presses Adjust hours later, and an unknown activity
     # type fails at exactly that moment
     card_adjusted,
+    # the record of a grant the job took, minutes or days after it started
+    card_pass_granted,
     # #448 — and told it went in, the moment it merged, whoever merged it
     tell_the_requester_it_merged,
     # T7 — the documents a card delivers, filed into the product's context repository

@@ -85,6 +85,8 @@ It is the only way a card changes state. `CardEvent` is a closed set, named from
 
 `filed` · `promoted` · `reordered` · `picked_up` · `refused` · `question_asked` · `question_answered` · `pr_opened` · `parked` · `resumed` · `adjusted` · `accepted` · `merged` · `staged` · `stage_rejected` · `released` · `delivered` · `discarded` · `skipped` · `stopped` · `closed` · `withdrawn` · `removed` · `reopened` · `edited` · `promised` *(amended 2026-10-04)*
 
+`pass_granted` *(amended 2026-12-31)*: a product admin gives a card waiting at its merge gate one pass past the project's number. The card does not move; its record keeps who granted it and why.
+
 `facts` carries what the event knows: the PR URL, the verdict, `delivered=True/False`, the note.
 
 **The events of the requester's loop (#448), and what their facts must carry.** These four were

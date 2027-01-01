@@ -2134,7 +2134,20 @@ to match. Confirm?"* The yes corrects the card first, then sends one more pass o
   review on one change — two of the factory's and two of the person's. It is the operator's, never the manifest's, because it bounds what the factory spends. A
   job keeps the budget it started with. Past it, nothing is refused bare: the requester is told a
   person decides now — the change goes in as it is, or is discarded and the card waits to be
-  started again — and the floor's gate says the same and stops offering **Adjust**.
+  started again, or somebody who administers the product grants one more pass — and the floor's
+  gate says the same and stops offering **Adjust**.
+- **One more pass, for one card.** A person who administers the product (`product.admins`; not the
+  requester, and not a deployment `admin`) may give a card waiting at its merge gate with no pass
+  left ONE more:
+  `beeverforge act product_grant_pass -P project=<p> -P number=<n> -P reason="…"`, or
+  `POST /api/act/product_grant_pass`. The reason is required, at most 300 characters, and is
+  written on the card whole with who granted it and when; the action's audit line records the same
+  call, with the reason as its length and digest. The pass is then asked for as usual (**Adjust** or
+  the review comments), on the same pull request; the grant runs nothing by itself. A card never
+  has more passes than the ceiling of `adjust_passes` (10), its grants included. Nothing is granted
+  while a pass is running, while one is still left, at a stop that is not the merge gate, or at the
+  last gate, after the change merged: a grant not used by then is gone. A job started before this
+  could be heard refuses it.
 - **The first pass may be the Tech Lead's.** When the review finds a criterion not met and says one
   more pass can settle it (a missing test, a missing row, a statement the change does not meet), the
   Tech Lead sends that pass itself, once, before the merge is put to a person, and the card says so.

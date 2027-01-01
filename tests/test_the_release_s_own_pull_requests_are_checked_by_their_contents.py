@@ -42,6 +42,12 @@ def test_the_version_pull_request_the_release_writes_holds_nothing_more(repo):
     assert _own(repo, made.BRANCH) == (made.VERSION, [])
 
 
+def test_a_card_s_fragment_is_found_under_whichever_number_the_assembly_gave_it(repo):
+    """The night numbers it by GitHub's link, which a rebase merge's subject contradicts."""
+    assert "card's key (#71000)." in made.git(repo, "show", "linked:CHANGELOG.md")
+    assert _own(repo, "linked") == (made.VERSION, [])
+
+
 def test_the_development_version_s_pull_request_holds_nothing_more(repo):
     assert _own(repo, made.NEXT_BRANCH, base=made.BRANCH, title=made.NEXT_TITLE,
                 branch=made.NEXT_BRANCH) == (made.NEXT, [])
@@ -67,6 +73,8 @@ def test_a_version_pull_request_main_moved_past_is_read_from_its_merge_base(repo
     ("more/fragment", "it adds `changes/70907.fix.md`, which the release does not write"),
     ("fewer/notes", "it removes the fragment of #70876, and the new section of `CHANGELOG.md` does "
                     "not carry it"),
+    ("fewer/key", "it removes the fragment of ABC-12, and the new section of `CHANGELOG.md` does "
+                  "not carry it"),
     ("fewer/api", "it does not change `docs/reference/openapi.json`, where the release writes "
                   "0.3.12"),
     ("fewer/contract",
