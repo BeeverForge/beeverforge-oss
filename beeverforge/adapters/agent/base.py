@@ -509,6 +509,14 @@ def _prompt_too_large_finding(prompt: str, *, phase: str, project: str) -> str:
     )
 
 
+def as_a_model_reads(text: str) -> str:
+    """`text` as the platform hands it to a harness: a credential in a card, a diff or a log does
+    not go to the model's provider. Only what is sent; what is kept or compared stays as it was."""
+    from beeverforge.product.model import scrub_credentials
+
+    return scrub_credentials(text, on_the_way_in=True)
+
+
 def stage_prompt(
     sandbox, workspace, prompt: str, *, phase: str, project: str, channel: bool = True
 ) -> str | None:

@@ -265,7 +265,7 @@ _LOGIN_PASSWORD = re.compile(
 WITHHELD_CREDENTIAL = "[credential withheld]"
 
 
-def scrub_credentials(text: str, *, userinfo: str = "") -> str:
+def scrub_credentials(text: str, *, userinfo: str = "", on_the_way_in: bool = False) -> str:
     """`text` with every credential this process holds, and every credential-shaped string —
     a token by its prefix, the value of an `Authorization` header (after a named scheme or none), a
     `Digest` response, a SigV4 signature (in a header or a presigned URL), and the value under a
@@ -277,29 +277,53 @@ def scrub_credentials(text: str, *, userinfo: str = "") -> str:
     URL, silently; the pull request body passes the marker, because its reader must be told
     something was withheld, and "absent" and "withheld" are different facts. Given a marker, a
     userinfo of exactly `git` (`ssh://git@github.com/…`, the user every forge's SSH remote names)
-    is left as written: it is never a credential, and the marker would claim one was there."""
+    is left as written: it is never a credential, and the marker would claim one was there.
+
+    `on_the_way_in` is for what a model is about to read: code, diffs and logs it has to work
+    from, so only what is a credential on sight is withheld, and every line stays where it was.
+    The shapes that go by a name (`token = …`), a URL's userinfo, and a key with no BEGIN or no
+    END line are left as written there: they match ordinary source (`token = next_token()`,
+    `https://{user}@…`)."""
     # A function, not a template: a template reads every backslash of `userinfo` as an escape or a
     # group (`re.sub("(a)", r"\1x\d", "a")` raises `bad escape \d`, Python 3.12), so the text
     # would depend on what the caller's marker happens to contain.
     if "PRIVATE KEY-----" in text:                  # the block shapes need their own marker
-        text = _PEM_BLOCK.sub(WITHHELD_CREDENTIAL, text)
-        text = _PEM_TAIL.sub(_key_tail_withheld, text)
-    text = _BASE64_LINES.sub(WITHHELD_CREDENTIAL + "\n", text)
-    text = _USERINFO.sub(lambda m: m.group(0) if userinfo and m.group(0)[len(m.group(1)):] == "git@"
-                         else m.group(1) + userinfo, text)
+        if on_the_way_in:
+            text = _PEM_BLOCK.sub(_whole_key_withheld_line_for_line, text)
+        else:
+            text = _PEM_BLOCK.sub(WITHHELD_CREDENTIAL, text)
+            text = _PEM_TAIL.sub(_key_tail_withheld, text)
+    if not on_the_way_in:
+        text = _BASE64_LINES.sub(WITHHELD_CREDENTIAL + "\n", text)
+        text = _USERINFO.sub(
+            lambda m: m.group(0) if userinfo and m.group(0)[len(m.group(1)):] == "git@"
+            else m.group(1) + userinfo, text)
     text = _AUTHORIZATION.sub(lambda m: (m.group(1) or m.group(2)) + WITHHELD_CREDENTIAL, text)
     text = _SCHEMELESS_AUTHORIZATION.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
     text = _SIGNED_PARAMETER.sub(lambda m: (m.group(1) or m.group(2)) + WITHHELD_CREDENTIAL, text)
     text = _PRESIGNED_SIGNATURE.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
     text = _SHARED_ACCESS_SIGNATURE.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
-    text = _SECRET_NAMED_VALUE.sub(_secret_named_value_withheld, text)
-    text = _SECRET_FLAG_VALUE.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
-    text = _LOGIN_PASSWORD.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
+    if not on_the_way_in:
+        text = _SECRET_NAMED_VALUE.sub(_secret_named_value_withheld, text)
+        text = _SECRET_FLAG_VALUE.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
+        text = _LOGIN_PASSWORD.sub(lambda m: m.group(1) + WITHHELD_CREDENTIAL, text)
     text = _CREDENTIAL_SHAPES.sub(WITHHELD_CREDENTIAL, text)
     for secret in _secrets_of_this_process():
         if secret in text:
             text = text.replace(secret, WITHHELD_CREDENTIAL)
     return text
+
+
+def _whole_key_withheld_line_for_line(m: re.Match) -> str:
+    """A key block that has its END line, as the marker followed by as many lines as it had, each
+    keeping a diff's `+`, `-` or blank. One with no END is left: it may be prose naming the line,
+    and everything after it would be lost."""
+    block = m.group(0)
+    if "-----END" not in block:
+        return block
+    rest = block.split("\n")[1:]
+    return "\n".join([WITHHELD_CREDENTIAL, *(line[:1] if line[:1] in ("+", "-", " ") else ""
+                                             for line in rest)])
 
 
 def _key_tail_withheld(m: re.Match) -> str:

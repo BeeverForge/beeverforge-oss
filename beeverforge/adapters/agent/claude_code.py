@@ -53,6 +53,7 @@ from beeverforge.adapters.agent.base import (
     PromptTooLarge,
     SessionLost,
     SessionTurn,
+    as_a_model_reads,
     handed_to_a_live_session,
     private_home,
     prompt_too_large_result,
@@ -1153,7 +1154,8 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         if from_outside:
             # a role that reads text a person, a card or a log wrote, and answers; never a builder
             prompt, system = harmless_for_the_cli(prompt), harmless_for_the_cli(system)
-        prompt = self._localised(prompt, phase)
+        prompt = as_a_model_reads(self._localised(prompt, phase))
+        system = as_a_model_reads(system)
         # OFF THE COMMAND LINE, ONCE, BEFORE THE LAP (#5). Every attempt runs the same prompt, so it
         # is staged here rather than per token: a prompt too large for an argv element cannot reach
         # the CLI as one, and a box with no channel refuses BY NAME instead of raising OSError.

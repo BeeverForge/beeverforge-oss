@@ -68,6 +68,7 @@ from beeverforge.adapters.agent.base import (
     REPAIR_INSTRUCTION,
     AgentContext,
     PromptTooLarge,
+    as_a_model_reads,
     failures_shown,
     prompt_too_large_result,
     prose_only,
@@ -328,7 +329,7 @@ class OpenCodeAdapter:
         model: str | None, read_only: bool = False, resume_session: str = "",
         phase: str = "execute", project: str = "",
     ) -> AgentRunResult:
-        prompt = self._localised(prompt, phase)
+        prompt = as_a_model_reads(self._localised(prompt, phase))
         # OFF THE COMMAND LINE (#5): stage the prompt so a corpus past the argv ceiling reaches the
         # CLI over stdin rather than raising `OSError: Argument list too long`, and a box that
         # cannot stage refuses BY NAME instead of crashing.
