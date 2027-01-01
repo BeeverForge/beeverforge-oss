@@ -63,9 +63,9 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `adapters/reviewer/claude_code.py::_TIMEOUT` | `1200` | one review pass | the pass is killed and says it never ran | `said` | — |
 | `orchestrator/a_persons_mend.py::NAMED` | `20` | commits a person made on the branch, in the brief | the older are counted | `said` | — |
 | `orchestrator/a_persons_mend.py::READ` | `500` | commits read to find them | the count says "+" | `said` | — |
-| `review/threads.py::MAX_CHARS` | `12000` | review comments one pass carries, and what a person asked for with the open review threads beside it | the rest wait for the next pass, which the text says; beside a request that leaves no room even to say so, the threads are not handed and the log says it (`BEEVERFORGE_REVIEW_THREADS_NOT_HANDED`) | `said` | — |
-| `review/threads.py::MAX_COMMENTS` | `30` | the same, as a count | as above | `said` | — |
-| `review/threads.py::MAX_ONE` | `3000` | one review comment | its end is cut, with a mark | `said` | — |
+| `review/threads.py::MAX_CHARS` | within the prompt's budget (`12000` where no budget bounds the pass, and beside an adjust request) | review comments one pass carries, and what a person asked for with the open review threads beside it | the rest wait for the next pass, which the text says; beside a request that leaves no room even to say so, the threads are not handed and the log says it (`BEEVERFORGE_REVIEW_THREADS_NOT_HANDED`) | `said` | — |
+| `review/threads.py::MAX_COMMENTS` | within the prompt's budget (`30` where no budget bounds the pass) | the same, as a count | as above | `said` | — |
+| `review/threads.py::MAX_ONE` | within the prompt's budget (`3000` where no budget bounds the pass, and the least a comment is handed) | one review comment | its end is cut, with a mark | `said` | — |
 | `runtime/product_material.py::REQUIREMENT_INLINE_MAX` | `12000` | the requirement inside the brief | the brief names the file instead of quoting it | `said` | — |
 | `runtime/product_material.py::REVIEW_DOCUMENT_MAX` | `40000` | one cited document in a review (#1270) | its end is cut, and the prompt and the hold say so | `said` | `BEEVERFORGE_REVIEW_DOCUMENT_MAX` |
 | `runtime/product_material.py::REVIEW_DOCUMENTS_MAX` | `240000` | all cited documents in a review (#1270) | the rest are named as not shown | `said` | `BEEVERFORGE_REVIEW_DOCUMENTS_MAX` |

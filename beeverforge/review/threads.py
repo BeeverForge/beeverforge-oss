@@ -41,12 +41,14 @@ from beeverforge.adapters.forge.base import (
 )
 from beeverforge.contracts.forge_capabilities import can
 from beeverforge.contracts.review_threads import GivenThread, ThreadAnswer
+from beeverforge.util.room import chars_within, each_of, room_left, size
 
 log = logging.getLogger("beeverforge.review.threads")
 
-#: The most one pass carries. The words reach a remote box in an environment variable, and a text
-#: that does not fit there is a job that fails (#326); a pass also answers better on a dozen
-#: comments than on a hundred. What does not fit is counted and said.
+#: THE CEILINGS OF BEFORE. The prompt has ONE budget (ADR-0056, `BEEVERFORGE_PROMPT_BUDGET`), and
+#: the comments are handed whole while it has room, and cut with the mark only when it is reached.
+#: These stand where no budget bounds the pass (`off`) or it could not be read, and `MAX_CHARS` is
+#: still what the adjust pass's words may be beside a person's request (`beside(whole=...)`).
 MAX_CHARS = 12000
 MAX_COMMENTS = 30
 #: One comment's own ceiling, so a pasted log in a thread cannot crowd out every other comment.
@@ -71,18 +73,27 @@ def where(comment: ReviewComment) -> str:
 
 
 def brief_of(comments: list[ReviewComment]) -> Carried:
-    """The comments, in the order the forge listed them, up to what one pass carries."""
+    """The comments, in the order the forge listed them, up to what the prompt has room for.
+
+    WHOLE WHILE THE BUDGET HAS ROOM: a comment is cut (with the mark) and the rest left out (and
+    counted) only when the prompt budget is reached. Where no budget bounds the pass, the ceilings
+    of before stand (`MAX_ONE`, `MAX_CHARS`, `MAX_COMMENTS`)."""
     blocks: list[str] = []
     carried: list[ReviewComment] = []
     used = 0
+    room = room_left(size(_HEAD_ROOM), what="the review comments of a pass")
+    one = _one_ceiling([c.body.strip() for c in comments], room)
     for c in comments:
         block = (f"Comment {len(carried) + 1}, by {c.author} {where(c)}"
-                 + (f", in thread {c.thread}" if c.thread else "") + f":\n{_cut(c.body.strip())}\n")
-        if len(carried) >= MAX_COMMENTS or used + len(block) > MAX_CHARS:
+                 + (f", in thread {c.thread}" if c.thread else "")
+                 + f":\n{_cut(c.body.strip(), one)}\n")
+        over = (len(carried) >= MAX_COMMENTS or used + len(block) > MAX_CHARS if room is None
+                else used + size(block) + 1 > room)
+        if over:
             break
         blocks.append(block)
         carried.append(c)
-        used += len(block)
+        used += len(block) if room is None else size(block) + 1
     left_out = len(comments) - len(carried)
     head = (f"{len(carried)} review comment{'s' if len(carried) != 1 else ''} that people left "
             f"on this pull request and that still stand"
@@ -91,6 +102,25 @@ def brief_of(comments: list[ReviewComment]) -> Carried:
     cut = {c.thread for c in comments[len(carried):]}
     return Carried(words=head + "\n".join(blocks), carried=tuple(carried), left_out=left_out,
                    given=tuple(t for t in given_of(carried) if t.id not in cut))
+
+
+#: What the head line of a brief takes, counted out of the budget before the comments.
+_HEAD_ROOM = ("9999 review comments that people left on this pull request and that still stand "
+              "(9999 more were not carried by this pass):\n\n")
+
+
+#: What a comment takes around its words (who, where, the mark), counted out of its share.
+_AROUND = 240
+
+
+def _one_ceiling(bodies: list[str], room: int | None) -> Callable[[str], int]:
+    """How many characters of one comment may be handed. `MAX_ONE` where no budget bounds the pass;
+    otherwise the comment's fair share of the room, never below `MAX_ONE`: a long one is cut
+    only when the room is short, and it never pushes out the others."""
+    if room is None:
+        return lambda body: MAX_ONE
+    share = each_of(max(room - _AROUND * len(bodies), 0), [size(b) for b in bodies])
+    return lambda body: max(MAX_ONE, chars_within(body, share))
 
 
 #: The line the platform writes above the open threads. `carried_in` finds them by it, so each line
@@ -163,11 +193,12 @@ def carried_in(words: str) -> bool:
 
 
 def beside(words: str, forge_of: Callable[[], object], pr: str, *,
-           room: int = MAX_CHARS, whole: int | None = None) -> Carried:
+           room: int | None = None, whole: int | None = None) -> Carried:
     """`words`, and after them every review thread still open on `pr`, with its id, path, line and
     text (#1271). `forge_of` builds the forge; `room` is how many characters the threads may take.
-    `whole` is the most the result may be, with everything written around `words`: what does not
-    fit is left out and logged, so `words` are never pushed past what a harness shows.
+    `room` is, unless given, what the prompt budget leaves (`MAX_CHARS` where no budget bounds the
+    pass). `whole` is the most the result may be, with everything written around `words`: what
+    does not fit is left out and logged, so `words` are never pushed past what a harness shows.
 
     A READ THAT FAILED IS NOT "NO THREADS": the pass runs on the words it has, the log says why
     the threads are missing, and the agent is told they were not read.
@@ -197,6 +228,12 @@ def beside(words: str, forge_of: Callable[[], object], pr: str, *,
     for c in found:
         if c.thread:
             threads.setdefault(c.thread, []).append(c)
+    budget = room_left(size(words), what="the open review threads") if room is None else None
+    bounded = room is None and budget is not None
+    if room is None:
+        room = MAX_CHARS if budget is None else budget
+    one = _one_ceiling([c.body.strip() for cs in threads.values() for c in cs],
+                       room if bounded else None)
     blocks: dict[str, str] = {}
     between = 0
     if whole is not None:       # the heading, the closing note and the gaps count too
@@ -204,10 +241,11 @@ def beside(words: str, forge_of: Callable[[], object], pr: str, *,
         around = [words, OPEN_THREADS, _left_note(len(threads))]
         room = min(room, whole - len("\n\n".join(around)))
     for thread, comments in threads.items():
-        said = [f"{c.author}: {_cut(c.body.strip())}" for c in comments]
+        said = [f"{c.author}: {_cut(c.body.strip(), one)}" for c in comments]
         block = (f"Thread {thread}, {where(comments[0])}:\n"
                  + "\n".join(f"  {line}" for one in said for line in one.splitlines()))
-        if len(blocks) < MAX_COMMENTS and len(block) + between <= room:  # a long one hides no other
+        # a long one hides no other
+        if (bounded or len(blocks) < MAX_COMMENTS) and len(block) + between <= room:
             blocks[thread] = block
             room -= len(block) + between
     if not threads:
@@ -229,10 +267,11 @@ def _left_note(left: int) -> str:
     return f"{left} more are open and did not fit here."
 
 
-def _cut(body: str) -> str:
-    if len(body) <= MAX_ONE:
+def _cut(body: str, ceiling: Callable[[str], int]) -> str:
+    at = ceiling(body)
+    if len(body) <= at:
         return body
-    return body[:MAX_ONE] + " … (cut here: the rest of this comment is on the pull request)"
+    return body[:at] + " … (cut here: the rest of this comment is on the pull request)"
 
 
 def what_was_carried(carried: Carried, *, by: str, pass_number: int) -> str:
