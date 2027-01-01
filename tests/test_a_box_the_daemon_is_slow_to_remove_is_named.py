@@ -387,6 +387,21 @@ def test_a_daemon_that_never_says_the_id_is_refused_when_the_limit_passes(monkey
     assert not daemon.ran() and sum(waits) >= box_mod.REMOVE_PROGRESS_LIMIT
 
 
+def test_a_refusal_quotes_what_else_the_daemon_said_while_it_was_waited_for(monkeypatch, caplog):
+    daemon = _Going(_IN_PROGRESS, looks=None, slow=0,
+                    busy="Error response from daemon: unable to remove filesystem:\ndevice busy")
+    monkeypatch.setattr(box_mod, "_host", daemon)
+    now: list[float] = []
+
+    with pytest.raises(DaemonTimedOut) as refused:
+        box_mod.remove_the_box(NAME, sleep=now.append, clock=lambda: sum(now), at_start=False)
+
+    said = str(refused.value)
+    assert "unable to remove filesystem" in said and "\n" not in said, said
+    assert f"`docker rm -f {NAME}`" in said and "unable to remove filesystem" in caplog.text
+    assert caplog.text.count("the daemon last said") == 1, "said once, not at every look"
+
+
 def test_a_removal_the_daemon_gave_up_on_is_made_again_and_the_box_starts(monkeypatch):
     daemon = _Going(_IN_PROGRESS, looks=1, ends=(0, NAME))
     box, waits = _box(daemon, monkeypatch)

@@ -308,7 +308,7 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
     if state != "going":
         return rc, out
     deadline = clock() + REMOVE_PROGRESS_LIMIT
-    box = _id_of(cname)
+    box, last = _id_of(cname), ""
     while box is not None:
         sleep(REMOVE_PROGRESS_LOOK)
         if box:
@@ -316,8 +316,13 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
                 rc, out = _host(["docker", "rm", "-f", box])
             except subprocess.TimeoutExpired:
                 rc, out = 1, ""  # a daemon too busy to answer has not said that the box is gone
-            if rc == 0 or _removal_state(out) == "gone":
+            state = _removal_state(out)
+            if rc == 0 or state == "gone":
                 return 0, out
+            words = " ".join(_in_its_words(out).split()).rstrip(".")
+            if words and not state and words not in last:  # another refusal, said once
+                last = f"; the daemon last said: {words}"
+                log.warning("the Docker daemon did not remove the box %s%s", cname, last)
         else:
             box = _id_of(cname)
             if box is None:
@@ -325,7 +330,7 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
         if clock() >= deadline:
             raise DaemonTimedOut(
                 f"the Docker daemon did not finish removing the {'leftover ' * at_start}box "
-                f"{cname!r} within {REMOVE_PROGRESS_LIMIT:g} s, {then.format(name=cname)}.",
+                f"{cname!r} within {REMOVE_PROGRESS_LIMIT:g} s, {then.format(name=cname)}{last}.",
                 name=cname)
     return 0, out
 
@@ -1722,8 +1727,10 @@ class ContainerSandbox(SandboxAdapter):
 
     def cleanup(self, *, workspace: Workspace) -> None:
         """Remove the box and its clone. RAISES `DaemonTimedOut` when the daemon did not remove the
-        container, twice (#608), and only after the clone and the handles are gone too: the
-        caller reports the box left on the host, and nothing else of this job is kept for it."""
+        container, twice (#608), or still says the removal is in progress after
+        `REMOVE_PROGRESS_LIMIT` s of waiting here, and only after the clone and the handles are
+        gone too: the caller reports the box left on the host, and nothing else of this job is kept
+        for it."""
         name, self._container = self._container, None
         self.lent = ""  # the lender gives its directory back; this box mounts it no more
         try:
