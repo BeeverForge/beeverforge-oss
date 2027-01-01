@@ -17,8 +17,9 @@ from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 from beeverforge.product import action_sessions as sessions
 from beeverforge.product import shared
 from beeverforge.product.key import product_key
+from beeverforge.product.voice import tl_answer_said
 from beeverforge.roles import open_questions
-from tests.test_a_needs_action_is_a_conversation import ANA, module, world  # noqa: F401
+from tests.test_a_needs_action_is_a_conversation import ANA, _lines, module, world  # noqa: F401
 
 WORDING = "Each line is taxed at the rate the rates document gives its region."
 
@@ -66,6 +67,50 @@ def test_a_wording_past_the_bound_of_a_next_run_is_refused_and_nothing_is_writte
     assert sessions.is_open(world.project, thread)
 
 
+def test_a_wording_past_the_bound_is_refused_when_the_character_after_the_bound_is_a_space(
+        world, module):
+    """The registry's copy then ends in that space, and tidied it is exactly the bound."""
+    thread = _open(world, "a" * ADJUST_INSTRUCTION_CHARS + " and the rest of it.")
+
+    given = _say_yes(world, module, thread)
+
+    assert not given.ok
+    assert world.tracker.bodies == [] and module.calls == []
+    assert sessions.is_open(world.project, thread)
+
+
+@pytest.mark.parametrize("language, other", [("en", "pt-BR"), ("pt-BR", "en")])
+def test_the_refusal_of_a_longer_wording_is_said_in_the_projects_language(
+        world, module, language, other):
+    world.project.__dict__["language"] = language
+    thread = _open(world, _of_length(ADJUST_INSTRUCTION_CHARS + 1))
+
+    given = _say_yes(world, module, thread)
+
+    bound = str(ADJUST_INSTRUCTION_CHARS)
+    assert given.detail == tl_answer_said("proposal_too_long", language=language, limit=bound)
+    assert given.detail != tl_answer_said("proposal_too_long", language=other, limit=bound)
+
+
+def _shown_in(world, thread: str) -> str:
+    return json.dumps(_lines(world, thread), ensure_ascii=False, default=str)
+
+
+def test_a_wording_longer_than_the_conversation_shows_ends_in_a_mark(world):
+    wording = _of_length(1500)
+    shown = _shown_in(world, _open(world, wording))
+
+    assert wording not in shown
+    assert wording[:sessions.MAX_ANSWER * 2].rstrip() + "…" in shown
+
+
+def test_a_wording_the_conversation_shows_whole_carries_no_mark(world):
+    wording = _of_length(1000)
+    shown = _shown_in(world, _open(world, wording))
+
+    assert wording in shown and wording + "…" not in shown
+
+
 def test_the_registry_keeps_no_more_of_a_longer_wording_than_refuses_it(world):
     thread = _open(world, _of_length(3 * ADJUST_INSTRUCTION_CHARS))
 
@@ -98,4 +143,26 @@ def test_the_open_questions_of_the_person_asked_carry_the_proposed_wording(world
 
     [question] = open_questions._techlead(desk)
 
-    assert WORDING in question.asked
+    assert WORDING in question.line()
+
+
+def test_a_long_question_does_not_take_the_wording_from_what_the_role_is_told(world):
+    thread = sessions.open_session(
+        world.project, ticket=world.ticket, to_person=["Which rates? " + "It matters. " * 60],
+        group="gate", requester="mara", proposed=WORDING)
+    desk = SimpleNamespace(project=world.project, person=ANA, conversation=thread)
+
+    [question] = open_questions._techlead(desk)
+
+    assert WORDING in question.line()
+
+
+def test_a_longer_wording_is_told_to_the_role_as_a_beginning_and_said_to_be_one(world):
+    wording = _of_length(1500)
+    desk = SimpleNamespace(project=world.project, person=ANA, conversation=_open(world, wording))
+
+    [question] = open_questions._techlead(desk)
+
+    told = question.line()
+    assert wording not in told and wording[:open_questions.SHOWN].rstrip() + "…" in told
+    assert "begins" in told

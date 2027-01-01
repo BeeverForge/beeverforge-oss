@@ -66,6 +66,8 @@ class Open:
     at: str = ""
     #: whether this conversation is the one it was asked in
     here: bool = True
+    #: the answer that was proposed to them with the question
+    proposed: str = ""
 
     @property
     def id(self) -> str:
@@ -75,7 +77,18 @@ class Open:
     def line(self) -> str:
         asked = " ".join(self.asked.split())
         asked = asked if len(asked) <= SHOWN else asked[:SHOWN].rstrip() + "…"
-        return f"- {self.id}: “{asked}” {self.does}"
+        return f"- {self.id}: “{asked}”{self._proposal()} {self.does}"
+
+    def _proposal(self) -> str:
+        """The wording proposed to them, told after the question and cut apart from it, so that a
+        long question does not take it away. A longer one is told as a beginning, and said to be
+        one: nobody is to take it for the whole wording."""
+        said = " ".join(self.proposed.split())
+        if not said:
+            return ""
+        if len(said) <= SHOWN:
+            return f" (proposed to them: “{said}”)"
+        return f" (proposed to them, a longer wording that begins: “{said[:SHOWN].rstrip()}…”)"
 
 
 @dataclass(frozen=True)
@@ -232,8 +245,7 @@ def _asked_by_the_techlead(desk: Desk) -> Iterable[Open]:
         since = card_changes.since(desk.project, card, asked_at) if card else ""
         yield Open(
             kind="question", about=(item.key, str(about.get("question") or "")), words=True,
-            asked=f"{on}: {action_sessions.as_asked(about)}"
-                  + (f" (proposed to them: “{proposed}”)" if proposed else ""),
+            asked=f"{on}: {action_sessions.as_asked(about)}", proposed=proposed,
             does=(f"Their words go to the tech lead, onto {on}"
                   + (", and it goes back to work." if card and about.get("group") != "gate"
                      else ".") + (f" {since}" if since else "")), at=asked_at,

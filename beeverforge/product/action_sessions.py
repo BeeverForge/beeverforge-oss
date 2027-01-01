@@ -289,8 +289,11 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
     _record(project, item.key, "agent", _say("action.seed.po", language,
                                              who=requester or "you"), actor="po", offset=2)
     if about["proposed"]:
-        _record(project, item.key, "agent", _say("action.seed.proposed", language,
-                                                 proposed=about["proposed"][:MAX_ANSWER * 2]),
+        # a wording longer than the conversation shows ends in a mark: a yes writes all of it
+        shown = about["proposed"]
+        if len(shown) > MAX_ANSWER * 2:
+            shown = shown[:MAX_ANSWER * 2].rstrip() + "…"
+        _record(project, item.key, "agent", _say("action.seed.proposed", language, proposed=shown),
                 actor="po", offset=3)
     return item.key
 
@@ -1131,9 +1134,12 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
     text = " ".join(str(entry.get("text") or "").split())
     # A PLAIN YES TO THE PROPOSED CORRECTION GIVES THE PROPOSAL ITSELF (ready-before-the-lane): the
     # person agreed to the wording the conversation showed them, and that is what the card carries
-    proposal = " ".join(str(item.about.get("proposed") or "").split())
+    kept = str(item.about.get("proposed") or "")
+    proposal = " ".join(kept.split())
     if proposal and (not text or text == proposal or _a_plain_yes(text)):
-        if len(proposal) > ADJUST_INSTRUCTION_CHARS:
+        # MEASURED AS IT WAS KEPT: the registry keeps one character past the bound of a longer
+        # wording, and when that character is a space the tidied text is exactly the bound
+        if len(kept) > ADJUST_INSTRUCTION_CHARS:
             # refused, never cut: what the card carries is what the next run is handed. The
             # registry keeps one character past the bound of a longer one, so only the bound is said
             return Given(False, detail=tl_answer_said(
