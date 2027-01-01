@@ -9,6 +9,7 @@ the ones the code declares a job writes, so a new one without a column fails her
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 
 import pytest
@@ -62,6 +63,9 @@ class _GitHub:
         self.labels = set(labels)
         self.column = "TO-DO"
         self.refuses_moves = False
+        #: which label call is refused: "read", "removal" or neither
+        self.refuses_label = None
+        self.closed_as = None
 
     def __call__(self, argv, **kw):
         joined, code, out = " ".join(argv), 0, ""
@@ -79,6 +83,13 @@ class _GitHub:
                 self.column = next(a for a in argv if a.startswith("option=")).split("=", 1)[1]
                 out = json.dumps({"data": {"updateProjectV2ItemFieldValue": {
                     "projectV2Item": {"id": "ITEM7"}}}})
+        elif "/labels" in joined and self.refuses_label == "read":
+            code = 1
+        elif argv[1:3] == ["issue", "edit"] and (
+                self.refuses_label == "removal" and "--remove-label" in argv):
+            code = 1
+        elif argv[1:3] == ["issue", "close"]:
+            self.closed_as = argv[argv.index("--reason") + 1]
         elif "/labels" in joined:
             out = json.dumps([{"name": n} for n in sorted(self.labels)])
         elif argv[1:3] == ["issue", "view"] and "labels" in argv:
@@ -166,3 +177,18 @@ def test_closing_a_card_removes_the_label_an_earlier_refusal_left(monkeypatch):
 
     assert github.column == "Done"
     assert github.labels == {"bug"}
+
+
+@pytest.mark.parametrize("refused", ["read", "removal"])
+def test_a_refused_label_call_is_logged_and_the_move_and_the_close_stand(
+        monkeypatch, caplog, refused):
+    github = _GitHub("bug", "beeverforge:on_hold")
+    github.refuses_label = refused
+
+    assert _tracker(monkeypatch, github).set_state("7", JobState.DONE) is True
+
+    assert github.column == "Done"
+    assert github.closed_as == "completed"
+    assert github.labels == {"bug", "beeverforge:on_hold"}
+    assert any(r.levelno == logging.WARNING and "state label" in r.getMessage()
+               and "o/r#7" in r.getMessage() for r in caplog.records)
