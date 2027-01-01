@@ -280,29 +280,29 @@ _TIMES_OUT = None
 
 
 class _Going(_Daemon):
-    """The first `slow` tries of `docker rm -f` time out; the next is answered `answer`; the box is
-    gone after `looks` inspections (None: never), each of which fails with `busy` where it is
-    given, or does not finish within its bound where that is `_TIMES_OUT`."""
+    """The first `slow` tries of `docker rm -f` time out; the next is answered `answer`. Every later
+    one is a look: after `looks` of them (None: never) it is answered `ends`, and until then with
+    `busy` where it is given (`_TIMES_OUT`: it does not finish within its bound), else `answer`."""
 
     def __init__(self, answer: str, looks: int | None = 2, *, slow: int = 1,
-                 busy: str | None = "") -> None:
+                 busy: str | None = "",
+                 ends: tuple[int, str] = (1, f"Error: No such container: {NAME}")) -> None:
         super().__init__(leftover=True, slow=slow)
-        self.answer, self.looks, self.seen, self.busy = answer, looks, 0, busy
+        self.answer, self.looks, self.seen = answer, looks, 0
+        self.busy, self.ends = busy, ends
 
     def __call__(self, args, timeout=120, env=None):
-        if args[:3] == ["docker", "rm", "-f"] and self.rm_tries == self.slow:
+        if args[:3] == ["docker", "rm", "-f"] and self.rm_tries >= self.slow:
             self.calls.append(list(args))
             self.rm_tries += 1
-            return 1, self.answer
-        if args[:2] == ["docker", "inspect"] and self.rm_tries > self.slow:
-            self.calls.append(list(args))
+            if self.rm_tries == self.slow + 1:
+                return 1, self.answer
             self.seen += 1
-            gone = self.looks is not None and self.seen > self.looks
-            if gone:
-                return 1, "No such object"
+            if self.looks is not None and self.seen > self.looks:
+                return self.ends
             if self.busy is _TIMES_OUT:
                 raise subprocess.TimeoutExpired(args, timeout)
-            return (1, self.busy) if self.busy else (0, "cid\n")
+            return 1, self.busy or self.answer
         return super().__call__(args, timeout, env)
 
 
@@ -336,6 +336,16 @@ def test_a_removal_still_in_progress_is_waited_for_and_the_box_starts(monkeypatc
     assert daemon.seen == 3, daemon.seen
 
 
+def test_a_removal_the_daemon_gave_up_on_is_made_again_and_the_box_starts(monkeypatch):
+    daemon = _Going(_IN_PROGRESS, looks=1, ends=(0, NAME))
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    _start(box)
+
+    assert daemon.ran() and daemon.seen == 2, daemon.seen
+
+
 def test_a_removal_still_in_progress_when_the_limit_passes_refuses_without_docker_run(monkeypatch):
     daemon = _Going(_IN_PROGRESS, looks=None)
     box, waits = _box(daemon, monkeypatch)
@@ -350,14 +360,13 @@ def test_a_removal_still_in_progress_when_the_limit_passes_refuses_without_docke
     assert sum(waits) >= box_mod.REMOVE_PROGRESS_LIMIT
 
 
-def test_a_container_already_gone_at_the_second_removal_lets_the_box_start(monkeypatch):
+def test_a_container_already_gone_at_the_second_removal_is_a_removal_that_succeeded(monkeypatch):
     daemon = _Going(f"Error response from daemon: No such container: {NAME}")
     box, waits = _box(daemon, monkeypatch)
     _ticking(box, waits)
 
-    _start(box)
-
-    assert daemon.ran() and daemon.seen == 0
+    assert box.remove_a_leftover("beeverforge/12") is True
+    assert daemon.rm_tries == 2 and daemon.seen == 0, (daemon.rm_tries, daemon.seen)
 
 
 @pytest.mark.parametrize("looks", [2, None], ids=["it-goes", "it-stays"])

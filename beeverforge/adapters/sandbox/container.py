@@ -236,8 +236,8 @@ REMOVE_RETRY_WAIT = 10.0
 
 
 #: How long `remove_the_box` waits for a removal the daemon says is "already in progress" (ten
-#: minutes), and how often it looks whether the container is gone. Seen on a busy host: the daemon
-#: needed over two minutes to remove the box of a card just built.
+#: minutes), and how often it asks for the removal again until the container is gone. Seen on a
+#: busy host: the daemon needed over two minutes to remove the box of a card just built.
 REMOVE_PROGRESS_LIMIT = 600.0
 REMOVE_PROGRESS_LOOK = 10.0
 
@@ -260,8 +260,9 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
     finish the second time either.
 
     A daemon that answers "removal ... is already in progress" is still removing the box: that is
-    not a failure, so the box is looked at every `REMOVE_PROGRESS_LOOK` s until it is gone, up to
-    `REMOVE_PROGRESS_LIMIT` s, then refused. "No such container" is a removal that succeeded.
+    not a failure, so the removal is asked for again every `REMOVE_PROGRESS_LOOK` s, which also
+    finishes one the daemon gave up on, until the box is gone, up to `REMOVE_PROGRESS_LIMIT` s, then
+    refused. "No such container" is a removal that succeeded.
 
     `sleep` and `clock` are the clocks the waits are read from, so a test waits on none. `at_start`
     says which removal this is: the leftover of an interrupted attempt, which keeps this job from
@@ -295,14 +296,10 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
     while True:
         sleep(REMOVE_PROGRESS_LOOK)
         try:
-            there, said = _host(["docker", "inspect", "--format", "{{.Id}}", cname])
-            # a daemon that cannot answer fails too, in words like "no such file" for its socket:
-            # only its "no such object" says the name is free
-            gone = there != 0 and any(
-                free in said.lower() for free in ("no such object", "no such container"))
+            rc, out = _host(argv)
         except subprocess.TimeoutExpired:
-            gone = False
-        if gone:
+            rc, out = 1, ""  # a daemon too busy to answer has not said that the box is gone
+        if rc == 0 or _removal_state(out) == "gone":
             return 0, out
         if clock() >= deadline:
             raise DaemonTimedOut(
