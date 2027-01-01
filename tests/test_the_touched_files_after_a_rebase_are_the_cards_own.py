@@ -11,8 +11,9 @@ Driven through the real `JobRunner` over real git, on the worktree box and on th
 from __future__ import annotations
 
 from beeverforge.adapters.sandbox.base import Workspace
-from beeverforge.contracts import RiskLevel
+from beeverforge.contracts import Manifest, RiskLevel
 from beeverforge.orchestrator import base_rules, check_base, merge_conflict
+from beeverforge.orchestrator.validation import applicable_validations, as_gate
 from tests import test_a_check_is_told_the_commit_its_branch_is_based_on as beds
 from tests import the_git_bed
 
@@ -41,6 +42,22 @@ def _two_components(world: beds.World, own_check: str = "") -> dict:
                                    "other": world.check("other")}},
         },
     }
+
+
+def test_the_checks_of_this_file_are_no_tools_of_this_machine(world):
+    """Resolved as the runner does: a check the stack adds and nobody named here fails HERE, on any
+    machine, and not as a job that held where the tool is missing."""
+    manifest = Manifest(**_two_components(world))
+
+    resolved = applicable_validations(["own", "other"], manifest)
+
+    ours = {"true", world.check("own"), world.check("other")}
+    assert {"lint", "type", "security", "test", "other"} <= set(resolved)
+    for component in manifest.components:
+        for role, gate in applicable_validations([component], manifest).items():
+            assert as_gate(gate).command in ours, (
+                f"the `{role}` check of `{component}` runs `{as_gate(gate).command}`, a tool of "
+                "whoever runs this suite: name it in NO_TOOL")
 
 
 def _ran(world: beds.World, name: str) -> int:
