@@ -72,17 +72,10 @@ def last_lines(text: str, most: int) -> str:
     return "\n".join([said, *lines[-shown:]])
 
 
-#: What ends a person's words, or the Tech Lead's, that did not fit a record: the reader is told it
-#: was cut. It names no place for the rest: an answer given on a card is whole on the card, one
-#: given in a conversation is whole there, and the Tech Lead's own is kept nowhere past its bound.
-CUT_MARK = " … [cut here: the text was longer]"
-
-
 def kept(text, limit: int) -> str:
-    """A text with its spaces folded, whole up to `limit`; past it, cut WITH `CUT_MARK` inside the
-    limit, so keeping what was kept already changes nothing (and a text the previous release cut
-    with no mark loads as it is). A space just before the cut goes: the next fold would take it."""
-    folded = " ".join(str(text or "").split())
-    if len(folded) <= limit:
-        return folded
-    return folded[:limit - len(CUT_MARK)].rstrip() + CUT_MARK
+    """A person's words, or the Tech Lead's, for a record of one line: the spaces folded, whole up
+    to `limit`, and past it cut by `line_within`, its mark inside the limit. Keeping what was kept
+    already changes nothing, and a text the previous release cut with no mark loads as it is. The
+    mark names no place for the rest: an answer given on a card is whole on the card, one given in
+    a conversation is whole there, and the Tech Lead's own is kept nowhere past its bound."""
+    return line_within(" ".join(str(text or "").split()), limit, "the text")

@@ -8,10 +8,17 @@ import pytest
 from beeverforge.product import action_sessions as sessions
 from beeverforge.product import shared
 from beeverforge.product import techlead_asks as asks
-from beeverforge.util.cut import CUT_MARK, kept
+from beeverforge.runtime.temporal import asks as the_asks
+from beeverforge.util.cut import kept
 
 WHOLE = "word " * 300  # 1,500 characters
 PAST = "x" * 9000
+
+
+def _marked(text: str, limit: int, of: int) -> bool:
+    """Cut inside `limit`, with the mark `util/cut.py` writes: how long it was, how much is left."""
+    return (len(text) <= limit and text.endswith("shown.]")
+            and f"was cut here: {of:,} characters in total, the first " in text)
 
 
 class World:
@@ -45,15 +52,14 @@ def test_a_tech_lead_question_and_answer_of_1500_characters_are_shown_whole():
 
 def test_a_tech_lead_question_and_answer_past_the_bound_end_with_a_mark():
     shown = _asked(World(), PAST, PAST)
-    assert len(shown["text"]) == asks.MAX_TEXT and shown["text"].endswith(CUT_MARK)
-    assert len(shown["said"]) == asks.MAX_TEXT and shown["said"].endswith(CUT_MARK)
+    assert _marked(shown["text"], asks.MAX_TEXT, 9000) and _marked(shown["said"], asks.MAX_TEXT, 9000)
 
 
 def test_the_tech_lead_says_its_answer_in_1200_characters_and_marks_the_cut():
     whole = asks._answer(True, "queued", "y" * asks.MAX_SAID)["said"]
     assert whole == "y" * asks.MAX_SAID
     cut = asks._answer(True, "queued", "y" * (asks.MAX_SAID + 1))["said"]
-    assert len(cut) == asks.MAX_SAID and cut.endswith(CUT_MARK)
+    assert _marked(cut, asks.MAX_SAID, asks.MAX_SAID + 1)
 
 
 def test_an_entry_the_previous_release_cut_is_loaded_and_shown_as_it_was():
@@ -97,7 +103,7 @@ def test_an_answer_of_1500_characters_on_a_needs_action_entry_is_kept_whole(entr
 def test_an_answer_past_the_bound_is_marked_and_settling_again_changes_nothing(entry):
     assert sessions._settle(None, entry, where="chat", by="ana", answer=PAST)
     once = _answer_of(entry)
-    assert len(once) == shared.MAX_ANSWER_ABOUT and once.endswith(CUT_MARK)
+    assert _marked(once, shared.MAX_ANSWER_ABOUT, 9000)
     assert sessions._settle(None, entry, where="chat", by="ana", answer=once)
     assert _answer_of(entry) == once
 
@@ -114,22 +120,56 @@ def test_a_text_cut_after_a_space_is_kept_again_as_it_is():
     """Ordinary prose, at every place a cut can fall in a word and after it."""
     for limit in range(100, 112):
         once = kept("word " * 300, limit)
-        assert len(once) <= limit and once.endswith(CUT_MARK)
+        assert _marked(once, limit, 1499)
         assert kept(once, limit) == once
 
 
-def _shown_to_the_person(monkeypatch, proposed: str) -> str:
+@pytest.fixture
+def proposing(monkeypatch):
+    """A conversation opened with a proposed correction through the real registry, and answered
+    through `give_answer`: what the person was shown, and what was written on the card."""
     said: list[str] = []
+    written: list[str] = []
     monkeypatch.setattr(sessions, "_product", lambda project: "acme-kept-proposal")
     monkeypatch.setattr(sessions, "_record",
                         lambda project, thread, role, text, **kw: said.append(text))
+    monkeypatch.setattr(the_asks, "apply_the_answer_on_the_card",
+                        lambda project, tracker, card, **kw: written.append(kw["answer"])
+                        or the_asks.Applied(recorded=True))
     project = SimpleNamespace(name="acme", language="en", product=None)
-    sessions.open_session(project, to_person=["Which rates?"], group="gate", requester="ana",
-                          requirement="7", proposed=proposed)
-    return said[-1]
+    module = SimpleNamespace(_tracker=lambda: None)
+
+    def go(answer: str, *, proposed: str = "", requirement: str = "7"):
+        thread = sessions.open_session(
+            project, ticket=SimpleNamespace(id="#21", title="Apply the rates", raw=""),
+            to_person=["Which rates?"], group="gate", requester="ana", requirement=requirement,
+            proposed=proposed)
+        shown = said[-1]
+        assert sessions.give_answer(project, module, {"thread": thread, "text": answer},
+                                    by="ana").ok
+        return shown, written[-1]
+
+    return go
 
 
-def test_a_correction_proposed_to_a_person_is_shown_whole_or_marked(monkeypatch):
-    assert WHOLE.strip() in _shown_to_the_person(monkeypatch, WHOLE)
-    shown = _shown_to_the_person(monkeypatch, PAST)
-    assert CUT_MARK in shown and "x" * (shared.MAX_ANSWER_ABOUT - len(CUT_MARK)) in shown
+@pytest.mark.parametrize("proposal", ["The rates are those of 2026.", WHOLE, PAST],
+                         ids=["short", "of-1500-characters", "of-9000-characters"])
+def test_a_plain_yes_writes_the_whole_correction_the_person_was_shown(proposing, proposal):
+    shown, written = proposing("Yes.", proposed=proposal)
+    assert proposal.strip() in shown, "the person agreed to something else than they were shown"
+    assert written == proposal.strip()
+
+
+def test_an_answer_in_the_person_s_own_words_is_written_and_not_the_correction(proposing):
+    assert proposing("No: use 2025.", proposed="Use 2026.")[1] == "No: use 2025."
+
+
+def test_a_conversation_with_no_correction_in_the_registry_takes_an_answer(proposing):
+    """As every conversation the previous release opened is."""
+    assert proposing("Yes.")[1] == "Yes."
+
+
+def test_the_registry_keeps_the_correction_for_the_roles_list_of_open_questions(proposing):
+    thread = shared.action_key("acme-kept-proposal", "card:21")
+    proposing("Yes.", proposed=WHOLE)
+    assert shared.get("acme-kept-proposal", thread).about["proposed"] == WHOLE.strip()
