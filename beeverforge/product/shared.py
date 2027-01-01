@@ -178,7 +178,7 @@ ABOUT_FIELDS = ("card", "cards", "requirement", "group", "kind", "question", "qu
                 "answer", "text_changed_at")
 MAX_ABOUT = 600
 #: The one field of `about` that is a person's own words, kept whole up to here (the answer on a
-#: Needs Action entry; `action_sessions.kept` marks a cut inside it, so the store never cuts one).
+#: Needs Action entry; `util.cut.kept` marks a cut inside it, so the store never cuts one).
 MAX_ANSWER_ABOUT = 4000
 KIND_ACTION = "action"
 

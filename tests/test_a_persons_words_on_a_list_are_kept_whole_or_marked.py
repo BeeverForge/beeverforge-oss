@@ -1,4 +1,4 @@
-"""A person's words on a list are kept whole, or cut WITH a mark (BOSS-116), through the real doors:
+"""A person's words on a list are kept whole, or cut WITH a mark, through the real doors:
 `open_request` / `close_request` / `requests` for the Tech Lead's list, `_settle` for a Needs
 Action answer."""
 import pytest
@@ -77,14 +77,14 @@ def test_closing_a_request_twice_leaves_the_same_list():
 
 @pytest.fixture
 def entry(monkeypatch):
-    monkeypatch.setattr(sessions, "_product", lambda project: "acme-boss116")
-    item, _ = shared.ensure_action("acme-boss116", "action:card-7", name="Card 7", by="ana",
+    monkeypatch.setattr(sessions, "_product", lambda project: "acme-kept-words")
+    item, _ = shared.ensure_action("acme-kept-words", "action:card-7", name="Card 7", by="ana",
                                    about={"card": "7", "group": "now"})
     return item
 
 
 def _answer_of(entry) -> str:
-    return shared.get("acme-boss116", entry.key).about.get("answer", "")
+    return shared.get("acme-kept-words", entry.key).about.get("answer", "")
 
 
 def test_an_answer_of_1500_characters_on_a_needs_action_entry_is_kept_whole(entry):
@@ -95,14 +95,14 @@ def test_an_answer_of_1500_characters_on_a_needs_action_entry_is_kept_whole(entr
 def test_an_answer_past_the_bound_is_marked_and_settling_again_changes_nothing(entry):
     assert sessions._settle(None, entry, where="chat", by="ana", answer=PAST)
     once = _answer_of(entry)
-    assert len(once) == sessions.MAX_ANSWER and once.endswith(CUT_MARK)
+    assert len(once) == shared.MAX_ANSWER_ABOUT and once.endswith(CUT_MARK)
     assert sessions._settle(None, entry, where="chat", by="ana", answer=once)
     assert _answer_of(entry) == once
 
 
 def test_an_answer_the_previous_release_cut_at_600_is_loaded_and_shown_as_it_was(entry):
     old = "y" * 600
-    shared.settle_action("acme-boss116", entry.key, answer=old)
+    shared.settle_action("acme-kept-words", entry.key, answer=old)
     assert _answer_of(entry) == old
     assert sessions._settle(None, entry, where="chat", by="ana", answer=old)
     assert _answer_of(entry) == old

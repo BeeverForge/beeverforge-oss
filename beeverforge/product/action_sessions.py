@@ -53,10 +53,9 @@ GROUPS = (NOW, SOON, GATE)
 #: The four kinds of block the product owner is asked about, said as the page words them.
 DECISION, YES_NO, DOCUMENT, NOT_READY = "decision", "yes-no", "document", "not-ready"
 KINDS = (DECISION, YES_NO, DOCUMENT, NOT_READY)
-#: How many lines a conversation shows as "the last line" (cut), and how much of an answer is kept
-#: in the registry.
+#: How much of a conversation's last line its list shows. How much of an answer the registry keeps
+#: is the registry's own bound (`shared.MAX_ANSWER_ABOUT`).
 MAX_LAST = 160
-MAX_ANSWER = shared.MAX_ANSWER_ABOUT
 
 #: HOW A QUESTION IS RECOGNISED, per language the product speaks (a recogniser, with its English
 #: beside it): one a yes or a no settles, and one that asks for material the builder cannot open.
@@ -277,7 +276,7 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
              # …the check may have read the text before; the Tech Lead asks after what it writes
              "text_changed_at": ("" if not card or trigger in ("techlead", AT_THE_MERGE)
                                  else _corrected_lately(project, card)),
-             "proposed": " ".join(str(proposed or "").split())[:MAX_ANSWER * 2]}
+             "proposed": " ".join(str(proposed or "").split())[:shared.MAX_ABOUT]}
     item, reopened = shared.ensure_action(product, key, name=title or subject,
                                           by=requester or "techlead", about=about, at=asked_at)
     bullets = "\n".join(f"- {q}" for q in questions)
@@ -503,7 +502,7 @@ def _settle(project, item: shared.Shared, *, where: str, by: str, answer: str) -
 
     done = shared.settle_action(
         _product(project), item.key, settled_at=datetime.now(UTC).isoformat(timespec="seconds"),
-        settled_by=by, settled_where=where, answer=kept(answer, MAX_ANSWER))
+        settled_by=by, settled_where=where, answer=kept(answer, shared.MAX_ANSWER_ABOUT))
     return done is not None
 
 
