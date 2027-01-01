@@ -397,8 +397,10 @@ argument of a command line carries less than the default budget: about 127,000 b
 the prompt travels that way (a harness that reads no staged prompt, a box that stages none or whose
 staging failed), what is cut first is the comments past their old ceilings, by as much as the
 argument needs, in every pass that carries them. It is measured on the whole prompt as it travels,
-the role prompt, the plan and the quoting included (`base.hand_over`). Only a prompt that is too
-large with its comments at those ceilings is refused, as it was. A harness adapter gets this by
+the role prompt, the plan and the quoting included (`base.hand_over`). The documents a long
+instruction left out stay out while it is cut, named like any other left out: one that came back
+would take the room the instruction gives up, against the order above. Only a prompt that is too
+large both so and with its comments at those ceilings is refused. A harness adapter gets this by
 composing its prompt with `util.room.elastic`, handing it over with `hand_over` and declaring
 `hands_over = True`; one that declares nothing is handed the comments at their old ceilings, as
 before (`base.as_it_can_deliver`, and `ticket_brief` with no `most`). The product

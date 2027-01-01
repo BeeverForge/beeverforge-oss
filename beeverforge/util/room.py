@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from functools import cache
 
 log = logging.getLogger(__name__)
 
@@ -69,12 +70,8 @@ def chars_within(text: str, room: int) -> int:
     return len(text.encode("utf-8")[:max(room, 0)].decode("utf-8", errors="ignore"))
 
 
-#: Bytes kept back from a second try for the marks of a cut, longer by a digit or by a line.
-_MARKS = 400
-
-#: How many times a prompt is said again, each time nearer, before its comments go back to the
-#: ceilings they had.
-_TRIES = 4
+#: How near the longest comments that can be delivered a search for them stops, in bytes.
+_NEAR = 256
 
 
 class Elastic(str):
@@ -83,29 +80,37 @@ class Elastic(str):
     (`adapters/agent/base.py::hand_over`). Still the text, for whoever only reads that."""
 
     #: the same text with at most so many bytes of comments past the ceilings they had before they
-    #: shared the budget; `at(0)` is the text of before
+    #: shared the budget, and nothing longer in their place; `at(0)` is the text of before, with
+    #: whatever a long comment had left out
     at: Callable[[int], str]
 
     def past(self) -> int:
-        """How many bytes of comments past those ceilings it holds."""
-        return max(size(self) - size(self.at(0)), 0)
+        """The least `at` needs to say this very text. NOT HOW MUCH LONGER IT IS THAN `at(0)`: a
+        long instruction leaves out documents that `at(0)` takes back in, so the two can be near
+        in length and the comment far past its ceiling."""
+        said = str(self)
+        if self.at(0) == said:
+            return 0
+        short, enough = 0, size(said)
+        while enough - short > 1:
+            most = (short + enough) // 2
+            short, enough = (short, most) if self.at(most) == said else (most, enough)
+        return enough
 
     def within(self, limit: int, cost: Callable[[str], int]) -> str:
         """The text with its comments as long as `cost` of the whole allows under `limit`, and the
         text of before when nothing longer does, whether or not that one fits."""
-        before = self.at(0)
-        text, past, least = str(self), self.past(), cost(before)
-        for _ in range(_TRIES):
-            costs = cost(text)
-            if costs <= limit:
-                return text
-            # what the words cost is not what they weigh (a quote is five bytes of a command
-            # line), so the next try is taken from what these ones cost, and measured again
-            past = past * max(limit - least, 0) // max(costs - least, 1) - _MARKS
-            if past <= 0:
-                return before
-            text = self.at(past)
-        return text if cost(text) <= limit else before
+        if cost(self) <= limit:
+            return str(self)
+        text, most, over = None, 0, size(self)
+        while over - most > _NEAR:
+            longer = (most + over) // 2
+            tried = self.at(longer)
+            if cost(tried) <= limit:
+                text, most = tried, longer
+            else:
+                over = longer
+        return self.at(0) if text is None else text
 
 
 def _elastic(text: str, at: Callable[[int], str]) -> Elastic:
@@ -125,11 +130,14 @@ def joined(render: Callable[..., str], *parts: str) -> str:
     if not any(isinstance(p, Elastic) for p in parts):
         return whole
 
+    last = max(n for n, part in enumerate(parts) if isinstance(part, Elastic))
+    past = cache(lambda n: parts[n].past())     # one per part, whatever the tries
+
     def at(most: int) -> str:
         given = []
-        for part in parts:
+        for n, part in enumerate(parts):
             if isinstance(part, Elastic):
-                share = min(most, part.past())
+                share = most if n == last else min(most, past(n))
                 most -= share
                 part = part.at(share)
             given.append(part)

@@ -25,7 +25,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from beeverforge.adapters.agent import base
+from beeverforge.adapters.agent import base, techlead
 from beeverforge.adapters.agent.base import AgentContext, CardComment, SessionTurn
 from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
 from beeverforge.adapters.agent.codex import CodexAdapter
@@ -141,6 +141,51 @@ def test_a_box_that_stages_nothing_runs_it_on_every_harness(name, adapter, harne
     staging = _Staging()
     PASSES[name](adapter(), sandbox=staging, workspace=WORKSPACE, context=_context(WORDS["plain"]))
     assert len(staging.staged) == 1 and room.size(staging.staged[0]) > 140_000
+
+
+@pytest.mark.parametrize("words", sorted(WORDS))
+@pytest.mark.parametrize("documents", [1, 3, 30])
+def test_an_instruction_that_left_documents_out_is_cut_only_as_far_as_the_argument_needs(
+        documents, words):
+    """90,000 bytes of documents fit once the comment is at its old ceiling, and took its room:
+    the comment comes before them (ADR-0056), on the command line too."""
+    box = _Box()
+    context = _context(WORDS[words]).model_copy(update={"documents": [
+        base.InlinedDocument(source="docs.guidelines", path=f"{n}.md", open_at=f"{n}.md",
+                             text="d" * (90_000 // documents), chars_on_disk=90_000 // documents)
+        for n in range(documents)]})
+
+    KimiAdapter().execute(sandbox=box, workspace=WORKSPACE, context=context)
+
+    command = _its_command(box, "kimi")
+    _past_its_old_ceiling(command)
+    assert "d" * 1_000 not in command
+
+
+@pytest.mark.parametrize("brief", [
+    base.ticket_brief, lambda c: base.ticket_brief(c, most=0),
+    lambda c: techlead._ticket_text(c, most=0)], ids=["says nothing", "at 0", "the sizer's"])
+def test_the_text_of_before_has_the_documents_a_long_instruction_leaves_out(brief):
+    context = _context(WORDS["plain"]).model_copy(update={"documents": [
+        base.InlinedDocument(source="docs.guidelines", path="0.md", open_at="0.md",
+                             text="d" * 90_000, chars_on_disk=90_000)]})
+
+    assert "d" * 1_000 not in base.ticket_brief(context, most=None)
+    assert "d" * 1_000 in brief(context)
+
+
+def test_what_an_elastic_text_holds_past_its_ceiling_is_the_comments_not_the_length():
+    """A comment of 90,000 bytes that left out a document of 89,000, which is back at 0."""
+    def said(most: int | None) -> str:
+        return "w" * min(90_000, 90_000 if most is None else 10 + most) + (
+            "d" * 89_000 if most == 0 else "")
+    prompt = room.elastic(said)
+    other = room.elastic(lambda most: "q" * (10 if most is None else min(most, 10)))
+
+    assert prompt.past() == 89_990
+    both = room.joined("{}\n{}".format, prompt, other)
+    assert both.at(89_990) == prompt + "\n" and both.at(89_995) == prompt + "\nqqqqq"
+    assert 50_000 - room._NEAR <= len(both.within(50_000, room.size)) <= 50_000
 
 
 def test_a_prompt_said_again_shorter_reports_the_documents_left_out_once(caplog):

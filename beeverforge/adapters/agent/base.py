@@ -1296,7 +1296,9 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
     instead, whole.
 
     `most` bounds the bytes the comments take past their old ceilings, for a prompt that the budget
-    allows and its way to the harness does not (`hand_over`)."""
+    allows and its way to the harness does not (`hand_over`). THE DOCUMENTS STAY THE ONES THE WHOLE
+    COMMENTS LEFT: one that came back into the room a cut comment gives up would have it cut again,
+    for a document that comes after it. At 0 the comments are as they were, and so are they."""
     nonce = nonce or _brief_nonce(context, failures)
 
     def size_of(context: AgentContext, inlined: list[InlinedDocument],
@@ -1308,8 +1310,10 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
         return _size(brief) + _size(context.plan)
 
     room = said_room(context, size_of)
-    if room is not None and most is not None:
-        room = min(room, _said_floor(context.said_since) + most)
+    shorter = room if room is None or most is None else min(
+        room, _said_floor(context.said_since) + most)
+    if most is not None and most <= 0:
+        room = shorter
     documents = context.documents
     budget = context.prompt_budget
     if budget is None:
@@ -1331,6 +1335,9 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
                 kept.discard(i)
                 continue
             used = trial
+    if room != shorter:
+        room = shorter
+        used = measure()
     spare = 0
     if budget is not None and room is not None and any(not c.instructs for c in context.said_since):
         spare = max(budget - used - _SAID_MARKS, 0)
