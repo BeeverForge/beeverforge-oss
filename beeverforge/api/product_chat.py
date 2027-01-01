@@ -14,7 +14,8 @@ open conversation however many tabs show it, from the conversation's own workflo
 (`ConversationWorkflow.watch`: every entry numbered, read after a cursor) — the one way out of
 ADR-0051 D13 — and handed to each subscriber this module lets read it. On (re)subscribing a page
 is handed the conversation's recent turns from the transcript, which is the record; a socket that
-dropped reconnects and catches up the same way.
+dropped reconnects and catches up the same way. After them come the messages the conversation has
+taken and no turn has begun on, which the transcript does not hold yet (`_still_waiting`).
 
 NOT AN EVENT BUS, for the reason `api/app.py::_Broadcast` gives: the producer is the worker, in
 another process, and what the two share is the durable engine. So this reads the engine on a
@@ -70,6 +71,9 @@ STAGED_TICK = AWAY_TICK
 #: …and while a turn is writing its answer: about every 150 ms, which is how often the page asked
 #: to be told the text so far (#1030).
 STREAM_TICK = 0.15
+#: The one bound on asking a conversation what waits in it, its reads together, before a history
+#: goes without: as long as one read of it is given (`door.watch`).
+WAITING_WITHIN = 2.0
 
 #: How many frames wait for one socket. A socket that falls this far behind is told to catch up
 #: from the transcript (`resync`) rather than handed a conversation with a hole in it.
@@ -520,17 +524,34 @@ class ProductChat:
         watch = self._watches.get((product, conversation))
         return watch.cursor if watch is not None and watch.primed.is_set() else None
 
-    async def said_since(self, product: str, conversation: str, cursor: int) -> list[dict]:
-        """What this conversation published after `cursor`; its reader's own place is not moved."""
+    async def said_since(self, product: str, conversation: str, cursor: int, *,
+                         open_only: bool = False) -> list[dict]:
+        """What this conversation published after `cursor`; its reader's own place is not moved.
+        `open_only` refuses to be told by a conversation that was closed."""
         from beeverforge.product import door, engine_words
 
         try:
             got = await door.watch(await self.engine(), door.workflow_id(product, conversation),
-                                   cursor)
+                                   cursor, open_only=open_only)
         except door.NotStarted:
             return []
         got = await asyncio.to_thread(engine_words.open_watched, got, product, conversation)
         return list(got["entries"])
+
+    async def where(self, product: str, conversation: str, message_id: str) -> str:
+        """Where one message stands, as its conversation says — "" when it did not say."""
+        from beeverforge.product import door
+
+        got = await door._where(await self.engine(), door.workflow_id(product, conversation),
+                                message_id, open_only=True)
+        return str((got or {}).get("state") or "")
+
+    async def working(self, product: str, conversation: str) -> set[str]:
+        """The ids of the turns still at work in this conversation."""
+        from beeverforge.product import door
+
+        return set(await door.working(await self.engine(),
+                                      door.workflow_id(product, conversation)))
 
     def poke(self, product: str, conversation: str) -> None:
         """Something was just sent into this conversation: read it now, not at the next tick."""
@@ -778,6 +799,115 @@ def _history(project, key: str, person: str, *, before: str = "") -> tuple[list[
             for t in turns], cursor
 
 
+async def _accepted(fan: ProductChat, product: str, key: str) -> tuple[list[dict], float]:
+    """What the conversation itself still holds of what was said in it and published — where a
+    message is from the moment it is taken until the transcript records it — and what is left of
+    `WAITING_WITHIN` for asking where each one stands. The engine keeps it, so it is the same for
+    every API process and after a restart of any.
+
+    NEVER COSTS THE HISTORY: an engine that does not answer leaves the recorded turns alone, and
+    the presence beside them says it is offline. A CLOSED conversation says nothing: it was
+    forgotten, and nothing in it will ever begin."""
+    started = time.monotonic()
+    try:
+        accepted = await asyncio.wait_for(
+            fan.said_since(product, key, 0, open_only=True), timeout=WAITING_WITHIN)
+    except Exception as exc:  # noqa: BLE001 — the recorded turns are still the history
+        log.info("what waits in %s could not be read (%s)", key, str(exc)[:160])
+        return [], 0.0
+    return accepted, max(0.0, WAITING_WITHIN - (time.monotonic() - started))
+
+
+def _begun(accepted: list[dict], turns: list[dict]) -> set[str]:
+    """The ids this read knows were begun: those the page of the transcript holds, and those a
+    published reply covers."""
+    begun = {t["in_reply_to"] if t["role"] == "agent" else t["id"] for t in turns} - {""}
+    for entry in accepted:
+        begun.update(entry.get("covers") or ())
+    return begun
+
+
+def _candidates(accepted: list[dict], turns: list[dict]) -> list[tuple[dict, bool]]:
+    """The messages taken for a turn that MAY not have begun, oldest first, each with whether a
+    later one of the same speaker is known to have. A line the room said to somebody else waits
+    for no turn. These are asked about (`_still_waiting`): what this read holds is a page, the
+    last replies and the last messages, and none of it says that a message still waits."""
+    begun = _begun(accepted, turns)
+    found, later = [], set()
+    for entry in reversed(accepted):
+        if entry.get("type") != "said" or entry.get("overheard"):
+            continue
+        speaker = str(entry.get("speaker") or "")
+        if entry.get("id") in begun:
+            later.add(speaker)
+        else:
+            found.append((entry, speaker in later))
+    return found[::-1]
+
+
+async def _still_waiting(fan: ProductChat, product: str, key: str,
+                         candidates: list[tuple[dict, bool]],
+                         within: float) -> tuple[list[dict], bool]:
+    """Which candidates wait, as the conversation says of each (`ConversationWorkflow.where`), and
+    whether one of them turned out to be answered, which the page of turns may have been read too
+    early to hold.
+
+    `queued` IS ALWAYS LISTED: no inference hides what the conversation says is in line. `running`
+    is, unless a later message of the same speaker is begun: one turn takes everything its
+    speaker has waiting and records it as one line under the last one's id. A turn past its bound
+    that is still at work (`working_for`) is listed too, whatever began after it: it is a turn of
+    its own, and turns past their bound take a free slot in no order. Anything else is not, and
+    neither is one whose place could not be read."""
+    if not candidates:
+        return [], False
+    deadline = time.monotonic() + within
+
+    async def _bounded(asked):
+        try:
+            return await asyncio.wait_for(asked, timeout=max(0.0, deadline - time.monotonic()))
+        except Exception as exc:  # noqa: BLE001 — what could not be read is not listed
+            log.info("where a message of %s stands could not be read (%s)", key, str(exc)[:160])
+            return None
+
+    stands = await asyncio.gather(*(
+        _bounded(fan.where(product, key, str(entry.get("id") or "")))
+        for entry, _later in candidates))
+    working = set()
+    if "answered" in stands:
+        # "answered" is also what `where` says of a turn handed off at its bound and not yet
+        # answered, which may still be waiting for a free slot
+        working = set(await _bounded(fan.working(product, key)) or ())
+    waiting, settled = [], False
+    for (entry, later), state in zip(candidates, stands, strict=True):
+        past_its_bound = state == "answered" and entry.get("id") in working
+        if state == "queued" or past_its_bound or (state == "running" and not later):
+            waiting.append(entry)
+        elif state in ("answered", "handed_off"):
+            settled = True
+    return waiting, settled
+
+
+def _as_waiting(project, key: str, person: str, entries: list[dict]) -> list[dict]:
+    """Messages that wait, as turns marked `waiting`."""
+    held = _held(project, key) if any(e.get("attachments") for e in entries) else set()
+    return [{"role": "person", "actor": str(e.get("speaker") or ""),
+             "text": str(e.get("text") or "").strip(), "ts": "", "id": str(e.get("id") or ""),
+             "in_reply_to": "", "mine": bool(e.get("speaker")) and e.get("speaker") == person,
+             "overheard": False, "took_s": None, "waiting": True,
+             **({"attachments": [_marked({k: f.get(k) for k in ("id", "name", "type", "size")},
+                                         held) for f in e["attachments"]]}
+                if e.get("attachments") else {})}
+            for e in entries]
+
+
+def _echoes(turns: list[dict]) -> list[tuple[str, str]]:
+    """What a live frame is compared with after a history (`ECHO_SECONDS`): the last recorded
+    turns, and every waiting message, which never takes a recorded one's place."""
+    recorded = [t for t in turns if not t.get("waiting")][-ECHO_TURNS:]
+    return [_echo_key(t["role"], t["id"] if t["role"] != "agent" else t["in_reply_to"], t["text"])
+            for t in recorded + [t for t in turns if t.get("waiting")]]
+
+
 def _asked_what_waits(project, key: str, person: str, turns) -> tuple[object, str]:
     """`(the turn of `turns` that asked about the proposal waiting for `person` here, its token)` —
     `(None, "")` when nothing waits or no turn of these recorded asking it.
@@ -955,11 +1085,23 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                                        "session": session_of(key), "audience": who}))
         await fan.subscribe(sub)
         try:
-            # THE CATCH-UP IS THE TRANSCRIPT, read once the subscription is live
+            # THE CATCH-UP IS THE TRANSCRIPT, read once the subscription is live — and what was
+            # taken and not begun: what the conversation holds, read before the transcript
+            # (`_accepted`), and where each of those that may wait stands (`_still_waiting`).
+            # Nothing is asked of an engine this socket was just told is offline
+            offline = (sub.presence or {}).get("state") == OFFLINE
+            accepted, left = ([], 0.0) if offline else await _accepted(fan, sub.product, key)
             turns, earlier = await asyncio.to_thread(_history, project, key, actor.id)
-            sub.echoes = [_echo_key(t["role"],
-                                    t["id"] if t["role"] != "agent" else t["in_reply_to"],
-                                    t["text"]) for t in turns[-ECHO_TURNS:]]
+            waiting, settled = await _still_waiting(fan, sub.product, key,
+                                                    _candidates(accepted, turns), left)
+            if settled:
+                # answered since the page was read, or long ago: read it again, so that a message
+                # is in the turns or waiting and never in neither
+                turns, earlier = await asyncio.to_thread(_history, project, key, actor.id)
+            recorded = _begun([], turns)
+            waiting = [e for e in waiting if e.get("id") not in recorded]
+            turns += await asyncio.to_thread(_as_waiting, project, key, actor.id, waiting)
+            sub.echoes = _echoes(turns)
             sub.echo_until = time.monotonic() + ECHO_SECONDS
             # …AND WHAT WAITS FOR THEIR ANSWER, from the store — the page replaces its own with it
             sub.staged = await asyncio.to_thread(staged_for, project, key, actor.id)

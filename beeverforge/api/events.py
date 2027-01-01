@@ -254,7 +254,9 @@ class Performed(EventData):
 
 class Turn(EventData):
     """One turn of a conversation, as the transcript keeps it. `id` and `in_reply_to` are `""` for
-    a turn recorded without them; `attachments` is there only when the turn carried files."""
+    a turn recorded without them; `attachments` is there only when the turn carried files. An entry
+    marked `waiting` is not in the transcript yet: a message that was taken and whose turn has not
+    begun."""
 
     role: str
     actor: str
@@ -279,6 +281,11 @@ class Turn(EventData):
     folds: list[Fold] | None = None
     #: The whole behind this answer's short text, one click away; there only when it has one.
     see_all: SeeAll | None = None
+    #: `true` on a message that was taken and whose turn has not begun; absent on a recorded turn.
+    #: Its `id` is the one its `said` frame carried, `ts` is `""`, and a long `text` is only its
+    #: beginning. Messages of one speaker answered in one turn are recorded as one line under the
+    #: last one's `id`, so the others' ids are not in a later history.
+    waiting: bool | None = None
     #: The token of the proposal that waits for this reader's answer, on the one turn that asked
     #: about it: the same as `staged.token`. There on no other turn, nor once it was answered,
     #: replaced or lapsed, nor when the turn did not record what it asked.
@@ -385,9 +392,10 @@ class SubscribedData(ConversationData):
 
 
 class HistoryData(ConversationData):
-    """The conversation's recent turns, handed on (re)subscribing. `staged` is what waits for the
-    person's answer, `null` when nothing does; `earlier` is the cursor of the page before them,
-    `""` when these are all of it."""
+    """The conversation's recent turns, handed on (re)subscribing, and after them the messages
+    taken and not begun, marked `waiting`. `staged` is what waits for the person's answer, `null`
+    when nothing does; `earlier` is the cursor of the page before them, `""` when these are all of
+    it."""
 
     turns: list[Turn]
     staged: Staged | None
