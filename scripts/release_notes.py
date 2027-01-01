@@ -548,14 +548,18 @@ def _put_back(path: Path) -> bool | None:
         return None
 
 
-def _foreign_numbers(added: list[Path], pull: PullRequest) -> list[str]:
+def _foreign_numbers(added: list[Path], removed: list[Path], pull: PullRequest) -> list[str]:
     """A sentence for each fragment this pull request ADDS that is named by a number which is
     neither an issue it closes nor its own: another pull request's, guessed.
 
     A BACKPORT IS NOT ASKED: its cherry-pick carries the fragment the original merged with
     (docs/RELEASING.md, "A fix on a release branch"). NOR IS A FRAGMENT PUT BACK as `main` held
     it: nobody guessed its number, and the revert of a version pull request puts back every one
-    the release removed (step 3 there)."""
+    the release removed (step 3 there). NOR IS A FRAGMENT RENAMED: one of the same number
+    (its type was wrong), or one named by a card's key, which the assembly asks to be renamed after
+    the pull request that merged it where the history does not name one. Each removed fragment
+    answers for one added."""
+    refs = [named["ref"] for named in map(_NAME.match, (path.name for path in removed)) if named]
     problems = []
     for path in added if pull.into_main else []:
         named = _NAME.match(path.name)
@@ -563,6 +567,10 @@ def _foreign_numbers(added: list[Path], pull: PullRequest) -> list[str]:
                 or int(named["ref"]) in (pull.number, *pull.closes):
             continue
         if back := _put_back(path):
+            continue
+        if renamed := (named["ref"] if named["ref"] in refs else
+                       next(filter(_KEY.match, refs), None)):
+            refs.remove(renamed)
             continue
         ref, kind, folder = named["ref"], named["type"], FRAGMENTS.as_posix()
         problems.append(f"{path.as_posix()}: #{ref} is neither this pull request (#{pull.number}) "
@@ -577,9 +585,9 @@ def _foreign_numbers(added: list[Path], pull: PullRequest) -> list[str]:
 
 
 def check(labels: list[str], changed: str, pull: PullRequest | None = None) -> int:
-    added = [Path(path) for status, _, path in (line.partition("\t")
-                                                for line in changed.splitlines())
-             if status[:1] == "A" and Path(path).parent == FRAGMENTS]
+    added, removed = (
+        [Path(path) for status, _, path in (line.partition("\t") for line in changed.splitlines())
+         if status[:1] == letter and Path(path).parent == FRAGMENTS] for letter in "AD")
 
     def pull_of(path: Path) -> tuple[int | None, str]:
         # NOT FROM THE HISTORY: a fragment this pull request adds is merged by no other, so a text
@@ -588,7 +596,7 @@ def check(labels: list[str], changed: str, pull: PullRequest | None = None) -> i
 
     fragments, problems = read_fragments(pull_of)
     if pull:
-        problems += _foreign_numbers(added, pull)
+        problems += _foreign_numbers(added, removed, pull)
 
     # ADDED OR EDITED, as `git diff --name-status --no-renames` spells them. A pull request that
     # only removes a fragment carries no line of its own.

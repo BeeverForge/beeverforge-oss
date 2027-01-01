@@ -1110,3 +1110,23 @@ def test_the_check_refuses_a_number_that_is_neither_an_issue_it_closes_nor_its_o
         assert f"changes/{name}" in done.stderr
         assert "changes/1800.fix.md" in done.stderr, "it does not say which name to use"
         assert "changes/<key>.fix.md" in done.stderr, done.stderr
+
+
+@pytest.mark.parametrize("was, now, passes", [
+    (["531.fix.md"], ["531.behaviour.md"], True),     # its type was wrong
+    (["ABC-14.fix.md"], ["531.fix.md"], True),        # the assembly could not number its key
+    (["ABC-14.fix.md", "532.fix.md"], ["531.fix.md", "532.behaviour.md"], True),   # both at once
+    (["532.fix.md"], ["531.fix.md"], False),          # another number, as good as a guess
+    (["ABC-14.fix.md"], ["531.fix.md", "532.fix.md"], False),   # one renamed, one guessed
+])
+def test_a_later_pull_request_may_rename_a_fragment_that_merged(tree, was, now, passes):
+    for name in now:
+        _fragment(tree, name, "A line.")
+    changed = [*(f"D\tchanges/{name}" for name in was), *(f"A\tchanges/{name}" for name in now)]
+
+    done = _run(tree, "check", "--event", str(_event(tree, 1800, "")),
+                stdin="\n".join(changed) + "\n")
+
+    assert (done.returncode == 0) is passes, done.stderr
+    if not passes:
+        assert f"changes/{now[-1]}" in done.stderr, done.stderr
