@@ -1,0 +1,280 @@
+"""A comment handed whole never costs the pass it is handed to, nor the prompt its budget (ADR-0056).
+
+THE DEFECT, TWICE. A prompt that travels as ONE ARGUMENT of a command line (a harness that reads no
+staged prompt, a box that stages none, a staging that failed) is refused past `ARGV_PROMPT_CEILING`,
+about 127,000 bytes QUOTED, under the 160,000 bytes of the prompt budget. Comments that had been cut
+at 3,000 characters took it there, so a pass that ran before was refused, and a remark of somebody
+who may not instruct the card was enough. And the product role's page kept back a guess of what
+stands around it, in characters, where the budget counts bytes.
+
+WHAT IS HELD HERE, through each adapter's real command and a whole turn of the role's session:
+- every pass that carries comments runs, whatever is in them, and they are still handed past their
+  old ceiling where the argument has room;
+- a prompt nothing can deliver is refused by name as it was;
+- what the product role is told at one message stays in the budget, whatever stands around the page.
+"""
+# ruff: noqa: F811 — `session` and `git_bed` are fixtures, imported by name
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from beeverforge.adapters.agent import base
+from beeverforge.adapters.agent.base import AgentContext, CardComment
+from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
+from beeverforge.adapters.agent.codex import CodexAdapter
+from beeverforge.adapters.agent.kimi import KimiAdapter
+from beeverforge.adapters.agent.opencode import OpenCodeAdapter
+from beeverforge.adapters.agent.techlead import HarnessTechLead
+from beeverforge.adapters.sandbox.base import Workspace
+from beeverforge.contracts import Ticket
+from beeverforge.contracts.ticket import REQUESTER
+from beeverforge.orchestrator import context as orchestrator_context
+from beeverforge.product import page
+from beeverforge.runtime import card_state
+from beeverforge.techlead import comments, conversation
+from beeverforge.util import room
+from tests.a_product_session import ADMIN, git_bed, session  # noqa: F401
+from tests.a_scripted_session import Scripted
+from tests.test_a_persons_comment_on_a_card_is_answered_on_the_card import SINCE, said
+from tests.test_a_question_on_a_card_is_answered_never_carried_out import _Recorded
+
+WORKSPACE = Workspace(path=Path("/nowhere"), branch="b", base_branch="main")
+
+
+class _Box:
+    """A box with no staging channel, which refuses what Linux would: one argument too long."""
+
+    def __init__(self) -> None:
+        self.commands: list[str] = []
+
+    def harness_path(self, name: str) -> str:
+        return f"/opt/{name}"
+
+    def run(self, *, workspace, command: str, timeout: int, on_output=None) -> tuple[int, str]:
+        assert len(command.encode()) < base.MAX_ARG_STRLEN, "OSError: Argument list too long"
+        self.commands.append(command)
+        return 0, '{"role": "assistant", "content": "It waits for you."}'
+
+
+class _Staging(_Box):
+    """A box that stages its input, and keeps what it was handed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.staged: list[str] = []
+
+    def stage_input(self, *, workspace, text: str) -> str | None:
+        self.staged.append(text)
+        return "/tmp/prompt.txt"
+
+
+class _FullDisk(_Box):
+    """A box whose staging fails, as one on a full disk."""
+
+    def stage_input(self, *, workspace, text: str) -> str | None:
+        return None
+
+
+WORDS = {"plain": "w" * 400_000, "quotes": "it's 'so' " * 40_000}
+
+
+def _context(text: str, *, standing: str = REQUESTER, plan: str = "p" * 20_000) -> AgentContext:
+    return AgentContext(
+        ticket=Ticket(id="#7", title="add health check", objective="expose /health", repo="o/r"),
+        said_since=[CardComment(author="ana", at="2027-01-01T10:00", text=text,
+                                standing=standing)],
+        plan=plan, prompt_budget=orchestrator_context.DEFAULT_PROMPT_BUDGET)
+
+
+def _its_command(box: _Box, harness: str) -> str:
+    """The command that carried the prompt: the one run of the harness, and not a refusal."""
+    carried = [c for c in box.commands if f"/opt/{harness}" in c]
+    assert carried, "the prompt was refused"
+    return carried[0]
+
+
+def _past_its_old_ceiling(command: str) -> None:
+    assert "[… cut: kept " in command, "a cut comment says so"
+    kept = int(command.split("[… cut: kept ")[1].split(" of ")[0].replace(",", ""))
+    assert kept > base.SAID_ONE_MAX_CHARS, kept
+    assert len(command) > base.ARGV_PROMPT_CEILING - 5_000, "the room there is, is used"
+
+
+PASSES = {
+    "plan": lambda agent, **kw: agent.plan(**kw),
+    "execute": lambda agent, **kw: agent.execute(**kw),
+    "repair": lambda agent, **kw: agent.repair(failure_log="E   assert 1 == 2\n" * 400, **kw),
+}
+
+
+@pytest.mark.parametrize("words", sorted(WORDS))
+@pytest.mark.parametrize("standing", [REQUESTER, ""], ids=["instruction", "remark"])
+@pytest.mark.parametrize("name", sorted(PASSES))
+def test_a_pass_on_the_command_line_runs_whatever_is_said_on_the_card(name, standing, words):
+    box = _Staging()      # the box stages; this harness cannot read what is staged
+    context = _context(WORDS[words], standing=standing)
+
+    PASSES[name](KimiAdapter(), sandbox=box, workspace=WORKSPACE, context=context)
+
+    _past_its_old_ceiling(_its_command(box, "kimi"))
+
+
+@pytest.mark.parametrize("box", [_Box, _FullDisk], ids=["no channel", "a staging that failed"])
+@pytest.mark.parametrize("adapter, harness", [
+    (ClaudeCodeAdapter, "claude"), (CodexAdapter, "codex"), (OpenCodeAdapter, "opencode")])
+@pytest.mark.parametrize("name", sorted(PASSES))
+def test_a_box_that_stages_nothing_runs_it_on_every_harness(name, adapter, harness, box):
+    box = box()
+
+    PASSES[name](adapter(), sandbox=box, workspace=WORKSPACE, context=_context(WORDS["plain"]))
+
+    _past_its_old_ceiling(_its_command(box, harness))
+    # and only there: a box that stages is handed all the budget has room for, once
+    staging = _Staging()
+    PASSES[name](adapter(), sandbox=staging, workspace=WORKSPACE, context=_context(WORDS["plain"]))
+    assert len(staging.staged) == 1 and room.size(staging.staged[0]) > 140_000
+
+
+def test_the_recovery_pass_runs_too():
+    box = _Box()
+
+    ClaudeCodeAdapter().recover(sandbox=box, workspace=WORKSPACE, brief="it stopped",
+                                context=_context(WORDS["plain"]))
+
+    _past_its_old_ceiling(_its_command(box, "claude"))
+
+
+@pytest.mark.parametrize("lead, harness, box", [
+    (HarnessTechLead(KimiAdapter()), "kimi", _Staging), (ClaudeCodeAdapter(), "claude", _Box)])
+def test_the_sizer_runs_whatever_is_said_on_the_card(lead, harness, box):
+    box = box()
+
+    lead.size(sandbox=box, workspace=WORKSPACE, context=_context(WORDS["plain"]))
+
+    _past_its_old_ceiling(_its_command(box, harness))
+
+
+def test_a_prompt_too_large_without_its_comments_is_refused_by_name_and_not_for_the_comment():
+    """The size it names is the prompt's with the comment at its old ceiling: what is left to
+    shrink is the plan, not what somebody said."""
+    box = _Box()
+
+    res = CodexAdapter().execute(sandbox=box, workspace=WORKSPACE,
+                                 context=_context(WORDS["plain"], plan="p" * 130_000))
+
+    assert not res.ok and not box.commands
+    assert "cannot be handed over off the command line" in res.summary
+    size = int(res.summary.split(" is ")[1].split(" bytes")[0].replace(",", ""))
+    assert 130_000 < size < 155_000, size
+
+
+# ── the Tech Lead ───────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def lead(monkeypatch, tmp_path):
+    """The real `conversation.answer` on a harness that reads no staged prompt: the box it ran in,
+    over the job rows given. The repository could not be cloned, so the comments of the parked
+    cards are in the prompt and not in files beside it."""
+    def over(rows: list[dict]) -> _Box:
+        box = _Staging()
+        monkeypatch.setattr("beeverforge.adapters.agent.build_techlead",
+                            lambda project: HarnessTechLead(KimiAdapter()))
+        monkeypatch.setattr("beeverforge.adapters.sandbox.registry.judging_worktree",
+                            lambda project, root: box)
+        monkeypatch.setattr(conversation, "jobs_read", lambda project: rows)
+        monkeypatch.setattr(conversation, "jobs_about", lambda project, jobs, card: jobs)
+        monkeypatch.setattr(conversation, "clone_repo", lambda project: (tmp_path, False))
+        monkeypatch.setattr(conversation.scratch, "discard", lambda path: None)
+        return box
+    return over
+
+
+_PROJECT = SimpleNamespace(name="acme", language="en")
+
+
+@pytest.mark.parametrize("words", sorted(WORDS))
+def test_the_tech_lead_answers_about_a_card_with_a_very_long_comment(lead, words):
+    from beeverforge.adapters.tracker.base import TicketComment
+
+    box = lead([{"issue": "7", "state": "failed", "title": "t", "comments": [
+        TicketComment(author="ana", body=WORDS[words], created_at="2027-01-01T10:00")]}])
+
+    conversation.answer(_PROJECT, "why?", whole=True)
+
+    command = _its_command(box, "kimi")
+    assert "comment truncated" in command and len(command) > 30_000
+
+
+@pytest.mark.parametrize("words", sorted(WORDS))
+def test_the_tech_lead_replies_to_a_very_long_comment(lead, words):
+    box = lead([])
+    live = comments.live_world(_PROJECT, None, whole=True)
+    world = replace(_Recorded(card_state.NOT_STARTED, held=False).world(), reply=live.reply,
+                    around=live.around)
+    [one] = comments.people_said("12", [said("po-admin-12", WORDS[words])], answered=set(),
+                                 since=SINCE)
+
+    comments.reply_to(_PROJECT, world, one, whole=True)
+
+    command = _its_command(box, "kimi")
+    assert "this comment was cut here" in command and len(command) > 30_000
+    assert "only the beginning of the comment" in command
+
+
+# ── the product role ────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def told(session, monkeypatch):
+    """What the product role is told at the first message of a conversation, written from a card
+    whose four comments are very long, by everything that is real but the model: `around` is what
+    was said in the conversation before it."""
+    import beeverforge.adapters.tracker.registry as registry
+    from beeverforge.product import engine
+    from beeverforge.roles import recollection
+    from beeverforge.roles import session as roles_session
+
+    class _Card:
+        def get_ticket(self, ref):
+            return SimpleNamespace(title="Export", state="open", labels=[])
+
+        def comments(self, ref):
+            return [SimpleNamespace(author="ana", body="z" * 90_000) for _ in range(4)]
+
+    def over(around: str) -> tuple[str, int]:
+        harness = Scripted("All is well.")
+        monkeypatch.setattr("beeverforge.adapters.agent.build_product", lambda project: harness)
+        monkeypatch.setattr(roles_session, "_said_before", lambda ex, arrival_ts: around)
+        blocks = recollection.Remembered(
+            product_block="What the product remembers\n- " + "é" * 1_500,
+            held_block="Held in confidence\n- " + "é" * 1_000)
+        monkeypatch.setattr(recollection, "of_a_message", lambda project, **kw: blocks)
+        real = page._the_card
+        with monkeypatch.context() as m:
+            def the_card(*given, **named):
+                with monkeypatch.context() as inner:
+                    inner.setattr(registry, "build_tracker", lambda project, token=None: _Card())
+                    return real(*given, **named)
+
+            m.setattr(page, "_the_card", the_card)
+            engine.turn(session.project, engine.Message(
+                id="m1", project="acme", speaker=ADMIN, conversation=f"person:{ADMIN}",
+                text="why did this stop?", context={"page": "card", "card": "7"}))
+        [run] = harness.runs
+        assert "é" * 1_500 in run.message and around in run.message
+        return run.message, room.size(run.message) + run.instructions.stat().st_size
+    return over
+
+
+@pytest.mark.parametrize("before", ["said before", "и" * 24_000], ids=["little", "much"])
+def test_all_a_session_is_told_as_it_opens_stays_in_the_budget_and_uses_it(told, before):
+    """24,000 characters of a conversation in Cyrillic are 48,000 bytes: the page kept back
+    24,000 for them, and nothing for what the session remembers."""
+    message, whole = told(before)
+
+    budget = orchestrator_context.DEFAULT_PROMPT_BUDGET
+    assert budget - 2_000 < whole <= budget, whole
+    assert message.count("more characters left out") == 4
