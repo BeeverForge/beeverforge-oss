@@ -33,6 +33,9 @@ HEARD_CHARS = 4000
 #: The most bytes of text whose sealed form is within it: the prefix, then base64 of the text and
 #: of what sealing adds to it.
 HEAD_BYTES = (HEARD_CHARS - len(sealed.PREFIX)) // 4 * 3 - sealed.OVERHEAD
+#: What follows a display copy that was cut, put there by whoever opens it (the engine holds no
+#: readable text): it says the message goes on, and where the whole is read.
+CUT_MARK = "\n\n[… the message goes on; the whole of it is in the conversation's transcript]"
 _JOIN, _PART = "\n\n", "."
 _TOKEN = r"bf1:[A-Za-z0-9+/]+={0,2}"
 _PARTS = re.compile(rf"{_TOKEN}(?:\.{_TOKEN})*")
@@ -162,6 +165,8 @@ def open_watched(got: dict, product: str, conversation: str) -> dict:
             continue
         try:
             said = {**entry, "text": open_cut_text(opener, str(entry.get("text") or ""))}
+            if entry.get("cut"):
+                said["text"] += CUT_MARK
             if entry.get("attachments"):
                 said["attachments"] = open_attachments(opener, entry["attachments"])
         except sealed.Unopenable:
