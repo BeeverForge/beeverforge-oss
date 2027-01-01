@@ -140,9 +140,9 @@ def _pool_in(settings: Mapping[str, str]) -> tuple[list[dict], str]:
 _REPAIR = {
     "pool": (f"fix {POOL}: a JSON array with one {{\"id\": \"…\", \"token\": \"…\"}} per token "
              "(remove it to run on a single token instead)"),
-    "none": ("run `claude setup-token` and put the result in CLAUDE_CODE_OAUTH_TOKEN (or "
-             "ANTHROPIC_API_KEY if you bill per token; docs/ONBOARDING.md §1 says which one suits "
-             "which deployment)"),
+    "none": ("set ANTHROPIC_API_KEY (an API key your organisation owns, where several people use "
+             "the deployment) or CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`, to try it "
+             "alone); docs/ONBOARDING.md §1 says which one suits which deployment"),
 }
 
 

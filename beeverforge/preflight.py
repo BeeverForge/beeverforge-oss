@@ -411,8 +411,9 @@ def _agent_credential(p: Probes) -> Finding:
     return _fail(
         "agent_credential", f"no agent credential is visible to this deployment ({detail})",
         (repair[0] if repair else
-         "run `claude setup-token` and put the result in CLAUDE_CODE_OAUTH_TOKEN in .env.compose "
-         "(or ANTHROPIC_API_KEY if you bill per token)")
+         "set ANTHROPIC_API_KEY (an API key your organisation owns, where several people use the "
+         "deployment) or CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`, to try it alone) in "
+         ".env.compose")
         + ". The stack starts without it and no ticket can run — this is the one credential that "
           "cannot be postponed", on=LOCAL)
 

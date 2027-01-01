@@ -175,3 +175,41 @@ def test_a_product_that_started_before_its_code_gets_no_such_line():
     report = doctor.diagnose(a_fully_pinned_probe_set(before_its_code=("shop", "no code yet")))
 
     assert "repo_path" not in {f.check for f in report.findings}
+
+
+def test_the_manifest_line_defers_to_a_repository_that_is_gone(shop):
+    """One cause, one remedy: a manifest is not proposed for a repository that is not there."""
+    report = _report(Project(name="shop", repo_path=str(_gone(shop))))
+    line = next(f for f in report.findings if f.check == "manifest")
+
+    assert not line.ok and line.awaiting == "repo_path"
+    assert "repo_path" in line.remedy
+    assert "onboard" not in line.message + line.remedy + line.next_step
+    assert "env apply" not in line.message + line.remedy
+    assert doctor.verdict(report, "shop").kind != "expected"
+
+
+def test_a_repository_that_is_there_without_a_manifest_still_says_how_to_write_one(git_bed,
+                                                                                   tmp_path):
+    empty = the_git_bed.a_repository_with_files(git_bed, tmp_path / "empty", {"a.txt": "a\n"})
+    report = _report(Project(name="shop", repo_path=str(empty)))
+    line = next(f for f in report.findings if f.check == "manifest")
+
+    assert not line.ok and not line.awaiting and "onboard" in line.remedy
+
+
+@pytest.mark.parametrize("kind", ["tmpfs", "ramfs"])
+def test_a_container_warns_about_a_repository_kept_in_memory(shop, tmp_path, kind):
+    project = Project(name="shop", repo_path=str(shop))
+    real = str(shop.resolve())
+    table = _mounts(tmp_path)
+    memory = f"60 30 0:60 / {real} rw,nosuid shared:1 - {kind} {kind} rw\n"
+    table.write_text(table.read_text() + memory)
+
+    assert doctor.repo_path_line(project, in_container=True, mounts=table).note
+
+    # the deepest mount answers: a volume mounted inside memory keeps the repository
+    above = f"60 30 0:60 / {Path(real).parent} rw shared:1 - {kind} {kind} rw\n"
+    volume = f"61 60 8:1 / {real} rw - ext4 /dev/sda1 rw\n"
+    table.write_text(_mounts(tmp_path).read_text() + above + volume)
+    assert not doctor.repo_path_line(project, in_container=True, mounts=table).note
