@@ -1087,11 +1087,8 @@ the floor `update`'s `project`, and the `product` an `ack` or a `refused` names,
 envelope carries); `id` and `at` are not on those frames. `product` is required for the kinds a product conversation emits (`subscribed`,
 `history`, `earlier`, `said`, `reply`, `reply_partial`, `status`, `staged`, `presence`, `resync`), is what an `ack` or a
 `refused` frame names when it names one, and is absent or `null` for every other.
-It is generated, never edited by hand:
-`tests/test_the_event_models_describe_every_frame_the_streams_send.py` fails when it is not what
-the models generate, and when a stream's code writes a kind, or a key in a socket's or the
-temporal stream's frame, in a dict that frame spreads, or in a turn or what waits, that the models
-do not name; `python -m beeverforge.api.events` writes it again.
+It is generated, never edited by hand: `tests/test_the_integration_contract_is_published.py` fails
+when it is not what the models generate, and `python -m beeverforge.api.events` writes it again.
 
 **`GET /api/v1/events` is the one typed, resumable stream (#529).** What the four streams push
 arrives there as one JSON frame of that envelope, sent as an unnamed server-sent event

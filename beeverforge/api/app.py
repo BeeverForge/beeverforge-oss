@@ -183,32 +183,6 @@ async def _the_engine_did_not_answer(request: Request, exc: EngineUnreachable) -
 # gate it belongs to.
 app.router.route_class = AboutItsProject.gated_by(lambda path: _gated(path))
 
-# ── SOMEBODY ELSE'S DASHBOARD ───────────────────────────────────────────────────────────────────
-#
-# CLOSED UNTIL A DEPLOYMENT SAYS OTHERWISE, and the default is the point. This API is now the way a
-# customer builds their own panel or wires the floor into something else (#144) — and without CORS
-# that is impossible: a browser on another origin cannot read a single one of these routes.
-#
-# But "allow everything" would mean any page a logged-in operator happens to visit can read their
-# whole factory using the cookie in their browser, so the safe default is no cross-origin at all
-# and an explicit list to open it. `BEEVERFORGE_PANEL_ORIGINS=https://ops.acme.com,https://…`.
-#
-# `*` IS REFUSED WITH CREDENTIALS ON PURPOSE — the spec forbids the combination, and a deployment
-# that asked for both would otherwise get a config that silently does not do what it reads like.
-_ORIGINS = [o.strip() for o in os.environ.get("BEEVERFORGE_PANEL_ORIGINS", "").split(",")
-            if o.strip()]
-if _ORIGINS:
-    from fastapi.middleware.cors import CORSMiddleware
-
-    if "*" in _ORIGINS:
-        logging.getLogger("beeverforge.panel").warning(
-            "BEEVERFORGE_PANEL_ORIGINS contains `*`, which browsers refuse alongside credentials "
-            "— naming the origins explicitly is the only form that works")
-    app.add_middleware(CORSMiddleware, allow_origins=_ORIGINS, allow_credentials=True,
-                       allow_methods=["GET", "POST"], allow_headers=["authorization",
-                                                                     "content-type"])
-
-
 @app.middleware("http")
 async def _panel_gate(request: Request, call_next):
     """Gate EVERY /api/* route on a credential the deployment configured — reads included.
@@ -248,6 +222,35 @@ async def _panel_gate(request: Request, call_next):
     request.state.confined_to = facts.get("projects")
     request.state.subject = facts.get("subject")
     return await call_next(request)
+
+
+# ── SOMEBODY ELSE'S DASHBOARD ───────────────────────────────────────────────────────────────────
+#
+# CLOSED UNTIL A DEPLOYMENT SAYS OTHERWISE, and the default is the point. This API is now the way a
+# customer builds their own panel or wires the floor into something else (#144) — and without CORS
+# that is impossible: a browser on another origin cannot read a single one of these routes.
+#
+# But "allow everything" would mean any page a logged-in operator happens to visit can read their
+# whole factory using the cookie in their browser, so the safe default is no cross-origin at all
+# and an explicit list to open it. `BEEVERFORGE_PANEL_ORIGINS=https://ops.acme.com,https://…`.
+#
+# ADDED AFTER THE GATE, so it wraps it: a refusal of the credential is answered by the gate itself,
+# and without these headers a page of an admitted origin cannot read it.
+#
+# `*` IS REFUSED WITH CREDENTIALS ON PURPOSE — the spec forbids the combination, and a deployment
+# that asked for both would otherwise get a config that silently does not do what it reads like.
+_ORIGINS = [o.strip() for o in os.environ.get("BEEVERFORGE_PANEL_ORIGINS", "").split(",")
+            if o.strip()]
+if _ORIGINS:
+    from fastapi.middleware.cors import CORSMiddleware
+
+    if "*" in _ORIGINS:
+        logging.getLogger("beeverforge.panel").warning(
+            "BEEVERFORGE_PANEL_ORIGINS contains `*`, which browsers refuse alongside credentials "
+            "— naming the origins explicitly is the only form that works")
+    app.add_middleware(CORSMiddleware, allow_origins=_ORIGINS, allow_credentials=True,
+                       allow_methods=["GET", "POST"], allow_headers=["authorization",
+                                                                     "content-type"])
 
 
 # ── A PREVIEW OF THE PRODUCT, ON HOSTS OF ITS OWN (ADR-0050 D7) ─────────────────────────────────
