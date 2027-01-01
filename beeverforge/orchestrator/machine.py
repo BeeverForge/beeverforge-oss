@@ -4502,6 +4502,9 @@ class JobRunner:
                 unchanged = rep if self._repaired_nothing(ws, before, rep, total_cost) else None
                 touched, validations, needs_workflow, compared = self._gates_on_a_repair(
                     ticket, ws, base, compared)
+            # THE LAST ALLOWED REPAIR ends the loop before it can be said there
+            if unchanged is not None and self._none_left_after(attempts, validations):
+                idle = _no_further_repair(self._last_words_of(unchanged))
 
             if needs_workflow:
                 return self._hand_over_the_workflow_change(
@@ -6387,6 +6390,8 @@ class JobRunner:
             unchanged = fix if self._repaired_nothing(ws, before, fix, spent) else None
             _, validations, _, compared = self._gates_on_a_repair(
                 ticket, ws, base, compared, dropped=False)
+        if unchanged is not None and self._none_left_after(attempts, validations):   # as in `run`
+            idle = _no_further_repair(self._last_words_of(unchanged))
         if _all_passed(validations):
             return validations, None, fixes, ()
         if compared and compared.settled:
@@ -7454,6 +7459,12 @@ class JobRunner:
         """How many repair passes red gates get: the project's number, or none for gates that were
         only stopped at their time (`_out_of_time`)."""
         return 0 if _out_of_time(validations) else self.manifest.repair_max_attempts
+
+    def _none_left_after(self, attempts: int, validations: list[ValidationResult]) -> bool:
+        """Whether `attempts` used up the project's repairs on gates that still fail on the change:
+        one that could not run, or only reached its time, says so itself."""
+        return (attempts >= self.manifest.repair_max_attempts and not _all_passed(validations)
+                and not _never_ran(validations) and not _out_of_time(validations))
 
     def _stop_of_the_gates(self, validations: list[ValidationResult], attempts: int,
                            reason: str) -> stops.Stop:

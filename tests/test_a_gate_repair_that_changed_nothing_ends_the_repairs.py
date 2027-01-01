@@ -14,6 +14,7 @@ leaves a line in a file outside the tree, and each pass of the builder is one ac
 """
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -134,6 +135,57 @@ def test_a_credential_in_the_builders_words_is_withheld_from_the_hold(repo: Path
 
     assert "I changed nothing, the token" in result.note
     assert token not in result.note and not any(token in c for c in service.tracker.comments)
+
+
+def test_a_value_of_the_gates_environment_with_no_shape_is_withheld_from_the_hold(
+        repo: Path, tmp_path: Path, monkeypatch):
+    """A name the box reads as a credential's and no scrub by shape or name does."""
+    plain = "plain-words-nobody-would-guess-4821"
+    monkeypatch.setenv("ORDERS_ADO_PAT", plain)
+    service = _Service(repo, tmp_path, _does(HANDLER),
+                       _does(summary=f"I changed nothing, {plain} is refused."))
+
+    result = service.runner.run("#1")
+
+    assert "I changed nothing, " in result.note and "is refused." in result.note
+    assert plain not in result.note and not any(plain in c for c in service.tracker.comments)
+
+
+def test_the_hold_quotes_what_the_builder_said_was_missing(repo: Path, tmp_path: Path):
+    needed = "the order of the columns, which no document gives"
+    block = json.dumps({"missing_material": {"needed": needed}})
+    service = _Service(repo, tmp_path, _does(HANDLER),
+                       _does(summary=f"I looked around first.\n\n```json\n{block}\n```"))
+
+    result = service.runner.run("#1")
+
+    assert needed in result.note
+    assert "I looked around first." not in result.note and "missing_material" not in result.note
+
+
+def test_the_hold_says_it_where_the_unchanged_repair_was_the_last_one_allowed(
+        repo: Path, tmp_path: Path):
+    service = _Service(repo, tmp_path, _does(HANDLER), repair_max_attempts=1)
+
+    result = service.runner.run("#1")
+
+    assert (service.builds(), service.agent.repairs) == (2, 1)
+    assert result.state is JobState.ON_HOLD
+    assert "changed nothing" in result.note and WHY in result.note
+
+
+def test_an_adjusts_hold_says_it_too_where_that_repair_was_the_last_one_allowed(
+        repo: Path, tmp_path: Path):
+    service = _Service(repo, tmp_path, _does(HANDLER, FIXED), _does(drop=FIXED),
+                       repair_max_attempts=1)
+    assert service.runner.run("#1").state is JobState.PR_OPEN
+    service.runs.unlink()
+
+    result = service.runner.repair_ci("#1", "drop the fixed file", pr_url=PR, human=True)
+
+    assert (service.builds(), service.agent.repairs) == (2, 2)
+    assert result.state is JobState.ON_HOLD
+    assert "changed nothing" in result.note and WHY in result.note
 
 
 def test_a_red_that_was_not_the_trees_passes_when_the_gates_run_again(
