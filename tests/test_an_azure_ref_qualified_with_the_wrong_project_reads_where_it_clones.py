@@ -115,7 +115,8 @@ def test_a_pull_request_of_a_ref_is_looked_up_and_opened_where_it_clones(asked, 
 # ---- the pipelines of a repository in another case (same sweep) --------------------------------
 
 class _Pipelines:
-    """One disabled YAML pipeline, its repository named as the server spells it."""
+    """One disabled YAML pipeline in the shape `build/definitions/{id}` answers, its repository
+    named as the server spells it. The repository's `id` is a GUID there, never its name."""
 
     def __init__(self, named: str):
         self.named = named
@@ -124,8 +125,9 @@ class _Pipelines:
         return [{"id": 7, "name": "ci", "queueStatus": "disabled"}]
 
     def call(self, method, path, **kw):
-        return {"configuration": {"path": "/azure-pipelines.yml"},
-                "repository": {"name": self.named}}
+        return {"process": {"yamlFilename": "/azure-pipelines.yml", "type": 2},
+                "repository": {"id": "3c1d7a52-0b1e-4a0e-9d55-6f1f0a7c2b11", "name": self.named,
+                               "type": "TfsGit"}}
 
 
 def _disabled(own: str, named: str, asked_for: str = "") -> list[str] | None:
@@ -144,6 +146,16 @@ def test_a_pipeline_of_the_own_repository_asked_for_in_another_case_is_its_own()
 
 def test_a_pipeline_of_another_repository_is_still_not_its_own():
     assert _disabled("api", "web") == []
+
+
+def test_a_classic_pipeline_has_no_file_to_name():
+    class _Classic(_Pipelines):
+        def call(self, method, path, **kw):
+            return {"process": {"phases": [], "type": 1}, "repository": {"name": self.named}}
+
+    f = _forge("api")
+    f._client = lambda: _Classic("api")
+    assert f.disabled_ci_paths() == []
 
 
 @pytest.mark.parametrize("ref", ["Desk/api", "Desk/API", "Owner/api", "/Desk/api/"])

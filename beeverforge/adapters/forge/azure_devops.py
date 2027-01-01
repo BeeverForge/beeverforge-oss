@@ -3030,8 +3030,9 @@ class AzureReposForge(ForgeAdapter):
         """YAML pipeline files this project reports as disabled or paused. None when unreadable.
 
         THE PATH IS THE POINT, not the definition. `infer` cites evidence as a repo-relative file,
-        so the answer has to come back in that vocabulary — `configuration.path` on a YAML
-        definition is exactly it. A CLASSIC (designer) pipeline has no file at all and is skipped:
+        so the answer has to come back in that vocabulary — `process.yamlFilename` on a YAML
+        definition is exactly it (`configuration.path` belongs to the `pipelines` route and never
+        arrives on this one). A CLASSIC (designer) pipeline has no file at all and is skipped:
         it cannot be the source of a command `infer` read off disk, so naming it here would
         demote nothing and confuse the report.
 
@@ -3055,8 +3056,8 @@ class AzureReposForge(ForgeAdapter):
             if not isinstance(row, dict):
                 continue
             status = str(row.get("queueStatus") or "enabled").strip().lower()
-            # The list route returns a summary; `configuration` arrives only on the full read, so
-            # ask for it once per DISABLED definition rather than for all of them.
+            # The list route returns a summary; `process` arrives only on the full read, so ask for
+            # it once per DISABLED definition rather than for all of them.
             if status not in self._DEAD_QUEUE:
                 if status != "enabled":
                     log.info("%s reports pipeline %r with queueStatus %r, which this adapter does "
@@ -3068,10 +3069,8 @@ class AzureReposForge(ForgeAdapter):
                 log.info("could not read pipeline %s of %s (%s)", row.get("id"), target,
                          str(exc)[:120])
                 continue
-            config = full.get("configuration") or {}
-            path = str(config.get("path") or "").strip().lstrip("/")
-            named = ((config.get("repository") or {}).get("id")
-                     or (full.get("repository") or {}).get("name") or "")
+            path = str((full.get("process") or {}).get("yamlFilename") or "").strip().lstrip("/")
+            named = (full.get("repository") or {}).get("name") or ""
             # Azure DevOps names ignore case, so a pipeline of `API` is this adapter's `api`
             # (found in #410's sweep, the comparison #399 fixed in `clone_url`).
             if path and (not named or str(named).casefold() == target.casefold()):
