@@ -276,7 +276,7 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
              # …the check may have read the text before; the Tech Lead asks after what it writes
              "text_changed_at": ("" if not card or trigger in ("techlead", AT_THE_MERGE)
                                  else _corrected_lately(project, card)),
-             "proposed": " ".join(str(proposed or "").split())[:shared.MAX_ABOUT]}
+             "proposed": kept(proposed, shared.MAX_ANSWER_ABOUT)}
     item, reopened = shared.ensure_action(product, key, name=title or subject,
                                           by=requester or "techlead", about=about, at=asked_at)
     bullets = "\n".join(f"- {q}" for q in questions)

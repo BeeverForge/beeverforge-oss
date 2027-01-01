@@ -1,12 +1,14 @@
 """A person's words on a list are kept whole, or cut WITH a mark, through the real doors:
 `open_request` / `close_request` / `requests` for the Tech Lead's list, `_settle` for a Needs
 Action answer."""
+from types import SimpleNamespace
+
 import pytest
 
 from beeverforge.product import action_sessions as sessions
 from beeverforge.product import shared
 from beeverforge.product import techlead_asks as asks
-from beeverforge.util.cut import CUT_MARK
+from beeverforge.util.cut import CUT_MARK, kept
 
 WHOLE = "word " * 300  # 1,500 characters
 PAST = "x" * 9000
@@ -106,3 +108,28 @@ def test_an_answer_the_previous_release_cut_at_600_is_loaded_and_shown_as_it_was
     assert _answer_of(entry) == old
     assert sessions._settle(None, entry, where="chat", by="ana", answer=old)
     assert _answer_of(entry) == old
+
+
+def test_a_text_cut_after_a_space_is_kept_again_as_it_is():
+    """Ordinary prose, at every place a cut can fall in a word and after it."""
+    for limit in range(100, 112):
+        once = kept("word " * 300, limit)
+        assert len(once) <= limit and once.endswith(CUT_MARK)
+        assert kept(once, limit) == once
+
+
+def _shown_to_the_person(monkeypatch, proposed: str) -> str:
+    said: list[str] = []
+    monkeypatch.setattr(sessions, "_product", lambda project: "acme-kept-proposal")
+    monkeypatch.setattr(sessions, "_record",
+                        lambda project, thread, role, text, **kw: said.append(text))
+    project = SimpleNamespace(name="acme", language="en", product=None)
+    sessions.open_session(project, to_person=["Which rates?"], group="gate", requester="ana",
+                          requirement="7", proposed=proposed)
+    return said[-1]
+
+
+def test_a_correction_proposed_to_a_person_is_shown_whole_or_marked(monkeypatch):
+    assert WHOLE.strip() in _shown_to_the_person(monkeypatch, WHOLE)
+    shown = _shown_to_the_person(monkeypatch, PAST)
+    assert CUT_MARK in shown and "x" * (shared.MAX_ANSWER_ABOUT - len(CUT_MARK)) in shown
