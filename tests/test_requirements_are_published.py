@@ -182,13 +182,15 @@ def test_the_first_round_publishes_every_requirement_and_an_unchanged_round_publ
     assert done.published == 4, done.said
     pub = world["sink"].given[0]
     assert (pub.project, pub.model, pub.unreadable) == (NAME, "requirements", False)
-    assert pub.meta == {"accepted": 1, "observed": 1}
+    source = str(world["bare"])  # a directory is its own address
+    assert pub.meta == {"accepted": 1, "observed": 1, "source": source}
     rows = _by_key(world["sink"])
     assert sorted(rows, key=int) == ["1", "2", "3", "4"]
     assert rows["1"] == {
         "number": 1, "title": "Monthly close", "status": "accepted", "live": True,
         "superseded_by": None,
         "filed": {"cards": [{"ref": "#1", "stage": "todo", "closed": False}], "not_filed": 0},
+        "source": source,
     }
     assert rows["2"]["status"] == "proposed" and rows["3"]["status"] == "observed"
     assert rows["4"]["status"] == "superseded" and rows["4"]["live"] is False
@@ -213,7 +215,7 @@ def test_a_requirement_leaving_the_corpus_is_published_once_with_removed_true(wo
     assert len(world["sink"].given) == 2
     last = world["sink"].given[1]
     assert [row.key for row in last.rows] == ["2"]
-    assert last.rows[0].body == {"number": 2, "removed": True}
+    assert last.rows[0].body == {"number": 2, "removed": True, "source": str(world["bare"])}
     _publish(world)
     assert len(world["sink"].given) == 2, "a removed requirement is published once"
 
