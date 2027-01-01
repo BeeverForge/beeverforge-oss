@@ -627,9 +627,11 @@ def _in_the_store(store: str, harness: str, repair: str) -> str:
 
     where = ""
     if store == FILE:
-        # THE FILE IS NAMED AFTER THE SETTING THE REPAIR ASKS FOR: the harness's own names, in its
-        # order, the first one its repair says — never a copy of them here
-        named = next((n for n in credential_names(harness) if n in repair), "")
+        # THE FILE IS NAMED AFTER THE SETTING THE REPAIR ASKS FOR FIRST: of the harness's own
+        # names, never a copy of them here, the one its repair says first. Not the first in the
+        # harness's order: a repair that leads with another name then sent that value to this file
+        named = min((n for n in credential_names(harness) if n in repair), key=repair.index,
+                    default="")
         where = (f"a file named after the setting ({named}) in the directory {DIR_VAR} names, "
                  if named else f"a file named after the setting in the directory {DIR_VAR} names, ")
     # TRUE IN BOTH PLACES IT RUNS: the installer's last lines also send every install to `compose
