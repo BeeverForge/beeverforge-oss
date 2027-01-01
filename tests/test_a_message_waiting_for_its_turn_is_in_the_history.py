@@ -59,6 +59,8 @@ class Turns:
         self.released: set[str] = set()
         self.in_the_role: list[str] = []
         self.taken: list[str] = []
+        #: ids of the lines the conversation handed over to be kept, said to somebody else
+        self.overheard: list[str] = []
 
     def release(self, word: str) -> None:
         self.released.add(word)
@@ -107,6 +109,9 @@ class EngineThread:
 
         @activity.defn(name="conversation_overheard")
         async def overheard(inp: OverheardInput) -> dict:
+            # not written to the transcript: the moment before it is kept, and for as long as a
+            # test looks
+            turns.overheard.append(inp.id)
             return {"kept": True}
 
         return [turn, overheard, conversation_report]
@@ -400,6 +405,18 @@ def test_a_turn_past_its_bound_and_not_yet_begun_is_still_waiting(bench, monkeyp
         assert waiting(history(bench)) == [sid]
 
 
+def test_a_turn_past_its_bound_is_still_waiting_when_a_later_one_of_the_person_began_first(
+        bench, monkeypatch):
+    """Turns past their bound wait for a free slot in no order, so a later one may get it."""
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_TURN_BOUND_SECONDS", "0.2")
+    with page(bench) as ws:
+        first = taken(ws, "me queue-a")
+        eventually(lambda: bench.turns.taken)
+        exchanged(ws, "and then")
+
+        assert waiting(history(bench)) == [first]
+
+
 def test_a_message_answered_while_the_history_is_read_is_told_once(bench, monkeypatch):
     with page(bench) as ws:
         sid = taken(ws, "me queue-a")
@@ -456,6 +473,31 @@ def test_in_the_room_everybody_who_reads_it_is_shown_it_and_a_private_one_its_ow
         assert brunos_own == []
         assert waiting(history(bench)) == [behind]
         assert in_private not in waiting(history(bench))
+
+
+def test_a_line_the_room_said_to_somebody_else_is_never_waiting_nor_asked_about(
+        bench, monkeypatch):
+    with page(bench, room=True) as room:
+        aside = taken(room, "lunch at noon?")
+        eventually(lambda: bench.turns.overheard == [aside])
+
+    asked = _asked_where(monkeypatch)
+    seen = history(bench, BRUNO, room=True)
+    assert [t["id"] for t in seen] == []
+    assert asked == []
+
+
+def test_a_message_the_conversation_says_it_only_overheard_is_not_listed(bench, monkeypatch):
+    with page(bench) as ws:
+        first = taken(ws, "the first hold-a")
+        eventually(lambda: bench.turns.in_the_role)
+        taken(ws, "behind it")
+
+        async def _overheard(*_a, **_k):
+            return {"state": "overheard"}
+
+        monkeypatch.setattr(door, "_where", _overheard)
+        assert [t["id"] for t in history(bench)] == [first]
 
 
 # ── one that is dropped does not wait for ever ──────────────────────────────────────────────────

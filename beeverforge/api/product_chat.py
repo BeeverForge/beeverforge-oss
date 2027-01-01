@@ -851,8 +851,9 @@ async def _still_waiting(fan: ProductChat, product: str, key: str,
     `queued` IS ALWAYS LISTED: no inference hides what the conversation says is in line. `running`
     is, unless a later message of the same speaker is begun: one turn takes everything its
     speaker has waiting and records it as one line under the last one's id. A turn past its bound
-    that is still at work (`working_for`) is read the same way. Anything else is not, and neither
-    is one whose place could not be read."""
+    that is still at work (`working_for`) is listed too, whatever began after it: it is a turn of
+    its own, and turns past their bound take a free slot in no order. Anything else is not, and
+    neither is one whose place could not be read."""
     if not candidates:
         return [], False
     deadline = time.monotonic() + within
@@ -874,10 +875,10 @@ async def _still_waiting(fan: ProductChat, product: str, key: str,
         working = set(await _bounded(fan.working(product, key)) or ())
     waiting, settled = [], False
     for (entry, later), state in zip(candidates, stands, strict=True):
-        at_work = state == "running" or (state == "answered" and entry.get("id") in working)
-        if state == "queued" or (at_work and not later):
+        past_its_bound = state == "answered" and entry.get("id") in working
+        if state == "queued" or past_its_bound or (state == "running" and not later):
             waiting.append(entry)
-        elif state in ("answered", "handed_off") and not at_work:
+        elif state in ("answered", "handed_off"):
             settled = True
     return waiting, settled
 
