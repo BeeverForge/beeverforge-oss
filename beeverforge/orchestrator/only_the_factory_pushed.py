@@ -102,7 +102,9 @@ def newest_from_outside(commits: Sequence[CommitHand], *, head: str, read: str,
 
     `known` is what the factory left on the branch since that review, in order, with "" for each
     time it moved the branch and the forge could not name the commit. As many commits as there are
-    of those may be the factory's own, so that many unexplained ones name nobody.
+    of those may be the factory's own, so that many unexplained ones name nobody, while what was
+    read, or something the factory left, is still there: such a move is a merge the forge made on
+    top, which takes nothing out.
 
     MEASURED AGAINST WHO THE FACTORY IS (`ours`, else `bot`), NEVER AGAINST THE COMMIT READ: a
     review somebody asked for after a person's push read that person's commit.
@@ -123,7 +125,7 @@ def newest_from_outside(commits: Sequence[CommitHand], *, head: str, read: str,
             return None     # a forge that names only the account that pushed, and not ours
         if all_the_factorys([factory, c], first_read=read, ours=ours) is False:
             theirs.append(c)
-    if len(theirs) > list(known).count(""):
+    if len(theirs) > (list(known).count("") if at >= 0 else 0):
         return next((c for c in theirs if c.sha == head), theirs[-1])
     return None if theirs or at < 0 else False
 

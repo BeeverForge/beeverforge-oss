@@ -22,6 +22,7 @@ PINNED HERE:
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
 import subprocess
@@ -51,7 +52,7 @@ from beeverforge.runtime.temporal.io import (
     WhoActsInput,
     WhoseCommitsInput,
 )
-from beeverforge.runtime.temporal.workflow import JobWorkflow
+from beeverforge.runtime.temporal.workflow import JobWorkflow, _the_commit_it_read
 from beeverforge.techlead.voice import NARRATION
 from tests import the_git_bed
 
@@ -237,6 +238,18 @@ def test_a_branch_the_factory_itself_put_on_a_new_base_names_nobody_until_a_pers
     assert _asked(monkeypatch, _Forge(repo), read, known=[read, left]) is None
     theirs = _commit(repo, "b", JANE)
     assert _asked(monkeypatch, _Forge(repo), read, known=[read, left]).commit == theirs
+
+
+def test_a_branch_replaced_after_an_update_the_forge_did_not_name_is_told(repo, monkeypatch):
+    """The update a hosted forge makes is a merge on top: it takes the place of nothing, so it is
+    not what left the commit that was read out of the branch."""
+    _commit(repo, "a", BOT)
+    read = _commit(repo, "b", BOT)
+    _git(repo, "reset", "-q", "--soft", "main", who=JANE)
+    _git(repo, "commit", "-m", "both", who=JANE)
+    now = _git(repo, "rev-parse", "HEAD")
+    assert _asked(monkeypatch, _Forge(repo), read, known=[read, ""]) == OutsideCommit(
+        commit=now, author="Jane Human <jane@example.com>")
 
 
 def test_a_forge_that_names_only_who_pushed_has_them_named(repo, monkeypatch):
@@ -536,6 +549,18 @@ class _Card:
 def card(git_bed, tmp_path, monkeypatch):
     the_git_bed.a_repository_with_an_origin(git_bed, tmp_path / "forge")
     return _Card(tmp_path / "forge", monkeypatch)
+
+
+async def test_a_new_review_by_the_real_reviewer_names_the_commit_it_read(card):
+    """On a card whose merge is a person's, where the run's own review names none."""
+    made = await asyncio.to_thread(card.runner.run, "12")
+    assert not made.auto_merge and made.read_commit is None
+    theirs = card.a_person_pushes()
+
+    again = await asyncio.to_thread(
+        functools.partial(card.runner.review_pr, "12", pr_url=made.pr_url))
+
+    assert again.review is not None and _the_commit_it_read(again) == theirs == card.tip()
 
 
 @pytest.mark.parametrize("amend", [False, True], ids=["on top", "in its place"])
