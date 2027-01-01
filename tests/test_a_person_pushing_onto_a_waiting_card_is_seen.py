@@ -28,6 +28,7 @@ import os
 import subprocess
 from itertools import groupby
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import test_a_new_head_at_the_gate_is_read_and_decided as head
@@ -40,6 +41,9 @@ from temporalio.worker import Replayer
 
 from beeverforge.adapters.forge.base import ChangeRefs, CommitHand
 from beeverforge.adapters.forge.local import LocalForge
+from beeverforge.conformance.contract import (
+    every_commit_of_a_change_is_listed_oldest_first_with_who_made_it,
+)
 from beeverforge.contracts import AcceptanceCriterion, Manifest, RunResult, Ticket
 from beeverforge.contracts.bot import BotIdentity
 from beeverforge.contracts.checks import CiDecision
@@ -153,6 +157,19 @@ class _AzureLikeForge(_Forge):
         return self.me
 
 
+@pytest.mark.parametrize("fake", [_Forge, _AzureLikeForge])
+def test_the_fakes_keep_the_rule_every_forge_is_asked(repo, fake):
+    """`conformance/contract.py` asks the real adapters the same."""
+    _commit(repo, "a", BOT)
+
+    def push(by):
+        return _commit(repo, "b", (by, JANE[1]))
+
+    every_commit_of_a_change_is_listed_oldest_first_with_who_made_it(SimpleNamespace(
+        head=_git(repo, "rev-parse", "HEAD"), push=push, person=JANE[0], pr="https://x/pr/1",
+        forge=lambda: fake(repo)))
+
+
 @pytest.fixture
 def repo(git_bed, tmp_path):
     where = the_git_bed.a_repository_with_an_origin(git_bed, tmp_path / "forge")
@@ -176,7 +193,7 @@ def test_a_commit_a_person_pushed_after_the_one_read_is_named_with_its_git_autho
     read = _commit(repo, "a", BOT)
     theirs = _commit(repo, "b", JANE)
     assert _asked(monkeypatch, _Forge(repo), read) == OutsideCommit(
-        commit=theirs, author="Jane Human <jane@example.com>")
+        commit=theirs, author="Jane Human (jane at example.com)")
 
 
 def test_the_newest_commit_that_is_not_the_factorys_is_the_one_named(repo, monkeypatch):
@@ -230,7 +247,7 @@ def test_a_push_that_replaces_the_commit_that_was_read_is_named_with_who_made_it
     now = _git(repo, "rev-parse", "HEAD")
     assert now != read
     assert _asked(monkeypatch, _Forge(repo), read, known=[read]) == OutsideCommit(
-        commit=now, author="Jane Human <jane@example.com>")
+        commit=now, author="Jane Human (jane at example.com)")
 
 
 def test_a_branch_the_factory_itself_put_on_a_new_base_names_nobody_until_a_person_pushes(
@@ -252,7 +269,7 @@ def test_a_branch_replaced_after_an_update_the_forge_did_not_name_is_told(repo, 
     _git(repo, "commit", "-m", "both", who=JANE)
     now = _git(repo, "rev-parse", "HEAD")
     assert _asked(monkeypatch, _Forge(repo), read, known=[read, ""]) == OutsideCommit(
-        commit=now, author="Jane Human <jane@example.com>")
+        commit=now, author="Jane Human (jane at example.com)")
 
 
 def test_a_push_beneath_an_update_the_forge_did_not_name_is_the_one_named(repo, monkeypatch):
@@ -267,7 +284,7 @@ def test_a_push_beneath_an_update_the_forge_did_not_name_is_the_one_named(repo, 
     forge.update_branch(pr="1")
     assert forge.pr_head_sha(pr="1") != theirs
     assert _asked(monkeypatch, forge, read, known=[read, ""]) == OutsideCommit(
-        commit=theirs, author="Jane Human <jane@example.com>")
+        commit=theirs, author="Jane Human (jane at example.com)")
 
 
 def test_a_forge_that_names_only_who_pushed_has_them_named(repo, monkeypatch):
@@ -275,27 +292,34 @@ def test_a_forge_that_names_only_who_pushed_has_them_named(repo, monkeypatch):
     _commit(repo, "b", BOT)
     assert _asked(monkeypatch, _AzureLikeForge(repo), read) is None
     _commit(repo, "c", JANE)
-    theirs = OutsideCommit(commit=_commit(repo, "d", JANE), author="Jane Human <jane@example.com>")
+    theirs = OutsideCommit(commit=_commit(repo, "d", JANE), author="Jane Human (jane at example.com)")
     assert _asked(monkeypatch, _AzureLikeForge(repo), read) == theirs
     assert _asked(monkeypatch, _AzureLikeForge(repo), "e" * 40) == theirs    # in its place
 
 
 #: what anybody can set with `git config user.name` before they push, and what the card then says
-HOSTILE = "@everyone **look**\u202e `x` [here](https://evil.example/a) #12 {code}" + "a" * 400
+HOSTILE = "@everyone **look**\u202e `x` [here](https://www.evil.example/a) #12 {code}" + "a" * 400
 
 
 @pytest.mark.parametrize("hand", ["name", "email", "login"])
 def test_the_words_of_who_pushed_mention_link_and_format_nothing_and_are_bounded(hand):
     told = made_by(CommitHand(sha="1", **{f"author_{hand}": HOSTILE}),
                    BotIdentity(name=BOT[0], email=BOT[1]))
-    assert told.startswith("everyone look x [here] https evil.example a 12 code")
+    assert told.startswith("at everyone look x [here] https www evil.example a 12 code")
     assert len(told) <= 80 and told.isprintable() and not set(told) & set("@*`()#<>{}/:")
+
+
+@pytest.mark.parametrize("email", ["-@some-account", "_@ana", "jane@example.com", "@ana"])
+def test_no_address_is_posted_as_one_whatever_its_shape(email):
+    told = made_by(CommitHand(sha="1", author_name="Jane", author_email=email),
+                   BotIdentity(name=BOT[0], email=BOT[1]))
+    assert told.startswith("Jane (") and not set(told) & set("@<>")
 
 
 def test_an_ordinary_hand_is_told_as_git_has_it():
     bot = BotIdentity(name=BOT[0], email=BOT[1])
     assert made_by(CommitHand(sha="1", author_name="Zoë O'Neil-Łu", author_email="z+a@x.example"),
-                   bot) == "Zoë O'Neil-Łu <z+a@x.example>"
+                   bot) == "Zoë O'Neil-Łu (z+a at x.example)"
     assert made_by(CommitHand(sha="1", author_login="the-app[bot]"), bot) == "the-app[bot]"
 
 
@@ -318,7 +342,7 @@ def test_the_local_forge_names_a_person_who_committed_onto_the_branch(local, rep
     _commit(repo, "b", BOT)
     assert asked() is None      # the factory's own, on top of what was read
     theirs = _commit(repo, "c", JANE)
-    assert asked() == OutsideCommit(commit=theirs, author="Jane Human <jane@example.com>")
+    assert asked() == OutsideCommit(commit=theirs, author="Jane Human (jane at example.com)")
 
 
 def test_the_local_forge_lists_a_pull_requests_own_commits_oldest_first_merged_or_not(
@@ -419,7 +443,7 @@ async def mock_at(inp: MergeCheckInput) -> str:
 
 
 MOCKS = [*after.MOCKS, mock_outside, mock_who_acts, mock_complete, mock_at]
-PERSON = OutsideCommit(commit=THEIRS, author="Jane Human <jane@example.com>")
+PERSON = OutsideCommit(commit=THEIRS, author="Jane Human (jane at example.com)")
 
 
 @pytest.fixture(autouse=True)
@@ -452,7 +476,7 @@ async def test_a_person_pushing_is_told_once_on_the_card_and_the_board_and_no_pa
         await _rounds(env)             # many rounds of the watch: still the one event
 
         assert [(s.said, s.why) for s in _SAYS] == [
-            ("review.pushed", f"{THEIRS[:10]} · Jane Human <jane@example.com>")]
+            ("review.pushed", f"{THEIRS[:10]} · Jane Human (jane at example.com)")]
         stale = (await h.query(JobWorkflow.verdict))["stale"]
         assert THEIRS[:10] in stale and "Jane Human" in stale
         assert head._REPAIRS == [] and head._ADJUSTS == [] and head._READS == []
@@ -472,7 +496,7 @@ async def test_a_card_whose_tracker_did_not_take_the_line_is_told_at_a_later_rou
         await after._the_clock_runs(env, lambda: len(_SAYS) >= tries)
         await _rounds(env)
         assert [(s.said, s.why) for s in _SAYS] == [
-            ("review.pushed", f"{THEIRS[:10]} · Jane Human <jane@example.com>")] * tries
+            ("review.pushed", f"{THEIRS[:10]} · Jane Human (jane at example.com)")] * tries
         assert len(_ASKED) == 1
         await h.terminate("done")
     await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
@@ -688,7 +712,7 @@ async def test_on_an_ordinary_card_whose_merge_is_a_persons_a_push_is_told_once(
         await after._the_clock_runs(env, lambda: _SAYS)
         await _rounds(env)
         assert [(s.said, s.why) for s in _SAYS] == [
-            ("review.pushed", f"{theirs[:10]} · Jane Human <jane@example.com>")]
+            ("review.pushed", f"{theirs[:10]} · Jane Human (jane at example.com)")]
         assert theirs[:10] in (await h.query(JobWorkflow.verdict))["stale"]
         assert card.tip() == theirs, "the branch is not as the person left it"
         assert head._REPAIRS == [] and head._ADJUSTS == [] and head._READS == []

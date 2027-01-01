@@ -266,6 +266,21 @@ def every_file_of_a_change_is_listed_with_what_was_done_to_it(v) -> None:
         "added, changed and removed files are each said", found)
 
 
+def every_commit_of_a_change_is_listed_oldest_first_with_who_made_it(v) -> None:
+    ours = v.head
+    theirs = v.push(by=v.person)
+    forge = v.forge()
+    found = forge_base.commits_of(forge, pr=v.pr) or []
+    _must([c.sha for c in found] == [ours, theirs],
+          "its commits are listed oldest first, up to its head", found)
+    hands = [{c.author_name, c.author_login, c.committer_name, c.committer_login} for c in found]
+    _must(v.person in hands[1] and v.person not in hands[0],
+          "each says who made or pushed it, and nobody else", found)
+    me = forge_base.whoami_of(forge)
+    _must(not me or (me in hands[0] and me not in hands[1]),
+          "and the identity the forge pushes as is the one its own commits name", me, found)
+
+
 def what_people_wrote_and_still_stands_is_listed(v) -> None:
     v.thread(v.person, "guard the empty cart", path="src/cart.py", line=40, standing=True)
     v.thread(v.person, "already answered", path="src/cart.py", line=41, standing=False)
@@ -299,6 +314,7 @@ FORGE_RULES = _rules(
     ("auto_merge_armed", (whose_merge_is_waiting_is_read_from_the_forge,)),
     ("complete_named", (a_merge_names_the_commit_it_takes_and_no_other_goes_in,)),
     ("changed_files", (every_file_of_a_change_is_listed_with_what_was_done_to_it,)),
+    ("commits", (every_commit_of_a_change_is_listed_oldest_first_with_who_made_it,)),
     ("review_comments", (what_people_wrote_and_still_stands_is_listed,)),
 )
 

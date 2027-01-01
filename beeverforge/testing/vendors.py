@@ -38,6 +38,11 @@ def at(minutes: int) -> datetime:
     return START.replace(hour=9 + minutes // 60, minute=minutes % 60)
 
 
+def _mail(who: str) -> str:
+    """`who` where a name is an address already, else one of theirs."""
+    return who if "@" in who else f"{who}@example.invalid"
+
+
 def review_of(commit: str, text: str) -> str:
     """What a review check publishes: its marker, the commit it read and what it found."""
     return f"{MARKER}\n## Review\n\nCommit: `{commit}`\n\n{text}\n"
@@ -97,6 +102,7 @@ class GitHub(FakeGh):
         self._tags: list[dict] = []
         self._dark: tuple[str, ...] = ()
         self.issues: dict[str, dict] = {}
+        self.history = [(FIRST, "the-factory")]
 
     # ── the adapters ────────────────────────────────────────────────────────────────────────────
 
@@ -112,8 +118,9 @@ class GitHub(FakeGh):
 
     # ── the scene ───────────────────────────────────────────────────────────────────────────────
 
-    def push(self) -> str:
+    def push(self, by: str = "the-factory") -> str:
         self.head = SECOND
+        self.history.append((SECOND, by))
         return self.head
 
     def tag(self, name: str, *, annotated: bool = False) -> None:
@@ -230,6 +237,9 @@ class GitHub(FakeGh):
             return self._ok({"protected": True, "protection": {"enabled": False}})
         if "/pulls/1/files" in path:
             return self._ok("\n".join(json.dumps([how, name, None]) for how, name in self._files))
+        if "/pulls/1/commits" in path:      # oldest first, a row as the caller's `--jq` makes it
+            return self._ok("\n".join(json.dumps([sha, by, by, by, _mail(by), by, _mail(by)])
+                                      for sha, by in self.history))
         if "/issues/comments?" in path:
             if "cards" in self._dark:
                 return self._no("HTTP 502")
@@ -275,7 +285,8 @@ class AzureDevOps:
     that names a commit which is not the head (TF401192), a work item, a WIQL query with a time, a
     work item's comments. DOCUMENTED by Microsoft (REST 7.1), and not seen live by anybody here:
     the statuses of a commit and of a pull request, a pull request's iterations, a status policy's
-    settings, a thread by a service's own account, the tags of a repository with the commit an
+    settings, a thread by a service's own account, the
+    commits of a pull request and who pushed one, the tags of a repository with the commit an
     annotated one names, and `System.CommentCount` asked for by name."""
 
     repo = "app"
@@ -304,6 +315,7 @@ class AzureDevOps:
         self._tags: list[tuple[str, str, bool]] = []
         self._dark: tuple[str, ...] = ()
         self.items: dict[int, dict] = {}
+        self.history = [(FIRST, "the-factory")]
 
     # ── the adapters ────────────────────────────────────────────────────────────────────────────
 
@@ -319,9 +331,10 @@ class AzureDevOps:
 
     # ── the scene ───────────────────────────────────────────────────────────────────────────────
 
-    def push(self) -> str:
+    def push(self, by: str = "the-factory") -> str:
         self.head = SECOND
         self.iterations.append(SECOND)
+        self.history.append((SECOND, by))
         return self.head
 
     def tag(self, name: str, *, annotated: bool = False) -> None:
@@ -444,6 +457,15 @@ class AzureDevOps:
             rows = self.commit_statuses.get(found.group(1), [])
             last = {(r["context"].get("genre"), r["context"].get("name")): r for r in rows}
             return list(last.values()) if params.get("latestOnly") == "true" else rows
+        if path == f"{one}/commits":        # newest first, and nobody named: a commit's own read
+            skip, top = int(params.get("$skip", 0)), int(params.get("$top", 100))   # says who
+            return [{"commitId": sha} for sha, _by in self.history[::-1][skip:skip + top]]
+        if found := re.fullmatch(rf"{repo}/commits/(\w+)", path):
+            n, by = next((n, by) for n, (sha, by) in enumerate(self.history)
+                         if sha == found.group(1))
+            return {"commitId": found.group(1), "push": {
+                "date": at(n).isoformat(),
+                "pushedBy": {"id": by, "displayName": by, "uniqueName": _mail(by)}}}
         if path == f"{repo}/refs" and params.get("filter") == f"heads/{BRANCH}":
             # the branch's own tip: a push moves it at once, which the merge's last computed
             # source commit does not do on the real service
@@ -587,9 +609,10 @@ class Local:
     def tracker(self):
         return _tracker("local", "shop", board_db=str(self.db))
 
-    def push(self) -> str:
+    def push(self, by: str = "t") -> str:
         self._git("checkout", "-q", BRANCH)
-        self._git("commit", "-q", "--allow-empty", "-m", "another pass")
+        self._git("-c", f"user.name={by}", "-c", f"user.email={_mail(by)}",
+                  "commit", "-q", "--allow-empty", "-m", "another pass")
         self._git("checkout", "-q", BASE)
         return self.head
 
