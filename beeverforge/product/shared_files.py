@@ -213,15 +213,15 @@ def _with_material(body: str, filed: list[Filed]) -> str:
 def _edited(project, card: str, *, by: str, rewrite, note: str) -> Written:
     """`card`'s body rewritten by `rewrite(body)` THROUGH ITS DOOR — an `edited` transition, the
     one that lifts an unchanged hold — with `note` on the card."""
-    from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.contracts.refs import canonical_ref
     from beeverforge.lifecycle import CardEvent, transition
     from beeverforge.product.voice import write_why
+    from beeverforge.runtime import start_scope
 
     language = getattr(project, "language", None)
     ref = canonical_ref(card)
     try:
-        tracker = build_tracker(project)
+        tracker = start_scope.tracker_of(project)
         before = tracker.get_ticket(ref)
     except Exception as exc:  # noqa: BLE001 — said to the person, in the log by name
         log.warning("BEEVERFORGE_CARD_NOT_WRITTEN card=%s (%s)", ref, str(exc)[:160])

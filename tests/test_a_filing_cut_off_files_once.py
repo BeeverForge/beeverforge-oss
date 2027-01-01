@@ -462,3 +462,28 @@ def test_a_secret_that_cannot_be_read_refuses_a_keyed_call_unavailable_before_an
 def test_key_ambiguous_is_declared_in_both_rows_refuses():
     for name in ("product_file_defect", "product_file_ticket"):
         assert "key_ambiguous" in catalog.CATALOG[name].refuses
+
+
+@pytest.mark.parametrize("holds_it", [False, True])
+def test_a_board_read_in_part_settles_nothing_and_keeps_the_record_pending(
+        world, clock, monkeypatch, holds_it):
+    """A card past where the read stopped is not a card nobody filed."""
+    from beeverforge.contracts.in_part import ListInPart, stopped_at
+
+    key = "partial-board-key"
+    if holds_it:
+        _plant(world, "Already there", _proof(ANA, key))
+    _begin_pending(world, key)
+    clock.now += filing_keys.WRITE_BOUND_SECONDS + 1
+    whole = world.tracker.list_tickets
+    monkeypatch.setattr(world.tracker, "list_tickets",
+                        lambda **kw: ListInPart(whole(**kw), why=stopped_at(1)))
+    before = len(whole(state="all") or [])
+
+    out = _act("product_file_ticket", key=key, **_row_params())
+
+    assert out.code == actions.UNAVAILABLE, out.message
+    assert len(whole(state="all") or []) == before
+    monkeypatch.setattr(world.tracker, "list_tickets", whole)
+    again = _act("product_file_ticket", key=key, **_row_params())
+    assert again.ok and again.data["repeat"] is holds_it, again.message
