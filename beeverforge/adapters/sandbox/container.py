@@ -653,6 +653,11 @@ _NO_INIT_BINARY = (" — the box is started with `--init` (#532), and this daemo
 
 
 class ContainerSandbox(SandboxAdapter):
+    #: THE IMAGE'S PYTHON IS THIS JOB'S ALONE: one container a job, so what appears in it is the
+    #: job's, and may be taken out again (`orchestrator/hand_installed.py`). A box that does not say
+    #: so is left alone. Read through `getattr`.
+    python_is_this_jobs_own = True
+
     #: WHETHER A STOP ENDS EVERY PROCESS THE JOB STARTED (#259, review of #504). The kill on the
     #: host reaches the `docker exec` client and the daemon keeps the process, so this box ends the
     #: container's own before a timed-out attempt keeps its work (#506, `_the_job_is_over`), and
