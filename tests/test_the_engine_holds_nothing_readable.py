@@ -193,15 +193,16 @@ async def test_a_long_message_and_a_burst_reach_the_role_exactly_as_written(
 
 
 async def test_a_message_of_six_thousand_characters_is_shown_with_a_mark_that_it_was_cut(
-        env, registry, role):  # noqa: F811
+        env, request, role):
     """The display copy of a long message says it was cut and where the whole is read; the engine
     still holds nothing of it readable, and a short message carries no mark."""
     from beeverforge.product import engine_words
 
+    books = request.getfixturevalue("registry")["books"]
     long = ("word " * 1200).strip() + " THE END"
     async with _conversing(env.client):
-        first = await _send(env.client, _message(long, speaker=ALICE), registry["books"])
-        second = await _send(env.client, _message("short one", speaker=BOB), registry["books"])
+        first = await _send(env.client, _message(long, speaker=ALICE), books)
+        second = await _send(env.client, _message("short one", speaker=BOB), books)
         await _wait(env.client, second)
         shown = (await door.watch(env.client, first.workflow_id, 0))["entries"]
         opened = engine_words.open_watched({"entries": shown}, first.product, "sala")["entries"]
@@ -216,11 +217,11 @@ async def test_a_message_of_six_thousand_characters_is_shown_with_a_mark_that_it
     assert "short one" in texts
 
 
-def test_an_entry_kept_before_the_mark_existed_opens_as_it_did(registry):  # noqa: F811
+def test_an_entry_kept_before_the_mark_existed_opens_as_it_did(request):
     """Upgrade: a history whose entries carry no `cut` still opens; the mark is the opener's."""
     from beeverforge.product import engine_words
 
-    product = product_key(registry["books"])
+    product = product_key(request.getfixturevalue("registry")["books"])
     text = engine_words.seal_text(product, "sala", "hello there")
     entry = {"type": "said", "seq": 1, "id": "m", "speaker": ALICE, "text": text}
     got = engine_words.open_watched({"entries": [entry]}, product, "sala")["entries"]
