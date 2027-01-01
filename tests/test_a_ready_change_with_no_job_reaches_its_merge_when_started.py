@@ -6,6 +6,7 @@ waiting on a merge, so the only way left was to merge on the forge, outside the 
 from __future__ import annotations
 
 import asyncio
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -116,6 +117,13 @@ def test_the_job_it_starts_builds_nothing_and_stands_at_the_merge_of_the_open_ch
         id="#7", title="Export", objective="Export the list", repo="o/app",
         acceptance_criteria=[AcceptanceCriterion(text="it exports")])), Open()
 
+    def on_the_origin() -> str:
+        return subprocess.run(["git", "ls-remote", "origin"], cwd=repo, check=True,
+                              capture_output=True, text=True).stdout
+
+    before = on_the_origin()
+    assert before
+
     result = _runner(repo, tracker, Manifest(merge_policy="auto", validate={"test": "false"},
                                              post_merge_deploy={"workflow": "deploy.yml"}),
                      tmp_path, agent=Nobody(), forge=forge).run("#7")
@@ -123,6 +131,7 @@ def test_the_job_it_starts_builds_nothing_and_stands_at_the_merge_of_the_open_ch
     assert (result.state, result.pr_url) == (JobState.PR_OPEN, "https://forge/pr/7")
     assert result.no_decision and result.post_merge_deploy.workflow == "deploy.yml"
     assert forge.opened is None and not forge.merged
+    assert on_the_origin() == before
 
 
 def test_a_card_that_waits_for_refinement_is_not_started_by_its_open_change(

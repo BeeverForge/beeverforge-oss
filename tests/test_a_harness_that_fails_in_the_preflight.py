@@ -377,3 +377,17 @@ def test_a_proof_the_worker_gave_up_on_asks_nothing(tmp_path, monkeypatch, worke
         assert probes.judging_harnesses() == []
 
     assert worker_cli.calls("word") == []
+
+
+def test_a_sign_in_the_harness_refuses_is_filed_and_a_usage_limit_is_not(books, worker_cli):
+    """A usage limit lifts by itself; a refused sign-in does not, and every card met it unsaid."""
+    limit = _fails("You've hit your session limit · resets 10:30pm (UTC)")
+    worker_cli.now(size=limit, word=limit)
+    assert _sized(101).degraded == "agent paused: rate_limit"
+    assert _impediments(books) == []
+
+    refused = _fails("API Error: 401 authentication_error: Invalid bearer token")
+    worker_cli.now(size=refused, word=refused)
+    assert _sized(102).degraded == "agent paused: auth"
+
+    assert len(_impediments(books)) == 1

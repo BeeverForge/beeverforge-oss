@@ -104,3 +104,6 @@ def test_only_what_a_restart_ends_is_in_flight_and_unread_is_never_nothing(capsy
         line = said.splitlines()[0]
         assert line.startswith(f"in flight: {first}"), said
         assert ("restart: " in said) == bool(other), said
+        counted = [x for x in said.splitlines() if x.startswith("other work: ")]
+        assert len(counted) == 1, said
+        assert counted[0].split()[2] == ("UNKNOWN" if other is None else str(len(other))), said

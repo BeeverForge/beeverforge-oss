@@ -263,6 +263,11 @@ def gate_stopped(name: str, value, manifest) -> str:
 #: chance to say anything about the code.
 _NEVER_RAN_CODES = (126, 127)
 
+#: A command the system killed (SIGKILL): 137 from a shell or `docker exec`, -9 when the process
+#: is the one waited on. Usually the kernel taking memory back. OUR OWN wall never ends so: a box
+#: answers it with `timeouts.TIMEOUT_EXIT` and its marker.
+KILLED_EXITS = (137, -9)
+
 #: And what it says while doing it — required as well as the code, because a gate is an arbitrary
 #: command and may exit 127 for reasons of its own. Both together keep a real failure a real
 #: failure. The wordings differ by shell and all of them contain one of these: dash says
@@ -272,7 +277,8 @@ _NEVER_RAN_SAID = ("not found", "no such file or directory", "permission denied"
 
 
 def could_not_run(exit_code: int, output: str) -> str:
-    """The shell's line saying this gate never ran, or `""` when it ran and reported on the code.
+    """Why this gate says nothing of the code — the shell's line saying it never ran, or that it
+    was killed (`KILLED_EXITS`) — and `""` when it ran and reported on the code.
 
     A GATE THAT COULD NOT RUN IS NOT A GATE THAT FAILED, and everything downstream was about to
     treat them identically: a non-zero gate sends the diff to `agent.repair`, and no agent can
@@ -290,6 +296,9 @@ def could_not_run(exit_code: int, output: str) -> str:
     the distinction is that the person told about it can act: `/bin/sh: 1: ruff: not found` is a
     sentence somebody can fix, and `True` is not.
     """
+    if exit_code in KILLED_EXITS:
+        return (f"it was killed (exit {exit_code}) before it could say what it found, most often "
+                "for lack of memory")
     if exit_code not in _NEVER_RAN_CODES:
         return ""
     for line in (output or "").splitlines():

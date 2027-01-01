@@ -182,6 +182,7 @@ from beeverforge.orchestrator.scoped_tests import select as tests_covering
 from beeverforge.orchestrator.setup_failure import CREDENTIAL, REPOSITORY, whose
 from beeverforge.orchestrator.size_rule import plan_over_rule, read_size_rule
 from beeverforge.orchestrator.validation import (
+    KILLED_EXITS,
     applicable_validations,
     as_gate,
     could_not_run,
@@ -553,7 +554,14 @@ def _never_ran_reason(validations: list[ValidationResult], *, repaired: bool = F
                 f"finish: {blocked[0].unrunnable}")
     named = "; ".join(f"`{v.name}` ({v.unrunnable})" for v in blocked[:3])
     more = f" and {len(blocked) - 3} more" if len(blocked) > 3 else ""
-    tried = ("The repair pass made from what the gate printed did not change that — the command "
+    killed = all(v.exit_code in KILLED_EXITS for v in blocked)
+    tried = ("No repair was attempted — the check was killed where the gates run, which the code "
+             "is not known to fix: give the box more memory, or make the check use less."
+             if killed and not repaired else
+             "The repair pass made from what the gate printed did not end in a check that could "
+             "run: give the box more memory, or make the check use less."
+             if killed else
+             "The repair pass made from what the gate printed did not change that — the command "
              "is missing where the gates run, which is not something the code can fix."
              if repaired else
              "No repair was attempted — the command is missing where the gates run, which is not "
@@ -2380,6 +2388,10 @@ def _finding_of(res: AgentRunResult) -> RefinementFinding | None:
         if found is not None:
             return found
     return None
+
+
+#: What a hold says of a git command of the host that reached its time: never the command itself.
+_NO_ANSWER_FROM_GIT = "git did not answer in time"
 
 
 def _decision_of(res: AgentRunResult) -> DecisionRequest | None:
@@ -4341,24 +4353,13 @@ class JobRunner:
             #
             # CHECKED BEFORE THE RECOVERY LADDER, deliberately: a question is not something to
             # "recover" from, and the ladder would have spent up to two agent passes trying to
-            # push through a stop the executor made on purpose. ok=False only — a finished run
-            # that happens to contain a fenced block is judged by its diff, not its prose.
+            # push through a stop the executor made on purpose. A FINISHED RUN THAT WROTE SOMETHING
+            # and happens to contain a fenced block is judged by its diff, not its prose; one that
+            # changed nothing is heard where it ends (`_held_on_its_question`).
             if not agent_result.ok and agent_result.pause_reason is None:
-                dr = _decision_of(agent_result)
-                if dr is not None:
-                    dr = _decision_withheld(dr)  # the ticket, the result and the panel (#197)
-                    dr.stage = dr.stage or "execute"
-                    self._record_decision(ticket, dr)
-                    # ADR-0013 D1: the executor was told to leave the workspace continuable, and
-                    # the resume carries the picked option INTO the same session via the handle.
-                    handle = self._preserve_for_hold(ticket, ws, agent_result.resume_handle)
-                    return self._hold(
-                        ticket, owner,
-                        f"decision needed — {dr.question[:200]}",
-                        JobState.BLOCKED, branch=branch, decision=dr, resume_handle=handle,
-                        spent_turns=self._turns,
-                        stop=stops.of(stops.DECISION_NEEDED, question=dr.question),
-                    )
+                asked = self._held_on_its_question(ticket, owner, ws, branch, agent_result)
+                if asked is not None:
+                    return asked
                 # …AND NEITHER IS A STOP THAT SAYS WHAT WAS MISSING.
                 # The builder's second way out: the material the card relies on is not where it
                 # could open it. No recovery pass can find it either, so the run ends needing
@@ -4450,7 +4451,9 @@ class JobRunner:
             # delivery.
             lacking = _finding_of(agent_result)
             if lacking is not None and self._unchanged(ws, base):
-                return self._lacking(ticket, owner, branch, lacking)
+                # ITS QUESTION FIRST, as for a pass that stopped
+                asked = self._held_on_its_question(ticket, owner, ws, branch, agent_result)
+                return asked or self._lacking(ticket, owner, branch, lacking)
             # A WORKFLOW FILE THE COMMIT DROPPED IS WORK: the gates say whether to hand it over
             if (lacking is None and not committed and self._unchanged(ws, base)
                     and not getattr(self, "_stripped_workflows", None)):
@@ -6190,7 +6193,7 @@ class JobRunner:
             return None, ci_log
         try:
             got = after_main.measured(self, ticket, ws, base, set_up=False)
-        except RuntimeError as exc:
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
             if isinstance(exc, gate_on_base.TreeNotPutBack):
                 raise
             log.warning("today's %s could not be taken in to read a red build by (%s)", base,
@@ -7697,7 +7700,31 @@ class JobRunner:
                     delivered.note = ("no code was written for this card, only its document: "
                                       + delivered.note)
                 return delivered
+        # A DROPPED WORKFLOW FILE IS WORK: such a pass did change something
+        if not getattr(self, "_stripped_workflows", None):
+            asked = self._held_on_its_question(ticket, owner, ws, branch, agent_result)
+            if asked is not None:
+                return asked
         return self._delivered_nothing(ticket, owner, branch, finding, final_text(agent_result))
+
+    def _held_on_its_question(self, ticket: Ticket, owner: str | None, ws: Workspace,
+                              branch: str, res: AgentRunResult) -> RunResult | None:
+        """The hold for the question a builder ended its pass on (`_decision_of`), or None when
+        it asked none. For a pass that stopped, or finished and changed nothing: a pass that wrote
+        something is judged by its diff, not its prose."""
+        dr = _decision_of(res)
+        if dr is None:
+            return None
+        dr = _decision_withheld(dr)  # the ticket, the result and the panel (#197)
+        dr.stage = dr.stage or "execute"
+        self._record_decision(ticket, dr)
+        # ADR-0013 D1: the executor was told to leave the workspace continuable, and the resume
+        # carries the picked option INTO the same session via the handle.
+        handle = self._preserve_for_hold(ticket, ws, res.resume_handle)
+        return self._hold(ticket, owner, f"decision needed — {dr.question[:200]}",
+                          JobState.BLOCKED, branch=branch, decision=dr, resume_handle=handle,
+                          spent_turns=self._turns,
+                          stop=stops.of(stops.DECISION_NEEDED, question=dr.question))
 
     def _left_as_found(self, ws: Workspace, base: str) -> bool:
         """Whether a pass that STOPPED left the tree as it found it: no commit on the branch and
@@ -8097,7 +8124,8 @@ class JobRunner:
         code = self._code_changed(ws, base)
         if not documents:
             if code == []:
-                return self._delivered_nothing(ticket, owner, branch, lacking, account)
+                asked = self._held_on_its_question(ticket, owner, ws, branch, agent_result)
+                return asked or self._delivered_nothing(ticket, owner, branch, lacking, account)
             changed = ", ".join(f"`{c}`" for c in (code or [])[:5]) or "the code repository"
             return self._hold(ticket, owner, f"this card delivers documents into the product's "
                               f"context repository, and the run wrote none under `{OUTBOX}/`: "
@@ -9025,8 +9053,10 @@ class JobRunner:
         try:
             status = check_base.rebase(self.sandbox, ws, base=base,
                                        remote_url=self.forge.push_remote())
-        except RuntimeError as exc:  # git's own sentence, redacted by the box (#276)
-            return self._hold(ticket, owner, f"could not rebase: {exc}", JobState.ON_HOLD,
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
+            # git's own sentence, redacted by the box (#276); a timeout's is the whole command
+            why = _NO_ANSWER_FROM_GIT if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+            return self._hold(ticket, owner, f"could not rebase: {why}", JobState.ON_HOLD,
                               branch=branch, pr_url=pr,
                               stop=stops.of(stops.REBASE_FAILED, base=base))
         # BOTH HOLDS NAME THE PULL REQUEST (#766): a person may finish it by hand while the job
@@ -9080,16 +9110,22 @@ class JobRunner:
                     ticket, pr, branch, result, before="the branch was published")) is not None:
                 return ended
             self._unless_stopped("publish_branch after a rebase")
+            silent = False
             # the lease is the tip this run pushed for the pull request: only somebody else's
             # push since then refuses it, and `_publish` keeps that before replacing it (#11)
             try:
                 refused = self._publish(ticket, ws, branch)
-            except RuntimeError as exc:  # a merge commit can carry what the forge will not take
-                refused = f"PR {pr} could not be updated after {base} was brought in: {exc}"
+            # a merge commit can carry what the forge will not take; a push can go unanswered
+            except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                silent = isinstance(exc, subprocess.TimeoutExpired)
+                why = _NO_ANSWER_FROM_GIT if silent else str(exc)
+                refused = f"PR {pr} could not be updated after {base} was brought in: {why}"
             if refused is not None:
                 return self._hold(ticket, owner, refused, JobState.ON_HOLD,
                                   branch=branch, pr_url=pr,
-                                  stop=stops.of(self._push_stop, branch=branch, pull_request=pr))
+                                  # nobody moved the branch when git said nothing
+                                  stop=stops.of(stops.REBASE_FAILED, base=base) if silent else
+                                  stops.of(self._push_stop, branch=branch, pull_request=pr))
             result.validated_head = self._head(ws) if result.validations else ""
             self._published_onto_the_base = True
         written = result.agent_passes[read:]
@@ -9790,12 +9826,18 @@ class JobRunner:
                 self.manifest, result, profile=getattr(self, "_profile", None))):
             return None
         kinds = ", ".join(sorted(set(result.added_suppressions)))
+        from beeverforge.review import holds
+
+        hold = hold_of(self.manifest, result, profile=getattr(self, "_profile", None))
         why = [unread, f"tests this card added are gone: {', '.join(gone[:3])}" if gone else "",
                f"it adds gate-suppression(s) [{kinds}]" if kinds else "",
                loosened_policy.reason(result.checks_loosened),
                protected_policy.reason(tuple(result.protected_hits), result.protected_count or None,
                                        unreadable_floor=result.floor_unreadable),
-               _review_sentence(result).strip() if result.review is not None else ""]
+               _review_sentence(result).strip() if result.review is not None else "",
+               # the holds no line above says: what the project calls risky, or does not describe
+               holds.said(hold, getattr(self.project, "language", ""))
+               if hold is not None and hold.kind in ("risk", "class", "knowledge") else ""]
         return self._hold(
             ticket, owner, f"PR {pr} is on the latest {base}, and "
             + ("the pass that put it there" if asks else "the rebuild of its derived files")
@@ -9895,7 +9937,8 @@ class JobRunner:
                                            timeout=gate_seconds(gate, self.manifest))
             if rc == 0:
                 continue
-            if why := could_not_run(rc, out):
+            # A KILLED SCAN STILL KEEPS THE PUSH: a secret on the forge cannot be taken back
+            if rc not in KILLED_EXITS and (why := could_not_run(rc, out)):
                 self._emit(ticket, "warning", f"the secret scan `{name}` could not run before the "
                                               f"push of `{branch}`: {why}")
                 continue
@@ -11447,6 +11490,9 @@ class JobRunner:
         """
         if self.project is None or not validations:
             return
+        stop = getattr(self, "stop", None)
+        if stop is not None and stop.requested:
+            return  # a person's stop kills the gate: that is not a box that cannot run it
         from beeverforge.ops import impediment
 
         # NEVER RAISES — both calls promise it in their own docstrings, because a job lost to the

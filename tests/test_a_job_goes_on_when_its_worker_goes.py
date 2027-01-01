@@ -273,6 +273,7 @@ async def test_every_try_of_the_pre_flight_together_holds_a_job_less_than_twenty
     waits = sum(policy.initial_interval.ToTimedelta().total_seconds()
                 * policy.backoff_coefficient ** n for n in range(tries - 1))
     assert tries > 1, "a worker that goes away in that moment lets the card through ungated"
+    assert asked.start_to_close_timeout.ToTimedelta() == timedelta(minutes=5), "each try's own"
     assert tries * asked.start_to_close_timeout.ToTimedelta().total_seconds() + waits < 20 * 60
 
 
