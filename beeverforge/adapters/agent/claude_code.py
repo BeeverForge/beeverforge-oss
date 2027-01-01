@@ -715,7 +715,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         # Turn cap (the runaway guard). With the two-stage split the EXECUTOR now does the
         # whole implementation (the planner only reads + plans), so a full feature — backend
         # route + widget + TDD test runs — can exceed the old cap of 60 and get cut off
-        # mid-work (#232 hit 60 with the plan half-applied). Default 120; tune via env
+        # mid-work (#232 hit 60 with the plan half-applied). Default 200; tune via env
         # without a rebuild. The read-only planner never approaches it.
         self.max_turns = (
             max_turns if max_turns is not None

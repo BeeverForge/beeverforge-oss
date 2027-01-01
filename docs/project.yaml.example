@@ -76,9 +76,7 @@ merge_policy: human
 #                        # concepts: this number is what THIS repository may spend, and a product
 #                        # of four repositories spends up to four such numbers, one each.
 
-# ── Sizing gate (only relevant when planner_stage: true — ADR-0002) ──────────
-# A plan bigger than this goes back to refinement BEFORE the executor runs, keeping tickets
-# INVEST-small. With the single-agent default these are advisory; keep tickets small anyway.
+# ── Knowledge gate (ADR-0046) ────────────────────────────────────────────────
 # okf_gate: advise      # DEFAULT advise — what the knowledge gate DOES with its stance on a change
 #                        # (ADR-0046). For each file a change touches the gate asks whether recorded
 #                        # knowledge covers it: described and current (clear), of a kind the coverage
@@ -98,8 +96,6 @@ merge_policy: human
 #                        #             both ways out.
 #                        #   off     — the gate does not run.
 #                        # From a shell: `beeverforge knowledge gate <bundle> <repo> --changed`.
-# max_plan_files: 10
-# max_plan_steps: 15
 # max_cost_usd: 5.00     # per-token (API) billing only; leave unset on a Claude subscription
 
 # ── Setup: how to prepare the ephemeral sandbox before the agent runs ────────
@@ -133,7 +129,8 @@ setup:
 # ── Validation: the REAL quality floor ───────────────────────────────────────
 # The platform runs these itself and reads the exit codes — it does NOT trust the agent to have
 # run them (this is what makes advisory review safe). Map them to your repo's own commands;
-# `test` is the minimum. Everything green = the change is sound.
+# `test` and `security` are the minimum (`security` is inherited from the deployment when you
+# declare none). Everything green = the change is sound.
 # The agent is told these test commands too, for the runs it makes while it works. Where they run
 # `pytest`, the smallest `-n` among them is also the most workers such a run gets in the box (none
 # named: the one in your pytest configuration, else 1), so name the number your box is known to hold.
@@ -395,8 +392,8 @@ docs:
 # max_cost_usd: 8.0             # agent spend for one ticket
 # max_diff_lines: 1200          # a diff bigger than this is a ticket that should have been split
 # max_touched_components: 3     # a change reaching more areas than this is a refactor, not a task
-# max_plan_files: 40            # the planner's own budget (only with planner_stage: true)
-# max_plan_steps: 25
+# max_plan_files: 40            # accepted and read by nothing (ADR-0013): bounds nothing
+# max_plan_steps: 25            # accepted and read by nothing
 # effort_budget_turns: 400      # default 400 — the agent's turn budget across the whole job
 
 # ── How many times the factory retries itself before asking a human ──────────

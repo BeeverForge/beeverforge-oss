@@ -10,14 +10,17 @@ Four roles. Three of them judge, one writes code.
 | role | decides | runs in | instructions |
 |---|---|---|---|
 | **executor** | *how* to implement | ephemeral box | `beeverforge/org_defaults/roles/executor.md` |
-| **reviewer** | whether the diff meets what was agreed | ephemeral box | `beeverforge/adapters/reviewer/harness.py` → `build_review_prompt` |
+| **reviewer** | whether the diff meets what was agreed | ephemeral box | built in code, under `beeverforge/adapters/reviewer/` |
 | **tech lead** | what to do when something stops | worker | `beeverforge/roles/instructions/techlead.md`, and `techlead_cards.md` when it writes cards |
 | **product** | *what* to build and why | worker | `beeverforge/roles/instructions/product.md` |
 
-Three of the four read a file that ships with the package; the reviewer's is **built**, and that
-is deliberate rather than an omission. Its prompt has to quote the spec and the diff of the job in
-front of it, so there is nothing to put in a file — and keeping it in one harness-agnostic
-function is what stops each engine growing its own idea of what a review is.
+Three of the four read a file that ships with the package; the reviewer's prompt is **built**,
+because it has to quote the card and the diff of the job in front of it. It is built twice:
+`claude_code.py` → `ClaudeCodeReviewer._prompt` on `claude_code`, the default engine, and
+`harness.py` → `build_review_prompt` on the others. A change to what a review asks goes in both.
+
+The other prompts in `beeverforge/org_defaults/roles/` (planning, sizing, recovery and the rest)
+are passes these roles make, not roles of their own; the folder is the list.
 
 The older pages `org_defaults/roles/techlead.md` and `product.md` are still read by a few one-off questions (the diagnosis of an impediment; the product role's survey of the code).
 
@@ -65,28 +68,20 @@ name; in "Just me" everything is for it.
 | **asks whether it worked** | and does **not treat it as delivered** until you answer — silence never counts as acceptance (ADR-0025) |
 | weekly triage | only what is **new**; the rest becomes a count |
 
-### What it only does with a confirmation
+### What it writes, and when it waits for a yes
 
-Every write goes through **one** confirmation from somebody authorised — the `admins` list of the
-project's `product:` section (`beeverforge/contracts/product.py` → `ProductConfig.admins`), which
-names **people of the platform**, never a chat vendor's user ids; a chat add-on maps its users to
-those people. The old `slack_admins:` spelling is still read as an alias, with a warning, until
-0.5.0, so an existing registry keeps working. Reading is free; writing costs money or creates a
-commitment.
+The role understands the request and calls a tool; code performs the act and checks who may. That
+is the `admins` list of the project's `product:` section (`beeverforge/contracts/product.py` →
+`ProductConfig.admins`), and for a few acts the person concerned, such as whoever asked for the
+card. `admins` names **people of the platform**, never a chat vendor's user ids; a chat add-on maps
+its users to those people. The old `slack_admins:` spelling is still read as an alias, with a
+warning, until 0.5.0. Reading is free; writing costs money or creates a commitment.
 
-| you say | it proposes | and after your "yes" |
-|---|---|---|
-| *"I need the system to do X"* | a drafted requirement, with any conflicts it found | opens a pull request on the documentation repo |
-| *"the reconciliation is duplicating"* | records it as a **defect**, citing the promise it breaks | creates the classified item, and tells you when the fix ships |
-| *"note that the firm uses Primavera"* | shows you how it will note it | stores it as a **learned** fact, attributed to whoever said it |
-| *"break requirement 7 into tasks"* | the tasks it derived | creates the items in Backlog, each citing the requirement |
-| *"requirement 7 should also say Y"*, nobody having agreed to 7 yet | the whole new text, and that it stays requirement 7 | writes it into 7: its number, who asked, its decisions and what a person added stay, and the commit says what changed. An agreed one is replaced by a new requirement instead |
-| *"requirement 7 was replaced by 12"*, both written already | what stays, what stops being in force, and what becomes of 7's open cards | marks 7 as replaced by 12: its text, number, decisions and history stay, and no other file changes |
-| *"survey what already exists"* | warns you it will take minutes | reads the code and opens **one** pull request with what it observed |
-| *"what goes in now?"* | the proposed queue | moves items to TO-DO — the only point that **starts spending** |
-| *"corrige o #12: the report is weekly, not monthly"* | the new text, before anything is written | replaces what a card it opened from a request or a defect says, keeps the old text in a comment, and leaves its criteria, their proofs and its other sections as they were, saying so. Refused once the factory has taken the card up, and on a card that carries out a requirement (the requirement changes first, then the card is realigned) |
-| *"I tried it — the button is still under the menu"*, about a change waiting on you | another pass, with the card's criteria as the bar it must meet — drafted from the conversation | corrects the card's criteria (the old ones kept in a comment) and sends one more pass on the same change. Confirmed by the person who asked for the card, needing no `admins` entry; the same act is **Send back for another pass** on the card. Past the project's `adjust_passes`, it says a person decides now, and sends nothing (#448) |
-| *"That's it — it works the way I asked"*, about a change waiting on you | your yes, recorded against the version you tried in its preview | records who accepted which head (`card_accepted` in the metrics store) and notes it on the card; the person merging sees it. Under `merge_policy: auto` with `preview.required`, when the look is all that holds the merge, it gives the gate its merge. Refused by name when nothing was tried or the change moved since; the same act is **This is it — accept** on the card (#448) |
+**An order is carried out at once**, in a turn begun by that person's message: queueing cards,
+releasing a delivery, dropping a requirement and the rest are not asked about a second time. **One
+thing waits for a yes:** terms the role worded itself and the person has not heard (a proposal).
+Nothing is written until a later message of theirs agrees to it. Every act, and which are done at
+once, is listed in [TOOLS.md](TOOLS.md), which is made from the code.
 
 **What the repositories declare reaches the cards.** Where the tech lead writes the cards, its
 session reads the source under `src/` and is told where each repository's declared written rules
@@ -187,19 +182,19 @@ always **observed**, never self-reported: nothing that calls itself successful c
 
 ## The three locks that apply to all of them
 
-**0. The confirmation is a click, not a sentence.** Every proposal arrives with **Confirm and
-record** / **Do not record**. The click carries who clicked and names exactly what was shown — if the
-proposal has changed since, it **refuses** rather than recording something you did not read. Whoever
-prefers to type still can: then the product role itself reads the sentence, with no second model
-checking it, and it is the less certain of the two paths (ADR-0029). Whether that person may confirm
-is decided by code either way.
+**0. A yes to a proposal is the person's own words.** The product role reads them and calls
+`confirm`, with no second model checking what it read (ADR-0029, ADR-0066). Code decides the rest:
+the yes counts only from the person the proposal was made to, in that conversation, in a message
+sent after they heard it. Where a question of the platform shows **Confirm and record** / **Do not
+record**, the click carries who clicked and names exactly what was shown, and **refuses** if that
+has changed since.
 
-**1. One confirmation, from somebody who may.** Reading is free for anyone in the channel. Writing
-requires a "yes" from somebody on the administrators list. An unauthorised "yes" does **not consume**
-the proposal — the real administrator still finds it afterwards.
+**1. Only who may.** Reading is free for anyone in the channel. Every write checks who is asking,
+in code. A yes to a proposal from somebody who may not agree builds nothing: at most their own
+request is recorded, and it waits for one who may.
 
-**2. Nothing starts spending on its own.** Filed work is born in Backlog. Only a person moves it into
-the execution queue.
+**2. Nothing starts spending on its own.** Work enters the execution queue only by a person: they move
+the card, order it queued, or agree to a proposal that says it will be built.
 
 **3. What is said to the client is verified.** Every fixed sentence goes through a jargon test; a
 wrong mention degrades to a plain name; and a sweep of 2,000+ simulated conversations makes sure no
@@ -217,7 +212,7 @@ because it holds a particular installation's coordinates. It lives wherever
 | I want to change | file |
 |---|---|
 | a role's doctrine | `beeverforge/roles/instructions/*.md` for the tech lead and the product role; `beeverforge/org_defaults/roles/*.md` for the rest and the one-off questions |
-| what a review asks for | `beeverforge/adapters/reviewer/harness.py` → `build_review_prompt` |
+| what a review asks for | `beeverforge/adapters/reviewer/claude_code.py` → `ClaudeCodeReviewer._prompt` and `harness.py` → `build_review_prompt` |
 | how the agent speaks to the client | `beeverforge/product/voice.py` — `AUDIENCE_RULES` and the fixed sentences |
 | what the product role is told, and the acts it can call | `beeverforge/roles/instructions/product.md` and `beeverforge/roles/product_tools.py` |
 | what it can do, and the locks | `beeverforge/product/module.py` |

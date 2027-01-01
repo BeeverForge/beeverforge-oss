@@ -199,9 +199,10 @@ interesting surface is well-defined:
 - **The pipeline's control of version control.** The agent must not be able to push, open PRs,
   or merge on its own — those are the framework's acts, under policy. A path that lets generated
   code do them directly is a vulnerability.
-- **Gate suppression.** A change that silences a quality gate (`noqa`, `pragma: no cover`,
-  `nosec`) must disarm auto-merge and route to a human. A way around that routing is a
-  vulnerability.
+- **Gate suppression.** A change that silences a lint, type or security check (`noqa`,
+  `type: ignore`, `nosec`) must disarm auto-merge and route to a human. A coverage pragma
+  (`pragma: no cover`) may merge by itself only after a review has read the change. A way around
+  that routing is a vulnerability.
 - **The human gates.** Production release requires a named approver with a password (scrypt,
   salted). Anything that bypasses approver verification is a vulnerability.
 
