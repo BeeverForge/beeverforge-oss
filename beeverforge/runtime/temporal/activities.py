@@ -6429,6 +6429,8 @@ async def a_commit_from_outside(inp: WhoseCommitsInput) -> OutsideCommit | None:
         if refs is not None and refs.head == inp.first_read:
             return None
         commits = refs and await asyncio.to_thread(commits_of, forge, pr=inp.pr_url)
+        if refs is not None and commits is None and refs.head in inp.known[-1:]:
+            return None     # no list to look beneath it in, and the head is the one we left
         if not commits or refs.head not in {c.sha for c in commits}:
             why = "the forge did not say its head, or its commits up to that head"
         else:

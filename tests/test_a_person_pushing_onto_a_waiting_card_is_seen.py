@@ -303,6 +303,22 @@ def test_what_cannot_be_read_is_cannot_tell_names_nobody_and_is_logged(
     assert "https://x/pr/1" in caplog.text and "cannot be told" in caplog.text
 
 
+def test_where_no_commit_can_be_listed_the_factorys_own_move_is_not_logged(
+        repo, monkeypatch, caplog):
+    """A local forge lists no commits. The head the factory itself left there is no question; one
+    it did not leave is, and its line in the log is the only place that push shows."""
+    read = _commit(repo, "a", BOT)
+    left = _commit(repo, "b", BOT)
+    forge = _Forge(repo)
+    forge.commits = lambda *, pr: None
+    with caplog.at_level(logging.WARNING):
+        assert _asked(monkeypatch, forge, read, known=[read, left]) is None
+        assert "cannot be told" not in caplog.text
+        _commit(repo, "c", JANE)
+        assert _asked(monkeypatch, forge, read, known=[read, left]) is None
+    assert "cannot be told" in caplog.text
+
+
 # ═══ the watch, in the engine ═══════════════════════════════════════════════════════════════════
 
 READ_AT, THEIRS = "a" * 40, "b" * 40
