@@ -21,7 +21,6 @@ WHAT IS HELD HERE, with the real brief rendering and a fake tracker and model:
 """
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import replace
 from pathlib import Path
@@ -77,12 +76,8 @@ def test_a_comment_of_6000_characters_reaches_the_builder_whole_within_the_budge
 
 def test_a_comment_of_6000_characters_reaches_a_remote_boxs_builder_whole():
     """Through the variable a remote box is handed, and read back the way the box reads it."""
-    env = activities._the_said_env([{"author": "ana", "created_at": "2027-01-01T10:00",
-                                     "body": BODY, "standing": REQUESTER}])
-    cfg = boxed_job.config_from_env({"BEEVERFORGE_PROJECT": "p", "BEEVERFORGE_ISSUE": "7",
-                                     "BEEVERFORGE_REPO": "o/r", **env})
     context = _context(body="").model_copy(
-        update={"said_since": [CardComment.of(c) for c in cfg.said_since]})
+        update={"said_since": [CardComment.of(c) for c in _travels((BODY, REQUESTER))]})
 
     brief = base.ticket_brief(context)
 
@@ -91,11 +86,14 @@ def test_a_comment_of_6000_characters_reaches_a_remote_boxs_builder_whole():
 
 
 def _travels(*said: tuple[str, str]) -> list[dict]:
-    """The comments `(body, standing)` as a remote box reads them, inside the variable's bound."""
-    env = activities._the_said_env([{"author": "ana", "body": body, "standing": standing}
-                                    for body, standing in said])["BEEVERFORGE_SAID_SINCE"]
-    assert len(env) <= activities.SAID_ENV_MAX_CHARS
-    return json.loads(env)
+    """The comments `(body, standing)` as a remote box reads them, by the box's own reader, inside
+    the variable's bound."""
+    env = activities._the_said_env([{"author": "ana", "created_at": "2027-01-01T10:00",
+                                     "body": body, "standing": standing}
+                                    for body, standing in said])
+    assert len(env["BEEVERFORGE_SAID_SINCE"]) <= activities.SAID_ENV_MAX_CHARS
+    return boxed_job.config_from_env({"BEEVERFORGE_PROJECT": "p", "BEEVERFORGE_ISSUE": "7",
+                                      "BEEVERFORGE_REPO": "o/r", **env}).said_since
 
 
 def test_a_comment_too_long_for_a_variable_is_cut_on_its_way_with_the_words_of_the_brief():

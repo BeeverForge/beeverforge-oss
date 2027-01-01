@@ -371,10 +371,15 @@ A comment had a small ceiling of its own in every prompt that carries one, whate
 left. It is now handed whole while the prompt stays within the budget, and is cut, with the mark it
 always had, when the budget is reached. It is never cut shorter than it was before.
 
+Which comments a brief carries is decided as before, by the bound of each section and not by the
+budget: 8,000 characters of instructions and 4,000 of remarks (`SAID_SINCE_MAX_CHARS`,
+`SAID_CONTEXT_MAX_CHARS`), the newest first, each counted at its old ceiling at most. Past that
+bound the oldest are left out, and the brief says how many, however much room the budget has.
+
 In a brief, and in the sizer's text, the room goes in this order:
 
-1. what nothing may leave out: the card, the plan, the pinned and the cited documents, and every
-   comment up to its old ceiling;
+1. what nothing may leave out: the card, the plan, the pinned and the cited documents, and the
+   comments the brief carries, each up to its old ceiling;
 2. the instructions on the card (its requester, a product admin, whoever answered its question),
    the newest first;
 3. the documents that can be left out, in the fill order above, so a long instruction can leave a
