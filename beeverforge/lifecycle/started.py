@@ -37,9 +37,9 @@ def started_by(project, card: str, *, tracker=None) -> str:
     name = str(getattr(project, "name", "") or "?")
     try:
         if tracker is None:
-            from beeverforge.adapters.tracker.registry import build_tracker
+            from beeverforge.runtime import start_scope
 
-            tracker = build_tracker(project)
+            tracker = start_scope.tracker_of(project)
         waited = waits.waits_of(tracker.get_ticket(str(card)))
         if waited and all(predecessors.read(project, ref, tracker=tracker,
                                             not_found=predecessors.not_found)[0].delivered

@@ -241,9 +241,9 @@ def stamp_for(project, card: str, *, tracker, outcome: str, reason: str, by: str
     the_digest, requirement = "", ""
     try:
         if tracker is None:
-            from beeverforge.adapters.tracker.registry import build_tracker
+            from beeverforge.runtime import start_scope
 
-            tracker = build_tracker(project)
+            tracker = start_scope.tracker_of(project)
         ticket = tracker.get_ticket(card)
         the_digest = digest(ticket)
         requirement = requirement_now(project, ticket)

@@ -3975,6 +3975,7 @@ class ProductModule:
         import hmac
 
         from beeverforge.adapters.tracker.parse import front_matter_of
+        from beeverforge.contracts.in_part import why_in_part
         from beeverforge.contracts.refs import ref_label
 
         wanted = str(proof or "")
@@ -3986,7 +3987,8 @@ class ProductModule:
             log.warning("the board could not be read while settling a filing key (%s)",
                         type(exc).__name__)
             return [], True
-        if summaries is None:
+        # A PART OF THE BOARD SETTLES NOTHING: the card may be past where the read stopped
+        if summaries is None or why_in_part(summaries):
             return [], True
         wanted_bytes = wanted.encode("utf-8")
         found: list[str] = []
@@ -4612,6 +4614,10 @@ class ProductModule:
         from beeverforge.product.voice import breakdown_said
 
         lang = getattr(self.project, "language", None)
+        outside = self._outside_the_slice(canonical_ref(ref), language=lang,
+                                          act=f"accept manual verification on {ref}")
+        if outside is not None:
+            return outside
         try:
             tracker = self._tracker()
             body = str(tracker.get_ticket(ref).raw or "")
@@ -5795,6 +5801,12 @@ class ProductModule:
                                 agent_name=self._name())
         results: list[WriteResult] = []
         for ref in cards:
+            outside = self._outside_the_slice(
+                canonical_ref(ref), act=f"stamp the acceptance on {ref}",
+                language=getattr(self.project, "language", None))
+            if outside is not None:
+                results.append(outside)
+                continue
             try:
                 tracker.comment(str(ref), text)
                 results.append(WriteResult(ok=True, ref=str(ref)))
@@ -6713,7 +6725,10 @@ class ProductModule:
             # this one reads as correct on the way past. `_orphans` applies the same rule.
             return WriteResult(ok=False, refusal=ALREADY_CLOSED, detail=card_said(
                 "survivor_closed", number=number, other=in_favour_of, language=language)), None
-        return None, survivor
+        # THE CARD THAT STAYS IS WRITTEN ON TOO, so it is held to the slice as the closed one is
+        outside = self._outside_the_slice(in_favour_of, act=f"fold #{number} into #{in_favour_of}",
+                                          language=language)
+        return outside, None if outside is not None else survivor
 
     def _close_one(self, number: str, *, actor: str, in_favour_of: str | None, reason: str,
                    delivered: bool = False, event: str = "closed") -> WriteResult:
@@ -7702,7 +7717,8 @@ class ProductModule:
         if len(said) > limit:
             return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}", detail=parked_said(
                 "too_long", ref=number, length=len(said), limit=limit, language=lang))
-        return None
+        # asked here, so a send-back refused for it has moved nothing and resumed nothing
+        return self._outside_the_slice(number, act=f"send #{number} back to work", language=lang)
 
     def _the_park(self, number: str):
         """The park the card's job waits at, or None when there is none or it cannot be read."""
@@ -8310,6 +8326,11 @@ class ProductModule:
             req = ctx.corpus.by_number(successor)
             body = _with_section(card.body, "Source", self._source_section(req))
             if body == card.body:
+                continue
+            outside = self._outside_the_slice(card.number, act=f"repoint #{card.number}",
+                                              language=lang)
+            if outside is not None:
+                results.append(outside)
                 continue
             tracker = tracker or self._tracker()
             try:
