@@ -1963,6 +1963,16 @@ def _raise_unless_ok(outcome: actions.Outcome) -> None:
         raise HTTPException(status_code=_STATUS.get(outcome.code, 500), detail=outcome.message)
 
 
+def _refused_approval(outcome: actions.Outcome) -> JSONResponse | None:
+    """A refused approval's 403 carries what `/api/act/{name}` carries, so a front end reads
+    `data.reason` and not the sentence. Every other refusal is raised as `_raise_unless_ok` does,
+    so a project nobody registered and one outside a confinement keep answering alike."""
+    if outcome.code == actions.DENIED:
+        return _catalog_refusal(outcome)
+    _raise_unless_ok(outcome)
+    return None
+
+
 def _catalog_refusal(outcome: actions.Outcome) -> JSONResponse:
     """One action's refusal as `/api/act/{name}` renders it (#1173): the whole outcome, its status
     mapped from its code, and its sentence in `detail`."""
@@ -4563,7 +4573,8 @@ async def promote_prod(project: str, issue: str, body: PromoteBody, request: Req
                                     version=body.version, approver=body.approver,
                                     password=body.password, proof=body.proof,
                                     comment=body.comment)
-    _raise_unless_ok(outcome)
+    if refusal := _refused_approval(outcome):
+        return refusal
     return {"ok": True, "state": outcome.data.get("state"), "note": outcome.data.get("note")}
 
 
@@ -5105,7 +5116,8 @@ async def temporal_approve(project: str, issue: str, body: PromoteBody, request:
                                     issue=issue, version=body.version, approver=body.approver,
                                     password=body.password, proof=body.proof,
                                     comment=body.comment)
-    _raise_unless_ok(outcome)
+    if refusal := _refused_approval(outcome):
+        return refusal
     return {"ok": True, "signaled": True}
 
 

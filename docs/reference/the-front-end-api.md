@@ -136,7 +136,7 @@ the list of what it could not read:
 | 403 | a credential scoped away from the path's area | `{"detail": "this credential is scoped to <areas> and that is part of the <area>."}` |
 | 403 | a confined credential on a whole-deployment read (the health read) or `/api/v1/events` | `{"detail": "<one sentence saying it is confined>", "code": "confined"}` |
 | 503 | the identity provider cannot check anybody right now | `{"detail": "identity provider unavailable…"}` |
-| 4xx from an action | a catalogued action refused what was asked | `{"detail": "<the action's own sentence>"}` |
+| 4xx from an action | a catalogued action refused what was asked | `{"detail": "<the action's own sentence>"}`; a production approval's 403 carries more, below |
 | 4xx from a read | a read refused what was asked — a project it does not hold, a parameter past its declared bound; `openapi.json` names each status a read refuses with | `{"detail": "<the read's own sentence>"}` |
 | 422 | a parameter or a body could not be read as the type the route declares (a `limit` that is not a number) | `{"detail": [{"loc": ["query", "limit"], "msg": "…", …}]}` — one entry per field; `openapi.json` names it `HTTPValidationError` |
 
@@ -154,6 +154,23 @@ started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `m
 deployment sets `BEEVERFORGE_PROD_FOUR_EYES` on, `approve_prod` and `promote` refuse the card's own
 requester with `data.reason: four_eyes` and a card with no recorded requester the platform can
 compare with `data.reason: requester_unknown`.
+
+**A refused production approval says which refusal it is.** `approve_prod` and `promote` answer a
+403 with `code: denied` through `POST /api/act/{name}` and through their own routes,
+`POST /api/temporal/approve/{project}/{issue}` and `POST /api/promote/{project}/{issue}`, whose 403
+carries the same body as the catalogue route (every other status of those two routes is
+`{"detail": …}`). Read `data.reason`, never the sentence:
+
+| `data.reason` | what it means | what a front end does |
+|---|---|---|
+| `sign_in_again` | the identity provider signs people in by redirect, and this sign-in does not prove who the person is within the approval window | offers "Sign in again", which opens the login with `?step_up=1`, then sends the approval again |
+| `password_needed` | the person's own password was not sent, did not match, or was checked too long before the release was sent | asks for the person's password and sends the approval again with it as `proof` |
+| `not_role` | the person may not approve here; `data.role` is `approver` | says so, and offers neither |
+
+A refusal that is none of these carries the reason of its own (`four_eyes`, `requester_unknown`) or
+`denied`, such as a person signed in with a token, who has no password to send: show `detail`. The
+`step_up=1` text stays in the sentence of `sign_in_again` for front ends released before the word;
+a new one reads `data.reason`.
 
 **A product row's refusal is a refusal, not a 500.** When the product role declines a write on
 purpose, a `product_*` row (and `card_close`, `card_remove`) answers with the role's own sentence as
