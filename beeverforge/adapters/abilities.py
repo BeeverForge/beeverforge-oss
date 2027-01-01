@@ -305,13 +305,16 @@ FORGE = Abilities(
         lacks={"local": "a folder on this machine has no page for a file"}),
     Ability(
         "commits",
-        lost={"en": "say who made each commit a restart-cut pass may have added",
+        lost={"en": "say who made each commit a restart-cut pass may have added, or that somebody "
+                    "pushed onto a card that waits for a person",
               "pt-BR": "dizer quem fez cada commit que um passo cortado por um reinício pode "
-                       "ter adicionado"},
+                       "ter adicionado, ou que alguém enviou um commit a um card que espera por "
+                       "uma pessoa"},
         instead={"en": "a pull request this job merely finds open stays a person's, as it always "
-                       "did",
+                       "did, and a push onto a waiting card is only noted in the worker's log",
                  "pt-BR": "um pull request que este trabalho apenas encontra aberto continua "
-                          "sendo de uma pessoa, como sempre foi"},
+                          "sendo de uma pessoa, como sempre foi, e um envio a um card que espera "
+                          "só aparece no log do worker"},
         lacks={"local": "a folder on this machine has no account to match a commit to"}),
     Ability(
         "whoami",

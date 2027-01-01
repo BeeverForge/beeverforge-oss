@@ -92,6 +92,11 @@ def all_the_factorys(commits: Sequence[CommitHand], *, first_read: str,
     return True
 
 
+def _a_programs(commit: CommitHand) -> bool:
+    """Whether a program's account made `commit`, as the forges name one: `the-app[bot]`."""
+    return any(said.endswith("[bot]") for said in (commit.author_name, commit.author_login))
+
+
 def newest_from_outside(commits: Sequence[CommitHand], *, head: str, read: str,
                         known: Sequence[str], bot: BotIdentity,
                         ours: str = "") -> CommitHand | bool | None:
@@ -126,6 +131,10 @@ def newest_from_outside(commits: Sequence[CommitHand], *, head: str, read: str,
         if all_the_factorys([factory, c], first_read=read, ours=ours) is False:
             theirs.append(c)
     if len(theirs) > (list(known).count("") if at >= 0 else 0):
+        # A MOVE THE FORGE COULD NOT NAME is the merge it made on top, and the newest of these:
+        # a commit no program's account made is the one somebody pushed beneath it, and is told
+        people = [c for c in theirs if not _a_programs(c)] if "" in known else []
+        theirs = people or theirs
         return next((c for c in theirs if c.sha == head), theirs[-1])
     return None if theirs or at < 0 else False
 

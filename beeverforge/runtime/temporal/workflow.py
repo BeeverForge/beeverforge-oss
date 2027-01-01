@@ -934,6 +934,9 @@ _A_FAILED_REFRESH_IS_TRIED_AGAIN = "a-failed-refresh-is-tried-again"
 #: THE WATCH OF A CARD THAT WAITS FOR A PERSON LOOKS FOR A COMMIT THAT IS NOT THE FACTORY'S
 #: (`_a_person_pushed`): an activity in a loop that has jobs sitting in it for days
 _A_PERSONS_PUSH_IS_SEEN = "a-persons-push-onto-a-waiting-card-is-seen"
+#: How many rounds of that watch try to write its line on the card. NOT FOR EVER: a tracker that
+#: takes the comment and answers too late reads as one that failed, and would be told each round.
+_TELLS_OF_A_PUSH = 5
 
 #: The marker under which the role's memory is read again while it is behind.
 _THE_MEMORY_CATCHES_UP = "the-memory-catches-up"
@@ -2530,6 +2533,8 @@ class JobWorkflow:
         self._verdict_of = ""
         self._left_since: list[str] = []
         self._outside = ""
+        #: that push while the card is not told of it (its tracker was down), and the tries left
+        self._untold: tuple[str, int] = ("", 0)
         # Single-line strict (ADR-0010): when the floor is HELD on a non-progressing job — an
         # impediment (spec/cost/validation/review/e2e/merge/CI/auth/crash) or a rate-limit pause —
         # `_paused` carries the reason for the panel, and `_action` is the operator's decision.
@@ -3716,6 +3721,7 @@ class JobWorkflow:
             return  # nothing was measured — say nothing rather than an empty verdict
         self._verdict = projected
         self._verdict_of, self._outside = _the_commit_it_read(result), ""
+        self._untold = ("", 0)
         left = result.validated_head or _the_head_a_pass_pushed(result)
         self._left_since = [left] if left else []
         if result.review is not None and result.pr_url and not self._verdict_of:
@@ -4564,10 +4570,11 @@ class JobWorkflow:
                 "next_at": "", "until": "", "tries": tries["made"]}
 
     async def _say_who_acts(self, said: str, *, detail: str = "", why: str = "",
-                            minutes: int = TRY_AGAIN_SECONDS[0] // 60) -> None:
-        """`say_who_acts`, best-effort: what is said to happen happens whatever it manages."""
+                            minutes: int = TRY_AGAIN_SECONDS[0] // 60) -> bool:
+        """`say_who_acts`, best-effort: what is said to happen happens whatever it manages.
+        Returns whether the card was told."""
         try:
-            await workflow.execute_activity(
+            return await workflow.execute_activity(
                 say_who_acts,
                 WhoActsInput(project=self._params.project, issue=self._params.issue, said=said,
                              detail=detail, minutes=minutes, why=why,
@@ -4577,6 +4584,7 @@ class JobWorkflow:
         except ActivityError:
             workflow.logger.warning("#%s: who acts now (%s) was not said on the card",
                                     self._params.issue, said)
+            return False
 
     async def _say_it_passed(self, result: RunResult) -> None:
         """One line on the card when a job the factory released got past what stopped it."""
@@ -8538,7 +8546,8 @@ class JobWorkflow:
         FOR A PERSON, after the commit the review read or in its place (ADR-0003: the verdict in
         front of a person is of what is there). The verdict is marked out of date, on the card and
         on the board, ONCE for each verdict (one already out of date is not told again), naming
-        the commit and who made it. NO PASS IS USED, nothing is armed or read, and
+        the commit and who made it. A card whose tracker did not take the line is told at a later
+        round, `_TELLS_OF_A_PUSH` tries in all. NO PASS IS USED, nothing is armed or read, and
         the branch is as the person left it: the factory does not review, repair or vouch for it.
 
         ASKED ONLY OF A CARD WHOSE GATE IS A PERSON'S AND WHOSE VERDICT STANDS READ: not while a
@@ -8549,6 +8558,9 @@ class JobWorkflow:
         PATCHED: an activity in a loop with jobs sitting in it; a job whose history predates it
         replays unchanged. The mark is a field and the words an ordinary say, so it is replay-safe
         beyond the one activity."""
+        if self._untold[1]:     # set below only, so behind the same patch
+            await self._tell_of_the_push(*self._untold)
+            return
         if (result.auto_merge or not params.review or not self._verdict or not self._verdict_of
                 or self._verdict.get("stale") or self._unread or self._a_pass_is_out
                 or self._hand is not None or self._held_pass is not None
@@ -8570,7 +8582,14 @@ class JobWorkflow:
         self._outside = tl_voice.say(
             tl_voice.NARRATION, "review.pushed.stale", params.language, why=who)
         self._the_reviewed_code_is_gone(self._outside)
-        await self._say_who_acts("review.pushed", why=who)
+        await self._tell_of_the_push(who, _TELLS_OF_A_PUSH)
+
+    async def _tell_of_the_push(self, who: str, tries: int) -> None:
+        """One try at the card's line about a person's push, and what is left where it failed. A
+        reading that came meanwhile (`_remember_verdict`) has nothing left to tell."""
+        self._untold = (who, tries - 1)
+        if await self._say_who_acts("review.pushed", why=who):
+            self._untold = ("", 0)
 
     async def _it_came_pushed_to_after_its_review(self, params: JobParams,
                                                   result: RunResult) -> RunResult | None:

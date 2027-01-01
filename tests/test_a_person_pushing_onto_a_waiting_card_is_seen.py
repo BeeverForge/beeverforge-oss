@@ -252,6 +252,21 @@ def test_a_branch_replaced_after_an_update_the_forge_did_not_name_is_told(repo, 
         commit=now, author="Jane Human <jane@example.com>")
 
 
+def test_a_push_beneath_an_update_the_forge_did_not_name_is_the_one_named(repo, monkeypatch):
+    """Somebody pushes between the watch's look and the factory's own update of the branch: the
+    merge the forge made is the head, and the commit to name is the one beneath it."""
+    read = _commit(repo, "a", BOT)
+    theirs = _commit(repo, "b", JANE)
+    _git(repo, "switch", "-q", "main")
+    _commit(repo, "base", JANE)
+    _git(repo, "switch", "-q", "beeverforge/12")
+    forge = _Forge(repo, "beeverforge/12")
+    forge.update_branch(pr="1")
+    assert forge.pr_head_sha(pr="1") != theirs
+    assert _asked(monkeypatch, forge, read, known=[read, ""]) == OutsideCommit(
+        commit=theirs, author="Jane Human <jane@example.com>")
+
+
 def test_a_forge_that_names_only_who_pushed_has_them_named(repo, monkeypatch):
     read = _commit(repo, "a", BOT)
     _commit(repo, "b", BOT)
@@ -295,6 +310,8 @@ GREEN = CiDecision(verdict="success", verified_on_the_forge=True)
 _ASKED: list[WhoseCommitsInput] = []
 _SAYS: list[WhoActsInput] = []
 _ANSWER: list = [None]
+#: the next tries at the card that its tracker does not take
+_NOT_TOLD: list = [0]
 
 
 @activity.defn(name="a_commit_from_outside")
@@ -309,7 +326,8 @@ async def mock_outside(inp: WhoseCommitsInput) -> OutsideCommit | None:
 @activity.defn(name="say_who_acts")
 async def mock_who_acts(inp: WhoActsInput) -> bool:
     _SAYS.append(inp)
-    return True
+    _NOT_TOLD[0] -= 1
+    return _NOT_TOLD[0] < 0
 
 
 @activity.defn(name="complete_the_commit")
@@ -332,7 +350,7 @@ def _a_card_a_person_decides():
     head._fresh.__wrapped__()
     after._ours.__wrapped__()
     _ASKED.clear(), _SAYS.clear()
-    _ANSWER[0] = None
+    _ANSWER[0], _NOT_TOLD[0] = None, 0
     gate._CI[0], gate._MSTATE[0], head._AUTO[0] = GREEN, "blocked", False
     # AS THE REAL RUN LEAVES IT where a person merges: `read_commit` None and `read_at` ""
     after._FIRST.update(validated_head=READ_AT)
@@ -364,6 +382,24 @@ async def test_a_person_pushing_is_told_once_on_the_card_and_the_board_and_no_pa
         assert after._HEALS == [] and after._ASKED == [] and gate._MERGED == []
         assert len(_ASKED) == 1 and _ASKED[0].first_read == READ_AT
         await h.terminate("done")
+
+
+@pytest.mark.parametrize(("fails", "tries"), [(2, 3), (99, wf._TELLS_OF_A_PUSH)])
+async def test_a_card_whose_tracker_did_not_take_the_line_is_told_at_a_later_round(
+        env, fails, tries):
+    """The verdict is out of date from the first look; the card hears of it once its tracker
+    answers, and a tracker that never does is not asked for ever."""
+    _ANSWER[0], _NOT_TOLD[0] = PERSON, fails
+    async with after._worker(env, MOCKS):
+        h = await after._start_with(env)
+        await after._the_clock_runs(env, lambda: len(_SAYS) >= tries)
+        await _rounds(env)
+        assert [(s.said, s.why) for s in _SAYS] == [
+            ("review.pushed", f"{THEIRS[:10]} · Jane Human <jane@example.com>")] * tries
+        assert len(_ASKED) == 1
+        await h.terminate("done")
+    await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
+                   ).replay_workflow(await h.fetch_history())
 
 
 async def test_a_card_nobody_pushed_to_gets_no_event_while_it_waits(env):
