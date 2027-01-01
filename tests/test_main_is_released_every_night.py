@@ -1283,7 +1283,21 @@ def test_it_waits_for_the_review_and_stops_when_the_review_does_not_pass():
         assert NIGHT.checks([*_green(), *listed]).state == state, (first, last)
 
 
-def test_the_review_is_taken_from_the_bvls_app_alone():
+def test_the_review_is_taken_from_either_app_of_the_bvl_and_the_newest_of_the_two():
+    """The reviews move from one App to the other, and a release goes out before and after."""
+    first, second = NIGHT.REVIEW_APPS
+    for app in NIGHT.REVIEW_APPS:
+        assert NIGHT.checks([*_green(), _review("success", app=app)]).state == "green", app
+        assert NIGHT.checks([*_green(), _review("failure", app=app)]).state == "refused", app
+    older, newer = "2026-12-02T02:10:00Z", "2026-12-02T02:20:00Z"
+    for before, after in ((first, second), (second, first)):
+        for said, then, state in (("failure", "success", "green"), ("success", "failure", "refused"),
+                                  ("success", None, "waiting")):
+            listed = [_review(then, newer, app=after), _review(said, older, app=before)]
+            assert NIGHT.checks([*_green(), *listed]).state == state, (before, said, then)
+
+
+def test_the_review_is_taken_from_the_bvls_apps_alone():
     """Any App with `checks: write` can name a check like the review's."""
     for app in ("github-actions", "another-app"):
         assert NIGHT.checks([*_green(), _review("success", app=app)]).names == ("BVL OSS Review",)
@@ -1329,11 +1343,12 @@ def test_the_scope_the_release_s_pull_requests_name_is_the_issue_881():
 
 def test_the_names_it_waits_for_are_the_workflows_own():
     """Kept as a YAML read: `EXPECTED` and the label are other files' names, repeated here, and a
-    check renamed there is waited for until the release times out. The review's name and its App
+    check renamed there is waited for until the release times out. The review's name and its Apps
     are the rulesets', which no file here holds, so their values are."""
     assert "test" in _workflow(WORKFLOWS / "ci.yml")["jobs"]
     assert NIGHT.NOTE_CHECK in _workflow(WORKFLOWS / "release-note.yml")["jobs"]
-    assert (NIGHT.REVIEW, NIGHT.REVIEW_APP) == ("BVL OSS Review", "bvl-beeverforge")
+    assert NIGHT.REVIEW == "BVL OSS Review"
+    assert NIGHT.REVIEW_APPS == ("bvl-beeverforge", "beeverforge-verification-lab")
     assert set(NIGHT.EXPECTED) == {"test", NIGHT.NOTE_CHECK}
     assert NIGHT.LABEL == NOTES.LABEL
 

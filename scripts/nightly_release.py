@@ -129,9 +129,13 @@ WITH_A_FIX = ("upgrade", "limitation")
 LABEL = "no-release-note"
 
 #: The check `main`'s ruleset requires from the BeeverForge Verification Lab (BVL), and the GitHub
-#: App that writes it: a check of that name from anybody else is not the review.
+#: Apps that may write it: a check of that name from anybody else is not the review.
+#:
+#: TWO APPS, WHILE THE REVIEWS MOVE from one installation of the BVL to the other, each with an App
+#: of its own. The ruleset names one of them, and GitHub merges on that one alone: a release has to
+#: go out the night before the ruleset changes and the night after.
 REVIEW = "BVL OSS Review"
-REVIEW_APP = "bvl-beeverforge"
+REVIEW_APPS = ("bvl-beeverforge", "beeverforge-verification-lab")
 
 #: The check that reads the label (`.github/workflows/release-note.yml`).
 NOTE_CHECK = "release-note"
@@ -1063,7 +1067,7 @@ def checks(check_runs: list[dict], ignore: frozenset[int] = frozenset()) -> Chec
     for run in check_runs:
         if run["id"] in ignore:
             continue
-        if run["name"] == REVIEW and (run.get("app") or {}).get("slug") != REVIEW_APP:
+        if run["name"] == REVIEW and (run.get("app") or {}).get("slug") not in REVIEW_APPS:
             continue
         held = latest.get(run["name"])
         if held is None or (run.get("started_at") or "", run["id"]) > (
