@@ -3678,11 +3678,11 @@ def answer_channel_message(project: str, body: dict, request: Request) -> dict:
                       outcome=actions.refused(actions.UNAVAILABLE, str(exc.detail)))
         raise
     open_now = [q.token for q in questions]
-    # WHICH ROW'S DECISION THIS ANSWER TAKES (#1173): the staged product proposal's own row, or
-    # `ask` for a plain question that stages nothing — read by the function that names it on the
-    # question (`_waiting_question`), so what a page was told is what decides here. The policy is
-    # asked before anything is recorded or run, and one audit line in `perform`'s format leaves for
-    # either outcome.
+    # WHICH ROW'S DECISION THIS ANSWER TAKES (#1173): the staged product proposal's own row,
+    # `notice_answer` for a notice to the operators, or `ask` for any other question that stages
+    # nothing — read by the function that names it on the question (`_waiting_question`), so what a
+    # page was told is what decides here. The policy is asked before anything is recorded or run,
+    # and one audit line in `perform`'s format leaves for either outcome.
     question = next((q for q in questions if q.token == token), None)
     admitted = actions.row_for_answer(token, getattr(question, "payload", ""))
     row = admitted.action
