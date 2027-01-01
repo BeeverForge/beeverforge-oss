@@ -118,7 +118,8 @@ def test_a_pull_request_without_one_is_told_how_to_carry_it(tree):
     done = _check(tree, [("M", "beeverforge/cli.py")])
 
     assert done.returncode == 1, done.stdout
-    assert "changes/<issue>.<type>.md" in done.stderr and f"`{LABEL}`" in done.stderr
+    assert "changes/<issue>.<type>.md" in done.stderr
+    assert "changes/<key>.<type>.md" in done.stderr and f"`{LABEL}`" in done.stderr
     assert all(name in done.stderr for name in TYPES), done.stderr
     assert "CONTRIBUTING.md" in done.stderr, "the sentence does not say where the example is"
 
@@ -139,6 +140,7 @@ def test_the_label_exempts_a_pull_request_and_no_other_label_does(tree):
 @pytest.mark.parametrize("name, text, said", [
     ("531.feature.md", "A line.", "`feature` is not a type of release note"),
     ("notes.md", "A line.", "is named `changes/<issue>.<type>.md`"),
+    ("abc-12.fix.md", "A line.", "by its card's key, `changes/<key>.<type>.md`"),
     ("531.fix.txt", "A line.", "is named `changes/<issue>.<type>.md`"),
     ("531.fix.md", "", "is empty"),
     ("531.fix.md", "A sentence wrapped the way an editor\nwraps it at a hundred columns.", "line 2"),

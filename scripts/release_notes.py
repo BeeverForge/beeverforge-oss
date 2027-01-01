@@ -129,7 +129,7 @@ _NAME = re.compile(r"^(?P<ref>[0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"
                    r"\.(?P<type>[a-z]+)\.md$")
 _FINAL = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-_EXAMPLE = "changes/<issue>.<type>.md"
+_EXAMPLE = "`changes/<issue>.<type>.md` or, by its card's key, `changes/<key>.<type>.md`"
 _KEY = re.compile(r"^[A-Z][A-Z0-9]*-[0-9]+$")
 #: How GitHub names a pull request in the subject of its merge: a squash ends with the number, a
 #: merge commit begins with it.
@@ -314,8 +314,9 @@ def read_fragments(pull_of: Callable[[Path], tuple[int | None, str]] = added_by,
         shown = path.as_posix()
         named = _NAME.match(path.name)
         if not named or not path.is_file():
-            problems.append(f"{shown}: a fragment is named `{_EXAMPLE}`, such as "
-                            f"`changes/531.fix.md`, and this name is not one")
+            problems.append(f"{shown}: a fragment is named {_EXAMPLE}, such as "
+                            f"`changes/531.fix.md` and `changes/ABC-12.fix.md`, and this name is "
+                            f"not one")
             continue
         if named["type"] not in dict(TYPES):
             problems.append(f"{shown}: `{named['type']}` is not a type of release note; the "
@@ -623,7 +624,7 @@ def check(labels: list[str], changed: str, pull: PullRequest | None = None) -> i
         print(f"This pull request carries the label `{LABEL}`: it changes nothing a reader of "
               f"the release notes would notice.")
         return 0
-    print(f"This pull request carries no release note. Add `{_EXAMPLE}` with the line somebody "
+    print(f"This pull request carries no release note. Add {_EXAMPLE}, with the line somebody "
           f"installing the release should read (types: {_types()}; CONTRIBUTING.md has an "
           f"example). A pull request that changes only documents or tests gets the label "
           f"`{LABEL}` instead.", file=sys.stderr)

@@ -18,7 +18,7 @@ If any box is unchecked, say why here — a stated exception is fine, a silent o
 
 ## Release note
 
-- [ ] `changes/<issue>.<type>.md` carries the line a person installing the release will read
+- [ ] `changes/<issue>.<type>.md` (or `changes/<card key>.<type>.md`) carries the line a person installing the release will read
       about this change ([CONTRIBUTING.md](../CONTRIBUTING.md)), or the change touches only
       documents or tests and asks for the label `no-release-note`
 
