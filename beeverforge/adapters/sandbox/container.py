@@ -1444,9 +1444,12 @@ class ContainerSandbox(SandboxAdapter):
 
     def diff_paths(self, *, workspace: Workspace) -> list[str] | None:
         # committed changes on the branch vs base (orchestrator commits after execute)
+        since = workspace.diff_base_now(lambda commit: self.run(
+            workspace=workspace, timeout=60,
+            command=f"git merge-base --is-ancestor {shlex.quote(commit)} HEAD")[0] == 0)
         rc, out = self.run(
             workspace=workspace,
-            command=f"git diff --name-only {workspace.diff_base}..HEAD",
+            command=f"git diff --name-only {since}..HEAD",
             timeout=60,
         )
         if rc != 0:
@@ -1454,7 +1457,7 @@ class ContainerSandbox(SandboxAdapter):
             # `docker exec` may not have run at all, and a container that never answered is the
             # least safe thing to report as a change that touched no files.
             log.warning("could not read the diff of %s against %s (exit %s): %s",
-                        workspace.branch, workspace.diff_base, rc, out.strip()[:200])
+                        workspace.branch, since, rc, out.strip()[:200])
             return None
         return [line for line in out.splitlines() if line.strip()]
 
