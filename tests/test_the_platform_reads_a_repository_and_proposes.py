@@ -433,6 +433,16 @@ def test_the_dotnet_reference_graph_names_the_restore_target(dotnet_repo: Path):
     )
 
 
+def test_restoring_the_dotnet_tools_is_an_install_step(tmp_path: Path):
+    _write(tmp_path, "A.sln", "")
+    _write(tmp_path, "azure-pipelines.yml", "steps:\n  - script: dotnet tool restore\n"
+           "  - script: dotnet restore A.sln\n  - script: dotnet test A.sln\n")
+
+    setup = infer(tmp_path).fields["setup"]
+
+    assert setup.value == ["dotnet tool restore", "dotnet restore A.sln"]
+
+
 def test_several_dotnet_entry_points_and_no_solution_is_a_question_not_a_coin_flip(tmp_path: Path):
     """The negative twin of the test above. Two projects that reference nothing and each other
     never: picking one is how a client's very first `setup:` fails on a project we never read."""

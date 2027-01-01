@@ -230,6 +230,11 @@ class ManifestProposal(BaseModel):
     #: runs this project's ruff, mypy, bandit and pytest looked like a deploy pipeline. Measured —
     #: and it then reported the client's own declared validations as no longer run.
     ci_files_with_checks: list[str] = Field(default_factory=list)
+    #: The pipelines that reach each template a command was read from, and, for each command, the
+    #: pipelines that run it and the other files it was read in: a template says nothing of itself
+    #: about whether anything still runs it, and two pipelines may give it different values.
+    included_by: dict[str, list[str]] = Field(default_factory=dict)
+    run_by: dict[str, list[str]] = Field(default_factory=dict)
     #: CI-shaped files found and PARSED, repo-relative
     ci_files_read: list[str] = Field(default_factory=list)
     #: CI-shaped files found and NOT parsed — declared, so "no CI" and "a CI we cannot read" stay
@@ -365,7 +370,7 @@ _ROLE_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"^(?:npm|pnpm)\s+(?:ci|install|i)\b", "setup"),
     (r"^yarn\s+(?:install|--frozen-lockfile)\b", "setup"),
     (r"^yarn$", "setup"),
-    (r"^dotnet\s+restore\b", "setup"),
+    (r"^dotnet\s+(?:tool\s+)?restore\b", "setup"),
     (r"^(?:nuget|msbuild)\s+.*restore\b", "setup"),
     (r"^go\s+mod\s+(?:download|tidy)\b", "setup"),
     (r"^(?:mvn|\./mvnw)\b[^\n]*\b(?:dependency:go-offline|-DskipTests)\b", "setup"),
@@ -538,6 +543,9 @@ class _Cmd(BaseModel):
     #: The file that job is written in, when it is not the one the command is: the steps of a
     #: template run in the job of the file that named it.
     job_in: str = ""
+    #: The pipeline that reached this command through a template, or "" for one read from the
+    #: pipeline's own file.
+    via: str = ""
     rank: int
     source: str
     #: WHAT THE ENTRY POINT ACTUALLY RUNS, when the entry point hides it. A `make` target is
@@ -877,25 +885,54 @@ def _azure_file(opened: pipeline_templates.Opened, rank: int, target: str,
 
 def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
                 elsewhere: pipeline_templates.Elsewhere | None = None,
-                ) -> tuple[list[_Cmd], list[tuple[str, str, int]]]:
+                ) -> tuple[list[_Cmd], list[tuple[str, str, int]], list[_Cmd]]:
     """Commands, plus `(reference, why, 0)` for every file this pipeline takes steps from that we
-    could NOT read, and `(reference, "", how many)` for one with commands left out. A real Azure
-    repo puts its steps in templates; a reader that stops at the entry file finds an empty pipeline
-    and reports it as an empty pipeline."""
+    could NOT read, and `(reference, "", how many)` for one with commands left out, the reference
+    being "" for the pipeline's own file; and those of this repository that were left out. A real
+    Azure repo puts its steps in templates; a reader that stops at the entry file finds an empty
+    pipeline and reports it as an empty pipeline."""
     doc = _load_yaml(path)
     if not isinstance(doc, dict):
-        return [], []
+        return [], [], []
     # `pr:` is the pull-request trigger. Present (and not `none`) → this is the gate the team
     # already lives with, which is exactly what rank 0 means.
     pr = doc.get("pr")
     rank = 0 if pr not in (None, "none", "None") else (1 if doc.get("trigger") else 2)
-    entry = pipeline_templates.Opened(doc, rel, repo,
-                                      aliases=pipeline_templates.aliases_of(doc))
-    out = _azure_file(entry, rank, target)
+    # its conditional steps stay unread, as the pipeline's own always were
+    entry = pipeline_templates.Opened(
+        pipeline_templates.filled(doc, {}, {}, _like, conditions=False), rel, repo,
+        aliases=pipeline_templates.aliases_of(doc))
+    #: What a template that two files name is not given: the variables they do not agree on
+    without: dict[tuple[str, str], set[str]] = {}
+    while (found := _azure_pass(entry, rank, target, elsewhere, without)) is None:
+        pass
+    return found
+
+
+def _azure_pass(entry: pipeline_templates.Opened, rank: int, target: str,
+                elsewhere: pipeline_templates.Elsewhere | None,
+                without: dict[tuple[str, str], set[str]],
+                ) -> tuple[list[_Cmd], list[tuple[str, str, int]], list[_Cmd]] | None:
+    """What `_read_azure` answers, or None when a template turned out to be named with two values
+    of one variable: `without` holds it then, and the files are read again."""
     unread: list[tuple[str, str, int]] = []
-    reached: set[tuple[str, str]] = set()
+    left_out: list[_Cmd] = []
+    reached: dict[tuple[str, str], dict[str, Any]] = {}
+    settled = True
+
+    def runnable(found: list[_Cmd], ref: str, *, ours: bool = True) -> list[_Cmd]:
+        # WHEREVER IT IS WRITTEN, a value no file gives is one nothing in the box expands
+        whole = [c for c in found if pipeline_templates.is_filled(c.command)]
+        if left := len({c.command for c in found} - {c.command for c in whole}):
+            unread.append((ref, "", left))
+        if ours:
+            left_out.extend(c for c in found if not pipeline_templates.is_filled(c.command))
+        return whole
+
+    out = runnable(_azure_file(entry, rank, target), "")
 
     def follow(inside: pipeline_templates.Opened, depth: int, runs_in: tuple[str, str]) -> None:
+        nonlocal settled
         for ref, passed, job in pipeline_templates.calls_in(inside.doc):
             here = (inside.said, job) if job or not runs_in[0] else runs_in
             if depth >= _DEEPEST_TEMPLATE:
@@ -903,27 +940,28 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
                 continue
             opened, why = pipeline_templates.open_template(
                 ref, passed, inside=inside, entry=entry, elsewhere=elsewhere, load=_load_yaml,
-                like=_like)
+                like=_like, without=without)
             # A TEMPLATE THAT EXISTS AND DOES NOT PARSE IS STILL A TEMPLATE WE DID NOT READ: its
             # steps would otherwise vanish, and the report say the pipeline has none
             if opened is None:
                 unread.append((ref, why, 0))
                 continue
-            if (opened.repository, opened.rel) in reached:
+            file = (opened.repository, opened.rel)
+            if file in reached:
+                if names := pipeline_templates.apart(reached[file], opened.variables):
+                    without.setdefault(file, set()).update(names)
+                    settled = False
                 continue
-            reached.add((opened.repository, opened.rel))
-            found = _azure_file(opened, rank, target, here)
-            # ONE OF THIS REPOSITORY'S OWN IS QUOTED AS IT STANDS, as its pipelines are; what comes
-            # from another is only a proposal, and half a command is no proposal
-            whole = [c for c in found if not opened.repository
-                     or pipeline_templates.is_filled(c.command)]
-            if left := len({c.command for c in found} - {c.command for c in whole}):
-                unread.append((ref, "", left))
-            out.extend(whole)
+            reached[file] = opened.variables
+            found = runnable(_azure_file(opened, rank, target, here), ref,
+                             ours=not opened.repository)
+            for cmd in found:
+                cmd.via = entry.rel
+            out.extend(found)
             follow(opened, depth + 1, here)
 
     follow(entry, 0, ("", ""))
-    return out, unread
+    return (out, unread, left_out) if settled else None
 
 
 #: How many templates a pipeline is followed through, one inside the other.
@@ -1849,7 +1887,7 @@ _CI_SEEN_ONLY = {
 #: `(pipeline, the template it names, why that was not read, how many of its commands were left
 #: out)`.
 _Unread = tuple[str, str, str, int]
-_Collected = tuple[list[_Cmd], list[str], list[str], list[str], list[_Unread]]
+_Collected = tuple[list[_Cmd], list[str], list[str], list[str], list[_Unread], list[_Cmd]]
 
 #: The kinds whose reader needs a PARSED document. Everything else is read as raw text.
 _YAML_CI_KINDS = frozenset({"github", "azure", "gitlab", "circleci", "travis", "buildspec"})
@@ -1924,10 +1962,12 @@ def _collect_commands(repo: Path, tree: _Tree,
                       elsewhere: pipeline_templates.Elsewhere | None = None) -> _Collected:
     """Every classified command the repository's own tooling contains.
 
-    Returns (commands, ci files read, ci files seen-but-unread, notes, templates not read).
+    Returns (commands, ci files read, ci files seen-but-unread, notes, templates not read, commands
+    left out of the proposal).
     """
     target = _dotnet_target(repo, tree)[0]
     unread: list[_Unread] = []
+    left_out: list[_Cmd] = []
     commands: list[_Cmd] = []
     read: list[str] = []
     seen: list[str] = []
@@ -1966,8 +2006,10 @@ def _collect_commands(repo: Path, tree: _Tree,
         if kind == "github":
             commands += _read_github(path, rel)
         elif kind == "azure":
-            found, not_read = _read_azure(path, rel, repo, target=target, elsewhere=elsewhere)
+            found, not_read, left = _read_azure(path, rel, repo, target=target,
+                                                elsewhere=elsewhere)
             commands += found
+            left_out += left
             unread += [(rel, *one) for one in not_read]
         elif kind == "gitlab":
             commands += _read_gitlab(path, rel)
@@ -1996,7 +2038,7 @@ def _collect_commands(repo: Path, tree: _Tree,
                 break
         commands += _read_package_json(repo / rel, rel, manager)
 
-    return commands, sorted(read), sorted(seen), notes, unread
+    return commands, sorted(read), sorted(seen), notes, unread, left_out
 
 
 # --- assembling the proposal --------------------------------------------------------------
@@ -2642,7 +2684,7 @@ def _builds_what_it_tests(command: str) -> tuple[str, str]:
 
 def _said_unread(unread: list[_Unread], fields: dict[str, Proposal]) -> list[str]:
     """One sentence for each template that was not read, or not whole, and what was proposed without
-    it."""
+    it; and one for each pipeline with commands of its own left out."""
     without = [f"`{f.field}`" for f in fields.values()
                if f.known and f.confidence == INFERRED and f.value]
     instead = (f" Without it, {', '.join(without)} come from what the stack implies and not from "
@@ -2657,10 +2699,11 @@ def _said_unread(unread: list[_Unread], fields: dict[str, Proposal]) -> list[str
                 field.note = (f"{field.note} " if field.note else "") + (
                     f"the template {names} of the pipeline was not read, so this may not be what "
                     f"it runs: check it.")
-    return [f"`{rel}` takes its steps from the template `{ref}`, and "
+    gone = "use a value no file gives: they are left out of this proposal. What do they run?"
+    return [f"{left} of the commands `{rel}` runs {gone}" if not ref else
+            f"`{rel}` takes its steps from the template `{ref}`, and "
             + (f"the commands defined there were NOT read: {why}.{instead}{todo}" if why else
-               f"{left} of the commands defined there use a value no file gives: they are left "
-               f"out of this proposal. What do they run?")
+               f"{left} of the commands defined there {gone}")
             for rel, ref, why, left in unread]
 
 
@@ -2687,7 +2730,7 @@ def infer(repo: str | Path, *, max_files: int = 20_000,
         )
     tree = _tree(root, max_files)
     stacks = _detect_stacks(root, tree)
-    commands, ci_read, ci_seen, notes, unread = _collect_commands(root, tree, elsewhere)
+    commands, ci_read, ci_seen, notes, unread, left_out = _collect_commands(root, tree, elsewhere)
 
     detected = {s.stack for s in stacks}
     dotnet_note = ""
@@ -2870,12 +2913,27 @@ def infer(repo: str | Path, *, max_files: int = 20_000,
     # a set written from the manifest's spelling matches nothing — the silent kind of wrong, since
     # it just makes every file look like a deploy pipeline.
     _CHECK_ROLES = {"test", "lint", "security", "type"}
-    with_checks = sorted({cmd.evidence.path for cmd in commands
+    # a check left out of the proposal is still a check its file runs
+    with_checks = sorted({cmd.evidence.path for cmd in [*commands, *left_out]
                           if cmd.source in _CI_SOURCES and cmd.role in _CHECK_ROLES})
+
+    included_by: dict[str, set[str]] = {}
+    run_by: dict[str, set[str]] = {}
+    for cmd in commands:
+        runs = cmd.evidence.path
+        # one that is a pipeline itself runs whoever else includes it
+        if cmd.via and cmd.evidence.path not in ci_read:
+            runs = cmd.via
+            included_by.setdefault(cmd.evidence.path, set()).add(cmd.via)
+        # by every spelling a field may hold it in
+        for said in {cmd.command, _builds_what_it_tests(cmd.command)[0]}:
+            run_by.setdefault(_in_env(said, cmd.env), set()).add(runs)
 
     return ManifestProposal(
         repo=str(root.resolve()),
         fields=fields,
+        included_by={path: sorted(by) for path, by in included_by.items()},
+        run_by={command: sorted(paths) for command, paths in run_by.items()},
         ci_commands=ci_commands,
         ci_files_with_checks=with_checks,
         stacks=stacks,

@@ -226,6 +226,10 @@ def _elsewhere(ref: str, rel: str, repo: Path, depth: int, name: str,
     if not isinstance(doc, (dict, list)):
         yield _unread(ref, rel, name, f"`{ref}` is not a file this repository can be read for")
         return
+    if reach is not None:
+        named_in = reach.inside or reach.entry
+        reach = replace(reach, inside=replace(
+            named_in, doc=doc, rel=inside, variables=pipeline_templates.given_to(ref, named_in)))
     yield from _steps_of(doc, inside, repo, depth + 1, reach)
 
 
@@ -234,10 +238,9 @@ def _another_repository(ref: str, rel: str, repo: Path, depth: int, name: str,
     """The steps of a template that lives in another repository of the product
     (`pipeline_templates.open_template`, the reader `infer` uses), or one step said as unread with
     the reason it could not be opened."""
-    here = reach.inside or pipeline_templates.Opened(None, rel, repo)
     opened, why = pipeline_templates.open_template(
-        ref, {}, inside=here, entry=reach.entry, elsewhere=reach.elsewhere, load=_load_yaml,
-        like=_like)
+        ref, {}, inside=reach.inside or reach.entry, entry=reach.entry,
+        elsewhere=reach.elsewhere, load=_load_yaml, like=_like)
     if opened is None:
         yield _unread(ref, rel, name, f"`{ref}` could not be read: {why}")
         return
@@ -250,9 +253,9 @@ class _Reach:
     """What a read needs to follow a template into another repository of the product."""
 
     elsewhere: pipeline_templates.Elsewhere | None
-    #: The pipeline itself: its aliases and variables hold in every file it reaches.
+    #: The pipeline itself: its aliases hold in every file it reaches.
     entry: pipeline_templates.Opened
-    #: The file being read, when it is not the pipeline's own repository's.
+    #: The file being read, when it is not the pipeline itself.
     inside: pipeline_templates.Opened | None = None
 
 
@@ -375,8 +378,9 @@ def read(repo: Path | str, *, box: Iterable[str | tuple[str, str]], forge_only: 
     declared = [(" ".join(str(d.step).split()).lower(), str(d.reason)) for d in forge_only]
     used: set[str] = set()
     out: list[Step] = []
-    # ONE STEP ONCE, however many pipelines share the template it is in
-    for step in {(s.file, s.line, s.name): s for s in found}.values():
+    # ONE STEP ONCE, however many pipelines share the template it is in, and once for each command
+    # that the values of those who name it make of it
+    for step in {(s.file, s.line, s.name, s.commands): s for s in found}.values():
         kind = next((k for c in step.commands if (k := kind_of(c))), "")
         missing = [c for c in step.commands
                    if not _installs(c) and not runs.holds(c, step.where)]

@@ -38,6 +38,7 @@ from beeverforge.onboarding.infer import (
     Evidence,
     ManifestProposal,
     Proposal,
+    infer,
 )
 from beeverforge.onboarding.live_ci import _norm, ask_the_forge, demote_disabled
 
@@ -269,6 +270,66 @@ def test_github_answers_NONE_when_the_api_will_not_talk(monkeypatch):
         "on the strength of a failed call")
 
 
+# ── a template says nothing of itself about whether anything still runs it ──────────────────────
+
+OLD, NEW = "azure-pipelines-old.yml", "azure-pipelines.yml"
+_INCLUDES = "pr: [main]\nsteps:\n  - template: ci/steps.yml\n"
+
+
+def _read(tmp_path, **files) -> ManifestProposal:
+    named = {"old": OLD, "new": NEW, "steps": "ci/steps.yml", "nested": "ci/more.yml",
+             "make": "Makefile"}
+    for key, text in files.items():
+        path = tmp_path / named[key]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    proposal = infer(tmp_path)
+    demote_disabled(proposal, [OLD])
+    return proposal
+
+
+def test_a_command_only_in_a_template_of_disabled_pipelines_is_not_proposed(tmp_path):
+    proposal = _read(tmp_path, old=_INCLUDES, steps="steps:\n  - template: more.yml\n",
+                     nested="steps:\n  - script: pytest -q\n")
+
+    field = proposal.fields["validate.test"]
+    assert field.value is None and field.confidence == UNKNOWN
+    assert "ci/more.yml" in field.note and OLD in field.note
+
+
+def test_a_template_a_running_pipeline_includes_too_stays_live(tmp_path):
+    proposal = _read(tmp_path, old=_INCLUDES, new=_INCLUDES,
+                     steps="steps:\n  - script: pytest -q\n")
+
+    assert proposal.fields["validate.test"].value == "pytest -q"
+
+
+@pytest.mark.parametrize("also", [
+    {"new": "trigger: [main]\nsteps:\n  - script: pytest -q\n"},
+    {"make": "test:\n\tpytest -q\n", "new": "steps:\n  - script: pytest -q\n"},
+])
+def test_a_retired_templates_command_that_a_running_file_has_too_stays(tmp_path, also):
+    proposal = _read(tmp_path, old=_INCLUDES, steps="steps:\n  - script: pytest -q\n", **also)
+
+    assert proposal.fields["validate.test"].value == "pytest -q"
+
+
+def test_a_command_a_living_pipeline_writes_too_is_kept_and_cites_it(tmp_path):
+    """The disabled one is the stronger reading: it runs on pull requests."""
+    proposal = _read(tmp_path, old="pr: [main]\nsteps:\n  - script: pytest -q\n",
+                     new="trigger: [main]\nsteps:\n  - script: pytest -q\n")
+
+    field = proposal.fields["validate.test"]
+    assert field.value == "pytest -q" and {e.path for e in field.evidence} == {NEW}
+
+
+def test_a_living_install_that_takes_a_retired_ones_place_leaves_setup_a_list(tmp_path):
+    proposal = _read(tmp_path, old=_INCLUDES, steps="steps:\n  - script: npm ci\n",
+                     new="steps:\n  - script: pip install -r r.txt\n")
+
+    assert proposal.fields["setup"].value == ["pip install -r r.txt"]
+
+
 # ── 5. it is actually wired in ──────────────────────────────────────────────────────────────────
 
 def test_the_ONBOARDING_asks_before_it_writes_the_manifest():
@@ -288,3 +349,43 @@ def test_the_ONBOARDING_asks_before_it_writes_the_manifest():
     assert order.index("infer") < order.index("demote_disabled") < order.index("to_manifest_dict"), (
         f"the demotion does not sit between reading the repo and writing the manifest: {order}")
     assert "ask_the_forge" in order
+
+
+def test_an_install_a_living_pipeline_shares_does_not_keep_a_retired_templates_others(tmp_path):
+    install = "  - script: pip install -r r.txt\n"
+    proposal = _read(tmp_path, old=_INCLUDES, new=f"steps:\n{install}",
+                     steps=f"steps:\n{install}  - script: npm ci\n  - script: pytest -q\n")
+
+    setup = proposal.fields["setup"]
+    assert setup.value == ["pip install -r r.txt"] and "ci/steps.yml" in setup.note
+    assert {e.path for e in setup.evidence} == {NEW}
+
+
+def test_a_pipeline_that_a_disabled_one_also_includes_still_runs(tmp_path):
+    proposal = _read(tmp_path, old=f"steps:\n  - template: {NEW}\n",
+                     new="steps:\n  - script: pytest -q\n")
+
+    assert proposal.fields["validate.test"].value == "pytest -q"
+
+
+def test_a_shared_templates_command_has_the_value_the_running_pipeline_gives_it(tmp_path):
+    """The disabled one is the stronger reading: it runs on pull requests."""
+    of = "variables:\n  mode: {}\nsteps:\n  - template: ci/steps.yml\n"
+    proposal = _read(tmp_path, old="pr: [main]\n" + of.format("old"),
+                     new="trigger: [main]\n" + of.format("new"),
+                     steps="steps:\n  - script: pytest -q -m $(mode)\n")
+
+    field = proposal.fields["validate.test"]
+    assert field.value == "pytest -q -m new"
+    assert "ci/steps.yml" in field.note and OLD in field.note
+
+
+@pytest.mark.parametrize(("runs", "asked"), [("steps: []\n", True), (_INCLUDES, False)],
+                         ids=["the disabled one alone", "a running one too"])
+def test_no_install_read_in_a_retired_template_alone_is_a_question(tmp_path, runs, asked):
+    """An empty list is an answer: the pipeline installs nothing."""
+    proposal = _read(tmp_path, old=_INCLUDES, new=runs, steps="steps:\n  - script: pytest -q\n")
+
+    setup = proposal.fields["setup"]
+    assert setup.value == (None if asked else [])
+    assert (OLD in setup.note) is asked

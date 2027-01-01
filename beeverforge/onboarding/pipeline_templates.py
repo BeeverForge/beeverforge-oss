@@ -17,10 +17,13 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
+
+from beeverforge.onboarding import script_lines
 
 #: Opens another repository of the product: `(name, branch or tag)` to `(its checkout, "")`, or
 #: `(None, why not)`.
@@ -49,6 +52,8 @@ class Opened:
     #: The repository's name, or "" for the one being read.
     repository: str = ""
     aliases: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: The variables it was given by the file that names it.
+    variables: dict[str, Any] = field(default_factory=dict)
 
     @property
     def said(self) -> str:
@@ -99,13 +104,139 @@ def calls_in(node: Any) -> Iterator[tuple[str, dict[str, Any], str]]:
     yield from walk(node, "")
 
 
-def variables_of(doc: Any) -> dict[str, Any]:
-    """The variables a document gives a value in its own text."""
-    named = doc.get("variables") if isinstance(doc, dict) else None
-    if isinstance(named, dict):
-        return {str(k).lower(): v for k, v in named.items() if isinstance(v, str | int | float)}
-    return {str(v["name"]).lower(): v["value"] for v in _listed(doc, "variables")
-            if isinstance(v, dict) and "name" in v and "value" in v}
+#: In the place of a name: any variable may be set here, and the file does not say which.
+_ANY = None
+
+
+def _named(name: Any) -> str | None:
+    return _ANY if "${{" in str(name) else str(name).lower()
+
+
+def _unsaid(block: Any) -> Iterator[tuple[str | None, Any]]:
+    return ((name, _UNKNOWN) for name, _ in _block(block))
+
+
+def _block(block: Any) -> Iterator[tuple[str | None, Any]]:
+    """`(name, value)` for every variable a `variables:` block may set, in order: `_UNKNOWN` for one
+    that a condition sets, and `_ANY` for what a group, a template or an expression brings."""
+    if isinstance(block, str):
+        yield _ANY, _UNKNOWN
+    elif isinstance(block, dict):
+        for name, value in block.items():
+            if str(name).startswith("${{"):
+                yield from _unsaid(value)
+            else:
+                yield _named(name), value
+    for item in block if isinstance(block, list) else ():
+        if isinstance(item, dict) and "name" in item:
+            yield _named(item["name"]), item.get("value", _UNKNOWN)
+        elif isinstance(item, dict) and any(_CONDITION.match(str(key)) for key in item):
+            for held in item.values():
+                yield from _unsaid(held)
+        elif isinstance(item, list):        # what a condition held, in a document filled in
+            yield from _unsaid(item)
+        else:
+            yield _ANY, _UNKNOWN
+
+
+def _under(node: Any, key: str) -> Iterator[tuple[Any, bool]]:
+    """What a mapping may hold under `key`, each with whether the file says so: a key that is an
+    expression writes what it holds into the mapping only when it applies, and a text in the place
+    of a mapping is an expression that may hold anything."""
+    if isinstance(node, str):
+        yield node, False
+    elif isinstance(node, dict):
+        if key in node:
+            yield node[key], True
+        for name, held in node.items():
+            if str(name).startswith("${{"):
+                yield from ((found, False) for found, _ in _under(held, key))
+
+
+def _legs(matrix: Any) -> Iterator[Any]:
+    """The variables of every leg of a matrix, those an expression writes into it included."""
+    if isinstance(matrix, str):
+        yield matrix
+    for name, held in matrix.items() if isinstance(matrix, dict) else ():
+        if str(name).startswith("${{"):
+            yield from _legs(held)
+        else:
+            yield held
+
+
+def _sets(node: Any) -> Iterator[tuple[str | None, Any]]:
+    """`_block` of a pipeline's, a stage's or a job's own variables, and `_UNKNOWN` for each one
+    the legs of a job's matrix give a value: the job runs once with every one of them."""
+    if not isinstance(node, dict):
+        return
+    for block, said in _under(node, "variables"):
+        yield from _block(block) if said else _unsaid(block)
+    for strategy, _ in _under(node, "strategy"):
+        for matrix, _ in _under(strategy, "matrix"):
+            for leg in _legs(matrix):
+                yield from _unsaid(leg)
+
+
+def _as_written(value: Any, held: dict[str, Any]) -> Any:
+    return value
+
+
+def _scoped(held: dict[str, Any], node: Any,
+            said: Callable[[Any, dict[str, Any]], Any] = _as_written) -> dict[str, Any]:
+    """The variables that hold inside `node`: those of `held`, and its own in their place, each as
+    `said(its text, those set before it)`. One it sets without a value of its own text is not given
+    there, and nor is one whose name says it is a secret: its value is copied into no proposal."""
+    out = dict(held)
+    for name, value in _sets(node):
+        if name is _ANY:
+            out.clear()
+            continue
+        value = said(value, out)
+        out.pop(name, None)
+        if (isinstance(value, str | int | float) and not str(value).startswith("$[")
+                and not script_lines.SECRET_NAME.search(name)):
+            out[name] = value
+    return out
+
+
+def given_to(ref: str, inside: Opened) -> dict[str, Any]:
+    """The variables the file `inside` gives the template it names `ref`: those that hold, with one
+    value, at every place that names it, for a template is read once."""
+    def places(node: Any, held: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        if isinstance(node, dict):
+            held = _scoped(held, node)
+            if node.get("template") == ref:
+                yield held
+        for inner in (node.values() if isinstance(node, dict) else
+                      node if isinstance(node, list) else ()):
+            yield from places(inner, held)
+
+    first, *others = [*places(inside.doc, inside.variables)] or [{}]
+    return {name: value for name, value in first.items()
+            if all(name in held and held[name] == value for held in others)}
+
+
+#: How far one variable is followed into another, and how many values are written into one text:
+#: variables may name each other in a circle, or many times over.
+_DEEPEST, _MOST = 50, 1000
+
+
+def _written_out(raw: str, held: dict[str, Any]) -> str:
+    """`raw` with every `$(variable)` the files give written in, and those its value names in turn.
+    One that leads back to itself is left as it is written."""
+    left = _MOST
+
+    def put(found: re.Match, inside: frozenset[str]) -> str:
+        nonlocal left
+        name = found[1].lower()
+        got = _PLACES.get(name, held.get(name, _UNKNOWN))
+        if (not isinstance(got, str | int | float) or name in inside or not left
+                or len(inside) == _DEEPEST):
+            return found[0]
+        left -= 1
+        return _MACRO.sub(lambda inner: put(inner, inside | {name}), str(got))
+
+    return _MACRO.sub(lambda found: put(found, frozenset()), raw)
 
 
 def _defaults(doc: Any) -> dict[str, Any]:
@@ -116,50 +247,80 @@ def _defaults(doc: Any) -> dict[str, Any]:
             if isinstance(p, dict) and "name" in p and "default" in p}
 
 
-def filled(doc: Any, passed: dict[str, Any], variables: dict[str, Any], like: Callable) -> Any:
-    """`doc` with every parameter and variable the files give a value written in. `like(new, old)`
-    makes a string that stands on the line `old` did."""
-    known = {"parameters": {**_defaults(doc), **passed},
-             "variables": {**variables, **variables_of(doc)}}
+def filled(doc: Any, passed: dict[str, Any], variables: dict[str, Any], like: Callable, *,
+           conditions: bool = True) -> Any:
+    """`doc` with every parameter and variable the files give a value written in, a job's or a
+    stage's own variables inside it alone. `like(new, old)` makes a string that stands on the line
+    `old` did. With `conditions`, what a condition holds stands in its list, where a reader of steps
+    finds it."""
+    parameters = {**_defaults(doc), **passed}
 
-    def value(expression: str) -> Any:
+    def value(expression: str, held: dict[str, Any]) -> Any:
         named = _NAMED.fullmatch(expression)
         if named is None:
             return _UNKNOWN
         key = named[2] or named[3]
-        return known[named[1]].get(key if named[1] == "parameters" else key.lower(), _UNKNOWN)
+        return (parameters.get(key, _UNKNOWN) if named[1] == "parameters"
+                else held.get(key.lower(), _UNKNOWN))
 
-    def text(raw: str) -> Any:
+    def text(raw: Any, held: dict[str, Any], *, macros: bool = True) -> Any:
+        """Its expressions first, which are written in before anything runs, and then `$(…)`."""
+        if not isinstance(raw, str):
+            return raw
         whole = _EXPRESSION.fullmatch(raw.strip())
-        if whole is not None and (got := value(whole[1])) is not _UNKNOWN:
-            return like(str(got), raw) if isinstance(got, str | int | float) else got
-
-        def put(found: re.Match) -> str:
-            got = value(found[1])
-            return str(got) if isinstance(got, str | int | float) else found[0]
-
-        def macro(found: re.Match) -> str:
-            name = found[1].lower()
-            got = _PLACES.get(name, known["variables"].get(name, _UNKNOWN))
-            return str(got) if isinstance(got, str | int | float) else found[0]
-
-        new = _MACRO.sub(macro, _EXPRESSION.sub(put, raw))
+        got = value(whole[1], held) if whole is not None else _UNKNOWN
+        if got is _UNKNOWN:
+            got = _EXPRESSION.sub(lambda found: put(found, held), raw)
+        if not isinstance(got, str | int | float):
+            return got
+        new = _written_out(str(got), held) if macros else str(got)
         return raw if new == raw else like(new, raw)
 
-    def walk(node: Any) -> Any:
+    def put(found: re.Match, held: dict[str, Any]) -> str:
+        got = value(found[1], held)
+        return str(got) if isinstance(got, str | int | float) else found[0]
+
+    def set_to(raw: Any, held: dict[str, Any]) -> Any:
+        """A variable's own text. A `$(…)` in it stays: the place that uses the variable says what
+        it is worth there."""
+        return text(raw, held, macros=False)
+
+    def own(block: Any, held: dict[str, Any]) -> Any:
+        """A `variables:` block, each value from the variables set before it."""
+        if isinstance(block, dict):
+            out = {}
+            for name, raw in block.items():
+                out[name] = raw if str(name).startswith("${{") else set_to(raw, held)
+                held = _scoped(held, {"variables": {name: raw}}, set_to)
+            return out
+        if isinstance(block, list):
+            entries = []
+            for entry in block:
+                entries.append({**entry, "value": set_to(entry["value"], held)}
+                               if isinstance(entry, dict) and "name" in entry and "value" in entry
+                               else walk(entry, held))
+                held = _scoped(held, {"variables": [entry]}, set_to)
+            return entries
+        return set_to(block, held)
+
+    def walk(node: Any, held: dict[str, Any]) -> Any:
         if isinstance(node, str):
-            return text(node)
+            return text(node, held)
         if isinstance(node, list):
             # what a condition holds, and a list of steps passed as a parameter, stand where they
             # are written: a list in the list, which every reader of steps walks into
-            return [walk(next(iter(item.values())) if isinstance(item, dict) and len(item) == 1
-                         and _CONDITION.match(str(next(iter(item)))) else item) for item in node]
+            return [walk(next(iter(item.values()))
+                         if conditions and isinstance(item, dict) and len(item) == 1
+                         and _CONDITION.match(str(next(iter(item)))) else item, held)
+                    for item in node]
         if isinstance(node, dict):
-            return {k: (v if k == "parameters" and node is doc else walk(v))
+            inside = _scoped(held, node, set_to)
+            return {k: (v if k == "parameters" and node is doc else
+                        own(v, held) if k == "variables" else walk(v, inside))
                     for k, v in node.items()}
         return node
 
-    return walk(doc)
+    return walk(doc, variables)
 
 
 #: `$(…)` of a program every shell has is the shell's own, not a variable nobody gave a value.
@@ -172,11 +333,19 @@ def is_filled(command: str) -> bool:
         {m.lower() for m in _MACRO.findall(command)} - _PROGRAMS)
 
 
+def apart(one: dict[str, Any], other: dict[str, Any]) -> set[str]:
+    """The variables that two places do not give one value."""
+    return {name for name in {*one, *other}
+            if one.get(name, _UNKNOWN) != other.get(name, _UNKNOWN)}
+
+
 def open_template(ref: str, passed: dict[str, Any], *, inside: Opened, entry: Opened,
-                  elsewhere: Elsewhere | None, load: Callable[[Path], Any],
-                  like: Callable) -> tuple[Opened | None, str]:
+                  elsewhere: Elsewhere | None, load: Callable[[Path], Any], like: Callable,
+                  without: Mapping[tuple[str, str], set[str]] = MappingProxyType({}),
+                  ) -> tuple[Opened | None, str]:
     """The file `ref` names from `inside`, filled in, or `(None, why it could not be read)`. `entry`
-    is the pipeline itself: its aliases and its variables hold in every file it reaches."""
+    is the pipeline itself: its aliases hold in every file it reaches. `without` names, for a file
+    by its repository and path, the variables it is not given."""
     path, _, alias = ref.partition("@")
     root, repository, beside = inside.root, inside.repository, posixpath.dirname(inside.rel)
     if alias == SELF:
@@ -196,14 +365,17 @@ def open_template(ref: str, passed: dict[str, Any], *, inside: Opened, entry: Op
         root, repository, beside = opened, name, ""
     # THE SERVICE READS A PATH FROM THE FILE THAT NAMES IT; people also write it from the root
     tried = [path.lstrip("/"), posixpath.join(beside, path.lstrip("/"))]
-    for target in dict.fromkeys((root / rel).resolve() for rel in tried):
+    for target in dict.fromkeys((root / one).resolve() for one in tried):
         if not target.is_relative_to(root.resolve()) or not target.is_file():
             continue
         doc = load(target)
         if not isinstance(doc, dict):
             return None, "it is there, and is not a file this pass can parse"
-        return Opened(filled(doc, passed, variables_of(entry.doc), like),
-                      target.relative_to(root.resolve()).as_posix(), root, repository,
-                      aliases_of(doc)), ""
+        rel = target.relative_to(root.resolve()).as_posix()
+        kept_out = without.get((repository, rel), ())
+        given = {name: value for name, value in given_to(ref, inside).items()
+                 if name not in kept_out}
+        return Opened(filled(doc, passed, given, like), rel, root, repository,
+                      aliases_of(doc), given), ""
     return None, (f"the repository `{repository}` holds no such file" if repository else
                   "it is not a readable file in this repository")

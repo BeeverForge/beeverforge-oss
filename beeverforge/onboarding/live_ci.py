@@ -72,7 +72,43 @@ def _is_dead(candidate_or_proposal, dead: set[str]) -> bool:
     return bool(paths) and paths <= dead
 
 
-def _live_alternative(proposal: Proposal, dead: set[str]) -> Candidate | None:
+def _retired_templates(proposal: ManifestProposal, dead: set[str]) -> dict[str, list[str]]:
+    """`{template: its pipelines}` for each one that only switched-off pipelines include. The forge
+    reports pipelines, never the files they take their steps from."""
+    return {_norm(template): by for template, by in proposal.included_by.items()
+            if {_norm(p) for p in by} <= dead}
+
+
+def _listed(value) -> list:
+    return value if isinstance(value, list) else [value]
+
+
+def _runners(proposal: ManifestProposal, command) -> set[str]:
+    return {_norm(p) for p in proposal.run_by.get(str(command), [])}
+
+
+def _still_run(proposal: ManifestProposal, value, dead: set[str]) -> list:
+    """The commands of `value` that a pipeline still runs, or another file holds: each of a list
+    speaks for itself, so one shared install step does not keep a retired template's others."""
+    return [command for command in _listed(value) if _runners(proposal, command) - dead]
+
+
+def _dead_for(proposal: ManifestProposal, value, dead: set[str],
+              retired: dict[str, list[str]]) -> set[str]:
+    """The files that no longer speak for `value`: the disabled ones, and the retired templates
+    unless every command of it still runs. A template a living pipeline includes too does not
+    speak for a command that only the disabled one's values make. An empty list holds no command: it
+    was read from its files alone, and goes with them."""
+    commands = _listed(value)
+    if commands and len(_still_run(proposal, value, dead)) == len(commands):
+        return dead
+    gone = dead | set(retired)
+    if commands and all(_runners(proposal, command) for command in commands):
+        gone |= {_norm(template) for template in proposal.included_by}
+    return gone
+
+
+def _live_alternative(proposal: Proposal, dead_for) -> Candidate | None:
     """The best candidate whose evidence is NOT entirely from disabled files.
 
     Candidates are already best-first, so the first survivor is the one the same ranking would
@@ -80,7 +116,7 @@ def _live_alternative(proposal: Proposal, dead: set[str]) -> Candidate | None:
     for candidate in proposal.candidates or []:
         if candidate.value is None:
             continue
-        if not _is_dead(candidate, dead):
+        if not _is_dead(candidate, dead_for(candidate.value)):
             return candidate
     return None
 
@@ -113,13 +149,34 @@ def demote_disabled(proposal: ManifestProposal, disabled: list[str] | None) -> M
     if not dead:
         return proposal
 
+    retired = _retired_templates(proposal, dead)
     for name, field in proposal.fields.items():
-        if not field.known or not _is_dead(field, dead):
+        if not field.known:
             continue
-        where = _evidence_paths(field.evidence) & dead
-        alternative = _live_alternative(field, dead)
-        if alternative is not None:
-            field.value = alternative.value
+        gone = _dead_for(proposal, field.value, dead, retired)
+        if not _is_dead(field, gone):
+            continue
+        by = ", ".join(sorted({p for c in _listed(field.value)
+                               for p in _runners(proposal, c) & dead}))
+        where = {f"{p} (included only by {', '.join(retired[p])})" if p in retired else
+                 f"{p} (as {by} runs it)" if p not in dead else p
+                 for p in _evidence_paths(field.evidence) & gone}
+        kept = _still_run(proposal, field.value, dead)
+        alternative = _live_alternative(
+            field, lambda value: _dead_for(proposal, value, dead, retired))
+        if kept:
+            field.value = kept if isinstance(field.value, list) else kept[0]
+            # of every command read: a field's own candidates keep one place for each value
+            field.evidence = [e for c in proposal.ci_commands if c.value in kept
+                              for e in c.evidence
+                              if _norm(e.path) not in dead | set(retired)] or field.evidence
+            question = _question(name, where, taken=", ".join(map(str, kept)))
+            log.info("BEEVERFORGE_DISABLED_CI field=%s dropped=%s taken=%r",
+                     name, sorted(where), kept)
+        elif alternative is not None:
+            # `setup:` is a list, and stays one when a single candidate takes its place
+            field.value = ([alternative.value] if isinstance(field.value, list)
+                           else alternative.value)
             field.confidence = alternative.confidence
             field.evidence = list(alternative.evidence)
             field.candidates = [alternative] + [c for c in field.candidates if c is not alternative]
