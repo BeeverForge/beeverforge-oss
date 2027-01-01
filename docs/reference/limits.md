@@ -373,7 +373,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/cap.py::DEFAULT_PER_DEPLOYMENT` | `4` | turns of the deployment at once | the next waits | `said` | `BEEVERFORGE_PRODUCT_TURNS_PER_DEPLOYMENT` |
 | `runtime/temporal/conversation.py::FAST_CEILING` | `timedelta(minutes=5)` | one read-only answer | it ends | `said` | — |
 | `runtime/temporal/conversation.py::BURST_CEILING` | `4` | how long typing holds a turn | the turn starts with what was said | `silent` | — |
-| `runtime/temporal/conversation.py::HEARD_CHARS` | `4000` | one message shown to a room's other members | its end is cut | `silent` | — |
+| `runtime/temporal/conversation.py::HEARD_CHARS` | `4000` | one message shown to a room's other members | its end is cut, and a mark says where the whole is read | `said` | — |
 | `runtime/temporal/conversation.py::HEARD` | `32` | messages kept for them | the oldest go | `silent` | — |
 | `runtime/temporal/conversation.py::OUTBOX` | `64` | published entries kept for a transport | the oldest go; the transcript holds them | `silent` | — |
 | `product/staging.py::PROPOSAL_TTL_SECONDS` | `2 * 60 * 60` | how long a proposal may be confirmed | a later yes confirms nothing, and is told | `said` | — |
@@ -434,7 +434,7 @@ a turn of it runs. A session reads the rest with its own tools, unless the row s
 | `roles/recollection.py::SCAN` | `5000` | rows those conversations are read from | older rows are not read | `silent` | — |
 | `roles/said_on_this.py::CHARS` | `2_400` | what people said before that bears on a message | the best are kept, the rest are not handed | `silent` | — |
 | `roles/said_on_this.py::BOUND` | `8.0` | how long a message waits for that, in seconds | it is answered without | `logged` | — |
-| `roles/open_questions.py::SHOWN` | `400` | an open question, repeated at each message | its end is cut, with a mark; the record holds it whole | `said` | — |
+| `roles/open_questions.py::SHOWN` | `400` | an open question, repeated at each message, and apart from it the wording proposed with it | its end is cut, with a mark; the record holds it whole | `said` | — |
 | `roles/desk.py::KEPT_OF_A_READ` | `2000` | what a reading tool answered, in the record of calls | cut, with the whole length | `said` | — |
 | `roles/product_tools.py::DELIVERED_SHOWN` | `12` | delivered cards the overview lists | the rest are counted | `said` | — |
 | `roles/product_tools.py::HOLDS_SHOWN` | `12` | causes that hold the work, there | the rest are counted | `said` | — |

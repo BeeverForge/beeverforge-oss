@@ -3965,7 +3965,7 @@
     "/api/v1/may": {
       "get": {
         "summary": "What A Caller May Do",
-        "description": "`GET /api/v1/may?project=<p>[&card=<ref>]` — what this caller may do, from the one admission\nfunction `perform` asks (#1172, #1174).\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, two kinds of row answer, from the deployment-wide grants: those that name no\nproject, and those that register the one they name, as `project_add` does. A grant source the\npolicy cannot read refuses the whole read with 503, never a partial answer.",
+        "description": "`GET /api/v1/may?project=<p>[&card=<ref>][&room=1][&question=<token>]` — what this caller may\ndo, from the one admission function `perform` asks.\n\n`room` is the parameter of the rows that answer by it (`per_param`): with it they answer for the\nproject's room. `question` is the `token` of a waiting question: the answer then carries\n`question`, what that answer is admitted as, decided as the answer's route decides it.\n\n`roles` names every role the caller holds on that project, from every grant source; `actions`\nmaps every catalogued row to its decision, the reason and the policy's own sentence. Without\n`project`, two kinds of row answer, from the deployment-wide grants: those that name no\nproject, and those that register the one they name, as `project_add` does. A grant source the\npolicy cannot read refuses the whole read with 503, never a partial answer.",
         "operationId": "what_a_caller_may_do_api_v1_may_get",
         "parameters": [
           {
@@ -3987,6 +3987,26 @@
               "default": "",
               "title": "Card"
             }
+          },
+          {
+            "name": "room",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Room"
+            }
+          },
+          {
+            "name": "question",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Question"
+            }
           }
         ],
         "responses": {
@@ -4001,7 +4021,7 @@
             }
           },
           "400": {
-            "description": "The card reference is not valid.",
+            "description": "The card reference is not valid, or a question was asked with no project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4021,7 +4041,7 @@
             }
           },
           "503": {
-            "description": "A grant source or the board could not be read.",
+            "description": "A grant source, the board or the waiting questions could not be read.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9119,6 +9139,69 @@
         "title": "MayAction",
         "description": "One catalogued row's decision for this caller on this project or card."
       },
+      "MayQuestion": {
+        "properties": {
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "MayQuestion",
+        "description": "What the answer to one waiting question is admitted as, for this caller. `action` is `\"\"`\nwhen the credential is refused before any question is read."
+      },
       "MayRead": {
         "properties": {
           "project": {
@@ -9170,12 +9253,22 @@
               }
             ],
             "title": "Actions"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MayQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "MayRead",
-        "description": "`/api/v1/may` — what this caller may do on a project, or on one card of it. `card` is null\nfor the project's answer; `roles` is every role the caller holds there, from every grant\nsource; `actions` maps every catalogued row its decision."
+        "description": "`/api/v1/may` — what this caller may do on a project, or on one card of it. `card` is null\nfor the project's answer; `roles` is every role the caller holds there, from every grant\nsource; `actions` maps every catalogued row its decision. `question` is there only when one was\nasked about."
       },
       "MergeWaitWords": {
         "properties": {

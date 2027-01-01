@@ -171,4 +171,16 @@ counts. The requirement's own text, its decisions, `evidence`, `asked_by`, `drop
 the fronts left out are withheld. A requirement lists at most 200 cards, with `more` naming how
 many follow; a row over 16 KiB is published without `cards` and with `more` as the total card
 count. A board that cannot be read publishes each requirement with `filed.cards: null`, never
-`[]`. A requirement that leaves the corpus is published once with `removed: true`.
+`[]`. A requirement that leaves the corpus is published with `removed: true`, once for each
+`source`.
+
+Every `requirements` row, a removal included, carries `source`, the context repository it was read
+from, and so does the publication's `meta`, with or without rows and on the `unreadable` marker
+where the repository asked is known. It is the forge's host and the repository's path, as in
+`forge.example/owner/name`, with no scheme, user, token or query. A repository that is a directory
+on the deployment's machine is named by its path. A project with no context repository has no
+`source`, and neither does an address whose credential cannot be told apart from the rest (a
+password typed without its scheme, a path with an `@` in it) or that cannot be parsed. The
+row's hash covers `source`: after a change of repository, and in the first round after upgrading
+from a release that did not publish it, every requirement is published again, and so is each
+removal published before.

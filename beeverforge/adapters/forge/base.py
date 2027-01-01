@@ -228,6 +228,37 @@ def carries_credentials(url: str) -> bool:
     return bool(urllib.parse.urlsplit(url).username or urllib.parse.urlsplit(url).password)
 
 
+def address_of(url: str) -> str:
+    """The repository a clone URL names, as `host/path` — safe to say outside the deployment.
+
+    No scheme, user, token, query or fragment. A local path is its own address. NEVER RAISES, and
+    answers `""` wherever a credential cannot be told from the rest: an unescaped `/`, `?` or `#`
+    in a password, an address with an `@` that is neither a URL nor plainly `name@host:path` (a
+    password typed without its scheme), one that cannot be parsed. Saying nothing is better than
+    saying half of a token."""
+    import re
+    import urllib.parse
+
+    text = (url or "").strip()
+    if "://" in text:
+        try:
+            parts = urllib.parse.urlsplit(text)
+        except ValueError:
+            return ""
+        if "@" in parts.path + parts.query + parts.fragment:
+            return ""
+        text = parts.netloc.rpartition("@")[2].lower() + parts.path
+    elif "@" in text:
+        # `name@host:path`, the other way of writing a remote, and nothing looser than that
+        scp = re.fullmatch(r"[^/@:]+@([^/@:]+):/*([^@]*)", text)
+        if not scp:
+            return ""
+        text = f"{scp[1].lower()}/{scp[2]}"
+    else:
+        return text
+    return text.rstrip("/").removesuffix(".git")
+
+
 @runtime_checkable
 class ForgeAdapter(Protocol):
     def push_remote(self) -> str | None:
