@@ -390,7 +390,8 @@ In a brief, and in the sizer's text, the room goes in this order:
 The Tech Lead's prompts and the product role's page carry none of these documents: a comment there
 takes what the rest of the prompt leaves. For the page, the rest is measured where the message is
 put together: the role's instructions, what the session remembers and what was said before, in
-bytes. A budget that cannot be measured keeps the old ceilings, and the log says so.
+bytes. A budget that cannot be measured keeps the old ceilings, and the log says so. So does `off`:
+the documents it lets in are the operator's own, and a comment is as long as whoever writes it likes.
 
 **A comment never makes a prompt undeliverable.** The budget is not a delivery limit, and one
 argument of a command line carries less than the default budget: about 127,000 bytes, quoted. Where
