@@ -5328,7 +5328,7 @@ def _the_boards_cadence() -> int:
                 continue
             # no credential is resolved: `poll_seconds` is the row's own constant
             with contextlib.suppress(Exception):
-                boards.append(build_board(project))
+                boards.append(build_board(project, bare=True))
     except Exception as exc:  # an unreadable registry is the unwatched cadence
         log.warning("panel: could not read the registry for the cadence (%s)", str(exc)[:160])
     return pm.cadence(boards)
@@ -7151,8 +7151,9 @@ def _board_url(project) -> str:
         # The first version asked for one anyway, so on an App-authenticated deployment (no PAT in
         # the environment, the documented pilot shape) the panel MINTED a GitHub App installation
         # token on every cockpit load to compose a string, and a mint that failed deleted a link
-        # that needs no credential at all. Adversarial review, 2026-08-20.
-        made = build_board(project)
+        # that needs no credential at all. Adversarial review, 2026-08-20. `bare` is how that is
+        # said now that a board built with nothing takes the factory's own credential.
+        made = build_board(project, bare=True)
         if made is None:
             return ""
         named_scope = getattr(made, "scope_named", None)

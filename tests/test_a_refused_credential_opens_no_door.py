@@ -1000,6 +1000,29 @@ def _manual_start_scope(b: Bench, name: str) -> None:
     assert not started, started
 
 
+def _a_bare_build(b: Bench, name: str) -> None:
+    """A board and a tracker built with neither a token nor a provider get the factory's own
+    (`factory.provider_of_its_own`), and after a refusal get nothing."""
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.github_cli import LoginRefused
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.contracts.project import Project, ProviderRef
+
+    _mint_is_fallback(b)
+    _the_minter_is_fallback(b)
+    _ambient_login(b)
+    b.monkeypatch.setenv(name, FALLBACK)
+    project = Project(name="acme", repo_path="/tmp/acme",
+                      tracker=ProviderRef(kind="github", repo="acme/app",
+                                          options={"token_env": name, "board_owner": "acme",
+                                                   "board_number": "7"}))
+    assert _built_with_nothing(build_tracker(project)), "the tracker took the minter or a login"
+    board = build_board(project)
+    assert board._token_provider is None, "the board took the minter"
+    with pytest.raises(LoginRefused):
+        board.token  # noqa: B018 — every `gh` call of the board reads it first
+
+
 def _github_board(b: Bench, name: str) -> None:
     """The GitHub board a tracker reads its columns from refuses as the tracker does."""
     from beeverforge.adapters.board import build_board
@@ -1335,6 +1358,8 @@ CONSUMERS = {
                                                lambda: (PROJECT_NAME,), _worker_builds),
     "the manual start's scope": Consumer("beeverforge/runtime/start_scope.py",
                                          lambda: (PROJECT_NAME,), _manual_start_scope),
+    "a board or tracker built bare": Consumer("beeverforge/factory.py",
+                                              lambda: (PROJECT_NAME,), _a_bare_build),
     "Jira's row": Consumer("beeverforge/adapters/tracker/registry.py", lambda: (PROJECT_NAME,),
                            _jira_row),
     "the GitHub board": Consumer("beeverforge/adapters/board/factory.py", lambda: (PROJECT_NAME,),

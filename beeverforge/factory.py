@@ -565,6 +565,22 @@ def bot_token_provider_for(project, axis: str):
     return row_s(project)
 
 
+def provider_of_its_own(project, axis: str):
+    """What `build_tracker` and `build_board` hand a row when their caller passed neither a token
+    nor a provider: `bot_token_provider_for`, and None for a project that holds a token.
+
+    A deployment whose identity is an App has no token in its environment, so a caller that built
+    bare asked the forge with no credential and read the refusal as "no columns", or as a card
+    that waited for nothing. Resolved in the builders, so that no caller can forget it. A refused
+    credential answers None through `bot_token_provider_for`; a caller that passes its own token or
+    provider is never asked about here."""
+    from beeverforge.credentials import axis_answer_for
+
+    if axis_answer_for(project, axis, announce=False).value:
+        return None
+    return bot_token_provider_for(project, axis)
+
+
 def box_knobs(project) -> dict:
     """The knobs a box is built with for `project`: the registry's `box:` block, the image's pull
     credential, and the deployment's toolbox and operator guidelines.
