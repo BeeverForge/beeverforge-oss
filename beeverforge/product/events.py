@@ -694,6 +694,12 @@ def imported(project, *, ident: str, origin: str, counts: dict) -> bool:
             language=language, agent_name=_agent(project))), fact=True)
 
 
+def import_still_to_tell(project, ident: str) -> bool:
+    """Whether the room is still owed the news of the import `ident` (`imported`)."""
+    return _speaks(project) and (_event_id(IMPORTED, project, ident)
+                                 not in _read(_store_path(project))["told"])
+
+
 def card_moved(project, *, card: str, notice: str, event_id: str, title: str = "",
                removed: bool = False, conversation: str = "", pass_number: int = 0,
                until: str = "", answer: str = "", instruction: str = "") -> str:

@@ -163,7 +163,9 @@ Somebody who may import into the product runs `product_import` with `source` set
 reads the plan, and lands it with `yes`; every requirement lands `proposed`. The state is `waiting`
 until then, `landed` with the import's id after it, and `refused` with a sentence when the archive
 was not taken, or when the person's yes found that the product already holds all of it. The same
-archive sent again to the same project answers the same reference.
+archive sent again to the same project answers the same reference. Once a submission has landed and
+the product's room has been told of the import, its folder is removed from the inbox; its record
+stays, so the status is still answered.
 
 At most 20 submissions of one product wait for a person at once. Past that a submission is refused
 and not kept, until one of them is imported or its folder is removed from the inbox on the host.

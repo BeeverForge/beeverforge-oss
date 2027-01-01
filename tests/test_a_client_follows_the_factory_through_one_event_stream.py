@@ -335,6 +335,35 @@ def test_a_journal_row_is_published_once_and_an_old_row_is_filled():
     assert [record["envelope"]["kind"] for record in feed.after(0)[0]] == ["log"] * 5
 
 
+def test_an_unchanged_floor_is_not_told_again_in_a_large_deployment():
+    from beeverforge.api import event_feed
+
+    feed = event_feed.EventFeed()
+    frames = [{"kind": "update", "projects": [{"name": "p0"}]},
+              *({"kind": "update", "project": f"p{n}", "chat": {"project": f"p{n}"}}
+                for n in range(5000))]
+    assert all([feed.publish_floor(frame) for frame in frames])
+
+    assert [frame for frame in frames if feed.publish_floor(frame)] == []
+
+
+def test_a_narrowed_stream_is_told_of_messages_that_changed_beside_another_products_rows():
+    from beeverforge.api import event_feed, event_follow
+
+    feed = event_feed.EventFeed()
+
+    def floor_of(other: str, said: str) -> dict:
+        return feed.publish_floor({"kind": "update", "project": "acme",
+                                   "projects": [{"name": "acme"}, {"name": other}],
+                                   "chat": {"project": said}})
+
+    floor_of("one", "before")
+    record = floor_of("two", "after")
+
+    cut = event_follow.narrowed(record, "project:acme", frozenset({"acme"}))
+    assert cut["data"]["chat"] == {"project": "after"}
+
+
 # ── narrowing ───────────────────────────────────────────────────────────────────────────────────
 
 async def test_the_stream_narrows_to_one_product(open_panel):

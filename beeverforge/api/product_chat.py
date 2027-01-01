@@ -519,6 +519,11 @@ class ProductChat:
                 sub.staged = now
                 self._put(sub, {"kind": "staged", "staged": now})
 
+    def followed(self, product: str, conversation: str) -> bool:
+        """Whether a reader of this conversation is running, whether or not it has read yet."""
+        watch = self._watches.get((product, conversation))
+        return watch is not None and watch.task is not None and not watch.task.done()
+
     def cursor(self, product: str, conversation: str) -> int | None:
         """Where this conversation's reader is, once it has read it."""
         watch = self._watches.get((product, conversation))

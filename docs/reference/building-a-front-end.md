@@ -60,8 +60,8 @@ BEEVERFORGE_PANEL_ORIGINS=https://ops.example.com
 ```
 
 Only `GET` and `POST` with the `Authorization` and `Content-Type` headers are admitted. A refusal of
-the credential (401, or a 403 for its area) is sent without the CORS headers, so from another address
-the browser reports it as a failed request and your page cannot read its sentence.
+the credential (401, or a 403 for its area) carries the CORS headers too, so your page reads its
+sentence from another address as it does from the core's.
 
 ## 4. Running without the panel
 
