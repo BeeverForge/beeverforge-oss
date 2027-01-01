@@ -157,3 +157,13 @@ def _patch_activity(monkeypatch, tmp_path: Path, source_remote: Path, context_re
     monkeypatch.setattr(beeverforge.loader, "load_manifest",
                         lambda project: Manifest(version=1, knowledge_map=enabled, **declared))
     return acts
+
+
+def test_the_folder_of_a_repository_written_as_an_address_carries_no_userinfo():
+    """The folder's name is published in the context repository."""
+    folder = okf_subpath("https://ana:madeup-word@host.example.test/acme/web").name
+
+    assert folder == "https:----host.example.test--acme--web"
+    assert okf_subpath("ssh://git@host.example.test/acme/web").name == (
+        "ssh:----git@host.example.test--acme--web")
+    assert okf_subpath("acme/web").name == "acme--web"

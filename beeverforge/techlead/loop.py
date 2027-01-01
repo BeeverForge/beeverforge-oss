@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from beeverforge.contracts import tech_lead as authority
+from beeverforge.contracts.decision import fenced_blocks
 from beeverforge.techlead import plays as playbook
 from beeverforge.techlead import stops
 from beeverforge.techlead import tried as account
@@ -200,9 +201,9 @@ def _fold(text: str) -> str:
 
 
 def _last_json(raw: str) -> object:
-    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", raw or "", re.DOTALL)
-    candidates = blocks or re.findall(r"(\{[\s\S]*\})", raw or "")
-    for block in reversed(candidates):
+    raw = raw or ""
+    blocks = [body for _start, _end, body in fenced_blocks(raw)]
+    for block in reversed(blocks or [raw[raw.find("{"):raw.rfind("}") + 1]]):
         try:
             return json.loads(block)
         except (ValueError, TypeError):

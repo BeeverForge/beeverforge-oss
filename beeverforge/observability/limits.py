@@ -44,16 +44,27 @@ WAIT_SECONDS = 1.0
 
 #: The projects whose uncounted limit the log has named, until a count is written again.
 _TOLD: BoundedDict[str, bool] = BoundedDict(512)
+#: The value of each variable the log has already refused.
+_TOLD_SETTING: BoundedDict[str, str] = BoundedDict(64)
 
 
 def setting(variable: str, default: int) -> int:
     """The bound an operator sets with `variable`: a positive whole number, or `default` when it is
-    unset or anything else."""
-    try:
-        wanted = int((os.environ.get(variable) or "").strip() or default)
-    except ValueError:
+    unset or anything else — and anything else is said in the log, once for each value."""
+    given = (os.environ.get(variable) or "").strip()
+    if not given:
         return default
-    return wanted if wanted > 0 else default
+    try:
+        wanted = int(given)
+    except ValueError:
+        wanted = 0
+    if wanted > 0:
+        return wanted
+    if _TOLD_SETTING.get(variable) != given:
+        _TOLD_SETTING[variable] = given
+        log.warning("%s=%r is not a positive whole number — %d is used", variable, given[:80],
+                    default)
+    return default
 
 
 #: How much of a red build's log whoever repairs it is handed: the lines around each error first

@@ -40,7 +40,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-import re
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -183,10 +182,6 @@ def why_not(said: str) -> str:
 
 # ── what the product declares ──────────────────────────────────────────────────────────────────
 
-#: A URL's userinfo, which is where a pasted clone URL keeps a token.
-_USERINFO = re.compile(r"([a-z][a-z0-9+.-]*://)[^@/\s]+@", re.IGNORECASE)
-
-
 @dataclass(frozen=True)
 class Declared:
     """The product's `sources:`, read.
@@ -224,7 +219,7 @@ def declared(docs_path) -> Declared:
         if not coordinate:
             from beeverforge.product.model import scrub_credentials
 
-            refused[scrub_credentials(_USERINFO.sub(r"\1", written)) or "(empty)"] = \
+            refused[scrub_credentials(written) or "(empty)"] = \
                 UNREADABLE_ENTRY
             continue
         if coordinate in seen:

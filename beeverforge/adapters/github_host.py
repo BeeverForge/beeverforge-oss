@@ -26,6 +26,8 @@ PUBLIC = "github.com"
 #: The names `gh` does not take for a Server: GitHub's hosted service, a tenant of it, and the
 #: local development host. Each is a suffix, as `gh` reads them.
 _HOSTED = (".github.com", ".ghe.com", ".localhost")
+#: The one name `gh` asks over plain http: a local stand-in (measured with gh 2.62.0).
+_LOCAL_STAND_IN = "github.localhost"
 
 
 def host() -> str:
@@ -52,12 +54,14 @@ def is_server() -> bool:
 
 def api_base() -> str:
     """The base of every REST URL, with no slash at the end."""
+    if host() == _LOCAL_STAND_IN:
+        return f"http://api.{_LOCAL_STAND_IN}"
     return f"https://{host()}/api/v3" if is_server() else f"https://api.{host()}"
 
 
 def api_address() -> str:
     """`api_base` as a sentence says it to a person: `api.github.com`."""
-    return api_base().removeprefix("https://")
+    return api_base().partition("://")[2]
 
 
 def token_variable() -> str:

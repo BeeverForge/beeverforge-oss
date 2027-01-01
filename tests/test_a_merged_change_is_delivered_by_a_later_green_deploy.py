@@ -477,3 +477,24 @@ def test_the_roles_read_the_held_cards_again_when_they_are_asked(held, monkeypat
     assert _where(held.ref)[0] == "closed"
     held.state.forge = None
     later_deploy.read_again(ProjectRegistry().get(ROOM))  # within the bound: not read again
+
+
+@pytest.mark.parametrize("host, url, run", [
+    (None, "https://github.com/acme/app/actions/runs/123/job/4", "123"),
+    (None, "https://other.example.test/acme/app/actions/runs/123", ""),
+    (None, "https://github.com.example.test/acme/app/actions/runs/123", ""),
+    ("github.example.test", "https://github.example.test/acme/app/actions/runs/9", "9"),
+    ("github.example.test", "https://github.com/acme/app/actions/runs/9", ""),
+    (None, "https://acme.visualstudio.com/p/_build/results?buildId=45", "45"),
+    (None, "https://other.example.test/p/_build/results?buildId=45", ""),
+    (None, "https://[not-an-address?buildId=45", ""),
+])
+def test_a_run_id_is_read_from_a_link_of_the_forges_own_host_alone(monkeypatch, host, url, run):
+    from beeverforge.adapters.forge.base import run_id_of
+
+    for name in ("GH_HOST", "GITHUB_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    if host:
+        monkeypatch.setenv("GH_HOST", host)
+
+    assert run_id_of(url) == run

@@ -824,3 +824,22 @@ def test_two_sources_of_one_name_are_never_placed_over_each_other():
 
     assert _placements(["acme/web", "partner/web", "acme/api"]) == {
         "acme/web": "acme--web", "partner/web": "partner--web", "acme/api": "api"}
+
+
+def test_an_entry_that_is_refused_is_read_fast_and_keeps_no_userinfo(monkeypatch):
+    """A long run of a scheme's characters with no `://` after it was read again from each one."""
+    from types import SimpleNamespace
+
+    from tests.linear_growth import linear
+
+    entry = [""]
+    monkeypatch.setattr("beeverforge.product.loader._read_docs_manifest",
+                        lambda path, **_kw: (SimpleNamespace(sources=[entry[0]]), ""))
+
+    def read(text):
+        entry[0] = text
+        return mount.declared("/anywhere")
+
+    linear(read, lambda n: "a" * n + " x", 4_000)
+    got = read("https://ana:madeup-word@host.example.test/a/b/c/d/e")
+    assert list(got.refused) == ["https://host.example.test/a/b/c/d/e"]

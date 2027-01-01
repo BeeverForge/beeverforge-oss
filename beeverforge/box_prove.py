@@ -4094,6 +4094,7 @@ def status(project, *, repo: str = "") -> BoxStatus:
     # picking cards up on (2026-08-15).
     why = _freshness_reason(proof, digest=live_digest, variant=variant, commands=current,
                             run_it=f"run `{command}`",
+                            machine=_machine_version(project) if not proof.image else "",
                             harness=harness_version(stamp) if proof.image else "")
     if why is None:
         return BoxStatus(name, repo, proof_key, "valid", "", command, proof)

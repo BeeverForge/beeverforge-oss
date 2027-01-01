@@ -137,6 +137,20 @@ def test_a_bound_an_operator_sets_is_a_positive_whole_number_or_the_default(monk
     assert limits.setting("BEEVERFORGE_REVIEW_TIMEOUT", 7) == bound
 
 
+def test_a_bound_that_is_not_valid_is_named_in_the_log_once_with_what_is_used(monkeypatch,
+                                                                              caplog):
+    monkeypatch.setattr(limits, "_TOLD_SETTING", {})
+    with caplog.at_level(logging.WARNING, logger="beeverforge"):
+        for said in ("", "12", "many", "many", "0"):
+            monkeypatch.setenv("BEEVERFORGE_REVIEW_TIMEOUT", said)
+            limits.setting("BEEVERFORGE_REVIEW_TIMEOUT", 7351)
+
+    told = [r.getMessage() for r in caplog.records if "BEEVERFORGE_REVIEW_TIMEOUT" in r.getMessage()]
+    assert len(told) == 2, told
+    assert "'many'" in told[0] and "7351" in told[0]
+    assert "'0'" in told[1] and "7351" in told[1]
+
+
 def test_the_health_answer_reads_the_counts_of_each_project():
     from beeverforge.observability import factory_health as fh
 

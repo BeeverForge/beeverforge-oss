@@ -2118,12 +2118,22 @@ LOG_LINES_READ = 600
 
 
 def run_id_of(url: str) -> str:
-    """A pipeline run's id from where a person reads it — GitHub's `…/actions/runs/<id>`, Azure
-    Pipelines' `…?buildId=<id>` — or `""` when the address names none."""
+    """A pipeline run's id from where a person reads it — `…/actions/runs/<id>` on this
+    deployment's GitHub, `…?buildId=<id>` on Azure Pipelines — or `""` when the address names
+    none, or is on another host, whose numbers name other runs here."""
     import re
+    import urllib.parse
 
-    found = (re.search(r"/actions/runs/(\d+)", url or "")
-             or re.search(r"[?&]buildId=(\d+)", url or ""))
+    from beeverforge.adapters import github_host
+
+    found = re.search(r"(?:^|/)actions/runs/(\d+)", github_host.path_here(url or ""))
+    if not found:
+        try:
+            host = urllib.parse.urlsplit(url or "").hostname or ""
+        except ValueError:
+            return ""
+        if host == "dev.azure.com" or host.endswith(".visualstudio.com"):
+            found = re.search(r"[?&]buildId=(\d+)", url)
     return found.group(1) if found else ""
 
 

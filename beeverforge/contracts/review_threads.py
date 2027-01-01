@@ -14,18 +14,17 @@ PURE: text in, answers out.
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Iterable
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from beeverforge.contracts.decision import fenced_blocks
+
 #: The key the block is written under: the one word that tells it from any other json in a message.
 REVIEW_THREADS = "review_threads"
 #: How long a reason may be: it is one line on a pull request.
 REASON_MAX = 300
-
-_BLOCK = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
 
 class ResolveReviewThreads(BaseModel):
@@ -61,7 +60,7 @@ class ThreadAnswer(BaseModel):
 def _claims(texts: Iterable[str]) -> dict[str, object]:
     """The last block carrying `review_threads`, in the first text that has one."""
     for text in texts:
-        for raw in reversed(_BLOCK.findall(text or "")):
+        for raw in reversed([body for _start, _end, body in fenced_blocks(text or "")]):
             try:
                 said = json.loads(raw).get(REVIEW_THREADS)
             except (ValueError, AttributeError):
