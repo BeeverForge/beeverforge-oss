@@ -57,7 +57,8 @@ components: {}               # only if polyglot or with risk zones
 **The gates see what `setup:` installs from the committed files.** What the box's Python holds is
 read when `setup:` ends and again before the gates. A package added, removed or changed since, by
 the builder's own `pip install` for one, is taken out (with `setup_environment: clean` the
-environment is made again) and `setup:` runs once more before any gate runs; a red gate then names
+environment is made again) and `setup:` runs once more before any gate runs (where the Python has no
+`pip`, each package is removed by its own record of its files); a red gate then names
 what was taken out. So a package the code needs is declared in the project's own files. When nothing
 changed, `setup:` is not run again. Only the `python3` first on `PATH` is read, and what a
 `validate:` command itself installs with a bare `pip install` is the project's. A box that shares the

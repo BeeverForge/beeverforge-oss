@@ -4,10 +4,11 @@ WHAT WENT WRONG. The builder installed a package by hand during its turn and wro
 imports it. The gates ran in the same environment, so every one passed and the change merged; the
 project's own pipeline installs only its requirements file, and the whole suite stopped there.
 
-Two kinds of bed. A box double, on the real worktree box and repository, whose Python environment
-is a dictionary: what is installed, by whom, and how many times `setup:` ran. And a real
-environment with a real `pip`, where the packages are written by hand into `site-packages`, so what
-the platform reads and removes is what Python would import.
+Three kinds of bed. A box double, on the real worktree box and repository, whose Python environment
+is a dictionary: what is installed, by whom, and how many times `setup:` ran. A real environment
+with a real `pip`, where the packages are written by hand into `site-packages`, so what the
+platform reads and removes is what Python would import. And, at the end of the file, the container
+box on a real daemon, where the user, the site and the `pip` (or its absence) are an image's own.
 """
 
 from __future__ import annotations
@@ -16,11 +17,13 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
 
 from beeverforge.adapters.sandbox import WorktreeSandbox
+from beeverforge.adapters.sandbox.container import ContainerSandbox
 from beeverforge.contracts import (
     AcceptanceCriterion,
     AgentRunResult,
@@ -28,6 +31,7 @@ from beeverforge.contracts import (
     Manifest,
     Ticket,
 )
+from tests.one_live_preview import _docker_and_compose, require_images
 from tests.test_walking_skeleton import FakeForge, FakeTracker, _git, _runner
 
 pytest_plugins = ["tests.test_walking_skeleton"]
@@ -51,6 +55,8 @@ class Box(WorktreeSandbox):
         self.env = dict(IMAGE)
         self.setups = self.listings = self.made = self.tests_ran = 0
         self.cannot_remove: set[str] = set()
+        self.has_pip = True
+        self.removed_by: list[str] = []
         self.breaks_setup = ""
 
     def run(self, *, workspace, command, timeout, **kw):
@@ -61,8 +67,11 @@ class Box(WorktreeSandbox):
             self.made += 1
             self.env = {"pip": "25.0"}
             return 0, "beeverforge-env=/tmp/clean\n"
-        if " uninstall " in command:
-            for name in command.split(" uninstall ")[1].split():
+        if command == "python3 -m pip --version":
+            return (0, "pip 25.0") if self.has_pip else (1, "No module named pip")
+        if "read_text('RECORD')" in command or " uninstall " in command:
+            self.removed_by.append("pip" if " uninstall " in command else "record")
+            for name in command.split(" uninstall " if " uninstall " in command else '\n" ')[1].split():
                 if not name.startswith("-") and name.strip("'") not in self.cannot_remove:
                     self.env.pop(name.strip("'"), None)
             return 0, ""
@@ -186,6 +195,18 @@ def test_a_changed_or_removed_package_is_put_back_and_setup_runs_again(repo, tmp
 
     assert result.state is JobState.DONE, result.note
     assert box.env["carried"] == "1.0" and box.setups == 2
+
+
+@pytest.mark.parametrize("has_pip, by", [(True, "pip"), (False, "record")])
+def test_pip_removes_where_there_is_one_and_the_packages_own_record_where_there_is_none(
+        repo, tmp_path, has_pip, by):
+    box = Box(tmp_path / "wt")
+    box.has_pip = has_pip
+
+    _box, _forge, result = _job(repo, tmp_path, Builder(by_hand={"leftpad": "3.0"}), box=box)
+
+    assert result.state is JobState.DONE, result.note
+    assert box.removed_by == [by] and "leftpad" not in box.env
 
 
 # ═══ the clean environment ══════════════════════════════════════════════════════════════════════
@@ -442,3 +463,206 @@ def test_only_the_first_names_are_said_and_how_many_more(repo, tmp_path):
     said = _gate_said(result)
     assert result.state is JobState.ON_HOLD
     assert len(re.findall(r"extra-\d{3}", said)) == 20 and "180 more" in said
+
+
+# ═══ the container box, on a real daemon ════════════════════════════════════════════════════════
+
+#: What the other real-box tests run on; `git`, Python and `pip` are added as an image would.
+BED = "alpine:3"
+
+#: The images a project could bring. Alpine's Python is externally managed, as Debian's is; the
+#: marker is taken away where a case is about a Python that is not. `{uid}` is the test's own user,
+#: who owns the checkout the box mounts.
+_PIP = "RUN apk add --no-cache git python3 py3-pip\n"
+_UNMANAGED = "RUN rm /usr/lib/python3*/EXTERNALLY-MANAGED\n"
+_USER = ("RUN mkdir -p /home/builder && chown {uid} /home/builder && "
+         "echo 'builder:x:{uid}:{uid}::/home/builder:/bin/sh' >> /etc/passwd\n"
+         "ENV HOME=/home/builder\nUSER builder\n")
+IMAGES = {
+    "root": _PIP + _UNMANAGED,
+    "user": _PIP + _UNMANAGED + _USER,
+    "managed": _PIP + _USER,
+    "no-pip": "RUN apk add --no-cache git python3\n" + _USER,
+}
+
+#: A wheel written and installed in the box, with no index and no build: a wheel is a zip.
+_WHEEL = """python3 -c "import zipfile
+with zipfile.ZipFile('/tmp/added_by_hand-1.0-py3-none-any.whl', 'w') as z:
+    d = 'added_by_hand-1.0.dist-info/'
+    z.writestr('added_by_hand.py', '')
+    z.writestr(d + 'METADATA', 'Metadata-Version: 2.1\\nName: added-by-hand\\nVersion: 1.0\\n')
+    z.writestr(d + 'WHEEL', 'Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')
+    z.writestr(d + 'RECORD', '')
+" && python3 -m pip install --no-index {flags} /tmp/added_by_hand-1.0-py3-none-any.whl"""
+
+#: The same distribution written file by file, where there is no `pip` to install it, with or
+#: without the record of its files that `pip` and other installers keep.
+_FILES = """python3 -c "import pathlib, site
+at = pathlib.Path(site.getusersitepackages())
+info = at / 'added_by_hand-1.0.dist-info'
+info.mkdir(parents=True, exist_ok=True)
+(at / 'added_by_hand').mkdir(exist_ok=True)
+(at / 'added_by_hand' / '__init__.py').write_text('')
+(info / 'METADATA').write_text('Name: added-by-hand\\nVersion: 1.0\\n')
+{record}" """
+_RECORD = ("(info / 'RECORD').write_text(''.join(f + ',,\\n' for f in ("
+           "'added_by_hand/__init__.py', info.name + '/METADATA', info.name + '/RECORD')))\n")
+
+_WHERE = 'python3 -c "import added_by_hand; print(added_by_hand.__file__)"'
+
+
+@pytest.fixture(scope="module")
+def image_of():
+    """`image_of(kind)` builds that image over the bed, once, and every one is removed after."""
+    require_images(BED)
+    built: dict[str, str] = {}
+
+    def build(kind: str) -> str:
+        if kind not in built:
+            tag = f"beeverforge-hand-{kind}-{uuid.uuid4().hex[:8]}"
+            subprocess.run(["docker", "build", "-t", tag, "-"], check=True,
+                           capture_output=True, text=True,
+                           input=f"FROM {BED}\n" + IMAGES[kind].format(uid=os.getuid()))
+            built[kind] = tag
+        return built[kind]
+
+    yield build
+    for tag in built.values():
+        subprocess.run(["docker", "image", "rm", "-f", tag], capture_output=True)
+
+
+class Looked(ContainerSandbox):
+    """The container box, looking inside once more before it removes the container."""
+
+    def __init__(self, image: str) -> None:
+        super().__init__(image=image, project="hand", network="none")
+        self.seen: dict[str, str] = {}
+
+    def look(self, workspace, command: str) -> str:
+        return self.run(workspace=workspace, command=command, timeout=120)[1].strip()
+
+    def cleanup(self, *, workspace):
+        if self._container:
+            self.seen["setups"] = self.look(workspace, "cat /tmp/setups")
+            self.seen["left"] = self.look(
+                workspace, 'ls "$(python3 -c \'import site; print(site.getusersitepackages())\')" '
+                           '2>/dev/null')
+            self.seen["importable"] = self.look(
+                workspace, 'python3 -c "import added_by_hand" 2>/dev/null && echo yes || echo no')
+        super().cleanup(workspace=workspace)
+
+
+class InTheBox(Builder):
+    """Writes the feature and, unless `command` is "", installs by hand with it, in the box."""
+
+    def __init__(self, command: str, files: dict) -> None:
+        super().__init__(files)
+        self.command = command
+
+    def execute(self, *, sandbox, workspace, context):
+        for rel, text in self.files.items():
+            (Path(workspace.host_path) / rel).write_text(text)
+        if self.command:
+            rc, out = sandbox.run(workspace=workspace, command=self.command, timeout=120)
+            assert rc == 0, out
+            sandbox.seen["user"] = sandbox.look(workspace, "id -un")
+            sandbox.seen["where"] = sandbox.look(workspace, _WHERE)
+        return AgentRunResult(ok=True, summary="the feature", cost_usd=0.01)
+
+
+@pytest.fixture
+def in_a_box(repo, tmp_path, monkeypatch, image_of):
+    """One job of the runner in a container of `kind`, the clone removed after whoever owns it."""
+    work = tmp_path / "work"
+    monkeypatch.setenv("BEEVERFORGE_WORK_DIR", str(work))
+    images: list[str] = []
+
+    def job(kind: str, command: str, feature: str, *, files=None, setup=()):
+        images.append(image_of(kind))
+        box, forge = Looked(images[-1]), FakeForge()
+        agent = InTheBox(command, {"feature.py": feature, **(files or {})})
+        runner = _runner(repo, FakeTracker(_ticket()), Manifest(
+            setup=["echo ran >> /tmp/setups", *setup], repair_max_attempts=0,
+            validate={"test": 'python3 -c "import feature"'}), tmp_path, agent=agent, forge=forge,
+            sandbox=box)
+        return box, forge, runner.run("#1")
+
+    yield job
+    if images and work.exists():      # what a box that ran as root left is root's to remove
+        subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", "0",
+                        "-v", f"{work}:/work-left", images[0], "sh", "-c", "rm -rf /work-left/*"],
+                       capture_output=True)
+
+
+def _on_a_daemon(test):
+    return pytest.mark.skipif(not _docker_and_compose(), reason="needs a Docker daemon")(
+        pytest.mark.xdist_group("docker")(test))
+
+
+@_on_a_daemon
+@pytest.mark.parametrize("kind, flags, user, site", [
+    ("root", "", "root", "/usr/lib/python3"),
+    ("user", "", "builder", "/home/builder/.local/lib/python3"),
+    ("managed", "--break-system-packages", "builder", "/home/builder/.local/lib/python3"),
+])
+def test_in_a_real_box_what_its_user_installed_is_taken_out_before_the_gates(
+        in_a_box, kind, flags, user, site):
+    box, forge, result = in_a_box(kind, _WHEEL.format(flags=flags), "import added_by_hand\n")
+
+    assert box.seen["user"] == user and box.seen["where"].startswith(site), box.seen
+    assert box.seen["importable"] == "no", result.note
+    assert box.seen["setups"].split() == ["ran", "ran"]
+    assert result.state is JobState.ON_HOLD and forge.opened is None, result.note
+    assert "added-by-hand" in _gate_said(result)
+    assert [v.name for v in result.validations if not v.passed] == ["test"]
+
+
+@_on_a_daemon
+def test_in_a_real_box_where_nothing_was_installed_setup_runs_once(in_a_box):
+    box, forge, result = in_a_box("user", "", "X = 1\n")
+
+    assert result.state is JobState.PR_OPEN, result.note
+    assert forge.opened is not None and box.seen["setups"].split() == ["ran"]
+
+
+@_on_a_daemon
+def test_in_a_real_box_with_no_pip_a_package_is_removed_by_its_own_record(in_a_box):
+    box, forge, result = in_a_box("no-pip", _FILES.format(record=_RECORD),
+                                  "import added_by_hand\n")
+
+    assert box.seen["where"].startswith("/home/builder/.local/lib/python3"), box.seen
+    assert box.seen["importable"] == "no" and "added_by_hand" not in box.seen["left"], box.seen
+    assert box.seen["setups"].split() == ["ran", "ran"]
+    assert result.state is JobState.ON_HOLD and forge.opened is None, result.note
+    assert "added-by-hand" in _gate_said(result)
+    assert [v.name for v in result.validations if not v.passed] == ["test"]
+
+
+@_on_a_daemon
+def test_in_a_real_box_with_no_pip_a_declared_package_comes_back_and_the_card_goes_on(
+        repo, in_a_box):
+    """`install.py` stands for the project's installer: it writes what `requirements.txt` names."""
+    write = _FILES.format(record=_RECORD)[len('python3 -c "'):-len('" ')]
+    (repo / "install.py").write_text(
+        "import os\nif os.path.exists('requirements.txt'):\n    exec(" + repr(write) + ")\n")
+    _git(["add", "-A"], repo)
+    _git(["commit", "-m", "the project's installer"], repo)
+    _git(["push", "origin", "main"], repo)
+
+    box, forge, result = in_a_box(
+        "no-pip", _FILES.format(record=_RECORD), "import added_by_hand\n",
+        files={"requirements.txt": "added-by-hand\n"}, setup=["python3 install.py"])
+
+    assert result.state is JobState.PR_OPEN, result.note
+    assert forge.opened is not None and box.seen["importable"] == "yes"
+    assert box.seen["setups"].split() == ["ran", "ran"]
+
+
+@_on_a_daemon
+def test_in_a_real_box_with_no_pip_a_package_with_no_record_holds_the_card(in_a_box):
+    box, forge, result = in_a_box("no-pip", _FILES.format(record=""), "import added_by_hand\n")
+
+    assert result.state is JobState.ON_HOLD and forge.opened is None, result.note
+    assert "added-by-hand" in result.note
+    assert box.seen["setups"].split() == ["ran"] and box.seen["importable"] == "yes"
+    assert [v.name for v in result.validations] == ["setup (run again)"]

@@ -59,6 +59,56 @@ for d in m.distributions():
 
 _PIP = "PIP_BREAK_SYSTEM_PACKAGES=1 PIP_DISABLE_PIP_VERSION_CHECK=1 python3 -m pip"
 
+#: WHERE THE PYTHON HAS NO `pip` (a project on another installer): each name given is removed by its
+#: own `RECORD` of its files, metadata last and only when every other file went, so that one half
+#: removed is still listed. One with no `RECORD` is left where it is: the older list of installed
+#: files is not read the same way by every Python, and a wrong list would remove another's files.
+_BY_RECORD = """python3 -c "import sys
+sys.path = [p for p in sys.path if p]
+import importlib.metadata as m, os, shutil, site
+for name in sys.argv[1:]:
+    try:
+        d = m.distribution(name)
+        if not d.read_text('RECORD'):
+            continue
+        at = os.path.normpath(str(d.locate_file('')))
+        roots = tuple(os.path.normpath(r) + os.sep for r in (at, sys.prefix, site.getuserbase()))
+        meta, rest = set(), []
+        for f in d.files:
+            path = os.path.normpath(str(d.locate_file(f)))
+            top = str(f).split('/')[0]
+            if top.endswith(('.dist-info', '.egg-info')):
+                meta.add(os.path.join(at, top))
+            elif path.startswith(roots):
+                rest.append(path)
+        emptied, whole = set(), True
+        for path in rest:
+            folder, base = os.path.split(path)
+            cache = os.path.join(folder, '__pycache__')
+            try:
+                if os.path.lexists(path):
+                    os.remove(path)
+                if base.endswith('.py') and os.path.isdir(cache):
+                    for c in os.listdir(cache):
+                        if c.startswith(base[:-2]):
+                            os.remove(os.path.join(cache, c))
+            except OSError:
+                whole = False
+            emptied.update((cache, folder))
+        for folder in sorted(emptied, key=len, reverse=True):
+            while folder.startswith(at + os.sep):
+                try:
+                    os.rmdir(folder)
+                except OSError:
+                    break
+                folder = os.path.dirname(folder)
+        if whole:
+            for folder in meta:
+                shutil.rmtree(folder)
+    except Exception:
+        continue
+" """
+
 
 class _Box(Protocol):
     def run(self, *, workspace: Workspace, command: str, timeout: int) -> tuple[int, str]: ...
@@ -120,19 +170,22 @@ def differences(then: dict[str, Held], now: dict[str, Held]) -> list[str]:
 def take_out(box: _Box, ws: Workspace, then: dict[str, Held],
              now: dict[str, Held]) -> list[str]:
     """Uninstall what is new or changed since `then`, and put back the versions it had, as far as
-    an index still serves them (`setup:` runs next). Returns the names that could not be removed."""
+    an index still serves them (`setup:` runs next). Returns the names that could not be removed.
+    With no `pip` they are removed by their own records, and nothing is put back."""
     drop = [k for k in differences(then, now) if k in now]
     stuck: list[str] = []
+    pip = box.run(workspace=ws, command="python3 -m pip --version", timeout=_SECONDS)[0] == 0
     if drop:
+        names = " ".join(shlex.quote(now[k].name) for k in drop)
         box.run(workspace=ws, timeout=_SECONDS, command=(
-            f"{_PIP} uninstall -y " + " ".join(shlex.quote(now[k].name) for k in drop)))
+            f"{_PIP} uninstall -y {names}" if pip else f"{_BY_RECORD}{names}"))
         after = read(box, ws)
         after = now if after is None else after     # empty is an answer, not a failure
         stuck = [now[k].name for k in drop
                  if k in after and _moved(then.get(k), after[k])]
         now = after
     for key, was in then.items():
-        if not was.tree and was.name not in stuck and _moved(was, now.get(key)):
+        if pip and not was.tree and was.name not in stuck and _moved(was, now.get(key)):
             box.run(workspace=ws, timeout=_SECONDS, command=(
                 f"{_PIP} install --no-deps {shlex.quote(f'{was.name}=={was.version}')}"))
     return stuck
