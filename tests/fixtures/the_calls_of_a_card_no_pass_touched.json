@@ -3447,36 +3447,9 @@
    ]
   ],
   [
-   "refresh_pr_description",
+   "marker",
    [
-    {
-     "issue": "12",
-     "pr_url": "https://x/pr/1",
-     "project": "p",
-     "proof_of": {
-      "branch": "beeverforge/12",
-      "pr_url": "https://x/pr/1",
-      "review": {
-       "decision": "approved_with_findings",
-       "score": 86,
-       "summary": "one criterion only read"
-      },
-      "state": "pr_open",
-      "ticket_id": "12",
-      "validations": [
-       {
-        "command": "true",
-        "name": "test",
-        "passed": true
-       }
-      ]
-     },
-     "review": {
-      "decision": "approved_with_findings",
-      "score": 86,
-      "summary": "one criterion only read"
-     }
-    }
+    "{\"id\":\"the-description-names-the-latest-review-1\",\"deprecated\":false}"
    ]
   ],
   [
