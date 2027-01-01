@@ -17,6 +17,8 @@ of `load_dotenv`, and nothing about that change would look dangerous in review.
 from __future__ import annotations
 
 import asyncio
+import gc
+import inspect
 import os
 import re
 import shutil
@@ -1157,9 +1159,16 @@ def _where_the_tasks_wait(test_file: str) -> list[str]:
     tasks = []
     for task in asyncio.all_tasks(loop):
         said, coroutine = [f"task {task.get_name()}:"], task.get_coro()
-        while (frame := getattr(coroutine, "cr_frame", None)) is not None:
+        while coroutine is not None:
+            # the next step of an async generator (a `yield` fixture, an `async with`) has no frame
+            # of its own and no name for the generator: it only holds it
+            if type(coroutine).__name__ in ("async_generator_asend", "async_generator_athrow"):
+                coroutine = next(filter(inspect.isasyncgen, gc.get_referents(coroutine)), None)
+            kind = "ag" if inspect.isasyncgen(coroutine) else "cr"
+            if (frame := getattr(coroutine, f"{kind}_frame", None)) is None:
+                break
             said.append(f"  {frame.f_code.co_filename}:{frame.f_lineno} in {frame.f_code.co_name}")
-            coroutine = coroutine.cr_await
+            coroutine = getattr(coroutine, f"{kind}_await")
         tasks.append(said)
     # the test's own first: an engine and its worker bring a handful of their own
     tasks.sort(key=lambda said: not any(test_file in line for line in said))

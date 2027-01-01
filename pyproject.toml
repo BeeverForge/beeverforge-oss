@@ -307,9 +307,10 @@ exclude_dirs = ["tests"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-# A TEST THAT RUNS PAST THIS PRINTS WHERE EVERY THREAD STANDS, and goes on: the slowest takes under a
-# minute. Later, at `--test-limit` (tests/conftest.py), the test fails by name. This one still speaks
-# where that cannot: the main thread held in code that never lets a signal's handler run
+# A TEST THAT RUNS PAST THIS PRINTS WHERE EVERY THREAD STANDS, and goes on, with a test's name in a
+# log that would otherwise just stop. Later, at `--test-limit` (tests/conftest.py), the test fails by
+# name. This one still speaks where that cannot: the main thread held in code that never lets a
+# signal's handler run
 faulthandler_timeout = 300
 # THE ADD-ON PACKAGES' OWN TESTS RUN WITH THE SUITE. The tests that exist only for the paths that
 # leave the public tree live beside their package (`addons/<package>/tests/`, 2026-08-26); a
