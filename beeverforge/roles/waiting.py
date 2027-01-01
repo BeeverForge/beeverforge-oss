@@ -157,7 +157,7 @@ def of_person(project, person: str) -> tuple[list[dict], bool]:
                 row = _opened(project, row)
                 at = datetime.fromtimestamp(float(row["at"]), UTC).timestamp()     # a real time
                 out.append({**row, "at": at, "draft": dict(row["draft"]),
-                            "conversation": str(row["conversation"])})
+                            "conversation": "" + row["conversation"]})      # text, or unread
         except (OSError, OverflowError, ValueError, KeyError, TypeError,  # not ours: unread too
                 sealed.Unopenable):
             whole = False

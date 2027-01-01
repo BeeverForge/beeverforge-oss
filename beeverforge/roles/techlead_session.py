@@ -350,7 +350,7 @@ def _cut_and_gone(kept: Mapping, told: Mapping, now: datetime) -> dict[str, dict
             **{key: row for key, row in (kept.get("told") or {}).items() if row.get("open")}}
     since = (now - _CUT_KEPT).isoformat()
     return {key: row for key, row in rows.items()
-            if key not in told and str(row.get("at") or "") > since}
+            if not (told.get(key) or {}).get("first") and str(row.get("at") or "") > since}
 
 
 def _the_others_while_busy(project, at_home: Path, found: list[Wake], kept: Mapping,

@@ -222,14 +222,15 @@ def test_a_second_proposal_of_a_conversation_has_its_own_buttons(product):
         assert item["approve"] and item["reject"] and "proposal" in item, (token, item)
 
 
-@pytest.mark.parametrize("damage", [{"conversation": None}, {"at": 1e20}, {"at": 1e12}])
+@pytest.mark.parametrize("damage", [{"conversation": ...}, {"conversation": None}, {"at": 1e20},
+                                    {"at": 1e12}])
 def test_a_kept_row_that_cannot_be_listed_is_said_as_unread_and_the_rest_is_listed(
         product, monkeypatch, damage):
     monkeypatch.setenv(sealed.SWITCH_ENV, "off")     # a readable row: sealed, it opens nowhere
     _keep(product, MINE, ADMIN, "Mine")
     other = places.shelf(product) / "waiting" / f"{_keep(product, MINE, ADMIN, 'Bad')}.json"
     row = {**json.loads(other.read_text()), **damage}
-    other.write_text(json.dumps({k: v for k, v in row.items() if v is not None}))
+    other.write_text(json.dumps({k: v for k, v in row.items() if v is not ...}))
 
     out = asyncio.run(actions.perform("product_pending", by=_actor(ADMIN, MINE), project="acme"))
 

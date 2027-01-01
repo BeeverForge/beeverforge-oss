@@ -39,6 +39,7 @@ from beeverforge.contracts import AgentRunResult
 from beeverforge.contracts.document import CLIENT, INTERNAL
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
+from beeverforge.memory import transcript
 from beeverforge.memory.recall import CONVERSATION, Said
 from beeverforge.product import asked, semaphore
 from beeverforge.product import distil as distillation
@@ -67,6 +68,14 @@ def _no_embedder_is_remembered():
     registry._reset_for_tests()
     yield
     registry._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _the_record(tmp_path, monkeypatch):
+    """The store a private conversation is asked of before its summary is written."""
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    _recorded(_project())
 
 
 def _git(*args, cwd=None) -> str:
@@ -267,6 +276,14 @@ def _conversations(now: datetime = NOW) -> list[Said]:
               actor="carla"),
         _said(CARLA, "They are, since REQ-0006.", at=now - timedelta(minutes=29), role="agent"),
     ]
+
+
+def _recorded(project) -> None:
+    """The record holds what the engineer said in private, as it does when a pass reads it."""
+    for line in _conversations():
+        if line.where == BRUNO:
+            transcript.record(project, thread=BRUNO, channel="panel", role=line.role,
+                              text=line.text, actor=line.actor, at=line.ts)
 
 
 class _Distiller:
