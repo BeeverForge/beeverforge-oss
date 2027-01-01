@@ -8,7 +8,13 @@
 #
 # NO TOKEN BEYOND THE DEFAULT, AND `release-note` USES NONE. The labels come from the event itself, and the
 # files from the merge commit GitHub builds for the pull request, whose first parent is the base,
-# so a pull request from a fork, with a read-only token, is checked the same way.
+# so a pull request from a fork, with a read-only token, is checked the same way. Its number, and
+# the issues its description closes, come from the event too, which the script reads from its file.
+#
+# `edited` IS HERE BECAUSE THE DESCRIPTION IS READ: a fragment may be named by an issue only while
+# the description closes it, so a `Closes #…` written or removed afterwards runs the check again.
+# GitHub sends it for a new title or base as well. Each costs this workflow's two short jobs, not
+# the suite, for the reason above, and `release-lists` reads the description as well.
 #
 # THE LOGIC IS A SCRIPT THE SUITE RUNS (`scripts/release_notes.py check`), for the reason
 # `scripts/collect-release-assets.sh` gives: a `run:` block can only be executed here.
@@ -25,7 +31,7 @@ name: release-note
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
 
 permissions:
   contents: read
@@ -44,9 +50,13 @@ jobs:
           # THROUGH THE ENVIRONMENT, never into the command line: a label is text anybody with
           # triage rights writes, and it stays data
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          #
+          # The description is not put there: in characters of several bytes it can be longer than
+          # one variable may be. The runner keeps the event in a file, `GITHUB_EVENT_PATH`, and the
+          # script reads it from that.
         run: |
           git diff --name-status --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-          python3 scripts/release_notes.py check --labels "$LABELS" < "$RUNNER_TEMP/changed"
+          python3 scripts/release_notes.py check --labels "$LABELS" --event "$GITHUB_EVENT_PATH" < "$RUNNER_TEMP/changed"
 
   release-lists:
     runs-on: ubuntu-latest

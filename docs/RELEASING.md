@@ -59,7 +59,7 @@ can see where the release stands and pick it up from there.
 | **floating tag** | An image tag that moves to each new final release: `:x.y` (the line) and `:x`. A candidate moves neither. `:latest` is no longer published: it stays on v0.4.2's images for ever, so pin a version instead. |
 | **release branch** | `release/x.y`, cut only for a hotfix that cannot ship from `main`, or for a fix to a line `main` no longer carries. |
 | **backport** | Copying a fix merged on `main` to a release branch, with `git cherry-pick -x`, in a pull request of its own. |
-| **fragment** | A file a pull request adds, `changes/<issue>.<type>.md` (or `changes/<card key>.<type>.md`, such as `changes/BOSS-115.fix.md`, for a pull request that closes no numbered issue: the notes number it by the pull request that merged it), holding the line the release notes will read for it. At a final release the fragments are assembled into `CHANGELOG.md` and the release page, and removed. |
+| **fragment** | A file a pull request adds, `changes/<issue>.<type>.md` (or `changes/<card key>.<type>.md`, such as `changes/ABC-12.fix.md`, for a pull request that closes no numbered issue: the notes number it by the pull request that merged it), holding the line the release notes will read for it. At a final release the fragments are assembled into `CHANGELOG.md` and the release page, and removed. |
 | **the go** | The release manager's explicit approval of one step that cannot be undone. A go covers that step only. |
 | **tracking issue** | The issue `Release x.y.z`: the checklist at the end of this page, with the result of every step. |
 | **ruleset** | A GitHub rule on branches or tags (`release/*`, `v*`) that enforces what this page says, whoever runs it. |
@@ -162,6 +162,13 @@ the code it describes, and the release only assembles the lines, by a command.
 **A fragment** is the file that holds the line: `changes/<issue>.<type>.md`.
 - `<issue>` is the number of the issue the pull request closes, or of the pull request itself when
   it closes none. A security fix uses its advisory's id (`GHSA-xxxx-xxxx-xxxx`).
+- A pull request that closes no numbered issue may use its card's key instead,
+  `changes/ABC-12.fix.md`, which is known before the pull request exists. The assembly gives the
+  line the number of the pull request that added the file: the one GitHub links the commit to, in
+  the nightly release, and the one the merge's subject names when `assemble` is run by hand. That
+  needs the history, so a shallow clone is refused with the command that completes it, and a merge
+  whose subject names no pull request with the name to give the file. `preview` and a candidate's
+  page show the key and say why, and never fail for it.
 - `<type>` is the group of the notes a reader looks in:
 
   | type | heading on the page | for |
@@ -180,8 +187,11 @@ the code it describes, and the release only assembles the lines, by a command.
 - One pull request may carry several fragments, of different types or for different issues.
 
 **The check `release-note`** (`.github/workflows/release-note.yml`) runs on every pull request, and
-again when its labels change. It fails when the pull request adds or edits no fragment and does not
-carry the label `no-release-note`, and it names every fragment that is malformed.
+again when its labels or its description change. It fails when the pull request adds or edits no
+fragment and does not carry the label `no-release-note`, and it names every fragment that is
+malformed. It refuses a fragment the pull request adds under a number that is neither its own nor
+an issue its description closes, because that number is another change's. A backport is not asked
+this: it carries the fragment of the original.
 
 **The label `no-release-note`** exempts a pull request that changes nothing a reader of the notes
 would notice: documents only, tests only, process changes, and the release's own pull requests (a
@@ -477,7 +487,8 @@ candidate, and for a night or a hotfix the workflow could not finish.
   `python3 scripts/release_notes.py preview x.y.z`. A line that reads wrong is corrected by a pull
   request that edits its fragment; the notes are never rewritten by hand.
 - **Every pull request merged since the last tag carries a fragment or `no-release-note`.** Each one
-  that carries neither gets its fragment in a small pull request, or the label.
+  that carries neither gets its fragment in a small pull request, or the label. The check accepts
+  that fragment under the small pull request's own number, so its text names the original.
 - **What this release removes is in `beeverforge/deprecations.py`.** Each old name the platform
   still reads is one entry there with the release that removes it, and
   `tests/test_what_a_release_removes_is_registered.py` fails once the version reaches that release:
@@ -771,8 +782,8 @@ it is merged:
    through ([The night, by itself](#the-night-by-itself)), and refuses when `main` carries more
    than fixes. "Nothing but fixes" reads the fragments in `changes/`:
    - every one is a `fix` or a `security`;
-   - or it is an `upgrade` or a `limitation` with the issue number of one of those, since that line
-     belongs to the fix.
+   - or it is an `upgrade` or a `limitation` with the issue number, or the card key, of one of
+     those, since that line belongs to the fix.
 
    A `highlight` or a `behaviour` fragment means `main` carries more than fixes.
 3. **Otherwise from a release branch**, because a patch from `main` would carry the features merged
