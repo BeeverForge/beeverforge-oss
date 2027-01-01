@@ -412,11 +412,20 @@ def test_a_test_that_runs_pytest_itself_is_not_refused_when_the_conftest_clears_
     assert agent.rc == 0 and "1 passed" in agent.out, agent.out
 
 
-def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(project, tmp_path):
+#: Starts the command it is given, writes that one's number down, and waits for it.
+STARTS_ANOTHER = ("import subprocess, sys; run = subprocess.Popen(sys.argv[2:]); "
+                  "open(sys.argv[1], 'w').write(str(run.pid)); sys.exit(run.wait())")
+
+
+@pytest.mark.parametrize("between", [False, True], ids=["its-child", "its-childs-child"])
+def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(
+        project, tmp_path, between):
     """A test starts a pytest that never ends, in a project whose conftest cleared the variables,
     and has the cap fire by what its timer calls, so no test waits for the clock. It fires once the
     inner pytest says it is in its own test: it was let in, not refused. The inner pytest is the
-    process the test started, and it must be gone when the run is."""
+    process the test started, or one that process started, as under a worker, and it must be gone
+    when the run is."""
+    pid_file = str(tmp_path / "inner-pid")
     (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
     (project / "test_hang.py").write_text(
         "import os, time\n"
@@ -430,9 +439,12 @@ def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(pr
         "def test_it():\n"
         "    if not os.environ.get('HANG'):  # the gate's run, after the agent's: nothing to end\n"
         "        return\n"
-        "    inner = subprocess.Popen([sys.executable, '-m', 'pytest', '-q', '-s', 'test_hang.py'],\n"
-        "                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
-        f"    open({str(tmp_path / 'inner-pid')!r}, 'w').write(str(inner.pid))\n"
+        "    run = [sys.executable, '-m', 'pytest', '-q', '-s', 'test_hang.py']\n"
+        f"    if {between}:\n"
+        f"        run = [sys.executable, '-c', {STARTS_ANOTHER!r}, {pid_file!r}, *run]\n"
+        "    inner = subprocess.Popen(run, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
+        f"    if not {between}:\n"
+        f"        open({pid_file!r}, 'w').write(str(inner.pid))\n"
         "    said = []\n"
         "    for line in inner.stdout:  # ends at the line, or when the inner run does\n"
         "        said.append(line)\n"
@@ -449,7 +461,7 @@ def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(pr
 
     assert "ended at its cap of" in agent.out, agent.out
     assert "has not ended" not in agent.out, agent.out
-    pid = int((tmp_path / "inner-pid").read_text())
+    pid = int(Path(pid_file).read_text())
     for _ in range(100):
         try:  # a process the kernel keeps only for its parent to collect (state Z) has ended
             state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
