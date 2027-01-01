@@ -148,18 +148,116 @@ def test_the_stream_does_not_remember_a_box_it_gave_up_on(deployment):
     assert sorted(deployment.boxes.asked) == ["alpha", "beta", "beta", "gamma"]
 
 
-def test_a_box_forgotten_while_its_read_is_out_is_read_again_after_it(deployment):
+class NumberedReads:
+    """Reads of `beta`'s box that each say which they are (`read 1`, `read 2`) and each return when
+    the case opens its own gate, and every wait the product makes for one of them."""
+
+    def __init__(self, others, wait) -> None:
+        self._others, self._wait = others, wait
+        self._changed = threading.Condition()
+        self.gates = [threading.Event(), threading.Event()]
+        self.begun = 0
+        self.out = 0
+        self.most_out = 0
+        self._waited_on: list = []
+
+    def health(self, project) -> dict:
+        if project.name != "beta":
+            return self._others(project)
+        with self._changed:
+            self.begun += 1
+            number = self.begun
+            self.out += 1
+            self.most_out = max(self.most_out, self.out)
+        if number <= len(self.gates):
+            self.gates[number - 1].wait(30)
+        with self._changed:
+            self.out -= 1
+        return dict(PROVEN, image=f"read {number}")
+
+    def wait(self, futures, timeout=None):
+        read = app_module._box_reads.get("beta")
+        if read is not None and read.answer in futures:
+            with self._changed:
+                self._waited_on.append(read.answer)
+                self._changed.notify_all()
+        return self._wait(futures, timeout=timeout)
+
+    def until_waited_for(self, number: int, by: int) -> None:
+        """Returns once `by` requests wait for the `number`-th read that anybody waited for."""
+        def reached() -> bool:
+            reads = list(dict.fromkeys(self._waited_on))
+            return len(reads) >= number and self._waited_on.count(reads[number - 1]) >= by
+
+        with self._changed:
+            assert self._changed.wait_for(reached, PATIENCE), f"nobody waits for read {number}"
+
+
+@pytest.fixture
+def numbered(deployment, monkeypatch):
+    reads = NumberedReads(deployment.boxes.health, app_module.wait_for_futures)
+    monkeypatch.setattr(app_module, "_box_health", reads.health)
+    monkeypatch.setattr(app_module, "wait_for_futures", reads.wait)
+    # these cases order the requests themselves: no read is to be given up on in between
+    monkeypatch.setattr(app_module, "_BOX_READ_LIMIT_S", PATIENCE)
+    yield reads
+    for gate in reads.gates:
+        gate.set()
+
+
+def _ask_apart(client) -> tuple[threading.Thread, list]:
+    """One request for the list, on its way; its answer is in the list once the thread ends."""
+    answers: list = []
+    thread = threading.Thread(target=lambda: answers.extend(_ask_together(client, 1)), daemon=True)
+    thread.start()
+    return thread, answers
+
+
+def _beta_read_by(answers: list) -> str:
+    assert _states(answers[0])["beta"] == "proven"
+    return {row["name"]: row["box"]["image"] for row in answers[0].json()}["beta"]
+
+
+def test_a_box_forgotten_while_its_read_is_out_is_read_again_after_it(deployment, numbered):
     """A proof or an edit forgets the box: what a read begun before it says is not the answer."""
-    deployment.boxes.held = {"beta"}
-    first = threading.Thread(target=_ask_together, args=(deployment.client, 1), daemon=True)
-    first.start()
-    until = time.monotonic() + PATIENCE
-    while "beta" not in deployment.boxes.asked:
-        assert time.monotonic() < until
-        time.sleep(0.01)
+    first, _ = _ask_apart(deployment.client)
+    numbered.until_waited_for(1, by=1)
     app_module._forget_box("beta")
-    deployment.boxes.held = set()
-    threading.Timer(0.1, deployment.boxes.release.set).start()
-    assert _states(_ask_together(deployment.client, 1)[0])["beta"] == "proven"
+    later, answered = _ask_apart(deployment.client)
+    numbered.until_waited_for(1, by=2)
+    numbered.gates[1].set()
+    numbered.gates[0].set()
+    later.join(PATIENCE)
     first.join(PATIENCE)
-    assert deployment.boxes.asked.count("beta") == 2
+    assert _beta_read_by(answered) == "read 2"
+    assert numbered.begun == 2
+
+
+def test_a_box_forgotten_before_a_request_comes_to_wait_for_it_answers_from_a_later_read(
+        deployment, numbered, monkeypatch):
+    """The request began the read, and the forget came before it got to waiting for it."""
+    arrived, go_on = threading.Event(), threading.Event()
+    bounded = app_module._bounded_box_health
+
+    def held_back(project) -> dict:
+        if project.name == "beta" and not arrived.is_set():
+            arrived.set()
+            go_on.wait(PATIENCE)
+        return bounded(project)
+
+    monkeypatch.setattr(app_module, "_bounded_box_health", held_back)
+    first, first_answered = _ask_apart(deployment.client)
+    assert arrived.wait(PATIENCE)
+    app_module._forget_box("beta")
+    go_on.set()
+    later, later_answered = _ask_apart(deployment.client)
+    numbered.until_waited_for(1, by=2)
+    numbered.gates[0].set()
+    numbered.until_waited_for(2, by=2)
+    numbered.gates[1].set()
+    first.join(PATIENCE)
+    later.join(PATIENCE)
+    assert _beta_read_by(first_answered) == "read 2"
+    assert _beta_read_by(later_answered) == "read 2"
+    assert numbered.begun == 2
+    assert numbered.most_out == 1
