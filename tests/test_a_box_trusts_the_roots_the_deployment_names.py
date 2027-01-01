@@ -34,7 +34,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from beeverforge import box_prove, doctor, factory
-from beeverforge.adapters.sandbox import container
+from beeverforge.adapters.sandbox import box_ca, container
 from beeverforge.adapters.sandbox.registry import build_sandbox
 from beeverforge.contracts import Manifest
 from beeverforge.contracts.project import BoxConfig, Project, ProviderRef
@@ -324,6 +324,7 @@ def _bad(kind: str, authority, where: Path) -> str:
     if kind == "comma":
         return f"{where}/a,b.pem"
     body = {
+        "oversized": b"",
         "empty": b"",
         "not PEM": MARK.encode(),
         "binary": authority.pem + b"\xff\xfe" + MARK.encode(),
@@ -334,13 +335,16 @@ def _bad(kind: str, authority, where: Path) -> str:
                                "-----END CERTIFICATE-----\n").encode(),
         "cut short": authority.pem + b"-----BEGIN CERTIFICATE-----\nMIIB",
     }[kind]
+    if kind == "oversized":
+        # a good certificate, then comment until the file is over the limit: only its size is wrong
+        body = authority.pem + b"#" * box_ca._MAX_BYTES
     file = where / "bad.pem"
     file.write_bytes(body)
     return str(file)
 
 
 WRONG = ["relative", "missing", "directory", "comma", "empty", "not PEM", "binary",
-         "private key", "certificate and key", "another block", "broken certificate", "cut short"]
+         "private key", "certificate and key", "another block", "broken certificate", "cut short", "oversized"]
 
 
 def _says_the_setting_and_nothing_of_the_file(said: str, authority) -> None:
@@ -556,16 +560,29 @@ def test_the_bundle_holds_the_images_roots_and_the_extra_one(family, images, box
     assert run(f"echo x >> {MOUNTED}")[0] != 0, "the mounted file can be written"
 
 
+#: Every place the usual families keep the system bundle.
+BUNDLE_PLACES = ("/etc/ssl/certs/ca-certificates.crt",             # Debian, Ubuntu, Alpine
+                 "/etc/pki/tls/certs/ca-bundle.crt",               # RHEL, Fedora
+                 "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # RHEL, Fedora
+                 "/etc/ssl/ca-bundle.pem",                         # SUSE
+                 "/etc/ssl/cert.pem")                              # the OpenSSL default
+
+
 @_on_a_daemon
-def test_a_system_bundle_kept_where_rhel_and_fedora_keep_it_is_found(images, boxes, authority):
-    image = images(ALPINE, "RUN apk add --no-cache git ca-certificates && mkdir -p "
-                           "/etc/pki/tls/certs && mv /etc/ssl/certs/ca-certificates.crt "
-                           "/etc/pki/tls/certs/ca-bundle.crt && rm -f /etc/ssl/cert.pem\n")
+@pytest.mark.parametrize("place", BUNDLE_PLACES)
+def test_a_system_bundle_is_found_in_each_place_a_family_keeps_it(place, images, boxes,
+                                                                 authority):
+    # the image is left with its bundle in this one place and in no other
+    image = images(ALPINE, "RUN apk add --no-cache git ca-certificates "
+                           "&& cp /etc/ssl/certs/ca-certificates.crt /root/roots "
+                           f"&& rm -f {' '.join(BUNDLE_PLACES)} "
+                           f"&& mkdir -p {os.path.dirname(place)} && mv /root/roots {place}\n")
     run = boxes(image, authority.file)
-    system = int(run(f"{COUNT} /etc/pki/tls/certs/ca-bundle.crt")[1].strip())
+    system = int(run(f"{COUNT} {place}")[1].strip())
 
     rc, out = run(f"{COUNT} $SSL_CERT_FILE")
 
+    assert system > 10
     assert rc == 0 and int(out.strip()) == system + 1, out
 
 
@@ -642,3 +659,38 @@ def test_the_proofs_trust_check_counts_what_each_variable_holds(images, named, r
 
     assert counted == {NODE: 1, **dict.fromkeys(REPLACING, system + 1)}
     assert trusted and NODE in message and SETTING in message
+
+
+#: One way a variable of the box is left not trusting the extra roots: what the image is, what
+#: `box.env` names, the variables it leaves, and a fragment of what the proof says to do about it.
+LEFT_UNTRUSTED = {
+    "kept": ("RUN apk add --no-cache git ca-certificates\n", ("SSL_CERT_FILE",),
+             ("SSL_CERT_FILE",), "`box.env`"),
+    "broken": ("RUN apk add --no-cache git ca-certificates\n"
+               "ENV CURL_CA_BUNDLE=/etc/nowhere.pem\n", (), ("CURL_CA_BUNDLE",), "in the image"),
+    "no bundle": ("RUN apk add --no-cache git && rm -rf /etc/ssl/certs/* /etc/ssl/cert.pem "
+                  "/etc/ssl1.1/cert.pem\n", (), REPLACING, "CA certificates package"),
+}
+
+
+@_on_a_daemon
+@pytest.mark.parametrize("why", sorted(LEFT_UNTRUSTED))
+def test_the_proof_warns_and_says_what_to_do_when_a_client_will_not_trust_the_roots(
+        why, images, named, repo, monkeypatch):
+    lines, handed, left, remedy = LEFT_UNTRUSTED[why]
+    image = images(ALPINE, lines)
+    for name in handed:
+        monkeypatch.setenv(name, "/workspace/README.md")
+    project = _project(repo, image=image, env=list(handed))
+    monkeypatch.setattr(factory, "resolve_repo_path", lambda *_a, **_kw: repo)
+
+    with box_prove.box_probes(project, image, repo_path=repo,
+                              manifest=Manifest(version=1, base_branch="main"),
+                              key=f"ca-{uuid.uuid4().hex[:8]}", sandbox="container",
+                              start_from="main") as probes:
+        proof = box_prove.prove("acme", "img", test_box_prove._probes(extra_ca=probes.extra_ca))
+
+    [finding] = [f for f in proof.findings if f.check == "extra CA"]
+    assert not finding.ok and finding.advisory
+    assert all(name in finding.message for name in left), finding.message
+    assert remedy in finding.remedy, finding.remedy
