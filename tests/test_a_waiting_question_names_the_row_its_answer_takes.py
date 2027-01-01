@@ -4,6 +4,8 @@ decision depends on, so a page asks `GET /api/v1/may` before it offers the butto
 SEEN IN THE PANEL: the read named neither, so the page asked about `product_answer` for every staged
 proposal. An administrator who is no product owner was offered an answer the core then refused.
 
+Asked with the question's token, that read answers as the answer's admission does.
+
 Driven through the routes: the read, `GET /api/v1/may` and the answer, as the same person."""
 
 from __future__ import annotations
@@ -15,7 +17,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from beeverforge import actions
+from beeverforge.identity import build_identity as _the_real_identity
 from beeverforge.memory import messages
+from beeverforge.observability.query import StoreUnreadable
 from beeverforge.ops import notice
 from beeverforge.product import staging
 from beeverforge.product.confirm import _EXECUTORS
@@ -90,6 +94,14 @@ def _may(client, bearer: str, question: dict, project: str = "demo") -> bool:
     said = client.get(f"/api/v1/may?project={project}{card}", headers=writes._as(bearer))
     assert said.status_code == 200, said.text
     return said.json()["actions"][question["action"]]["allowed"]
+
+
+def _may_answer(client, bearer: str, token: str, project: str = "demo") -> dict:
+    """What `GET /api/v1/may` says of this caller's answer to the question `token`."""
+    said = client.get("/api/v1/may", params={"project": project, "question": token},
+                      headers=writes._as(bearer))
+    assert said.status_code == 200, said.text
+    return said.json()["question"]
 
 
 @pytest.fixture
@@ -214,10 +226,12 @@ def test_who_the_named_row_admits_is_who_may_answer(deployment, performed):
         token = _stage(project, _entry(kind))
         for role, bearer in tokens.items():
             question = _read(client, bearer, token)
+            told = _may_answer(client, bearer, token)
             said = _answer(client, bearer, token, "approve")
             assert said.status_code in (200, 403), said.text
             allowed = _may(client, bearer, question)
             assert allowed is (said.status_code == 200), (kind, role, said.text)
+            assert (told["action"], told["allowed"]) == (question["action"], allowed), (kind, role)
             seen.add((kind, role, allowed))
 
     assert ("accept", "admin", False) in seen and ("accept", "product-owner", True) in seen
@@ -227,40 +241,131 @@ def test_who_the_named_row_admits_is_who_may_answer(deployment, performed):
 @pytest.fixture
 def told_and_admitted(board, performed, monkeypatch):
     """Another pass on the card ASKER asked for, staged for whoever is named: for each person, what
-    `GET /api/v1/may` answers of the row and card the question names, and whether the answer is let
-    through."""
+    `GET /api/v1/may` answers with the question, what it answers of the row and card the question
+    names, and whether the answer is let through."""
     client, project, tokens, own, _other = board
     sink = writes._Sink()
     monkeypatch.setattr(SINK_DOOR, lambda: sink)
     monkeypatch.setattr("beeverforge.observability.query.records_of_kind",
                         lambda project, kind, limit=500, **kw: sink.of_kind(project, kind, limit))
 
-    def ask(staged_for: str) -> dict[str, tuple[bool, bool]]:
+    def ask(staged_for: str) -> dict[str, tuple[bool, bool, bool]]:
         token = _stage(project, _entry("adjust", number=own), by=staged_for)
         got = {}
         for who, bearer in tokens.items():
             question = _read(client, bearer, token, "acme")
             assert (question["action"], question["issue"]) == ("product_adjust", own)
+            told = _may_answer(client, bearer, token, "acme")
+            by_card = _may(client, bearer, question, "acme")
             said = _answer(client, bearer, token, "approve", "acme")
             assert said.status_code in (200, 403), said.text
-            got[who] = (_may(client, bearer, question, "acme"), said.status_code == 200)
+            got[who] = (told["allowed"], by_card, said.status_code == 200)
         return got
 
     return ask
 
 
-def test_with_the_card_it_names_a_person_is_told_what_their_answer_gets(told_and_admitted):
+def test_with_the_question_or_its_card_a_person_is_told_what_their_answer_gets(told_and_admitted):
+    yes, no = (True, True, True), (False, False, False)
     assert told_and_admitted(cards.ASKER) == {
-        cards.ASKER: (True, True), cards.OTHER: (False, False), cards.PO: (True, True),
-        cards.VOUCHED: (True, True), cards.VIEW: (False, False)}
+        cards.ASKER: yes, cards.OTHER: no, cards.PO: yes, cards.VOUCHED: yes, cards.VIEW: no}
 
 
-def test_a_proposal_staged_for_somebody_else_is_the_one_case_the_two_differ(told_and_admitted):
-    """THE READ DECIDES BY WHOSE CARD IT IS, THE ANSWER BY WHOSE PROPOSAL, as the reference says:
-    if one of them changes, what the reference tells a page to expect changes with it."""
+def test_for_a_proposal_staged_for_somebody_else_the_question_says_what_the_card_does_not(
+        told_and_admitted):
+    """ASKED WITH THE QUESTION the read decides by whose proposal it is, as the answer does; asked
+    with the card it still decides by whose card, which is the card's own controls' question."""
+    yes, no = (True, True, True), (False, False, False)
     assert told_and_admitted(cards.OTHER) == {
-        cards.ASKER: (True, False), cards.OTHER: (False, True), cards.PO: (True, True),
-        cards.VOUCHED: (True, True), cards.VIEW: (False, False)}
+        cards.ASKER: (False, True, False), cards.OTHER: (True, False, True),
+        cards.PO: yes, cards.VOUCHED: yes, cards.VIEW: no}
+
+
+# ── …and asked with the question itself ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("ask, both", [(_plain, {True}), (_notice, {True, False})],
+                         ids=["a plain question", "a notice"])
+def test_a_question_that_stages_nothing_is_answered_by_who_is_told_so(deployment, ask, both):
+    client, project, tokens = deployment
+    token = ask(project)
+    seen = set()
+    # those refused first: an answer that is taken closes the question
+    for role in sorted(tokens, key=lambda role: _may_answer(client, tokens[role], token)["allowed"]):
+        told = _may_answer(client, tokens[role], token)
+        if not told["allowed"] and told["reason"] == "conflict":
+            continue  # somebody admitted before them has answered it
+        said = _answer(client, tokens[role], token, "approve")
+
+        assert (said.status_code == 200) is told["allowed"], (role, said.text)
+        assert said.status_code in (200, 403), said.text
+        seen.add(told["allowed"])
+
+    assert seen == both
+
+
+@pytest.mark.parametrize("token, reasons", [
+    pytest.param("round-404", {"conflict"}, id="no such question"),
+    pytest.param("demo|0000", {"conflict", "not_role"}, id="no such proposal"),
+])
+def test_a_token_that_names_no_open_question_is_told_as_the_answer_would_say_it(
+        deployment, token, reasons):
+    client, _project, tokens = deployment
+    seen = set()
+    for role, bearer in tokens.items():
+        told = _may_answer(client, bearer, token)
+        said = _answer(client, bearer, token, "approve")
+
+        assert told["allowed"] is False, role
+        assert said.status_code == (409 if told["reason"] == "conflict" else 403), (role, said.text)
+        assert told["why"] == said.json()["detail"], role
+        seen.add(told["reason"])
+
+    assert seen == reasons
+
+
+def test_a_credential_the_answer_door_refuses_learns_nothing_of_the_question(
+        deployment, monkeypatch):
+    client, project, _tokens = deployment
+    monkeypatch.delenv("BEEVERFORGE_IDENTITY")
+    monkeypatch.setattr("beeverforge.identity.build_identity", _the_real_identity)
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_TOKENS", "ba-secret:bia:Bia")
+    real = _stage(project, _entry("adjust"))
+
+    told = [_may_answer(client, "ba-secret", token) for token in (real, "demo|0000")]
+    said = [_answer(client, "ba-secret", token, "approve") for token in (real, "demo|0000")]
+
+    assert [(t["allowed"], t["reason"], t["action"]) for t in told] == [
+        (False, "out_of_scope", "")] * 2
+    assert [(s.status_code, s.json()["detail"]) for s in said] == [(403, t["why"]) for t in told]
+
+
+def test_without_a_question_the_read_says_nothing_of_one_and_without_a_project_it_refuses_one(
+        deployment):
+    client, project, tokens = deployment
+    headers = writes._as(tokens["requester"])
+    token = _stage(project, _entry("adjust"))
+
+    plain = client.get("/api/v1/may?project=demo", headers=headers)
+    empty = client.get("/api/v1/may?project=demo&question=", headers=headers)
+    nowhere = client.get("/api/v1/may", params={"question": token}, headers=headers)
+
+    assert plain.json() == empty.json() and "question" not in plain.json()
+    assert (nowhere.status_code, nowhere.json()["code"]) == (400, "no_project")
+
+
+def test_waiting_questions_that_cannot_be_read_are_unavailable_and_never_permission(
+        deployment, monkeypatch):
+    client, _project, tokens = deployment
+
+    def unreadable(*_a, **_k):
+        raise StoreUnreadable("the store did not answer")
+
+    monkeypatch.setattr(messages, "pending", unreadable)
+
+    said = client.get("/api/v1/may?project=demo&question=round-7",
+                      headers=writes._as(tokens["requester"]))
+
+    assert (said.status_code, said.json()["code"]) == (503, "unavailable"), said.text
 
 
 # ── who is told what ────────────────────────────────────────────────────────────────────────────

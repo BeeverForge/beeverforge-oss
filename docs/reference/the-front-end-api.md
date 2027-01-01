@@ -351,7 +351,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/jobs/{project}/{issue}/detail` | floor | one job's briefing: runtime, cost, pull request, why it is where it is, and the whole reason of one that failed (below) |
 | GET | `/api/v1/loops/{project}` | floor | everything the agents are still waiting on |
 | GET | `/api/v1/messages/{project}` | floor | what the factory has said to a project, and what it waits to hear |
-| GET | `/api/v1/may` | every credential | what this caller may do on a project, or on one card of it, from the one admission function `perform` asks |
+| GET | `/api/v1/may` | every credential | what this caller may do on a project, on one card of it, in its room or on a question that waits, from the one admission function `perform` asks |
 | GET | `/api/v1/metrics` | floor | spend by period, model, harness and role; each entry of `runs` says in `cost_reported` whether its cost was reported |
 | GET | `/api/v1/product/projects` | product | the projects that have a product role |
 | GET | `/api/v1/product/{project}/attachments` | product | what a message may carry, before a file is sent; for a conversation the query names (`room`, `session`), also the `files` sent in it, each `{id, name, type, size, filed}`, where `filed` is the path a person filed it to in the context repository and `""` when nobody did |
@@ -587,8 +587,14 @@ with a product role `card` is digits only, as `product_board`'s `card` is; on a 
 has `_clean_ref`'s shape (a number or a qualified reference). A malformed or over-long card is
 400 `{"detail": …, "code": "bad_ref"}`; a card the board does not hold is 404 `{"detail": …,
 "code": "no_such_card"}`; a board that cannot be read is 503 naming the board, never an answer
-without the card. `per_param` names a parameter whose value changes the answer: the row answers
-for what it resolves to with no parameter. `step_up: true` marks a row allowed only after the
+without the card. `per_param` names a parameter whose value changes the answer: without it the row
+answers for what it resolves to with no parameter, and the read takes it under the same name.
+`product_discard_attachment` is the one such row, by `room`: ask
+`GET /api/v1/may?project=<p>&room=1` before offering to discard a file of the project's room, and
+without `room` for a file of the person's own conversation. `room` is read as the act reads it (`1`,
+`true` or `yes`), and a caller with no conversation of its own is answered for the room either way.
+Send it only to a core whose version read lists `"may_room"`: an older one ignores it and answers for
+the person's own conversation. `step_up: true` marks a row allowed only after the
 identity provider steps the person up.
 
 Without `project`, the read answers, from the deployment-wide grants, the rows of the catalogue that
@@ -603,14 +609,37 @@ the policy cannot read refuses the whole read with 503 `unavailable` — never a
 "allowed".
 
 `GET /api/v1/version` lists `reads` — the typed reads this core serves for the caller, including
-`"may"` and `"may_card"`. A front end reads `reads` once: it asks `GET /api/v1/may` only when
-`"may"` is listed, and asks it with `card` only when `"may_card"` is listed. After that it takes
+`"may"`, `"may_card"`, `"may_room"` and `"may_question"`. A front end reads `reads` once: it asks
+`GET /api/v1/may` only when `"may"` is listed, and asks it with `card`, `room` or `question` only when
+`"may_card"`, `"may_room"` or `"may_question"` is listed. After that it takes
 every answer but a 200 (including any 404) as "could not be read", never as permission; no status
 of the read means "old core". Ask with `card` only for an open card's drawer, never for every card
 of a list: each card read costs one read of that card from the board, as `product_board` with
 `card=` costs today. An older client that ignores `reads` behaves as it did; a client against a
 core whose version read has no `reads` keeps its own behaviour. `/api/whoami` and `/api/actions`
 keep their shape.
+
+**What the caller may answer to a waiting question.**
+`GET /api/v1/may?project=<p>&question=<token>`, with the `token` of a `pending` entry, adds
+`question` to the answer:
+
+```json
+"question": {"token": "…", "action": "product_adjust", "allowed": false,
+             "reason": "not_role", "why": "…"}
+```
+
+It is decided as `POST /api/messages/{project}/answer` decides it, by the same function: a staged
+proposal that depends on a card is admitted by who it was staged for, not by who asked for the card,
+so `card` is not needed and does not change it. `action` is the row the answer is admitted as, and
+`reason` and `why` are there when `allowed` is `false`. A `token` that names no open question of this
+project is answered as the answer would be: the role's refusal for a caller the admission turns away,
+else `"reason": "conflict"` with the route's own sentence. A credential that does not reach the floor
+is refused by the route before any question is read, and here gets `"reason": "out_of_scope"` with
+`action` `""`, the same for every token. `actions` and `card` are what they are without `question`.
+`question` without `project` is 400 `{"detail": …, "code": "no_project"}`; waiting questions that
+cannot be read are 503 `unavailable`. Ask it only of a core whose version read lists
+`"may_question"`: an older one ignores the parameter and sends no `question`, so there keep what the
+page did before.
 
 **Which row decides each write.** Every write route under `/api/` is either the catalogue route
 `POST /api/act/{name}` — whose row is `{name}` — or answers with the decision of the row this table
@@ -643,7 +672,8 @@ names, so a front end knows which entry of `GET /api/v1/may` governs each contro
 
 **What the answer to a waiting question takes.** Each entry of `pending` in
 `GET /api/v1/messages/{project}`, and in the `chat` the floor's socket pushes, names the row its
-answer is admitted as, so a page can ask `GET /api/v1/may` before it offers the buttons:
+answer is admitted as, and `GET /api/v1/may?project=<p>&question=<token>` says whether this caller
+is admitted to it, so a page asks before it offers the buttons:
 
 | the question | `action` | `issue` |
 |---|---|---|
@@ -655,17 +685,16 @@ answer is admitted as, so a page can ask `GET /api/v1/may` before it offers the 
 | stages a proposal that cannot be read | `product_answer` | `""` |
 
 `action` is never empty, and it is the same for every entry of `options`: a yes and a no are
-admitted as one row. With an `issue`, ask `GET /api/v1/may?project=<p>&card=<issue>`; without one,
-leave `card` out. The read and the answer take the row from one function, so the row named is always
-the one the answer is admitted as. Two things it does not settle, so a page still handles a 403 and
-shows its `detail`:
+admitted as one row. Ask with the question's `token`. The read and the answer take the row and the
+admission from one function, so what `question.allowed` says is what the admission of the answer
+will say. It does not settle everything, so a page still handles a 403 and shows its `detail`:
 
-- **Whose card, and whose proposal.** With `card`, `GET /api/v1/may` decides by who asked for the
-  card; the answer is admitted by who the proposal was staged for. They are usually one person. When
-  they are not, the one who asked for the card reads `allowed: true` and is refused the answer, and a
-  requester the proposal was staged for reads `allowed: false` and is admitted.
 - **What is behind the admission.** A staged proposal is confirmed by the person it was staged for,
   or by a product admin where the product lets one answer for somebody else.
+
+Asking with `card=<issue>` instead decides by who asked for the card, which is the card's own
+controls' question and not the answer's: when the proposal was staged for somebody else, the two
+differ.
 
 An older core sends neither field: keep what the page did before.
 
@@ -803,14 +832,14 @@ which add-ons a deployment carries is a fact about the deployment:
 {"version": "0.7.0", "image": {"digest": "sha256:…", "code": "3f9a1c0e2b7d", "built_at": "2026-10-19T08:00:00Z"},
  "engine": {"address_kind": "remote"},
  "addons": [{"distribution": "beeverforge-acme", "version": "1.2.0", "axis": "forge", "kind": "acme"}],
- "reads": ["may", "may_card"]}
+ "reads": ["may", "may_card", "may_room", "may_question"]}
 ```
 
 A credential for the product area alone is answered `version` and `reads`, and the other three keys
 are left out, never `null`:
 
 ```json
-{"version": "0.7.0", "reads": ["may", "may_card"]}
+{"version": "0.7.0", "reads": ["may", "may_card", "may_room", "may_question"]}
 ```
 
 A core older than this answer refuses that credential the address, with the 403 of the floor.

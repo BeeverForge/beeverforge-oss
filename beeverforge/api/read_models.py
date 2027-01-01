@@ -1256,15 +1256,28 @@ class MayAction(ReadModel):
     step_up: bool | None = None
 
 
+class MayQuestion(ReadModel):
+    """What the answer to one waiting question is admitted as, for this caller. `action` is `""`
+    when the credential is refused before any question is read."""
+
+    token: str | None = None
+    action: str | None = None
+    allowed: bool | None = None
+    reason: str | None = None
+    why: str | None = None
+
+
 class MayRead(ReadModel):
     """`/api/v1/may` — what this caller may do on a project, or on one card of it. `card` is null
     for the project's answer; `roles` is every role the caller holds there, from every grant
-    source; `actions` maps every catalogued row its decision."""
+    source; `actions` maps every catalogued row its decision. `question` is there only when one was
+    asked about."""
 
     project: str | None = None
     card: str | None = None
     roles: list[str] | None = None
     actions: dict[str, MayAction] | None = None
+    question: MayQuestion | None = None
 
 
 class NoSuchProjectRead(ReadModel):

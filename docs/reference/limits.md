@@ -434,7 +434,7 @@ a turn of it runs. A session reads the rest with its own tools, unless the row s
 | `roles/recollection.py::SCAN` | `5000` | rows those conversations are read from | older rows are not read | `silent` | — |
 | `roles/said_on_this.py::CHARS` | `2_400` | what people said before that bears on a message | the best are kept, the rest are not handed | `silent` | — |
 | `roles/said_on_this.py::BOUND` | `8.0` | how long a message waits for that, in seconds | it is answered without | `logged` | — |
-| `roles/open_questions.py::SHOWN` | `400` | an open question, repeated at each message | its end is cut, with a mark; the record holds it whole | `said` | — |
+| `roles/open_questions.py::SHOWN` | `400` | an open question, repeated at each message, and apart from it the wording proposed with it | its end is cut, with a mark; the record holds it whole | `said` | — |
 | `roles/desk.py::KEPT_OF_A_READ` | `2000` | what a reading tool answered, in the record of calls | cut, with the whole length | `said` | — |
 | `roles/product_tools.py::DELIVERED_SHOWN` | `12` | delivered cards the overview lists | the rest are counted | `said` | — |
 | `roles/product_tools.py::HOLDS_SHOWN` | `12` | causes that hold the work, there | the rest are counted | `said` | — |
