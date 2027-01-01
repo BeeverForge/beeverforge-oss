@@ -884,15 +884,15 @@ def _azure_file(opened: pipeline_templates.Opened, rank: int, target: str,
 
 def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
                 elsewhere: pipeline_templates.Elsewhere | None = None,
-                ) -> tuple[list[_Cmd], list[tuple[str, str, int]]]:
+                ) -> tuple[list[_Cmd], list[tuple[str, str, int]], list[_Cmd]]:
     """Commands, plus `(reference, why, 0)` for every file this pipeline takes steps from that we
     could NOT read, and `(reference, "", how many)` for one with commands left out, the reference
-    being "" for the pipeline's own file. A real Azure
-    repo puts its steps in templates; a reader that stops at the entry file finds an empty pipeline
-    and reports it as an empty pipeline."""
+    being "" for the pipeline's own file; and those of this repository that were left out. A real
+    Azure repo puts its steps in templates; a reader that stops at the entry file finds an empty
+    pipeline and reports it as an empty pipeline."""
     doc = _load_yaml(path)
     if not isinstance(doc, dict):
-        return [], []
+        return [], [], []
     # `pr:` is the pull-request trigger. Present (and not `none`) → this is the gate the team
     # already lives with, which is exactly what rank 0 means.
     pr = doc.get("pr")
@@ -902,13 +902,16 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
         pipeline_templates.filled(doc, {}, {}, _like, conditions=False), rel, repo,
         aliases=pipeline_templates.aliases_of(doc))
     unread: list[tuple[str, str, int]] = []
+    left_out: list[_Cmd] = []
     reached: set[tuple[str, str]] = set()
 
-    def runnable(found: list[_Cmd], ref: str) -> list[_Cmd]:
+    def runnable(found: list[_Cmd], ref: str, *, ours: bool = True) -> list[_Cmd]:
         # WHEREVER IT IS WRITTEN, a value no file gives is one nothing in the box expands
         whole = [c for c in found if pipeline_templates.is_filled(c.command)]
         if left := len({c.command for c in found} - {c.command for c in whole}):
             unread.append((ref, "", left))
+        if ours:
+            left_out.extend(c for c in found if not pipeline_templates.is_filled(c.command))
         return whole
 
     out = runnable(_azure_file(entry, rank, target), "")
@@ -930,14 +933,15 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
             if (opened.repository, opened.rel) in reached:
                 continue
             reached.add((opened.repository, opened.rel))
-            found = runnable(_azure_file(opened, rank, target, here), ref)
+            found = runnable(_azure_file(opened, rank, target, here), ref,
+                             ours=not opened.repository)
             for cmd in found:
                 cmd.via = rel
             out.extend(found)
             follow(opened, depth + 1, here)
 
     follow(entry, 0, ("", ""))
-    return out, unread
+    return out, unread, left_out
 
 
 #: How many templates a pipeline is followed through, one inside the other.
@@ -1863,7 +1867,7 @@ _CI_SEEN_ONLY = {
 #: `(pipeline, the template it names, why that was not read, how many of its commands were left
 #: out)`.
 _Unread = tuple[str, str, str, int]
-_Collected = tuple[list[_Cmd], list[str], list[str], list[str], list[_Unread]]
+_Collected = tuple[list[_Cmd], list[str], list[str], list[str], list[_Unread], list[_Cmd]]
 
 #: The kinds whose reader needs a PARSED document. Everything else is read as raw text.
 _YAML_CI_KINDS = frozenset({"github", "azure", "gitlab", "circleci", "travis", "buildspec"})
@@ -1938,10 +1942,12 @@ def _collect_commands(repo: Path, tree: _Tree,
                       elsewhere: pipeline_templates.Elsewhere | None = None) -> _Collected:
     """Every classified command the repository's own tooling contains.
 
-    Returns (commands, ci files read, ci files seen-but-unread, notes, templates not read).
+    Returns (commands, ci files read, ci files seen-but-unread, notes, templates not read, commands
+    left out of the proposal).
     """
     target = _dotnet_target(repo, tree)[0]
     unread: list[_Unread] = []
+    left_out: list[_Cmd] = []
     commands: list[_Cmd] = []
     read: list[str] = []
     seen: list[str] = []
@@ -1980,8 +1986,10 @@ def _collect_commands(repo: Path, tree: _Tree,
         if kind == "github":
             commands += _read_github(path, rel)
         elif kind == "azure":
-            found, not_read = _read_azure(path, rel, repo, target=target, elsewhere=elsewhere)
+            found, not_read, left = _read_azure(path, rel, repo, target=target,
+                                                elsewhere=elsewhere)
             commands += found
+            left_out += left
             unread += [(rel, *one) for one in not_read]
         elif kind == "gitlab":
             commands += _read_gitlab(path, rel)
@@ -2010,7 +2018,7 @@ def _collect_commands(repo: Path, tree: _Tree,
                 break
         commands += _read_package_json(repo / rel, rel, manager)
 
-    return commands, sorted(read), sorted(seen), notes, unread
+    return commands, sorted(read), sorted(seen), notes, unread, left_out
 
 
 # --- assembling the proposal --------------------------------------------------------------
@@ -2702,7 +2710,7 @@ def infer(repo: str | Path, *, max_files: int = 20_000,
         )
     tree = _tree(root, max_files)
     stacks = _detect_stacks(root, tree)
-    commands, ci_read, ci_seen, notes, unread = _collect_commands(root, tree, elsewhere)
+    commands, ci_read, ci_seen, notes, unread, left_out = _collect_commands(root, tree, elsewhere)
 
     detected = {s.stack for s in stacks}
     dotnet_note = ""
@@ -2885,13 +2893,15 @@ def infer(repo: str | Path, *, max_files: int = 20_000,
     # a set written from the manifest's spelling matches nothing — the silent kind of wrong, since
     # it just makes every file look like a deploy pipeline.
     _CHECK_ROLES = {"test", "lint", "security", "type"}
-    with_checks = sorted({cmd.evidence.path for cmd in commands
+    # a check left out of the proposal is still a check its file runs
+    with_checks = sorted({cmd.evidence.path for cmd in [*commands, *left_out]
                           if cmd.source in _CI_SOURCES and cmd.role in _CHECK_ROLES})
 
     included_by: dict[str, set[str]] = {}
     read_in: dict[str, set[str]] = {}
     for cmd in commands:
-        if cmd.via:
+        # one that is a pipeline itself runs whoever else includes it
+        if cmd.via and cmd.evidence.path not in ci_read:
             included_by.setdefault(cmd.evidence.path, set()).add(cmd.via)
         # by every spelling a field may hold it in
         for said in {cmd.command, _builds_what_it_tests(cmd.command)[0]}:

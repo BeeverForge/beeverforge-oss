@@ -12,6 +12,7 @@ import the_git_bed
 from the_git_bed import a_repository_with_files
 
 from beeverforge.contracts.project import Project, ProviderRef
+from beeverforge.onboarding import forge_steps
 from beeverforge.onboarding import onboard as ob
 from beeverforge.onboarding.infer import INFERRED, OBSERVED, infer, to_manifest_dict
 
@@ -441,6 +442,26 @@ def test_the_convention_of_another_stack_is_proposed_though_a_template_is_not_re
     proposal = infer(root, elsewhere=None)
 
     assert proposal.fields["validate.test"].known, proposal.fields["validate.test"]
+
+
+def test_a_pipeline_whose_checks_are_all_left_out_is_still_one_with_checks(tmp_path):
+    """What only the forge runs is read from the pipelines with checks: no `pr:` says it is one."""
+    root = _write(tmp_path / "r", {"azure-pipelines.yml":
+                  "jobs:\n  - job: build\n    variables:\n      solution: Acme.sln\n    steps:\n"
+                  "      - script: dotnet test $(solution)\n"
+                  "      - script: ./tools/audit-licences.sh\n"})
+
+    assert infer(root).ci_files_with_checks == ["azure-pipelines.yml"]
+    assert "audit-licences" in str(forge_steps.read(root, box=[]).steps)
+
+
+@pytest.mark.parametrize("variables", ["  apiToken: made-up-value\n",
+                                       "  - name: apiToken\n    value: made-up-value\n"])
+def test_the_value_of_a_variable_named_as_a_secret_is_copied_nowhere(tmp_path, variables):
+    root = _write(tmp_path / "r", {"azure-pipelines.yml": f"variables:\n{variables}"
+                                   "steps:\n  - script: pytest --token $(apiToken)\n"})
+
+    assert "made-up-value" not in infer(root).model_dump_json()
 
 
 def test_filling_the_pipelines_own_file_does_not_start_reading_its_conditional_steps(tmp_path):

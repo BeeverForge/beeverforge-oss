@@ -79,15 +79,20 @@ def _retired_templates(proposal: ManifestProposal, dead: set[str]) -> dict[str, 
             if {_norm(p) for p in by} <= dead}
 
 
+def _still_run(proposal: ManifestProposal, value, gone: set[str]) -> list:
+    """The commands of `value` that are also read in a file that still runs: each of a list speaks
+    for itself, so one shared install step does not keep a retired template's others."""
+    return [command for command in (value if isinstance(value, list) else [value])
+            if {_norm(p) for p in proposal.read_in.get(str(command), [])} - gone]
+
+
 def _dead_for(proposal: ManifestProposal, value, dead: set[str],
               retired: dict[str, list[str]]) -> set[str]:
     """The files that no longer speak for `value`: the disabled ones, and the retired templates
-    unless the same command is also read somewhere that still runs."""
+    unless every command of it is also read somewhere that still runs."""
     gone = dead | set(retired)
-    for command in value if isinstance(value, list) else [value]:
-        if {_norm(p) for p in proposal.read_in.get(str(command), [])} - gone:
-            return dead
-    return gone
+    commands = value if isinstance(value, list) else [value]
+    return dead if len(_still_run(proposal, value, gone)) == len(commands) else gone
 
 
 def _live_alternative(proposal: Proposal, dead_for) -> Candidate | None:
@@ -140,9 +145,18 @@ def demote_disabled(proposal: ManifestProposal, disabled: list[str] | None) -> M
             continue
         where = {f"{p} (included only by {', '.join(retired[p])})" if p in retired else p
                  for p in _evidence_paths(field.evidence) & gone}
+        kept = _still_run(proposal, field.value, gone) if isinstance(field.value, list) else []
         alternative = _live_alternative(
             field, lambda value: _dead_for(proposal, value, dead, retired))
-        if alternative is not None:
+        if kept:
+            field.value = kept
+            # of every command read: a field's own candidates keep one place for each value
+            field.evidence = [e for c in proposal.ci_commands if c.value in kept
+                              for e in c.evidence if _norm(e.path) not in gone] or field.evidence
+            question = _question(name, where, taken=", ".join(map(str, kept)))
+            log.info("BEEVERFORGE_DISABLED_CI field=%s dropped=%s taken=%r",
+                     name, sorted(where), kept)
+        elif alternative is not None:
             # `setup:` is a list, and stays one when a single candidate takes its place
             field.value = ([alternative.value] if isinstance(field.value, list)
                            else alternative.value)

@@ -340,3 +340,20 @@ def test_the_ONBOARDING_asks_before_it_writes_the_manifest():
     assert order.index("infer") < order.index("demote_disabled") < order.index("to_manifest_dict"), (
         f"the demotion does not sit between reading the repo and writing the manifest: {order}")
     assert "ask_the_forge" in order
+
+
+def test_an_install_a_living_pipeline_shares_does_not_keep_a_retired_templates_others(tmp_path):
+    install = "  - script: pip install -r r.txt\n"
+    proposal = _read(tmp_path, old=_INCLUDES, new=f"steps:\n{install}",
+                     steps=f"steps:\n{install}  - script: npm ci\n  - script: pytest -q\n")
+
+    setup = proposal.fields["setup"]
+    assert setup.value == ["pip install -r r.txt"] and "ci/steps.yml" in setup.note
+    assert {e.path for e in setup.evidence} == {NEW}
+
+
+def test_a_pipeline_that_a_disabled_one_also_includes_still_runs(tmp_path):
+    proposal = _read(tmp_path, old=f"steps:\n  - template: {NEW}\n",
+                     new="steps:\n  - script: pytest -q\n")
+
+    assert proposal.fields["validate.test"].value == "pytest -q"

@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from beeverforge.onboarding import script_lines
+
 #: Opens another repository of the product: `(name, branch or tag)` to `(its checkout, "")`, or
 #: `(None, why not)`.
 Elsewhere = Callable[[str, str], tuple["Path | None", str]]
@@ -100,12 +102,15 @@ def calls_in(node: Any) -> Iterator[tuple[str, dict[str, Any], str]]:
 
 
 def variables_of(doc: Any) -> dict[str, Any]:
-    """The variables a document gives a value in its own text."""
+    """The variables a document gives a value in its own text, but for one whose name says it is a
+    secret: its value is copied into no proposal."""
     named = doc.get("variables") if isinstance(doc, dict) else None
     if isinstance(named, dict):
-        return {str(k).lower(): v for k, v in named.items() if isinstance(v, str | int | float)}
-    return {str(v["name"]).lower(): v["value"] for v in _listed(doc, "variables")
-            if isinstance(v, dict) and "name" in v and "value" in v}
+        given = {str(k): v for k, v in named.items() if isinstance(v, str | int | float)}
+    else:
+        given = {str(v["name"]): v["value"] for v in _listed(doc, "variables")
+                 if isinstance(v, dict) and "name" in v and "value" in v}
+    return {k.lower(): v for k, v in given.items() if not script_lines.SECRET_NAME.search(k)}
 
 
 def _defaults(doc: Any) -> dict[str, Any]:
