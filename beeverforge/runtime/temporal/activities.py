@@ -6044,7 +6044,8 @@ async def update_pr_branch(inp: MergeCheckInput) -> str | bool:
 
     THE HEAD COMMIT THE UPDATE LEFT IS RETURNED when it can be read (`head_sha_of`), so the merge
     watch pins the commit the factory itself pushed rather than whatever the forge reads on its
-    next poll (#1303); `"updated"` when the head could not be read. A forge that is slow to show
+    next poll (#1303); `"updated"` when the head, or the one before the
+    update, could not be read. A forge that is slow to show
     a pushed commit declares its schedule (`push_shows_seconds`); otherwise it is read once. A
     history recorded before this activity returned a string holds `True`/`False`, which the `bool`
     side of its annotation lets Temporal decode; the workflow reads a truthy bool as "updated,
@@ -6055,6 +6056,8 @@ async def update_pr_branch(inp: MergeCheckInput) -> str | bool:
         before = head_sha_of(forge, inp.pr_url)
         if not forge.update_branch(pr=inp.pr_url):
             return ""
+        if not before:
+            return "updated"  # the head read now may still be the one the update replaces
         # A FORGE THAT ANSWERS WHEN ACCEPTED, NOT WHEN THE NEW COMMIT SHOWS, declares how long
         # to wait between reads (`push_shows_seconds`): ask again while it still reads the head
         # the update replaced, so a stale read never pins the commit the factory replaced (#1303).
@@ -6062,7 +6065,7 @@ async def update_pr_branch(inp: MergeCheckInput) -> str | bool:
             if wait:
                 time.sleep(wait)
             left = head_sha_of(forge, inp.pr_url)
-            if left and (left != before or not before):
+            if left and left != before:
                 return left
         return "updated"
 

@@ -88,8 +88,13 @@ class _Forge:
     def __init__(self, where: Path, branch: str = "HEAD", *, fails: bool = False, head: str = ""):
         self.where, self.branch, self.fails, self.pinned = where, branch, fails, head
         self.says_its_head = True
+        #: GitHub accepts an update of the branch and makes the commit afterwards: with `late`, the
+        #: commit `_coming` shows from the next look of the watch on, not to who asked for it
+        self.late, self.misses_a_read, self._coming = False, False, ""
 
     def change_refs(self, *, pr):
+        if self._coming:
+            self._shows()
         if self.fails:
             raise RuntimeError("the forge did not answer")
         return ChangeRefs(branch="b", base="main",
@@ -103,7 +108,14 @@ class _Forge:
                 for s, an, ae, cn, ce in (r.split("|") for r in rows)]
 
     def pr_head_sha(self, *, pr):
+        if self.misses_a_read:
+            self.misses_a_read = False
+            return ""
         return _git(self.where, "rev-parse", self.branch) if self.says_its_head else ""
+
+    def _shows(self):
+        _git(self.where, "update-ref", f"refs/heads/{self.branch}", self._coming)
+        self._coming = ""
 
     def update_branch(self, *, pr):
         """The base merged in as a hosted forge does it: made for the account that asked, and
@@ -112,7 +124,9 @@ class _Forge:
         made = _git(self.where, "commit-tree", tree, "-p", self.branch, "-p", "main", "-m", "up",
                     who=("the-app[bot]", "1+the-app[bot]@users.noreply.example.com"),
                     committed_by=("The Forge", "noreply@example.com"))
-        _git(self.where, "update-ref", f"refs/heads/{self.branch}", made)
+        self._coming = made
+        if not self.late:
+            self._shows()
         return True
 
 
@@ -543,17 +557,20 @@ async def test_on_an_ordinary_card_whose_merge_is_a_persons_a_push_is_told_once(
         await h.terminate("done")
 
 
-@pytest.mark.parametrize("named", [True, False], ids=["named", "not named"])
-async def test_the_factorys_own_update_of_the_branch_is_nobodys_push(env, card, named):
+@pytest.mark.parametrize("named, late, misses", [
+    (True, False, False), (False, False, False), (True, True, False), (True, True, True),
+], ids=["named", "not named", "made after it was accepted", "and the head before it was not read"])
+async def test_the_factorys_own_update_of_the_branch_is_nobodys_push(env, card, named, late, misses):
     """The watch brings a branch that fell behind up to date. The forge commits that merge as
     itself, so nothing git records says it is the factory's: the job does, by the commit it left,
     or by having made one the forge could not name."""
-    card.forge.says_its_head = named
+    card.forge.says_its_head, card.forge.late = named, late
     async with after._worker(env, card.activities()):
         h = await after._start_with(env)
         await _rounds(env, 2)
         was = card.tip()
         card.the_base_moves()
+        card.forge.misses_a_read = misses
         gate._MSTATE[0] = "behind"
         await after._the_clock_runs(env, lambda: card.tip() != was)
         gate._MSTATE[0] = "blocked"
