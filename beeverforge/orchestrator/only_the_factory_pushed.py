@@ -148,9 +148,11 @@ _HAND_MAX_CHARS = 80
 #: mention, a reference, a link, markup or an entity (`&commat;`), and one nobody thought of goes
 #: like the rest.
 _KEPT = frozenset("'\u2019.,+_-[]")
-#: What those signs still write with nothing beside them: the dot of an address (`www.`), and the
-#: hyphen of a card's key (`GH-12`, `ABC-12`).
-_REFERS = re.compile(r"(?<=\bwww)\.|(?<=\w)-(?=\d)", re.IGNORECASE)
+#: What those signs still write with nothing beside them: the dot of an address (`www.`), the hyphen
+#: of a card's key (`GH-12`, `ABC-12`), and the emphasis of `_x_`, `-x-` and `+x+`, which takes one
+#: that is not between two letters or digits.
+_REFERS = re.compile(r"(?<=\bwww)\.|(?<=[^\W_])-(?=\d)|(?<![^\W_])[_+-]|[_+-](?![^\W_])",
+                     re.IGNORECASE)
 
 
 def _as_plain_words(said: str) -> str:

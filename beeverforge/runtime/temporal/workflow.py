@@ -957,6 +957,11 @@ _A_FAILED_REFRESH_IS_TRIED_AGAIN = "a-failed-refresh-is-tried-again"
 #: THE WATCH OF A CARD THAT WAITS FOR A PERSON LOOKS FOR A COMMIT THAT IS NOT THE FACTORY'S
 #: (`_a_person_pushed`): an activity in a loop that has jobs sitting in it for days
 _A_PERSONS_PUSH_IS_SEEN = "a-persons-push-onto-a-waiting-card-is-seen"
+#: HOW LONG A JOB'S HISTORY IS WHEN IT IS LOOKED FOR ONCE AN HOUR AND NOT AT EVERY ROUND. A round of
+#: the watch is about 24 events without the look and 30 with it (measured 2027-01-01), so 14 days at
+#: a person's gate would be 42,000 of the 51,200 the engine allows: too little left for the passes
+#: and the fast windows a card may also have. Reached after some eight days of waiting.
+_A_LONG_HISTORY, _LOOKED_FOR_EVERY = 25_000, timedelta(hours=1)
 #: How many rounds of that watch try to write its line on the card. NOT FOR EVER: a tracker that
 #: takes the comment and answers too late reads as one that failed, and would be told each round.
 _TELLS_OF_A_PUSH = 5
@@ -2558,6 +2563,8 @@ class JobWorkflow:
         self._outside = ""
         #: that push while the card is not told of it (its tracker was down), and the tries left
         self._untold: tuple[str, int] = ("", 0)
+        #: when such a push was last looked for (`_LOOKED_FOR_EVERY`)
+        self._looked_for_a_push: datetime | None = None
         # Single-line strict (ADR-0010): when the floor is HELD on a non-progressing job — an
         # impediment (spec/cost/validation/review/e2e/merge/CI/auth/crash) or a rate-limit pause —
         # `_paused` carries the reason for the panel, and `_action` is the operator's decision.
@@ -8721,6 +8728,9 @@ class JobWorkflow:
         factory's own, so its own pass and its own merge behave as they did. A LOOKUP THAT FAILED
         OR COULD NOT READ IS "CANNOT TELL": logged, nothing is written, and the watch goes on.
 
+        ONCE AN HOUR, NOT AT EVERY ROUND, in a job whose history has grown long
+        (`_A_LONG_HISTORY`): its length is the engine's own, and the same on a replay.
+
         PATCHED: an activity in a loop with jobs sitting in it; a job whose history predates it
         replays unchanged. The mark is a field and the words an ordinary say, so it is replay-safe
         beyond the one activity."""
@@ -8732,6 +8742,12 @@ class JobWorkflow:
                 or self._hand is not None or self._held_pass is not None
                 or not workflow.patched(_A_PERSONS_PUSH_IS_SEEN)):
             return
+        now = workflow.now()
+        if (self._looked_for_a_push is not None
+                and now - self._looked_for_a_push < _LOOKED_FOR_EVERY
+                and workflow.info().get_current_history_length() > _A_LONG_HISTORY):
+            return
+        self._looked_for_a_push = now
         try:
             pushed = await workflow.execute_activity(
                 a_commit_from_outside,

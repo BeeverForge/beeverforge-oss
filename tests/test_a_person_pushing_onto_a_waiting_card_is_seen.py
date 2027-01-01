@@ -38,7 +38,7 @@ import test_the_merge_gate_is_heard_on_every_path as gate
 import test_walking_skeleton as skeleton
 from temporalio import activity
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.worker import Replayer
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from beeverforge.adapters.forge.base import ChangeRefs, CommitHand
 from beeverforge.adapters.forge.local import LocalForge
@@ -316,7 +316,7 @@ def test_the_words_of_who_pushed_mention_link_and_format_nothing_and_are_bounded
 
 @pytest.mark.parametrize("name, told", [
     ("GH-12", "GH 12"), ("ABC-12", "ABC 12"), ("x gh-7 y", "x gh 7 y"), ("A_B2-34", "A_B2 34"),
-    ("ABC\u200b-12", "ABC -12"), ("ABC@-12", "ABC at -12"), ("Ana-Maria 2-b", "Ana-Maria 2-b")])
+    ("ABC\u200b-12", "ABC 12"), ("ABC@-12", "ABC at 12"), ("Ana-Maria 2-b", "Ana-Maria 2-b")])
 def test_a_name_shaped_as_the_key_of_a_card_refers_to_none(name, told):
     """GitHub links `GH-12`, and a tracker its own keys, `ABC-12`: letters, a hyphen, a number."""
     bot = BotIdentity(name=BOT[0], email=BOT[1])
@@ -327,6 +327,7 @@ def test_a_name_shaped_as_the_key_of_a_card_refers_to_none(name, told):
 @pytest.mark.parametrize("name, told", [
     ("&commat;ana", "commat ana"), ("&#64;ana", "64 ana"), ("&num;12", "num 12"),
     ("\uff20ana \uff0312", "ana 12"), ("[~ana] $x$ ^y^ %z =w= ?", "[ ana] x y z w"),
+    ("_urgent_", "urgent"), ("__urgent__ a_b", "urgent a_b"), ("-x- +y+ a--b", "x y a b"),
     ("Jos\u00e9 \u0141, Jr. O\u2019Neil", "Jos\u00e9 \u0141, Jr. O\u2019Neil"),
     ("\u5f20\u4f1f", "\u5f20\u4f1f"), ("Jose\u0301", "Jose\u0301")])
 def test_only_the_signs_a_name_is_written_with_are_kept(name, told):
@@ -546,6 +547,27 @@ async def test_a_card_nobody_pushed_to_gets_no_event_while_it_waits(env):
         assert _ASKED and _SAYS == []
         assert not (await h.query(JobWorkflow.verdict)).get("stale")
         await h.terminate("done")
+
+
+async def test_a_job_whose_history_is_long_looks_once_an_hour_and_still_sees_the_push(
+        env, monkeypatch):
+    """Each look is events of a history that has a ceiling, and a card may wait for days."""
+    monkeypatch.setattr(wf, "_A_LONG_HISTORY", 0)
+    # unsandboxed, so that the workflow reads the bound this sets
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS,
+                      workflow_runner=UnsandboxedWorkflowRunner()):
+        h = await after._start_with(env)
+        await _rounds(env, 50)                  # under an hour of rounds, one each two minutes
+        assert len(_ASKED) == 1
+        await _rounds(env, 30)
+        assert len(_ASKED) == 2
+        _ANSWER[0] = PERSON
+        await _rounds(env, 65)
+        assert [s.said for s in _SAYS] == ["review.pushed"] and len(_ASKED) == 3
+        await h.terminate("done")
+    await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter,
+                   workflow_runner=UnsandboxedWorkflowRunner()
+                   ).replay_workflow(await h.fetch_history())
 
 
 async def test_the_factorys_own_merge_asks_nothing_and_writes_nothing(env):
