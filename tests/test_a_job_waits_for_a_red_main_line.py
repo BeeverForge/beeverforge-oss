@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +22,7 @@ import test_after_a_pass_the_merge_is_a_persons_and_they_are_told_once as after
 import test_the_merge_gate_is_heard_on_every_path as gate
 from gate_answers import answer_merge_gate
 from temporalio import activity
+from temporalio.client import WorkflowHistory
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer
@@ -186,6 +188,124 @@ async def test_a_merge_somebody_orders_meanwhile_stands_and_the_old_red_is_not_r
         assert (await _lands(env, h)).state is JobState.MERGED
     assert head._REPAIRS == [] and len(_RAN) == 1 and len(after._TOLD) == 1
     assert _RAN[0].decided["auto_merge"] is True, "the card is told that it lands"
+
+
+# ── the same order, given on each side of the first look at the main line ──────────────────────────
+# The gate is shown before the watch first looks at the main line, so a person can answer in between.
+# The watch's first read of the pull request is held until the test says, which sets the order.
+
+BEFORE, AFTER = "before the first look at main", "after the first look at main"
+
+
+def _holding_the_watch() -> tuple[asyncio.Event, list]:
+    released = asyncio.Event()
+
+    @activity.defn(name="check_pr_status")
+    async def held(inp: MergeCheckInput) -> str:
+        await released.wait()
+        return await gate.mock_open(inp)
+
+    mocks = [*(m for m in MOCKS if getattr(
+        m, "__temporal_activity_definition").name != "check_pr_status"), held]
+    return released, mocks
+
+
+async def _orders_the_merge(env, h, released: asyncio.Event, when: str) -> None:  # noqa: F811
+    await _waits(h)
+    assert _LOOKED == []
+    if when == AFTER:
+        released.set()
+        await after._the_clock_runs(env, lambda: _LOOKED)
+    await answer_merge_gate(h, "merge", "", "ana")
+    released.set()
+    await after._the_clock_runs(env, lambda: after._ASKED)
+
+
+@pytest.mark.parametrize("when", [BEFORE, AFTER])
+async def test_the_box_is_told_that_an_ordered_merge_lands(env, when):  # noqa: F811
+    _COMES_TO[:] = [{"then": GOES_ON, "auto_merge": False}]
+    released, mocks = _holding_the_watch()
+    async with after._worker(env, mocks):
+        h = await gate._start(env.client)
+        await _orders_the_merge(env, h, released, when)
+        _mended()
+        await after._the_clock_runs(env, lambda: _RAN)
+        await h.terminate("done")
+    assert _RAN[0].decided["auto_merge"] is True
+
+
+@pytest.mark.parametrize("when", [BEFORE, AFTER])
+async def test_whoever_ordered_the_merge_is_not_told_after_a_day_that_it_is_theirs(
+        env, when):  # noqa: F811
+    _COMES_TO[:] = [{"then": ""}]
+    released, mocks = _holding_the_watch()
+    async with after._worker(env, mocks):
+        h = await gate._start(env.client)
+        await _orders_the_merge(env, h, released, when)
+        gate._CI[0] = GREEN             # only the box is red
+        await after._skips(env, timedelta(hours=25))
+
+        async def over():
+            g = await after._gate(h)
+            return g if g and not g.get("waits_for_main") else None
+        said = await gate._until("the wait given up", over)
+        await after._skips(env, timedelta(minutes=5))
+        assert said["auto"] is True
+        assert [n for n in after._NOTICES if n.kind == "needs_action"] == [] and after._TOLD == []
+        await h.terminate("done")
+
+
+@pytest.mark.parametrize("when", [BEFORE, AFTER])
+async def test_whoever_ordered_the_merge_hears_that_a_pass_after_the_wait_took_it_back(
+        env, when):  # noqa: F811
+    _COMES_TO[:] = [{"then": FAILS_ALONE, "validations": head._gates(("test", False))}]
+    after._ADJUST_SAYS.update(code_changed=True)
+    released, mocks = _holding_the_watch()
+    async with after._worker(env, mocks):
+        h = await gate._start(env.client)
+        await _orders_the_merge(env, h, released, when)
+        _mended()
+        await after._the_clock_runs(env, lambda: after._the_tellings())
+        assert [t.taken_back for t in after._the_tellings()] == [["order"]]
+        await h.terminate("done")
+
+
+#: A job whose person ordered the merge before the first look, recorded on the code from BEFORE such an
+#: order stood (its main-line looks hours apart, to keep it short): its gate became a person's at that
+#: look, and a day on they were told that the merge was theirs. It carries no marker of the order.
+EARLY_ORDER_RECORDED = (Path(__file__).parent / "fixtures"
+                        / "an_early_order_recorded_before_it_stood"
+                        / "told_after_a_day_that_the_merge_is_theirs.json")
+
+
+async def test_a_job_that_met_an_early_order_before_the_order_stood_replays_as_it_ran():
+    history = WorkflowHistory.from_json(EARLY_ORDER_RECORDED.stem, EARLY_ORDER_RECORDED.read_text())
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+
+
+async def test_an_order_a_pass_took_back_stays_taken_back_when_the_card_then_waits(
+        env):  # noqa: F811
+    """The order was given to the head that the pass replaced: the wait that begins after it does
+    not bring it back."""
+    after._FIRST.clear()
+    after._LANDS[0] = False
+    gate._CI[0] = head.QUIET
+    after._REPAIRS_SAY[:] = [{"waits_for_main": WAITS, "base_red": list(WAITS.tests),
+                              "code_changed": True, "ci": gate.RED}]
+    async with after._worker(env, MOCKS):
+        h = await gate._start(env.client)
+        await head._at_the_gate(h)
+        await answer_merge_gate(h, "merge", "", "ana")
+        await after._the_clock_runs(env, lambda: after._ASKED)
+        gate._CI[0] = gate.RED
+        await after._the_clock_runs(env, lambda: head._REPAIRS)
+        await _waits(h)
+        assert [t.taken_back for t in after._the_tellings()] == [["order"]]
+        _mended()
+        await after._the_clock_runs(env, lambda: _RAN)
+        await h.terminate("done")
+    assert _RAN[0].decided["auto_merge"] is False, "the order came back"
 
 
 async def test_a_merge_the_policy_leaves_to_a_person_is_theirs_from_then_on(env):  # noqa: F811
