@@ -100,8 +100,8 @@ SEEN = 512
 OUTBOX = 64
 #: How many of the messages it admitted a conversation keeps for the transports watching it — so a
 #: room's members see what the others said as it is said (#266 slice 5). A DISPLAY COPY, cut at
-#: `HEARD_CHARS`: the transcript is the record, and a transport that falls further behind than this
-#: catches up from it.
+#: `HEARD_CHARS`, and `cut` on the entry says so: the transcript is the record, and a transport
+#: that falls further behind than this catches up from it.
 HEARD = 32
 HEARD_CHARS = 4000
 #: How many turns one run takes before it continues as new, once it is idle.
@@ -409,6 +409,9 @@ class ConversationWorkflow:
         self._heard = [*self._heard, {"type": "said", "seq": self._seq, "id": arrival.id,
                                       "speaker": arrival.speaker,
                                       "text": arrival.text[:HEARD_CHARS],
+                                      # said beside the cut copy, so whoever opens it can mark
+                                      # where it ends (no text is added here: it stays sealed)
+                                      "cut": len(arrival.text) > HEARD_CHARS,
                                       # the files it carried (#336), so the room sees them live
                                       "attachments": [dict(a) for a in
                                                       (arrival.attachments or [])][:20],
