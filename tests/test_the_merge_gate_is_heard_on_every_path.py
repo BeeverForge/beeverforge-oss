@@ -241,11 +241,13 @@ async def _until(what: str, check, *, tries: int = 400):
     raise AssertionError(f"never saw: {what}")
 
 
-async def _napping_after_a_repair(h: WorkflowHandle) -> dict:
+async def _napping_after_a_repair(h: WorkflowHandle, repairs: int = 1) -> dict:
+    """The gate, once the job says no pass is rewriting the pull request and that many ran."""
     async def look():
+        assert _MERGED == [], "merged while the test waited for a repair, before anybody may merge"
         gate = await h.query(JobWorkflow.awaiting_merge)
-        return gate if (_REPAIRS and gate and not gate.get("working")) else None
-    return await _until("the watch resting after its first repair", look)
+        return gate if (len(_REPAIRS) >= repairs and gate and not gate.get("working")) else None
+    return await _until(f"the watch resting after repair {repairs}", look)
 
 
 # ── 1. an answer given while the checks are red is acted on ─────────────────────────────────────
@@ -296,9 +298,13 @@ async def test_a_merge_sent_straight_to_the_engine_merges_nothing(env: WorkflowE
             return await seal_checks_done(h) >= 1
         await _until("the unsealed answer being checked", judged)
         gate = await h.query(JobWorkflow.awaiting_merge)
+        assert gate, f"the gate is gone after an unsealed answer; merged: {_MERGED}"
         assert "carries no seal" in gate.get("refused", ""), gate
         assert "not acted on" in gate.get("note", ""), (
             f"the panel draws `note` beside the buttons, and it does not say why: {gate}")
+        # The refusal wakes the nap and the checks are still red, so the last repair follows. An
+        # answer sent straight to the engine while it runs is set aside, as it should be.
+        await _napping_after_a_repair(h, repairs=2)
         await answer_merge_gate(h, "discard", "", "a-person")
         result = await h.result()
 
