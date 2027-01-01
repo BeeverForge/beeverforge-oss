@@ -2896,7 +2896,8 @@ class AzureReposForge(ForgeAdapter):
         claim that is there names who holds it, this deployment included. No claim there is a
         failure, raised with the server's words — never a win: `ClaimUnanswered`, asked again by
         the engine, when the server did not answer (a 5xx, or no status at all — #515's line between
-        a refused call and one whose outcome is not known); `ClaimFailed` for a refusal (a 4xx)."""
+        a refused call and one whose outcome is not known); `ClaimVanished` when the push was
+        refused for a ref that existed (a 409) and is gone; `ClaimFailed` for any other 4xx."""
         target = self._repo_or_self(repo)
         message = holder.message()
         try:
@@ -2908,7 +2909,7 @@ class AzureReposForge(ForgeAdapter):
                           "newContent": {"content": message, "contentType": "rawtext"}}]}]})
         except (AzureDevOpsError, ValueError) as exc:
             existing = self.claim_holder(card, repo=repo)
-            if existing is None:
+            if existing is None and getattr(exc, "status", None) != 409:
                 _raise_if_unanswered(exc, card, target)
                 raise ClaimFailed(f"Azure DevOps refused the claim of {card} in {target} "
                                   f"({str(exc)[:200]}) — the card is not worked until it can be "

@@ -17,6 +17,7 @@ from beeverforge.runtime import claims
 from beeverforge.runtime.temporal import activities as act
 from beeverforge.runtime.temporal import schedule
 from beeverforge.runtime.temporal.io import ClaimInput
+from tests.test_a_card_is_claimed_once_on_every_forge import AzureRepos, _local
 from tests.test_a_claim_never_outlives_its_job import env, shared  # noqa: F401 — fixtures
 from tests.test_an_openfactory_0_7_deployments_temporal_work_is_picked_up import (
     _boot_faked,
@@ -117,7 +118,24 @@ NEW = Holder(deployment="deploy-a", run="the-new-run")
 OTHER = Holder(deployment="deploy-b", run="their-run")
 
 
-def _released_before_the_read(shared, forge, *, then_taken_by: Holder | None = None):  # noqa: F811
+@pytest.fixture(params=["github", "azure devops", "local"])
+def a_forge(request, shared, tmp_path):  # noqa: F811
+    """`(forge, release)` of each forge that keeps claims: the card's claim is there, held by the
+    earlier job, and `release()` takes it away as somebody else would."""
+    if request.param == "github":
+        forge, release = shared.forge(None), lambda: shared.refs.pop(CLAIM)
+    elif request.param == "azure devops":
+        repos = AzureRepos()
+        forge, release = repos.azure(), lambda: repos.refs.pop(CLAIM)
+    else:
+        forge = _local(tmp_path)
+        other = _local(tmp_path)   # another caller of the same board
+        release = lambda: other.unclaim("10", EARLIER)  # noqa: E731
+    forge.claim("10", EARLIER)
+    return forge, release
+
+
+def _released_before_the_read(forge, release, *, then_taken_by: Holder | None = None):
     """`forge` whose first holder read finds the claim released since the create was refused."""
     read, reads = forge.claim_holder, []
 
@@ -125,47 +143,51 @@ def _released_before_the_read(shared, forge, *, then_taken_by: Holder | None = N
         reads.append(card)
         if len(reads) > 1:
             return read(card, **kwargs)
-        shared.refs.pop(CLAIM)
+        release()
         found = read(card, **kwargs)
         if then_taken_by:
             forge.claim(card, then_taken_by)
         return found
 
     forge.claim_holder = claim_holder
-    return reads
+    return read
 
 
 def _claim_for_the_new_job(forge):
     return claims.claim(ProjectRegistry().get("p"), "10", NEW, forge=forge)
 
 
-def test_a_claim_released_while_it_was_asked_for_is_claimed_by_this_job(shared):  # noqa: F811
-    forge = shared.forge(None)
-    forge.claim("10", EARLIER)
-    _released_before_the_read(shared, forge)
+def test_a_claim_released_while_it_was_asked_for_is_claimed_by_this_job(a_forge):
+    read = _released_before_the_read(*a_forge)
 
-    assert _claim_for_the_new_job(forge) == Claimed(holder=NEW)
-    assert shared.holder() == NEW
+    assert _claim_for_the_new_job(a_forge[0]) == Claimed(holder=NEW)
+    assert read("10") == NEW
 
 
-def test_a_claim_taken_by_another_deployment_meanwhile_is_answered_held(shared):  # noqa: F811
-    forge = shared.forge(None)
-    forge.claim("10", EARLIER)
-    _released_before_the_read(shared, forge, then_taken_by=OTHER)
+def test_a_claim_taken_by_another_deployment_meanwhile_is_answered_held(a_forge):
+    read = _released_before_the_read(*a_forge, then_taken_by=OTHER)
 
-    assert _claim_for_the_new_job(forge) == HeldBy(holder=OTHER)
-    assert shared.holder() == OTHER
+    assert _claim_for_the_new_job(a_forge[0]) == HeldBy(holder=OTHER)
+    assert read("10") == OTHER
 
 
-def test_a_claim_gone_at_every_read_is_asked_twice_and_then_refused(shared):  # noqa: F811
-    forge = shared.forge(None)
-    forge.claim("10", EARLIER)
+def test_a_claim_gone_at_every_read_is_asked_twice_and_then_refused(a_forge):
+    forge, _release = a_forge
     reads: list[str] = []
     forge.claim_holder = lambda card, **kwargs: reads.append(card)
 
     with pytest.raises(ClaimFailed):
         _claim_for_the_new_job(forge)
     assert len(reads) == 2
+
+
+def test_a_claim_refused_for_want_of_permission_is_not_asked_again(shared):  # noqa: F811
+    repos = AzureRepos()
+    repos.refuse = "403: TF401027: You need the Git 'GenericContribute' permission"
+
+    with pytest.raises(ClaimFailed, match="TF401027"):
+        _claim_for_the_new_job(repos.azure())
+    assert len(repos.bodies) == 1
 
 
 async def _the_new_job_claims(monkeypatch, forge) -> str:
