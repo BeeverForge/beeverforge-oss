@@ -413,8 +413,8 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/conversation_context.py::MAX_ITEMS` | `100` | requirements and cards a conversation's page shows | the rest are not shown | `silent` | — |
 | `product/requirement_view.py::MAX_ITEMS` | `200` | conditions and cards a requirement's page shows | the rest are not shown | `silent` | — |
 | `product/shared.py::MAX_ABOUT` | `600` | what a shared conversation is about | its end is cut | `silent` | — |
-| `product/action_sessions.py::MAX_ANSWER` | `600` | an answer kept on a Needs Action entry | its end is cut | `silent` | — |
-| `product/techlead_asks.py::MAX_TEXT` | `400` | a question and its answer on the list | its end is cut | `silent` | — |
+| `product/action_sessions.py::MAX_ANSWER` | `4000` | an answer kept on a Needs Action entry | cut with a mark that says so | `said` | — |
+| `product/techlead_asks.py::MAX_TEXT` | `4000` | a question and its answer on the list | cut with a mark that says so | `said` | — |
 | `product/techlead_asks.py::MAX_LISTED` | `30` | requests a list shows | older ones are not listed | `silent` | — |
 
 ## The sessions of the product role and the Tech Lead

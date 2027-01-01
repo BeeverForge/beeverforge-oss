@@ -50,7 +50,10 @@ log = logging.getLogger("beeverforge.product.techlead_asks")
 #: What a list of requests carries, and how much of what the person said and the Tech Lead answered
 #: is kept of each — the ledger is read through a window, and a request is a line, not an essay.
 MAX_LISTED = 30
-MAX_TEXT = 400
+MAX_TEXT = 4000
+#: What ends a question or an answer that did not fit: the reader is told it was cut, and the whole
+#: one stays in the conversation it came from.
+CUT_MARK = " … [cut: the rest is in the conversation]"
 #: How long an open request still counts as an ask in flight. A process that died between the
 #: opening and the closing must not leave a card "being asked about" for ever.
 IN_FLIGHT_MINUTES = 10
@@ -99,6 +102,15 @@ def _cut(text, limit: int = MAX_TEXT) -> str:
     return " ".join(str(text or "").split())[:limit]
 
 
+def _kept(text, limit: int = MAX_TEXT) -> str:
+    """A person's words, or the Tech Lead's, whole up to `limit`; past it, cut WITH a mark that
+    says so. The mark counts inside `limit`, so keeping what was already kept changes nothing."""
+    folded = " ".join(str(text or "").split())
+    if len(folded) <= limit:
+        return folded
+    return folded[:limit - len(CUT_MARK)] + CUT_MARK
+
+
 def _say(key: str, language, **params) -> str:
     from beeverforge.techlead import voice
 
@@ -121,7 +133,7 @@ def open_request(world, *, kind: str, card: str, by: str, text: str) -> str:
     ts = world.now()
     ident = hashlib.sha1(f"{ts}|{kind}|{card}|{by}".encode()).hexdigest()[:10]
     row = open_loop(TL_REQUEST, _cut(_bare(card), 40), owner="techlead", about=ident, ts=ts,
-                    context={"kind": kind, "by": _cut(by, 120), "text": _cut(text)})
+                    context={"kind": kind, "by": _cut(by, 120), "text": _kept(text)})
     try:
         world.write_ledger([row])
     except Exception as exc:  # noqa: BLE001 — see the docstring
@@ -143,7 +155,7 @@ def close_request(world, ident: str, answer: dict, *, card: str) -> None:
             log.warning("BEEVERFORGE_TL_REQUEST_UNRECORDED card=%s request=%s — the request's "
                         "opening is not in the ledger, so its answer is not kept", card, ident)
             return
-        context = {**opened.context, "said": _cut(answer.get("said")),
+        context = {**opened.context, "said": _kept(answer.get("said")),
                    "ok": "yes" if answer.get("ok") else "no", "at": world.now()}
         closing = close_by_observation(
             [replace(opened, context=context)],
@@ -193,7 +205,7 @@ def requests(rows, *, limit: int = MAX_LISTED) -> list[dict]:
 # ── asking to queue ────────────────────────────────────────────────────────────────────────────
 
 def _answer(ok: bool, outcome: str, said: str, **more) -> dict:
-    return {"ok": ok, "outcome": outcome, "said": _cut(said, 1200), "position": None,
+    return {"ok": ok, "outcome": outcome, "said": _kept(said), "position": None,
             "waits_for": [], "thread": "", **more}
 
 
