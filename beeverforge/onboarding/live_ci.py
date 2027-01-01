@@ -161,11 +161,11 @@ def demote_disabled(proposal: ManifestProposal, disabled: list[str] | None) -> M
         where = {f"{p} (included only by {', '.join(retired[p])})" if p in retired else
                  f"{p} (as {by} runs it)" if p not in dead else p
                  for p in _evidence_paths(field.evidence) & gone}
-        kept = _still_run(proposal, field.value, dead) if isinstance(field.value, list) else []
+        kept = _still_run(proposal, field.value, dead)
         alternative = _live_alternative(
             field, lambda value: _dead_for(proposal, value, dead, retired))
         if kept:
-            field.value = kept
+            field.value = kept if isinstance(field.value, list) else kept[0]
             # of every command read: a field's own candidates keep one place for each value
             field.evidence = [e for c in proposal.ci_commands if c.value in kept
                               for e in c.evidence

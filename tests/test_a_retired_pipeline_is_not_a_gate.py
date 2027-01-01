@@ -314,6 +314,15 @@ def test_a_retired_templates_command_that_a_running_file_has_too_stays(tmp_path,
     assert proposal.fields["validate.test"].value == "pytest -q"
 
 
+def test_a_command_a_living_pipeline_writes_too_is_kept_and_cites_it(tmp_path):
+    """The disabled one is the stronger reading: it runs on pull requests."""
+    proposal = _read(tmp_path, old="pr: [main]\nsteps:\n  - script: pytest -q\n",
+                     new="trigger: [main]\nsteps:\n  - script: pytest -q\n")
+
+    field = proposal.fields["validate.test"]
+    assert field.value == "pytest -q" and {e.path for e in field.evidence} == {NEW}
+
+
 def test_a_living_install_that_takes_a_retired_ones_place_leaves_setup_a_list(tmp_path):
     proposal = _read(tmp_path, old=_INCLUDES, steps="steps:\n  - script: npm ci\n",
                      new="steps:\n  - script: pip install -r r.txt\n")

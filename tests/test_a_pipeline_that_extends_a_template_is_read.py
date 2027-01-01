@@ -582,6 +582,55 @@ def test_a_template_that_two_files_name_is_given_what_both_give_it(
     assert any("a value no file gives" in q for q in proposal.questions) is (mode is None)
 
 
+_TEST = "steps:\n  - script: dotnet test $(args)\n"
+
+
+@pytest.mark.parametrize(("pipeline", "command"), [
+    ("variables:\n  args: -c $(mode)\n  mode: Release\n" + _TEST, "dotnet test -c Release"),
+    ("variables:\n  args: $(Build.SourcesDirectory)/App.sln\n" + _TEST, "dotnet test ./App.sln"),
+    ("variables:\n- name: mode\n  value: Release\n- name: args\n"
+     "  value: -c ${{ variables.mode }}\n" + _TEST, "dotnet test -c Release"),
+    ("variables:\n  mode: Debug\n  args: -c $(mode)\njobs:\n- job: a\n"
+     "  variables:\n    mode: Release\n  steps:\n  - script: dotnet test $(args)\n",
+     "dotnet test -c Release"),
+    ("variables:\n  args: -c Release\njobs:\n- job: a\n  variables:\n"
+     "    args: ${{ variables.args }} --nologo\n  steps:\n  - script: dotnet test $(args)\n",
+     "dotnet test -c Release --nologo"),
+    ("variables:\n  args: -c $(mode)\n  mode: $(args)\n" + _TEST, None),
+    ("variables:\n  args: -c $(unsaid)\n" + _TEST, None),
+    ("variables:\n  args: --key $(apiToken)\n  apiToken: hunter2\n" + _TEST, None),
+    ("variables:\n  a0: x\n" + "".join(f"  a{n}: $(a{n - 1}) $(a{n - 1})\n" for n in range(1, 41))
+     + "  args: $(a40)\n" + _TEST, None),
+], ids=["set after it", "a place of the service's", "through an expression",
+        "one a job sets again", "itself in an outer place", "in a circle", "that no file sets",
+        "named as a secret", "doubled forty times"])
+def test_a_variable_whose_value_names_another_is_followed(tmp_path, pipeline, command):
+    proposal = infer(_write(tmp_path / "r", {"azure-pipelines.yml": pipeline}))
+
+    assert proposal.fields["validate.test"].value == command
+    assert "hunter2" not in proposal.model_dump_json()
+
+
+def test_what_a_variable_names_is_worth_what_the_templates_own_job_says(tmp_path):
+    root = _write(tmp_path / "r", {
+        "azure-pipelines.yml": "variables:\n  mode: Debug\n  args: -c $(mode)\njobs:\n"
+                               "- template: ci/test.yml\n  parameters:\n    filter: Unit\n",
+        "ci/test.yml": "parameters:\n- name: filter\njobs:\n- job: a\n  variables:\n"
+                       "    mode: Release\n    only: --filter ${{ parameters.filter }}\n"
+                       "  steps:\n  - script: dotnet test $(args) $(only)\n"})
+
+    assert infer(root).fields["validate.test"].value == "dotnet test -c Release --filter Unit"
+
+
+def test_a_whole_command_handed_over_as_a_parameter_has_its_variables_written_in(tmp_path):
+    root = _write(tmp_path / "r", {
+        "azure-pipelines.yml": "variables:\n  mode: Release\njobs:\n- template: ci/run.yml\n",
+        "ci/run.yml": "parameters:\n- name: run\n  default: dotnet test -c $(mode)\njobs:\n"
+                      "- job: a\n  steps:\n  - script: ${{ parameters.run }}\n"})
+
+    assert infer(root).fields["validate.test"].value == "dotnet test -c Release"
+
+
 def test_a_job_that_names_no_template_takes_nothing_from_one_that_does(tmp_path):
     root = _write(tmp_path / "r", {
         "azure-pipelines.yml": "variables:\n  mode: Debug\n" + _names("ci/steps.yml", "")

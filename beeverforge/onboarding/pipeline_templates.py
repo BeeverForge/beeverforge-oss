@@ -177,15 +177,21 @@ def _sets(node: Any) -> Iterator[tuple[str | None, Any]]:
                 yield from _unsaid(leg)
 
 
-def _scoped(held: dict[str, Any], node: Any) -> dict[str, Any]:
-    """The variables that hold inside `node`: those of `held`, and its own in their place. One it
-    sets without a value of its own text is not given there, and nor is one whose name says it is a
-    secret: its value is copied into no proposal."""
+def _as_written(value: Any, held: dict[str, Any]) -> Any:
+    return value
+
+
+def _scoped(held: dict[str, Any], node: Any,
+            said: Callable[[Any, dict[str, Any]], Any] = _as_written) -> dict[str, Any]:
+    """The variables that hold inside `node`: those of `held`, and its own in their place, each as
+    `said(its text, those set before it)`. One it sets without a value of its own text is not given
+    there, and nor is one whose name says it is a secret: its value is copied into no proposal."""
     out = dict(held)
     for name, value in _sets(node):
         if name is _ANY:
             out.clear()
             continue
+        value = said(value, out)
         out.pop(name, None)
         if (isinstance(value, str | int | float) and not str(value).startswith("$[")
                 and not script_lines.SECRET_NAME.search(name)):
@@ -208,6 +214,29 @@ def given_to(ref: str, inside: Opened) -> dict[str, Any]:
     first, *others = [*places(inside.doc, inside.variables)] or [{}]
     return {name: value for name, value in first.items()
             if all(name in held and held[name] == value for held in others)}
+
+
+#: How far one variable is followed into another, and how many values are written into one text:
+#: variables may name each other in a circle, or many times over.
+_DEEPEST, _MOST = 50, 1000
+
+
+def _written_out(raw: str, held: dict[str, Any]) -> str:
+    """`raw` with every `$(variable)` the files give written in, and those its value names in turn.
+    One that leads back to itself is left as it is written."""
+    left = _MOST
+
+    def put(found: re.Match, inside: frozenset[str]) -> str:
+        nonlocal left
+        name = found[1].lower()
+        got = _PLACES.get(name, held.get(name, _UNKNOWN))
+        if (not isinstance(got, str | int | float) or name in inside or not left
+                or len(inside) == _DEEPEST):
+            return found[0]
+        left -= 1
+        return _MACRO.sub(lambda inner: put(inner, inside | {name}), str(got))
+
+    return _MACRO.sub(lambda found: put(found, frozenset()), raw)
 
 
 def _defaults(doc: Any) -> dict[str, Any]:
@@ -234,22 +263,45 @@ def filled(doc: Any, passed: dict[str, Any], variables: dict[str, Any], like: Ca
         return (parameters.get(key, _UNKNOWN) if named[1] == "parameters"
                 else held.get(key.lower(), _UNKNOWN))
 
-    def text(raw: str, held: dict[str, Any]) -> Any:
+    def text(raw: Any, held: dict[str, Any], *, macros: bool = True) -> Any:
+        """Its expressions first, which are written in before anything runs, and then `$(…)`."""
+        if not isinstance(raw, str):
+            return raw
         whole = _EXPRESSION.fullmatch(raw.strip())
-        if whole is not None and (got := value(whole[1], held)) is not _UNKNOWN:
-            return like(str(got), raw) if isinstance(got, str | int | float) else got
-
-        def put(found: re.Match) -> str:
-            got = value(found[1], held)
-            return str(got) if isinstance(got, str | int | float) else found[0]
-
-        def macro(found: re.Match) -> str:
-            name = found[1].lower()
-            got = _PLACES.get(name, held.get(name, _UNKNOWN))
-            return str(got) if isinstance(got, str | int | float) else found[0]
-
-        new = _MACRO.sub(macro, _EXPRESSION.sub(put, raw))
+        got = value(whole[1], held) if whole is not None else _UNKNOWN
+        if got is _UNKNOWN:
+            got = _EXPRESSION.sub(lambda found: put(found, held), raw)
+        if not isinstance(got, str | int | float):
+            return got
+        new = _written_out(str(got), held) if macros else str(got)
         return raw if new == raw else like(new, raw)
+
+    def put(found: re.Match, held: dict[str, Any]) -> str:
+        got = value(found[1], held)
+        return str(got) if isinstance(got, str | int | float) else found[0]
+
+    def set_to(raw: Any, held: dict[str, Any]) -> Any:
+        """A variable's own text. A `$(…)` in it stays: the place that uses the variable says what
+        it is worth there."""
+        return text(raw, held, macros=False)
+
+    def own(block: Any, held: dict[str, Any]) -> Any:
+        """A `variables:` block, each value from the variables set before it."""
+        if isinstance(block, dict):
+            out = {}
+            for name, raw in block.items():
+                out[name] = raw if str(name).startswith("${{") else set_to(raw, held)
+                held = _scoped(held, {"variables": {name: raw}}, set_to)
+            return out
+        if isinstance(block, list):
+            entries = []
+            for entry in block:
+                entries.append({**entry, "value": set_to(entry["value"], held)}
+                               if isinstance(entry, dict) and "name" in entry and "value" in entry
+                               else walk(entry, held))
+                held = _scoped(held, {"variables": [entry]}, set_to)
+            return entries
+        return set_to(block, held)
 
     def walk(node: Any, held: dict[str, Any]) -> Any:
         if isinstance(node, str):
@@ -262,8 +314,9 @@ def filled(doc: Any, passed: dict[str, Any], variables: dict[str, Any], like: Ca
                          and _CONDITION.match(str(next(iter(item)))) else item, held)
                     for item in node]
         if isinstance(node, dict):
-            held = _scoped(held, node)
-            return {k: (v if k == "parameters" and node is doc else walk(v, held))
+            inside = _scoped(held, node, set_to)
+            return {k: (v if k == "parameters" and node is doc else
+                        own(v, held) if k == "variables" else walk(v, inside))
                     for k, v in node.items()}
         return node
 
