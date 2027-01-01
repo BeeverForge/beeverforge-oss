@@ -27,7 +27,7 @@ from beeverforge.adapters.forge.base import Arming
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.run import MainLine
-from beeverforge.runtime.temporal import view
+from beeverforge.runtime.temporal import connection, view
 from beeverforge.runtime.temporal.io import (
     AdjustInput,
     CiRepairInput,
@@ -103,11 +103,18 @@ MOCKS = [m for m in gate_beds.MOCKS if m not in _REPLACED] + _MINE
 
 
 class _Forge:
+    """A forge whose withdrawal is best-effort, as the port says: it raises nothing when it fails."""
+
     def __init__(self) -> None:
-        self.armed, self.withdrawn = None, []
+        self.armed, self.withdrawn = Arming(armed=False), []
+        #: what is read once a withdrawal was asked; None cannot be read
+        self.after: Arming | None = Arming(armed=False)
 
     def auto_merge_armed(self, *, pr: str):
-        return self.armed if self.armed is not None else Arming(armed=False)
+        read = self.after if self.withdrawn else self.armed
+        if read is None:
+            raise RuntimeError("the forge did not answer")
+        return read
 
     def disable_auto_merge(self, *, pr: str) -> None:
         self.withdrawn.append(pr)
@@ -223,6 +230,11 @@ async def the_tech_leads_hand_on_it(env):
 async def waiting_for_a_place_in_the_lane(env):
     _LANE_FULL[0] = True
     h = await waiting_for_a_person(env)
+
+    async def given_up():
+        return (await h.query(JobWorkflow.place))["place"] == "waiting"
+    # the job gives its place up at the watch's first wait, which a busy machine reaches later
+    await gate_beds._until("the place given up", given_up)
     assert (await _do("adjust")).ok
     await _wait_for(h, "the wait for a place", lambda w: "cannot_hear" in w)
     return h
@@ -248,7 +260,8 @@ async def an_answer_refused(env):
 
 async def the_extra_passes_spent(env):
     h = await _start(env, adjust_passes=0)
-    await _wait_for(h, "the merge wait", _resting)
+    # the first wait published does not count the passes yet
+    await _wait_for(h, "the passes spent", lambda w: w.get("adjusts_left") == 0)
     return h
 
 
@@ -327,22 +340,84 @@ async def test_stop_during_a_pass_ends_the_job_and_leaves_the_pull_request_open(
     assert world.forge.withdrawn == []
 
 
-async def test_stop_withdraws_the_automatic_merge_the_platform_armed(env, world):
-    world.forge.armed = Arming(armed=True, ours=True)
+async def _stopped_during_a_pass(env):
     async with _worker(env):
         await a_repair_pass_working(env)
         outcome = await _do("stop")
+    # no doubled full stop, with a space between them or not
+    assert outcome.ok and ".." not in outcome.message.replace(" ", ""), outcome.message
+    return outcome.message
 
-    assert world.forge.withdrawn == [PR] and "withdrawn" in outcome.message, outcome.message
+
+async def test_stop_withdraws_the_automatic_merge_the_platform_armed(env, world):
+    world.forge.armed = Arming(armed=True, ours=True)
+
+    said = await _stopped_during_a_pass(env)
+
+    assert world.forge.withdrawn == [PR] and "was withdrawn" in said, said
+
+
+async def test_a_merge_still_armed_after_its_withdrawal_is_said_to_be(env, world):
+    world.forge.armed = world.forge.after = Arming(armed=True, ours=True)
+
+    said = await _stopped_during_a_pass(env)
+
+    assert "still shows it set" in said and "may still merge" in said, said
+    assert "was withdrawn." not in said
+
+
+async def test_a_withdrawal_that_cannot_be_read_back_is_not_said_to_be_done(env, world):
+    world.forge.armed, world.forge.after = Arming(armed=True, ours=True), None
+
+    said = await _stopped_during_a_pass(env)
+
+    assert "could not be read" in said and "may still merge" in said, said
+    assert "was withdrawn." not in said
+
+
+async def test_stop_says_to_check_the_forge_when_the_arming_cannot_be_read(env, world):
+    world.forge.armed = None
+
+    said = await _stopped_during_a_pass(env)
+
+    assert world.forge.withdrawn == []
+    assert "check that on the forge" in said and "stays open" not in said, said
+
+
+async def test_stop_does_not_say_a_closed_pull_request_stays_open(env, world):
+    world.forge.armed = Arming(armed=False, is_open=False)
+
+    said = await _stopped_during_a_pass(env)
+
+    assert PR in said and "no longer open" in said and "stays open" not in said, said
 
 
 async def test_stop_leaves_an_automatic_merge_somebody_else_armed_and_says_so(env, world):
     world.forge.armed = Arming(armed=True, ours=False, by="Sam")
+
+    said = await _stopped_during_a_pass(env)
+
+    assert world.forge.withdrawn == [] and "Sam" in said, said
+
+
+async def test_moving_the_card_of_a_job_that_waits_on_nobody_is_refused_naming_stop(
+        env, world, monkeypatch):
+    class _Parked:
+        def columns(self):
+            return {"12": "Needs Tech Intervention"}
+
+    monkeypatch.setattr(catalog, "_board_pair", lambda name: (
+        SimpleNamespace(name="p", language="en"), world.tracker, _Parked(), None))
+    monkeypatch.setattr(connection, "address", lambda: "the-test-engine")
     async with _worker(env):
         await a_repair_pass_working(env)
-        outcome = await _do("stop")
+        moved = await actions.perform("card_move", by=BY, project="p", issue="12",
+                                      column="Backlog")
+        stopped = await _do("stop")
 
-    assert world.forge.withdrawn == [] and "Sam" in outcome.message, outcome.message
+    assert not moved.ok and "`stop`" in moved.message, moved.message
+    assert "`resume`" not in moved.message and "`skip`" not in moved.message, moved.message
+    assert stopped.ok, stopped.message
 
 
 async def test_stop_is_refused_where_the_merge_wait_can_hear_an_answer(env, world):

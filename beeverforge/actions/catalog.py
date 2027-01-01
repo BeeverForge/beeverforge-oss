@@ -3661,12 +3661,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     # not refuse it, and a terminate was taken while the release ran. Refused for as long as it is
     # not the stuck job, by the rule that draws the button (`view.is_wedged`); past it, this is the
     # way out of a release that hangs.
-    at_work = await tv.what_it_says_of_its_work(handle)
-    # FROM THE START WHEN IT NAMES NO MOMENT, as the button counts (`view.hours_at_work`)
-    if at_work.get("releasing") and not tv.is_wedged(
-            {"action": None,
-             "start_time": at_work.get("since") or getattr(described, "start_time", None)},
-            live=True):
+    if await _a_release_runs(handle, described):
         return refused(
             CONFLICT,
             f"#{issue} is not stuck — its approved release is running, which is the platform "
@@ -3740,6 +3735,19 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
         worker=worker, **({"pr_url": left_open} if left_open else {})))
 
 
+async def _a_release_runs(handle, described) -> bool:
+    """Whether the job is running an approved release that is not the stuck job, which `stop`
+    refuses (`view.is_wedged`). `described` is the job's description, read by the caller."""
+    from beeverforge.runtime.temporal import view as tv
+
+    at_work = await tv.what_it_says_of_its_work(handle)
+    # FROM THE START WHEN IT NAMES NO MOMENT, as the button counts (`view.hours_at_work`)
+    return bool(at_work.get("releasing")) and not tv.is_wedged(
+        {"action": None,
+         "start_time": at_work.get("since") or getattr(described, "start_time", None)},
+        live=True)
+
+
 async def _the_pull_request_at_the_merge_wait(handle) -> str:
     """The pull request of the merge wait this job stands at, else "" (none, or a job that cannot
     say)."""
@@ -3753,33 +3761,52 @@ async def _the_pull_request_at_the_merge_wait(handle) -> str:
 
 async def _what_a_stop_leaves_open(found, pr: str) -> str:
     """What `stop` says of the pull request it leaves (`""` for none), after withdrawing an
-    automatic merge the platform armed on it. One somebody else armed is theirs, and said."""
+    automatic merge the platform armed on it. One somebody else armed is theirs, and said.
+
+    ONLY WHAT THE FORGE WAS READ TO SAY: "open" and "withdrawn" are read back, never assumed, since
+    `disable_auto_merge` is best-effort and a forge may fail it without raising."""
     import asyncio
 
     if not pr:
         return ""
-    said = f" The stop does not close its pull request {pr}: it stays open, with what was pushed."
+    unread = (f" The stop does not close its pull request {pr}. Whether it is still open, or set "
+              f"to merge by itself, could not be read: check that on the forge.")
 
     def disarmed() -> str:
         from beeverforge.adapters.forge.base import arming_of, disable_auto_merge_unless_anothers
 
         _, _, forge = _forge_and_manifest(found.name)
-        armed = arming_of(forge, pr)
-        if armed is None:
-            return (" Whether it is set to merge by itself could not be read: check that on the "
-                    "forge.")
-        if not armed.armed:
-            return ""
-        theirs = disable_auto_merge_unless_anothers(forge, pr)
-        return f"{theirs}." if theirs else " Its automatic merge was withdrawn."
+        was = arming_of(forge, pr)
+        if was is None:
+            return unread
+        if not was.is_open:
+            return f" Its pull request {pr} is no longer open."
+        open_ = (f" The stop does not close its pull request {pr}: it stays open, with what was "
+                 f"pushed.")
+        if not was.armed:
+            return open_
+        try:
+            theirs = disable_auto_merge_unless_anothers(forge, pr)
+        except Exception as exc:  # noqa: BLE001 — what the forge shows next is what is said
+            theirs = ""
+            log.warning("BEEVERFORGE_ARMING_NOT_WITHDRAWN %s on %s (%s)", found.name, pr,
+                        str(exc)[:160])
+        if theirs:
+            return f"{open_} {theirs.removeprefix('. ')}."
+        now = arming_of(forge, pr)
+        if now is not None and not now.armed:
+            return f"{open_} Its automatic merge was withdrawn."
+        shows = ("the forge still shows it set" if now is not None else
+                 "whether it was withdrawn could not be read")
+        return (f"{open_} Its automatic merge was asked to be withdrawn and {shows}: it may still "
+                f"merge by itself, so check that on the forge.")
 
     try:
-        return said + await asyncio.to_thread(disarmed)
+        return await asyncio.to_thread(disarmed)
     except Exception as exc:  # noqa: BLE001 — the job is already ended: say what is not known
         log.warning("BEEVERFORGE_STOP_LEFT_A_MERGE_UNREAD %s %s (%s)", found.name, pr,
                     str(exc)[:160])
-        return (said + " Whether it is set to merge by itself could not be read: check that on "
-                       "the forge.")
+        return unread
 
 
 def _now():
@@ -10817,6 +10844,10 @@ async def _card_move(*, project: str, issue: str, column: str, by: Actor) -> Out
         if job.cannot_tell:
             return refused(CONFLICT, job.cannot_tell)
         if job.running:
+            if job.releasing:  # `stop` refuses it, so nothing is named
+                return refused(CONFLICT, f"{issue} is in {stage.column!r} and its job is running "
+                                         f"the approved release — wait for it to finish; "
+                                         f"queueing the card would not reach that job.")
             if not job.answer_it:  # it waits on nobody: `stop` is what ends it
                 return refused(CONFLICT, f"{issue} is in {stage.column!r} and its job is still "
                                          f"running, waiting on nobody — end it with `stop`; "
@@ -11441,6 +11472,8 @@ class _JobOnTheCard:
     waiting_on: str = ""
     answer_it: str = ""
     cannot_tell: str = ""
+    #: it waits on nobody because it runs an approved release, which `stop` does not end
+    releasing: bool = False
 
 
 async def _job_on_the_card(project: str, issue: str) -> _JobOnTheCard:
@@ -11523,7 +11556,13 @@ async def _job_on_the_card(project: str, issue: str) -> _JobOnTheCard:
     if waiting:
         what, how = waiting
         return _JobOnTheCard(running=True, waiting_on=what, answer_it=how)
-    return _JobOnTheCard(running=True)
+    try:
+        releasing = await _a_release_runs(handle, described)
+    except Exception as exc:  # noqa: BLE001 — a job that cannot say is not said to release
+        log.info("the job on %s#%s did not say whether it releases (%s)", project, issue,
+                 str(exc)[:120])
+        releasing = False
+    return _JobOnTheCard(running=True, releasing=releasing)
 
 
 #: How each kind of card the product role opens is named in a refusal, and where the change is
