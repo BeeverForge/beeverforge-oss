@@ -296,8 +296,10 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
         sleep(REMOVE_PROGRESS_LOOK)
         try:
             there, said = _host(["docker", "inspect", "--format", "{{.Id}}", cname])
-            # a daemon too busy to answer fails too: only its "no such object" says the name is free
-            gone = there != 0 and "no such" in said.lower()
+            # a daemon that cannot answer fails too, in words like "no such file" for its socket:
+            # only its "no such object" says the name is free
+            gone = there != 0 and any(
+                free in said.lower() for free in ("no such object", "no such container"))
         except subprocess.TimeoutExpired:
             gone = False
         if gone:

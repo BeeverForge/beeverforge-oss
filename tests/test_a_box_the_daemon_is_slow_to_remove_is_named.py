@@ -276,13 +276,16 @@ def test_a_leftover_that_will_not_go_parks_the_job_with_the_sentence(git_bed, tm
 
 # ── a removal the daemon is still doing ─────────────────────────────────────────────────────────
 
+_TIMES_OUT = None
+
+
 class _Going(_Daemon):
     """The first `slow` tries of `docker rm -f` time out; the next is answered `answer`; the box is
     gone after `looks` inspections (None: never), each of which fails with `busy` where it is
-    given."""
+    given, or does not finish within its bound where that is `_TIMES_OUT`."""
 
     def __init__(self, answer: str, looks: int | None = 2, *, slow: int = 1,
-                 busy: str = "") -> None:
+                 busy: str | None = "") -> None:
         super().__init__(leftover=True, slow=slow)
         self.answer, self.looks, self.seen, self.busy = answer, looks, 0, busy
 
@@ -297,6 +300,8 @@ class _Going(_Daemon):
             gone = self.looks is not None and self.seen > self.looks
             if gone:
                 return 1, "No such object"
+            if self.busy is _TIMES_OUT:
+                raise subprocess.TimeoutExpired(args, timeout)
             return (1, self.busy) if self.busy else (0, "cid\n")
         return super().__call__(args, timeout, env)
 
@@ -316,8 +321,10 @@ def _ticking(box, waits):
 
 
 @pytest.mark.parametrize("slow", [0, 1], ids=["at-the-first-removal", "at-the-second"])
-@pytest.mark.parametrize("busy", ["", "Cannot connect to the Docker daemon"],
-                         ids=["it-is-there", "the-daemon-cannot-say"])
+@pytest.mark.parametrize("busy", [
+    "", "Cannot connect to the Docker daemon", _TIMES_OUT,
+    "dial unix /var/run/docker.sock: connect: no such file or directory",
+], ids=["it-is-there", "the-daemon-cannot-say", "the-daemon-does-not-answer", "its-socket-is-gone"])
 def test_a_removal_still_in_progress_is_waited_for_and_the_box_starts(monkeypatch, slow, busy):
     daemon = _Going(_IN_PROGRESS, looks=2, slow=slow, busy=busy)
     box, waits = _box(daemon, monkeypatch)
@@ -351,3 +358,25 @@ def test_a_container_already_gone_at_the_second_removal_lets_the_box_start(monke
     _start(box)
 
     assert daemon.ran() and daemon.seen == 0
+
+
+@pytest.mark.parametrize("looks", [2, None], ids=["it-goes", "it-stays"])
+def test_the_jobs_own_box_still_being_removed_is_waited_for_and_its_clone_goes(monkeypatch, tmp_path,
+                                                                               looks):
+    daemon = _Going(_IN_PROGRESS, looks=looks, slow=0)
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    box._container, box._host_clone = NAME, clone
+
+    if looks is None:
+        with pytest.raises(DaemonTimedOut) as left:
+            box.cleanup(workspace=None)
+        assert f"`docker rm -f {NAME}`" in str(left.value), left.value
+        assert "still on the host" in str(left.value), left.value
+        assert sum(waits) >= box_mod.REMOVE_PROGRESS_LIMIT
+    else:
+        box.cleanup(workspace=None)
+        assert daemon.seen == 3, daemon.seen
+    assert not clone.exists() and box._container is None
