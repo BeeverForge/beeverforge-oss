@@ -28,11 +28,13 @@ PUBLIC = "github.com"
 _HOSTED = (".github.com", ".ghe.com", ".localhost")
 
 
-def host() -> str:
+def host(settings=None) -> str:
     """The host of this deployment's GitHub, in lower case. A name under github.com is github.com,
-    as `gh` reads it."""
+    as `gh` reads it. Read from this process's environment, or from `settings` for a caller that
+    holds the deployment's own (`init`, from the file it is about to replace)."""
+    settings = os.environ if settings is None else settings
     for name in ("GH_HOST", "GITHUB_HOST"):
-        named = (os.environ.get(name) or "").strip().lower()
+        named = (settings.get(name) or "").strip().lower()
         if named:
             return PUBLIC if named.endswith("." + PUBLIC) else named
     return PUBLIC

@@ -51,6 +51,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from beeverforge import plugins
+from beeverforge.adapters import github_host
 from beeverforge.adapters.agent.registry import HARNESS_CREDENTIALS
 from beeverforge.former_names import FORMER_PREFIX, PREFIX
 from beeverforge.listeners import ENGINE, ENGINE_UI, LISTENERS, PANEL
@@ -211,7 +212,9 @@ QUESTIONS: tuple[Question, ...] = (
     Question("harness", "Which coding agent should write the code?",
              "the platform orchestrates it; you pay for it", _harnesses, "claude_code"),
     Question("claude-auth", "How do you pay for Claude?",
-             "`subscription` uses a token from `claude setup-token`; `api_key` bills per token",
+             "`api_key` bills per token: a key your organisation owns, where several people use "
+             "the deployment; `subscription` uses a token from `claude setup-token`, to try it "
+             "alone",
              _fixed(CLAUDE_AUTH), "subscription"),
     Question("channel", "Where should the factory talk to your team?",
              "`panel` = the web panel only (it still comments on every ticket); any other kind = "
@@ -422,6 +425,8 @@ class Probes:
     #: in it reaches `os.environ` as a literal tilde and the factory would create a directory
     #: called `~` in whatever it happened to be started from.
     home: Callable[[], str] = lambda: str(pathlib.Path.home())
+    #: The GitHub this deployment talks to, so a token is asked for on that host's own page.
+    github_host: Callable[[], str] = github_host.host
 
 
 @dataclass
@@ -451,6 +456,7 @@ _HEADER = """\
 
 
 def _github_block(a: Answers, p: Probes, out: Rendered) -> str:
+    tokens = f"{p.github_host()}/settings/tokens"
     if a.github_auth == "app":
         out.remaining.append(
             "create the GitHub App and INSTALL it (two separate pages — finishing the first "
@@ -467,9 +473,9 @@ def _github_block(a: Answers, p: Probes, out: Rendered) -> str:
             out.remaining.append(
                 "fill BEEVERFORGE_TRACKER_TOKEN — a personal account's project board cannot be "
                 "driven with the App's sign-in, so the board uses this instead: "
-                "github.com/settings/tokens → classic token, scopes `repo` and `project`, "
+                f"{tokens} → classic token, scopes `repo` and `project`, "
                 "NEVER `workflow` (docs/setup/github.md §6)")
-            return """
+            return f"""
 # ── GitHub, as an App: its own identity, its own audit trail, a token that expires ──
 # The walkthrough (both creation pages, the permission table, the traps): docs/setup/github.md
 #   APP ID ............. the "About" block at the top of the App's General settings page
@@ -487,7 +493,7 @@ BEEVERFORGE_GH_APP_KEY_CONTENT=""
 # ── The board, because this is a PERSONAL account ──
 # A user-owned project board cannot be driven with the App's sign-in (GitHub's limitation, not
 # a permission you forgot) — the App keeps the code, this classic token carries the board:
-# github.com/settings/tokens → classic, scopes `repo` + `project`, NEVER `workflow`.
+# {tokens} → classic, scopes `repo` + `project`, NEVER `workflow`.
 BEEVERFORGE_TRACKER_TOKEN=
 """
         return """
@@ -519,12 +525,12 @@ BEEVERFORGE_GH_APP_KEY_CONTENT=""
 BEEVERFORGE_BOT_TOKEN={token}
 """
     out.remaining.append(
-        "fill BEEVERFORGE_BOT_TOKEN — github.com/settings/tokens → classic token with scopes "
+        f"fill BEEVERFORGE_BOT_TOKEN — {tokens} → classic token with scopes "
         "`repo` and `project` (plus `read:org` for an organisation board), and NEVER `workflow`: "
         "its absence is what keeps the factory out of your CI/CD definitions")
-    return """
+    return f"""
 # ── GitHub, as a personal access token ──
-# github.com/settings/tokens → classic token, scopes `repo` + `project` (+ `read:org` for an
+# {tokens} → classic token, scopes `repo` + `project` (+ `read:org` for an
 # organisation board). NEVER `workflow` — its absence is the guardrail that keeps the factory out
 # of your CI/CD definitions.
 BEEVERFORGE_BOT_TOKEN=
@@ -573,7 +579,9 @@ def _harness_block(a: Answers, out: Rendered) -> str:
             out.remaining.append(
                 "fill CLAUDE_CODE_OAUTH_TOKEN — run `claude setup-token` on this machine and "
                 "paste the result. THIS IS THE ONE CREDENTIAL YOU CANNOT POSTPONE: the stack "
-                "boots without it and no ticket can run")
+                "boots without it and no ticket can run. Where several people will use the "
+                "deployment, docs/ONBOARDING.md §1 recommends an API key your organisation owns "
+                "instead: `beeverforge init --force --claude-auth api_key`")
             return """
 # ── The harness: Claude Code on a subscription ──
 # Run `claude setup-token` on this machine and paste the result. The CLI has to authenticate

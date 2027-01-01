@@ -35,6 +35,7 @@ from beeverforge.adapters.credential_store.registry import STORE_VAR
 
 #: The single-token name a `file` store reads its file by: the harness's own, never retyped here.
 TOKEN = CREDENTIALS[1]
+API_KEY = CREDENTIALS[2]
 DOCTOR = "beeverforge doctor"
 
 
@@ -83,8 +84,11 @@ def test_a_declared_file_store_is_where_the_remedy_sends_the_credential(installa
     # THE FILE'S NAME, NOT THE REPAIR'S TEXT (review of #904): the harness's repair already says
     # "put the result in CLAUDE_CODE_OAUTH_TOKEN", so `TOKEN in remedy` held whatever file the
     # store's sentence named, `BEEVERFORGE_AGENT_TOKENS` for a single token included.
-    assert f"a file named after the setting ({TOKEN}) in the directory {DIR_VAR}" in line.remedy, (
-        f"the file is not named after the setting the repair asks for: {line.remedy}")
+    # AND IT IS THE SETTING THE REPAIR SAYS FIRST: whoever follows the first advice puts that
+    # value in this file, and a value under another setting's name is loaded as that other kind.
+    assert line.remedy.index(API_KEY) < line.remedy.index(TOKEN), line.remedy
+    assert f"a file named after the setting ({API_KEY}) in the directory {DIR_VAR}" in line.remedy, (
+        f"the file is not named after the setting the repair asks for first: {line.remedy}")
     assert "once the stack is up" in line.remedy, line.remedy
 
 

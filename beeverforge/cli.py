@@ -1323,7 +1323,8 @@ def init_deployment(
         # spawned here by name, one line after asking which forge the deployment uses.
         rendered = render(answers,
                           Probes(forge_token=lambda: discover_forge_token(answers.forge),
-                                 work_dir=lambda: work_dir))
+                                 work_dir=lambda: work_dir,
+                                 github_host=lambda: _the_github_host(previous)))
     except UnknownAnswer as exc:
         typer.echo(f"✗ {exc}")
         raise typer.Exit(2) from None
@@ -1413,6 +1414,21 @@ def init_deployment(
 
 #: Where `install.sh` and the README mount the installation's directory INSIDE the CLI container.
 _CONTAINER_MOUNT = "/out"
+
+
+def _the_github_host(previous: str | None) -> str:
+    """The GitHub this deployment talks to, for the pages `init` names: what this shell exports,
+    else what the file being replaced sets. A re-run from a shell, or from the installer's
+    container, that exports neither named github.com's pages to an Enterprise deployment."""
+    import os
+
+    from beeverforge.adapters import github_host
+    from beeverforge.onboarding.deployment import row_value
+
+    names = ("GH_HOST", "GITHUB_HOST")
+    said = {n: (row_value(previous or "", n) or "").strip().strip("'\"") for n in names}
+    return github_host.host({**said, **{n: os.environ[n] for n in names
+                                        if (os.environ.get(n) or "").strip()}})
 
 
 def _shown(path: Path) -> str:

@@ -767,9 +767,10 @@ def diagnose(probes: Probes) -> Report:
         findings.append(_guarded(
             "launcher_credentials",
             lambda: Finding("launcher_credentials", *probes.launcher_credentials())))
-    if probes.repo_path:
-        findings.append(_guarded("repo_path", probes.repo_path))
-    findings.append(_guarded("manifest", lambda: _manifest(probes)))
+    repo = _guarded("repo_path", probes.repo_path) if probes.repo_path else None
+    if repo is not None:
+        findings.append(repo)
+    findings.append(_guarded("manifest", lambda: _manifest(probes, repo=repo)))
     if probes.project_options:
         options_finding = _guarded(
             "project_options", lambda: Finding("project_options", *probes.project_options()))
@@ -1529,7 +1530,8 @@ def _agent_cred(p: Probes) -> Finding:
         # THE HARNESS'S OWN REPAIR (review of #584): a pool that cannot be used is fixed in the
         # pool, not replaced by a single token
         (repair[0] if repair else
-         "set CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY")
+         "set ANTHROPIC_API_KEY (an API key your organisation owns, where several people use the "
+         "deployment) or CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`, to try it alone)")
         + where,
     )
 
@@ -1614,7 +1616,7 @@ def _manifest_name(p: Probes) -> str:
     return namespace.in_repo(checkout, namespace.MANIFEST) if checkout else namespace.MANIFEST
 
 
-def _manifest(p: Probes) -> Finding:
+def _manifest(p: Probes, *, repo: Finding | None = None) -> Finding:
     """Did the file load — and, once it has, did anybody FILL IT IN?
 
     ".sdlc/project.yaml loads" was the whole answer, and it is true of a file containing `{}`.
@@ -1645,6 +1647,15 @@ def _manifest(p: Probes) -> Finding:
                       f"repository — the file itself is right where it is; only the directory "
                       f"carries the former name")
     except FileNotFoundError as exc:
+        # A MANIFEST CANNOT BE FOUND IN A REPOSITORY THAT IS NOT THERE, and onboarding is not
+        # the remedy for that: one cause, one instruction, and `repo_path` measured it.
+        if repo is not None and not repo.ok:
+            return Finding(
+                "manifest", False,
+                f"could not check {shown}: the repository it is read from cannot be used — see "
+                f"the repo_path finding above",
+                "this is the repo_path finding above, seen from another check — fix that one and "
+                "run this again", awaiting="repo_path")
         # The message from the loader already names the command that fits THIS project's
         # registration (a checkout writes a file; a clone URL proposes a pull request), so the
         # remedy adds what it cannot know: that this is a session with the people who know the
@@ -1948,6 +1959,10 @@ def _jira_scope_create(p: Probes) -> Finding:
                           "project's name or id")
 
 
+_SAVE_AS_TEXT = ("save each file that cannot be read as UTF-8 text the worker may read, and "
+                 "commit it")
+
+
 def _guidelines(p: Probes) -> Finding:
     """Does the manifest name a guideline the job will refuse (#329, #350)?
 
@@ -1982,6 +1997,7 @@ def _guidelines(p: Probes) -> Finding:
         named = [*named, ("docs.size_rule", rule_named)]
     checkout = p.checkout() if p.checkout else None
     out = []
+    unreadable = []
     for where, path in named:
         if checkout is not None:
             # THE JOB'S RULE IN THE JOB'S TREE, NOT A SECOND COPY OF EITHER (#350): it sees what
@@ -1996,6 +2012,14 @@ def _guidelines(p: Probes) -> Finding:
                 out.append(f"{where}: {path} ({OUTSIDE}: it resolves to {target})")
             elif refused:
                 out.append(f"{where}: {path!r} ({refused})")
+            elif where != "docs.size_rule" and target.is_file():  # the rule is read below
+                # AS THE JOB DECODES IT: a file it cannot decode is left out of the prompt
+                try:
+                    target.read_text(encoding="utf-8-sig")
+                except UnicodeDecodeError:
+                    unreadable.append(f"{where}: {path} (not UTF-8 text)")
+                except OSError as exc:
+                    unreadable.append(f"{where}: {path} ({exc.strerror})")
             continue
         # THE SAME SHAPES THE JOB REFUSES (review of #346): out of the repository, or the
         # repository itself — `.`, `docs/..` and an empty entry name no file, and the job says so
@@ -2013,11 +2037,19 @@ def _guidelines(p: Probes) -> Finding:
         unread = read_size_rule(cast(Manifest, manifest), checkout).problem
         if unread:
             out.append(f"docs.size_rule: {unread}")
+    if unreadable and not out:
+        return Finding(
+            "guidelines", False,
+            f"{len(unreadable)} guideline(s) the manifest names cannot be read as text — the "
+            f"agent runs WITHOUT each: {'; '.join(unreadable)}",
+            _SAVE_AS_TEXT)
     if out:
         return Finding(
             "guidelines", False,
-            f"the manifest names {len(out)} guideline(s) no job will read, and every job refuses "
-            f"them — the agent runs WITHOUT each: {'; '.join(out)}",
+            f"the manifest names {len(out) + len(unreadable)} guideline(s) no job will read"
+            f"{'' if unreadable else ', and every job refuses them'} — the agent runs WITHOUT "
+            f"each: {'; '.join(out + unreadable)}",
+            (f"{_SAVE_AS_TEXT}. " if unreadable else "") +
             f"a guideline the manifest names is a file read from the repository the agent edits. "
             f"Put an organisation's central guidelines in the directory {ENV_VAR} names (the "
             f"operator's setting, docs/configuration.md) and drop the entry, or copy the file "
@@ -3418,26 +3450,37 @@ def repo_path_line(project, *, in_container: bool | None = None,
             f"register where the code is now: {register}. A path is one on the machine the worker "
             f"runs on, so run this check there")
     contained = in_a_pids_cgroup() if in_container is None else in_container
-    note = (f"{raw} is in this container's own layer and not on a mounted volume, so recreating "
-            f"the container deletes it and every job after that fails to clone it. Keep the "
+    note = (f"{raw} is not on a mounted volume (it is in this container's own layer, or in "
+            f"memory), so recreating the container deletes it and every job after that fails to "
+            f"clone it. Keep the "
             f"repository on a volume, or register its clone URL: {register}"
             if contained and not _on_a_mount(path, mounts) else "")
     return Finding("repo_path", True, f"the code is the git repository at {raw}", note=note)
 
 
 def _on_a_mount(path: pathlib.Path, mounts: pathlib.Path) -> bool:
-    """Whether `path` is on something mounted into this container rather than in its own layer,
-    read from the kernel's table of mounts (`mountinfo`, whose fifth field is the mount point with
-    its spaces written `\\040`). A table that cannot be read says nothing, and nothing is warned."""
+    """Whether `path` is on something mounted into this container that keeps it, rather than in its
+    own layer or in memory, read from the kernel's table of mounts (`mountinfo`, whose fifth field
+    is the mount point with its spaces written `\\040`, and whose filesystem type follows the
+    ` - `). The deepest mount that holds the path answers for it. A table that cannot be read says
+    nothing, and nothing is warned."""
     try:
         lines = mounts.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
     except OSError as exc:
         log.debug("could not read %s (%s)", mounts, exc)
         return True
-    points = (re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split()[4])
-              for line in lines if len(line.split()) > 4)
     real = pathlib.Path(os.path.realpath(path))
-    return any(point != "/" and real.is_relative_to(point) for point in points)
+    deepest, kind = "/", ""
+    for line in lines:
+        before, _, after = line.partition(" - ")
+        fields = before.split()
+        if len(fields) <= 4:
+            continue
+        point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4])
+        # of two mounts on one point, the later one is what is seen
+        if real.is_relative_to(point) and len(point) >= len(deepest):
+            deepest, kind = point, after.split(" ", 1)[0]
+    return deepest != "/" and kind not in ("tmpfs", "ramfs")
 
 
 def load_manifest_quietly(project):

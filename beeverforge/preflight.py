@@ -411,8 +411,9 @@ def _agent_credential(p: Probes) -> Finding:
     return _fail(
         "agent_credential", f"no agent credential is visible to this deployment ({detail})",
         (repair[0] if repair else
-         "run `claude setup-token` and put the result in CLAUDE_CODE_OAUTH_TOKEN in .env.compose "
-         "(or ANTHROPIC_API_KEY if you bill per token)")
+         "set ANTHROPIC_API_KEY (an API key your organisation owns, where several people use the "
+         "deployment) or CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`, to try it alone) in "
+         ".env.compose")
         + ". The stack starts without it and no ticket can run — this is the one credential that "
           "cannot be postponed", on=LOCAL)
 
@@ -626,9 +627,11 @@ def _in_the_store(store: str, harness: str, repair: str) -> str:
 
     where = ""
     if store == FILE:
-        # THE FILE IS NAMED AFTER THE SETTING THE REPAIR ASKS FOR: the harness's own names, in its
-        # order, the first one its repair says — never a copy of them here
-        named = next((n for n in credential_names(harness) if n in repair), "")
+        # THE FILE IS NAMED AFTER THE SETTING THE REPAIR ASKS FOR FIRST: of the harness's own
+        # names, never a copy of them here, the one its repair says first. Not the first in the
+        # harness's order: a repair that leads with another name then sent that value to this file
+        named = min((n for n in credential_names(harness) if n in repair), key=repair.index,
+                    default="")
         where = (f"a file named after the setting ({named}) in the directory {DIR_VAR} names, "
                  if named else f"a file named after the setting in the directory {DIR_VAR} names, ")
     # TRUE IN BOTH PLACES IT RUNS: the installer's last lines also send every install to `compose

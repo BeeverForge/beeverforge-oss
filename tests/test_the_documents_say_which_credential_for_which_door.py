@@ -84,3 +84,30 @@ def test_the_file_a_person_fills_names_the_guidance_too():
     example = (ROOT / ".env.compose.example").read_text(encoding="utf-8")
     above = example[example.index("\nCLAUDE_CODE_OAUTH_TOKEN="):example.index("\nANTHROPIC_API_KEY=")]
     assert "docs/ONBOARDING.md §1" in above
+
+
+def _what_the_commands_say() -> dict[str, str]:
+    from beeverforge.adapters.agent.claude_code import credential_in
+    from beeverforge.onboarding.deployment import QUESTIONS
+
+    [paying] = [q for q in QUESTIONS if q.flag == "claude-auth"]
+    return {"doctor and preflight": credential_in({})[2], "init's question": paying.effect}
+
+
+@pytest.mark.parametrize("who", ["doctor and preflight", "init's question"])
+def test_a_command_names_the_api_key_first_as_the_guide_recommends(who):
+    said = _what_the_commands_say()[who]
+    key = "ANTHROPIC_API_KEY" if "ANTHROPIC_API_KEY" in said else "`api_key`"
+    token = "CLAUDE_CODE_OAUTH_TOKEN" if "CLAUDE_CODE_OAUTH_TOKEN" in said else "`subscription`"
+
+    assert said.index(key) < said.index(token)
+    assert "organisation owns" in said and "several people" in said
+
+
+def test_init_says_what_a_shared_deployment_is_recommended_beside_a_subscription_token():
+    from beeverforge.onboarding.deployment import Answers, render
+
+    out = render(Answers(runtime="compose", claude_auth="subscription"))
+
+    [to_do] = [line for line in out.remaining if "CLAUDE_CODE_OAUTH_TOKEN" in line]
+    assert "several people" in to_do and "--claude-auth api_key" in to_do
