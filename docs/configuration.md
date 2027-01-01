@@ -437,6 +437,32 @@ post_merge_deploy:
 > its meaning for findings that are not criteria: those stay a comment and trigger no repair.
 > Under `review_mode: blocking`, a rejected review with actionable findings gets the loop as
 > before.
+>
+> **When a merge that waits for a person is decided again.** A merge left to a person by something
+> the platform computed itself (a named test the declared `test_inventory` does not list, for
+> example) is decided again without anybody asking, when the project's declaration (this manifest
+> or its profile) or the platform's version changes. The review that stands is kept and no model is
+> called; `setup:` and `test_inventory` run again, and if the policy now merges, the card says so.
+> Each change is tried once, and nothing is said while the merge is still held. It never lifts a
+> hold that is the project's rule for its people (`merge_policy: human`, a check by hand, a risky,
+> protected or undescribed part, a look before the merge), a review that rejects or could not be
+> read, the hold on a change a pass or a correction wrote, or a merge a person already took up at
+> its gate (a review they asked for there, for example); and it merges no commit other than the
+> one that review read. A change of the declaration is noticed within a few minutes. A remote box
+> whose image is older than the worker does not know this and reads the change with the reviewer
+> instead; its answer is not used, so keep the box image at the worker's version.
+
+> **The end of a run reads the list of tests.** Where the project has a list of its tests
+> (`test_inventory`, its own or the one its stack's preset ships) and a test is named for a criterion, the command runs at the end of every run, a resumed one included,
+> also when the tests could not be counted at the start. If it cannot be read there, no named test
+> counts as run and the merge stays with a person.
+>
+> **A re-review a person asks for reads the list of tests again.** Where the project declares
+> `test_inventory`, asking for a review at the merge gate runs `setup:` and then `test_inventory` on
+> the commit being read, so the tests named for the criteria are looked up as at the end of the run.
+> The re-review therefore takes as long as `setup:` does, on top of the reviewer. If either command
+> fails, the new verdict is still published, no named test counts as run, and the merge stays with a
+> person. A project with no list, neither its own nor one its stack's preset ships, runs neither.
 
 **`forecast_field:` — where an expected date is written.** A project whose board is GitHub
 Projects can name one of its DATE fields here, e.g. `forecast_field: "Expected finish"`. The
@@ -902,8 +928,12 @@ card's predicted paths, a running card's changed paths and the hot paths a card 
 hot or not.
 
 Two cards that both touch a serial path never run together, whatever their areas; the second waits
-behind the first through the same hold, and starts by itself once the first card's pull request is
-merged or closed. A card touches a serial path when some file falls under both the serial path and
+behind the first through the same hold, and starts by itself once the first no longer holds a place
+in a lane. Where the first card merges by itself, that is when its pull request is merged or closed.
+Where its merge is a person's, that is when it starts to wait for that person, with its pull request
+still open: a card that waits for a person holds no place and holds no card back
+([ADR-0065](adr/0065-a-card-that-waits-for-a-person-holds-no-place.md)). A card
+touches a serial path when some file falls under both the serial path and
 a path its text names, one of its areas, or a file of its pull request (the forge's own list, for a
 card that is running), whichever of the two is wider: an area `app/**` touches the serial path
 `app/composition.py`, and a card that names the folder `migrations/` touches
@@ -912,6 +942,19 @@ sizer recorded; a card whose areas were only read from its own text is judged by
 text names. The board shows the waiting card with one sentence naming the other card and the path;
 the card's record (`card_transition`, events `held_behind` and `hold_lifted`) holds the same, once
 when the wait began and once when it ended, with `behind` and `paths` in its facts.
+
+**Two cards that must merge in order.** Serial paths keep two cards from being built at the same
+time; they do not make the second wait for the first one's merge where that merge is a person's. If
+card B must start only after card A is merged, declare it on card B:
+
+```yaml
+depends_on: ["#134"]
+```
+
+`depends_on` holds a card at pickup until every card it names is delivered, whatever the number of
+lanes (see `depends_on` in the operations guide). ADR-0065 names this under "What it costs": a card
+can be built on a base that misses a change still waiting for its merge, and the remedy is to
+declare the dependency.
 
 **When it cannot be read.** A glob the manifest cannot take (absolute, with `..`, with a `[` it
 never closes, not a string) does not stop the manifest from loading, and it does not mean "no
@@ -923,8 +966,9 @@ and in the log. Nothing is parked. A manifest that cannot be read at all leaves 
 areas alone, as before.
 
 **How to turn it off.** Serial paths are part of the overlap hold: `hold_overlap: false` in the
-project's registry entry turns them off with it, and with one lane they have no effect. A manifest
-without `serial_paths:` behaves exactly as the hold did before.
+project's registry entry turns them off with it, and with one lane they have no effect: the hold
+compares a new card with the cards that hold a place in a lane, and with one lane only one card
+does. A manifest without `serial_paths:` behaves exactly as the hold did before.
 
 **What the hold did, measured from the card's record.** Every wait for a lane is a lifecycle
 record with its cause (`overlap` or `lane_full`) and the card it waited behind, plus the paths that

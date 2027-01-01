@@ -135,7 +135,12 @@ RUN set -eu; \
       echo "apt fetches from Debian's own mirror over http (set DEBIAN_MIRROR to change it)"; \
     fi
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# `apt-get upgrade` TAKES THE SECURITY UPDATES PUBLISHED WHEN THE IMAGE IS BUILT: the
+# python:3.12-slim base is only as new as its own last build, so the packages it carries (util-linux,
+# libsqlite3, libexpat, krb5…) fell behind with every release. `tests/test_the_sandbox_image_takes_
+# the_security_updates.py` fails when this step is removed.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
       git curl ca-certificates make build-essential \
     && rm -rf /var/lib/apt/lists/*
 
@@ -150,6 +155,8 @@ COPY docker/install-node.sh /tmp/install-node.sh
 RUN sh /tmp/install-node.sh /usr/local && rm /tmp/install-node.sh
 
 # Upgrade the inherited installer before it handles uv or sandbox dependencies (GHSA-qwm4-qh6w-59xr).
+# 26.3.1 also vendors the fixed certifi (a CRITICAL), urllib3 and msgpack: those copies
+# are pip's own, so installing newer ones beside it changes nothing.
 RUN python -m pip install --no-cache-dir pip==26.3.1
 
 # THE PACKAGE-MANAGER FLOOR (pilot, 2026-08-13). The rule that decides what belongs here: if
@@ -160,7 +167,7 @@ RUN python -m pip install --no-cache-dir pip==26.3.1
 # for the same reason as the CLI below. dotnet/go/maven/cargo are deliberately NOT here — for a
 # stack beyond this floor the proof's remedy says so and `box.image` is the client's answer.
 RUN pip install --no-cache-dir uv==0.13.4 \
-    && npm install -g pnpm@10.34.5 yarn@1.22.22
+    && npm install -g pnpm@10.34.11 yarn@1.22.22
 
 # The agent executor. We run `claude -p` (CLI), never the Agent SDK. PIN the version: an
 # unpinned install drifts silently between builds (a cached layer once shipped an older CLI

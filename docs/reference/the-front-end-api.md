@@ -472,6 +472,13 @@ or the card has none: then who asked cannot be told, which is not the same as no
 no request per card for them. They are the card's own text, and anybody who can write the card can
 change them: hold them no higher than you hold the card's body.
 
+**One more pass, from the card.** Where `product_board` offers it to this viewer, the card's
+`adjust` carries `limit`, the most characters `product_adjust` (and the floor's `adjust`) takes as
+`instruction`. A page's box takes that number and none of its own; a longer one is refused, with both
+sizes.
+The card's `parked`, where it is offered, carries `limit` too: the most characters
+`product_resume_parked` takes as `instruction` for the next attempt of a stopped card.
+
 **One card, without its board.** `GET /api/v1/cards/{project}/{ref}` answers the detail the board's
 drawer reads — `ref`, `readable`, `state`, `title`, `body`, `opened_by_product` and the card's
 controls (`started`, `finished`, `removes`, `open`, `words`) — and nothing of the board: no columns,
@@ -628,6 +635,22 @@ shows its `detail`:
   or by a product admin where the product lets one answer for somebody else.
 
 An older core sends neither field: keep what the page did before.
+
+**Taking back a file attached and not sent.** A file kept with
+`POST /api/product/{project}/attachments` is the person's draft until a message they send carries
+it. When the person removes it before sending, tell the server, or its bytes stay until the draft's
+time has passed: `POST /api/act/product_discard_attachment` with `{"params": {"project": …,
+"attachment": <the id the upload answered>, "room": "0" or "1", "session": <only if the upload
+had one>, "draft": "1"}}`, with the credential the upload was sent with; a browser nobody identified is told
+apart by the same visitor cookie at both doors. Send `room` always, and as the upload had it: the
+two doors do not read a missing `room` alike (the upload takes it as the project's room, the act as
+the person's own conversation), so a removal without it answers 404 for a draft kept in the room.
+200 carries `data.discarded`; 404 says the file is not the caller's, or not in that conversation;
+403 says the conversation is the project's room and the caller is not a product owner. Send
+`draft` always when the person takes a file off a message not yet sent: a file's id is its bytes'
+digest, so with no draft left (its message went, or its time passed) the same id names a file
+already sent with the same bytes. With `draft` that file is never touched and the answer is 404;
+without it the call is the discard of the sent file.
 
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent

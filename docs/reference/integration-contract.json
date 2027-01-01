@@ -1,6 +1,6 @@
 {
   "schema": "beeverforge.integration-contract/1",
-  "release": "0.4.7",
+  "release": "0.4.8.dev0",
   "actions": {
     "ack": {
       "required": [
@@ -1724,7 +1724,8 @@
       ],
       "optional": [
         "room",
-        "session"
+        "session",
+        "draft"
       ],
       "refusals": [
         "bad_parameters",
@@ -4049,6 +4050,7 @@
     "BEEVERFORGE_ISSUE",
     "BEEVERFORGE_JOBS_PER_PROJECT",
     "BEEVERFORGE_JOB_BRANCH_PREFIX",
+    "BEEVERFORGE_KEPT_REVIEW",
     "BEEVERFORGE_KNOWLEDGE_ARM",
     "BEEVERFORGE_KNOWLEDGE_CA_FILE",
     "BEEVERFORGE_KNOWLEDGE_SOURCE",

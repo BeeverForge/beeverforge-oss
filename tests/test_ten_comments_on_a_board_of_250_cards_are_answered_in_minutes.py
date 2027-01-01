@@ -31,6 +31,7 @@ from tests.test_a_persons_comment_starts_its_own_answer import (  # noqa: F401
     _live,
     _merge_gate,
     _replies,
+    answered_whole,
 )
 
 pytestmark = pytest.mark.owns_its_engine
@@ -190,3 +191,26 @@ async def test_the_merge_a_comment_authorised_waits_for_its_pass_and_is_asked_fo
     assert seen.answered == [("merge", card, ADMIN)]
     read, sent, merged = _replies(tracker, card)
     assert "When that pass ends I merge it" in sent and "I asked for the merge" in merged
+
+
+def test_a_long_comment_is_read_for_its_orders_as_whole_as_its_pass_is_sent(deployment,
+                                                                             monkeypatch):
+    """What a comment orders is read from the text its pass is sent with: an order, or the limit
+    a person puts on it, written at the end of a long comment is read too."""
+    from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
+
+    tracker = _tracker(deployment)
+    card = _card(deployment)
+    _board(deployment).set_column(issue=card, issue_url="", name="In review")
+    last = "Do not merge before the totals were checked by hand."
+    long = "Round every total to two decimal places, then show it. " * 120 + last
+    assert 2_000 < len(long) <= ADJUST_INSTRUCTION_CHARS
+    tracker.say(card, long, author=ADMIN, operator=True)
+    seen = _at_a_gate(monkeypatch, _merge_gate(), model='{"change": true, "merge": false}')
+
+    answered_whole(deployment, tracker, world=_live(deployment, tracker, seen))
+
+    [read] = seen.model
+    [(_its_card, sent, _by)] = seen.sent
+    assert last in read, "the order was read from the start of the comment only"
+    assert sent.endswith(last) and len(sent) == len(long), "the pass was not sent the whole comment"

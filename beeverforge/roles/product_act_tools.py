@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 from beeverforge.roles import door
 from beeverforge.roles.desk import Desk
 from beeverforge.roles.open_questions import (
@@ -25,7 +26,6 @@ from beeverforge.roles.open_questions import (
     Answer,
     Open,
     held_by_a_question,
-    short_enough,
 )
 from beeverforge.roles.tool import TEXT, Act, Done, Refused, arguments, said
 
@@ -128,16 +128,15 @@ def send_card_on(desk: Desk, number: str, instruction: str,
     instruction is written and it is queued; stopped, it goes back to work; tried and not right, its
     change goes back for another pass."""
     from beeverforge.product import adjust, queueing
-    from beeverforge.product.shared_files import INSTRUCTION_MAX
 
     ref, card = _card(desk, number)
     held = held_by_a_question(desk, ref)
     if held:
         raise Refused(f"{held} Nothing was written.")
     text = str(instruction or "").strip()
-    if not text or len(text) > INSTRUCTION_MAX:
+    if not text or len(text) > ADJUST_INSTRUCTION_CHARS:
         raise Refused(f"The instruction has {len(text)} characters: it needs at least one, and at "
-                      f"most {INSTRUCTION_MAX}. Nothing was written.")
+                      f"most {ADJUST_INSTRUCTION_CHARS}. Nothing was written.")
     module = desk.module(fresh=True)
     if not module.may_send_back(ref, desk.person):
         raise Refused(f"Nothing was written on {_shown(ref)}: {desk.person} has no permission to "
@@ -146,8 +145,6 @@ def send_card_on(desk: Desk, number: str, instruction: str,
     if where is None:
         raise Refused("The board could not be read just now, so nothing was written. Try again in "
                       "a moment.")
-    if text != desk.message_text():
-        short_enough(text)
     bar = [str(c).strip() for c in criteria or () if str(c).strip()]
     not_started = (queueing.BACKLOG, queueing.QUEUE, "")
     if where[ref][1] in not_started:

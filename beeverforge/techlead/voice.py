@@ -1699,6 +1699,11 @@ NARRATION: dict[str, dict[str, str]] = {
     "job.re-reviewed.merges": {
         "en": "With this reading the project's merge policy merges it.",
         "pt-BR": "Com esta leitura, a política de merge do projeto faz o merge."},
+    "job.decided-again": {
+        "en": "What the merge of {pr} was decided on has changed, so it was decided again: the "
+              "project's merge policy merges it.",
+        "pt-BR": "O que decidiu o merge de {pr} mudou, por isso foi decidido de novo: a política "
+                 "de merge do projeto faz o merge."},
     "job.re-reviewed.lead-next": {
         "en": "The Tech Lead looks at the merge next, before anybody is asked.",
         "pt-BR": "O Tech Lead olha agora para o merge, antes de alguém ser chamado."},
@@ -1810,6 +1815,10 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "⏸ pausado: o limite de uso do agente foi atingido{until}. Retoma sozinho."},
     "job.paused-rate.until": {"en": " — resumes after {retry_at}",
                               "pt-BR": " — retoma depois de {retry_at}"},
+    "job.harness-stuck": {
+        "en": "the agent seems stuck: {note}",
+        "pt-BR": "o agente parece travado: {note}",
+        "pt-PT": "o agente parece encravado: {note}"},
     "job.auth-failed": {
         "en": "⛔ on hold: the coding agent could not authenticate — fix its token.",
         "pt-BR": "⛔ em espera: o agente de código não conseguiu autenticar — corrija o token."},
@@ -2695,6 +2704,8 @@ AUTONOMY: dict[str, dict[str, str]] = {
     "ended.stopped": {"en": "a usage limit, then tried again",
                       "pt-BR": "um limite de uso, e depois tentado de novo"},
     "ended.person": {"en": "a question to a person", "pt-BR": "uma pergunta a uma pessoa"},
+    "ended.over": {"en": "the pull request, merged or closed meanwhile",
+                   "pt-BR": "o pull request, mesclado ou fechado nesse meio-tempo"},
     "ended.failed": {"en": "a step that raised", "pt-BR": "uma etapa que deu erro"},
 }
 

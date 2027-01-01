@@ -596,6 +596,27 @@ async def test_a_sealed_not_yet_continues_the_job_as_a_new_change_from_the_base(
 
 
 @pytest.mark.owns_its_engine
+async def test_a_long_request_at_the_last_gate_reaches_the_new_change_whole(env):
+    """A person's words at the last gate go as long as the doors take them: the new change of the
+    card is handed all of them."""
+    from temporalio.worker import Worker
+
+    from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
+
+    long = ("Put the export button on the right of the toolbar. " * 300)[:ADJUST_INSTRUCTION_CHARS]
+    assert len(long) == ADJUST_INSTRUCTION_CHARS > 2_000
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                      activities=_activities()):
+        h = await _start(env, _params())
+        await _at_the_gate(h, runs=1)
+        await _not_yet(h, long, ASKER)
+        await _at_the_gate(h, runs=2)
+
+    assert [(len(said), change) for said, change in _RUNS] == [(0, 0), (len(long), 1)]
+    assert _RUNS[1][0] == long, "the new change was handed a part of what the person asked"
+
+
+@pytest.mark.owns_its_engine
 async def test_every_new_change_starts_with_the_passes_the_card_already_spent(env):
     """The count of the card's passes is carried whole into each run the job continues as: the
     pass number a later pass is told and the pull request's description read it."""

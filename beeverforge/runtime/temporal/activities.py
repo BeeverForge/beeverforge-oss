@@ -894,8 +894,11 @@ class HarnessWatch:
         self.harness = harness
         self.project = project
         self.issue = issue
+        self._runner = None
         self._box = None
         self._events = None
+        #: the runner's pass these pulses were read in (`JobRunner.harness_at_work`)
+        self._pass = 0
         self._pulses: list = []
         #: when the box last produced ANY line, parseable or not. See `_still_writing`.
         self._last_line: float | None = None
@@ -910,27 +913,42 @@ class HarnessWatch:
         object that actually holds them. Called from inside the worker thread the moment the runner
         exists, because that is the earliest anything can be watched; before it, `tick()` says so
         rather than reporting a quiet agent."""
+        self._runner = runner
         self._box = getattr(runner, "sandbox", None)
         self._events = getattr(runner, "events", None)
 
     def read(self, *, now: float):
         """The reading right now, or `None` when nothing could be read — and the difference is the
         whole discipline. `None` here means *could not look*: the runner does not exist yet, the
-        box cannot read its own output, or this harness has no reader. `[]` pulses would mean *read
-        it and it was empty*, which is a different sentence and is `read_harness`'s to write."""
+        box cannot read its own output, this harness has no reader, or no agent pass is under way.
+        `[]` pulses would mean *read it and it was empty*, which is a different sentence and is
+        `read_harness`'s to write.
+
+        ONLY AN AGENT AT WORK CAN BE STUCK. One box runs `setup:`, then the harness, then
+        `validate:`, and `tail()` does not say which of them wrote; the runner knows
+        (`harness_at_work`), so nothing is concluded between passes and each pass starts from no
+        events. What the box wrote between passes is still read, and dropped: lines an agent wrote
+        after the last look at its pass would otherwise wait there and be read as the next pass's.
+        A runner that does not say is read as it streams."""
         from beeverforge.adapters.agent.stream import pulses_of
         from beeverforge.techlead.watch import read_harness
 
         if self._box is None:
             return None
+        at_work = getattr(self._runner, "harness_at_work", None)
+        between = at_work is not None and not at_work
+        if at_work and at_work != self._pass:
+            self._pass, self._pulses, self._last_line = at_work, [], None
         try:
             new = self._box.tail()
         except Exception as exc:  # noqa: BLE001 — advisory; a box that cannot answer is not a job
             activity.logger.warning("could not read the box for %s#%s (%s)",
                                     self.project, self.issue, str(exc)[:120])
             return None
-        if new is None:
-            return None  # the box says it cannot read itself — never "the agent said nothing"
+        if new is None or between:
+            # the box says it cannot read itself — never "the agent said nothing" — or what it
+            # wrote is no pass's
+            return None
         if new:
             self._last_line = now
         fresh = pulses_of(self.harness, "".join(new))
@@ -946,11 +964,9 @@ class HarnessWatch:
     def _not_the_next_command(self, reading, *, now: float):
         """Drop a silence finding while the box is demonstrably still writing.
 
-        ONE BOX RUNS THREE THINGS: `setup:`, then the harness, then `validate:` — and the port's
-        `tail()` says what was written, not which of them wrote it. So the agent's last pulse keeps
-        ageing through a twenty-minute test suite, and a reading taken then says the harness has
-        been quiet for twenty minutes. True about the harness, useless as an alarm, and a false
-        alarm is how a watcher gets turned off before the real one fires.
+        A pass also writes lines that are no event of the harness's, so its last pulse can age
+        while the box is busy. A false alarm is how a watcher gets turned off before the real one
+        fires. (`setup:` and `validate:` are `read`'s: it does not look there.)
 
         THIS IS NOT A SECOND CLASSIFIER, and the distinction matters because a second decision path
         is what this card explicitly forbids. `read_harness` still decides everything; this declines
@@ -993,7 +1009,11 @@ class HarnessWatch:
 
         verdict = classify(reading.note)
         remedy = remedy_for(verdict)
-        self._say(f"o harness parece travado: {reading.note}",
+        from beeverforge.techlead import voice
+
+        project = getattr(self._runner, "project", None)
+        self._say(voice.say(voice.NARRATION, "job.harness-stuck",
+                            str(getattr(project, "language", "") or ""), note=reading.note),
                   stalls=[s.kind for s in fresh], cause=verdict.cause,
                   remedy=remedy.action, say=remedy.say)
         return "; ".join(s.kind for s in fresh)
@@ -6469,9 +6489,10 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
     said = (inp.instruction or "").strip()
     if inp.source == THE_BASE_MOVED:    # a conflict is all this pass is for
         return _run_ci_repair(repair, run_id, ci_log=said, conflict=True)
-    # the words reach a remote box in one environment variable, so the threads take what is left
+    # the words reach a remote box in one environment variable, so the threads take what is left:
+    # past the whole, a harness cuts the middle of what the person asked for
     handed = threads.beside(said, lambda: _forge_for(ProjectRegistry().get(inp.project)),
-                            inp.pr_url, room=threads.MAX_CHARS - len(said))
+                            inp.pr_url, whole=threads.MAX_CHARS)
     return _run_ci_repair(repair, run_id, ci_log=handed.words, given=handed.given)
 
 
@@ -6560,7 +6581,8 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
             **_its_branch(project, inp.issue),
         )).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from,
                     **({"first": inp.first} if inp.first else {}),
-                    **({"asked": inp.asked} if inp.asked else {}))
+                    **({"asked": inp.asked} if inp.asked else {}),
+                    **({"kept": inp.kept, "kept_commit": inp.kept_commit} if inp.kept else {}))
 
     from beeverforge.observability.registry import journal_for
     from beeverforge.paths import events_file
@@ -6578,6 +6600,15 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
             forge_options=box_options(project, "forge", references=references),
         )
 
+    kept = ""
+    if inp.kept is not None:
+        kept = json.dumps({"review": inp.kept.model_dump(mode="json"), "commit": inp.kept_commit},
+                          separators=(",", ":"))
+        if len(kept) > DECIDED_ENV_MAX:
+            # NO BOX WITHOUT IT: handed none, it would call the reviewer
+            activity.logger.warning("BEEVERFORGE_MERGE_NOT_DECIDED_AGAIN — the review that stands "
+                                    "is more than a box is handed (%d characters)", len(kept))
+            return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, code_changed=False)
     journal = journal_for(events_file(project, inp.issue), dedup=True)
     return _remote_launch(
         project, inp.sandbox, box, variant="-review",
@@ -6587,10 +6618,109 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **_the_session_env(project),
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from),
                    **({"BEEVERFORGE_FIRST_READ": inp.first} if inp.first else {}),
-                   **({"BEEVERFORGE_ASKED_SINCE": json.dumps(inp.asked)} if inp.asked else {})},
-        # a reading that decides a corrected change runs the project's setup and gates too
-        journal=journal, timeout=LAUNCHER_TIMEOUT if inp.first else 1800, run_id=run_id,
+                   **({"BEEVERFORGE_ASKED_SINCE": json.dumps(inp.asked)} if inp.asked else {}),
+                   **({"BEEVERFORGE_KEPT_REVIEW": kept} if kept else {})},
+        # a reading that decides a corrected change runs the project's setup and gates too,
+        # and any reading of a project that declares a list of its tests runs its setup
+        journal=journal, run_id=run_id,
+        timeout=(LAUNCHER_TIMEOUT if inp.first or kept or _a_reading_runs_the_setup(project)
+                 else 1800),
     )
+
+
+def _a_reading_runs_the_setup(project) -> bool:
+    """Whether a re-review of this project prepares its checkout before it reads: it does where
+    the project has a list of its tests, its own (`test_inventory`) or the one its stack's preset
+    ships, which is read at the commit under review after the project's `setup:`. THE SAME
+    QUESTION THE RUNNER ASKS (`census.inventory_command`), so the two cannot disagree. Such a box
+    needs the time of a box that runs the setup, not a diff's half hour. A DECLARATION THAT CANNOT
+    BE READ HERE IS TAKEN AS ONE THAT HAS A LIST: the box reads its own checkout and may well find
+    one, and the longer wait cuts nothing short."""
+    try:
+        from beeverforge.loader import load_manifest  # local: the tests' patch seam
+        from beeverforge.policy.census import inventory_command
+
+        return inventory_command(load_manifest(project)) is not None
+    except Exception as exc:  # noqa: BLE001 — said, and the longer wait is taken
+        activity.logger.info("the declaration of %s could not be read before its re-review (%s)",
+                             getattr(project, "name", "?"), str(exc)[:120])
+        return True
+
+
+def _the_declaration_now(project_name: str, pr_url: str) -> str:
+    """`merge_policy.decided_with` of the project's declaration as it stands now, read from the
+    same checkout a runner reads it from, brought up to date; "" when it could not be read."""
+    from beeverforge.adapters.forge.base import repository_of_change
+    from beeverforge.factory import resolve_repo_path
+    from beeverforge.loader import load_manifest
+    from beeverforge.orchestrator.merge_policy import decided_with
+    from beeverforge.runtime.card_repo import _is_default_repo
+
+    try:
+        project = ProjectRegistry().get(project_name)
+        repo = repository_of_change(_forge_for(project), pr_url)
+        if not repo or _is_default_repo(project, repo):
+            path = resolve_repo_path(project)
+            manifest = load_manifest(project, repo_root=path)
+        else:
+            path, manifest = _worker_checkout(project, repo)[:2]
+        return decided_with(manifest, project_dir=path)
+    except Exception as exc:  # noqa: BLE001 — unread is "not said", never a change
+        activity.logger.warning("BEEVERFORGE_DECLARATION_UNREAD — what %s declares could not be "
+                                "read (%s)", project_name, str(exc)[:160])
+        return ""
+
+
+#: WHAT EACH PROJECT DECLARED WHEN IT WAS LAST READ FOR A LOOK, and when. Every waiting job looks
+#: every few minutes and a read of it may reach the forge, so it is read once in `_DECLARED_FOR`
+#: seconds for all of them and by one thread at a time; and a look waits `_DECLARED_IN` seconds for
+#: it and no longer, since the same look reads the checks a merge waits for.
+_DECLARED: dict[tuple[str, str], tuple[str, float]] = {}
+_DECLARED_FOR = 300.0
+_DECLARED_IN = 15.0
+_DECLARATIONS_BEING_READ: set[tuple[str, str]] = set()
+_DECLARED_LOCK = threading.Lock()
+
+
+async def _the_declaration_at_a_look(project_name: str, pr_url: str) -> str:
+    """`_the_declaration_now` for a look of the merge watch, which it never holds up: the last read
+    of it while that is recent, and "" (not said, so nothing is decided on it) while a read is
+    under way or takes longer than a look waits. What a look is not told, the next one is."""
+    key = (project_name, pr_url.rsplit("/", 1)[0])
+    with _DECLARED_LOCK:
+        said, at = _DECLARED.get(key, ("", 0.0))
+        if said and time.monotonic() - at < _DECLARED_FOR:
+            return said
+        if key in _DECLARATIONS_BEING_READ:
+            return ""
+        _DECLARATIONS_BEING_READ.add(key)
+
+    begun = threading.Event()
+
+    def read() -> str:
+        begun.set()
+        try:
+            now = _the_declaration_now(project_name, pr_url)
+            if now:
+                with _DECLARED_LOCK:
+                    _DECLARED[key] = (now, time.monotonic())
+            return now
+        finally:
+            with _DECLARED_LOCK:
+                _DECLARATIONS_BEING_READ.discard(key)
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(read), _DECLARED_IN)
+    except TimeoutError:
+        return ""
+    finally:
+        # A READ GIVEN UP WHILE IT STILL WAITED FOR A THREAD NEVER RUNS — the wait's end, or the
+        # look's own cancellation, takes it out of the queue — so nothing would take its mark
+        # away, and every later look of the project would be told nothing until the worker
+        # restarted. One that began takes its own mark away when it ends
+        if not begun.is_set():
+            with _DECLARED_LOCK:
+                _DECLARATIONS_BEING_READ.discard(key)
 
 
 def _manifest_of_the_change(project, pr_url: str):
@@ -6793,7 +6923,9 @@ async def say_the_re_review(inp: ReReviewSaidInput) -> bool:
 
         project = ProjectRegistry().get(inp.project)
         language = getattr(project, "language", None)
-        if inp.review is not None and (inp.left is not None or inp.sent_back):
+        if inp.decided_again:
+            text = say(NARRATION, "job.decided-again", language, pr=inp.pr_url)
+        elif inp.review is not None and (inp.left is not None or inp.sent_back):
             # A CHANGE THE FACTORY CORRECTED: who decides now, and why, in one paragraph
             text = say(NARRATION, "job.re-reviewed", language, pr=inp.pr_url,
                        review=_review_sentence(SimpleNamespace(review=inp.review)))
@@ -7006,7 +7138,11 @@ async def read_ci_checks(inp: MergeCheckInput) -> CiDecision:
             return made.model_copy(update={"head": head_sha_of(forge, inp.pr_url)})
         return made
 
-    return await asyncio.to_thread(decided)
+    made = await asyncio.to_thread(decided)
+    # ASKED OF EVERY LOOK AND NOT BY A FIELD OF THE INPUT: what a job's watch hands this stays what
+    # it always was
+    return made.model_copy(update={
+        "decided_with": await _the_declaration_at_a_look(inp.project, inp.pr_url)})
 
 
 @activity.defn
@@ -7779,6 +7915,11 @@ async def _record_outcome(inp: HoldSyncInput) -> str:
 
     await asyncio.to_thread(_the_row)     # never raises: telemetry is additive
     await asyncio.to_thread(_the_checks)  # nor this
+    if await _a_hold_after_the_delivery(inp):
+        activity.logger.info(
+            "BEEVERFORGE_WATCH_ENDED_AFTER_THE_DELIVERY %s#%s — its record says delivered, so the "
+            "watch's %s is not written in its journal", inp.project, inp.issue, inp.state)
+        return inp.state
     try:
         recorded = await asyncio.to_thread(_write)
     except Exception as exc:  # noqa: BLE001 — the job ended; the record failing must not undo it
@@ -7788,6 +7929,32 @@ async def _record_outcome(inp: HoldSyncInput) -> str:
             inp.project, inp.issue, inp.state, str(exc)[:160])
         recorded = "unrecorded"
     return recorded
+
+
+async def _a_hold_after_the_delivery(inp: HoldSyncInput) -> bool:
+    """Whether this is a deploy watch's hold of a card whose record says it is delivered already:
+    a later green run delivered it while the watch was still counting, and an `on_hold` written now
+    would stand over the delivery for good, for nothing reads a delivered card again. THE RECORD,
+    NOT THE DOOR'S REFUSAL of the park, which a board that cannot be read refuses too. A record
+    that cannot be read is not "delivered"."""
+    if inp.state != JobState.ON_HOLD.value or not activity.in_activity() \
+            or activity.info().workflow_type != "DeployWatchWorkflow":
+        return False
+
+    def _delivered() -> bool:
+        from beeverforge.contracts.refs import canonical_ref
+        from beeverforge.lifecycle import CardEvent, record
+
+        try:
+            history = record.read(record.keyed_sink(), inp.project, canonical_ref(inp.issue))
+        except Exception as exc:  # noqa: BLE001 — unread: the line is written as ever
+            activity.logger.warning("BEEVERFORGE_CARD_RECORD_UNREAD project=%s card=%s — %s",
+                                    inp.project, inp.issue, str(exc)[:160])
+            return False
+        latest = history.latest_move
+        return latest is not None and latest.event == CardEvent.DELIVERED
+
+    return await asyncio.to_thread(_delivered)
 
 
 @activity.defn
@@ -7962,9 +8129,11 @@ async def card_adjusted(inp: AdjustedInput) -> str:
         from beeverforge.product.voice import card_note
 
         project = ProjectRegistry().get(inp.project)
+        # THE CARD QUOTES A PERSON WHOLE: it is what they asked for. The factory's own stays short
+        asked = inp.instruction[:280] if inp.by == THE_TECH_LEAD else inp.instruction
         said = card_note("adjusted_unchanged" if inp.unchanged else "adjusted",
                          who=inp.by or "a person",
-                         why=inp.answer if inp.unchanged else inp.instruction[:280],
+                         why=inp.answer if inp.unchanged else asked,
                          language=getattr(project, "language", None))
         moved = transition(project, inp.issue, CardEvent.ADJUSTED, by=inp.by or "a person",
                            why=inp.instruction[:280],

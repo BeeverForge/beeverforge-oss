@@ -18,7 +18,7 @@ import time
 import pytest
 
 from beeverforge import actions
-from beeverforge.actions.base import Actor
+from beeverforge.actions.base import NOT_FOUND, Actor
 from beeverforge.memory import sealed
 from beeverforge.paths import product_state_dir
 from beeverforge.product import attachments as files
@@ -186,6 +186,35 @@ async def test_a_draft_removed_is_erased_and_takes_no_sent_file_with_it(filing, 
     out = await actions.perform("product_discard_attachment", by=BRUNO_ACTOR, project="lark",
                                 attachment=sent.id, room="1")
     assert not out.ok and "product admin" in out.message
+
+
+@pytest.mark.asyncio
+async def test_a_removal_said_to_be_of_the_unsent_file_never_reaches_a_sent_one(filing,
+                                                                               monkeypatch):
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")
+    data = b"%PDF minutes"
+    sent = files.store(KEY, conversation=ANA, name="ata.pdf", data=data)
+
+    async def remove(**said):
+        return await actions.perform("product_discard_attachment", by=ANA_ACTOR, project="lark",
+                                     attachment=sent.id, room="0", **said)
+
+    # no draft is left under that id: its message went, or its time passed
+    out = await remove(draft="1")
+    assert not out.ok and out.code == NOT_FOUND and "nothing was touched" in out.message
+    assert _listed(ANA) == [sent.id] and files.data_of(KEY, sent) == data
+
+    # the same bytes attached again: the draft goes, and the file already sent stays
+    again = _attach(ANA_ACTOR, conversation=ANA, data=data)
+    assert again.id == sent.id
+    out = await remove(draft="1")
+    assert out.ok and out.data["discarded"] == sent.id, out.message
+    assert _draft(again, ANA_ACTOR, ANA) is None
+    assert _listed(ANA) == [sent.id] and files.data_of(KEY, sent) == data
+
+    # without the word, the call is the discard of a sent file, as it was
+    out = await remove()
+    assert out.ok and _listed(ANA) == [], out.message
 
 
 def test_a_draft_never_sent_is_erased_when_the_next_one_is_kept(monkeypatch):

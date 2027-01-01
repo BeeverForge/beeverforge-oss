@@ -30,6 +30,7 @@ from temporalio.worker import Replayer, Worker
 
 from beeverforge.adapters.sandbox.base import AgentStillRunning
 from beeverforge.contracts import JobState, RunResult
+from beeverforge.orchestrator.machine import JobRunner
 from beeverforge.runtime.temporal.io import (
     CiRepairInput,
     ConflictPassInput,
@@ -212,6 +213,30 @@ def test_a_pull_request_with_no_conflict_is_left_as_it_is(opened):
 
     assert result.state is JobState.PR_OPEN and result.code_changed is False
     assert box.pushed_tips == [] and forge.asked == [] and builder.briefs == []
+
+
+@pytest.mark.parametrize(("status", "state"), [
+    ("merged", JobState.DONE), ("closed", JobState.SKIPPED)])
+def test_a_pull_request_that_ended_before_the_pass_is_no_refused_merge(
+        opened, monkeypatch, status, state):
+    """The watch is told nothing was refused and to read the pull request again (`code_changed`
+    unsaid), and nothing is written on a pull request that is over."""
+    said, ended, moves = [], [], _base_moves
+
+    def ends_once_the_base_moved(*where):
+        ended.append(status)
+        said.clear()        # what the first attempt wrote while the pull request was open
+        moves(*where)
+
+    monkeypatch.setitem(opened.__globals__, "_base_moves", ends_once_the_base_moved)
+    monkeypatch.setattr(Armed, "pr_status", lambda self, *, pr: ended[-1] if ended else "open")
+    monkeypatch.setattr(JobRunner, "_republish_review", lambda self, pr: said.append(pr))
+
+    result, box, forge, builder, _ = opened({"shared.py": THE_BASES}, resolves)
+
+    assert result.state is state, result.note
+    assert not result.merge_refused and result.code_changed is None
+    assert said == [] and box.pushed_tips == [] and forge.asked == [] and builder.briefs == []
 
 
 class Tester(Builder):
@@ -461,6 +486,20 @@ async def test_a_dirty_pull_request_merges_with_no_person(env):
     assert [(p.auto, p.attempt, p.pr_url) for p in _PASSES] == [(True, 1, people.PR)]
     assert _PASSES[0].decided_from["ticket_id"] == "12"
     assert _DESCRIBED[-1] == "read after the pass", "described as it was before the pass"
+
+
+async def test_a_pull_request_merged_before_the_pass_ends_the_job_and_asks_nobody(env):
+    """The pass ended with the pull request; the forge goes on saying `dirty` of it. The watch
+    reads it again and ends the job: no question, no second pass."""
+    gate._AUTO[0] = True
+    _SAYS.append(({"state": JobState.DONE, "code_changed": None}, "dirty"))
+    _THEN.append(lambda: gate._MERGED.append("a person"))
+    async with _worker(env):
+        h = await gate._start(env.client)
+        result = await _the_end(h)
+
+    assert result.state in (JobState.MERGED, JobState.DONE), result.note
+    assert len(_PASSES) == 1 and len(people._RUNS) == 1
 
 
 async def test_where_a_person_merges_the_watch_still_waits_for_them_after_the_pass(env):

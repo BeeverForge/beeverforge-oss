@@ -73,9 +73,11 @@ class Hold(NamedTuple):
 
 
 def is_on(project, lane: int) -> bool:
-    """Whether `project` holds a card for an overlap: when its lane is more than one — with one
-    lane no card is built beside another, so there is nothing to hold — and its `hold_overlap`
-    does not say no (unset is on)."""
+    """Whether `project` holds a card for an overlap: when its lane is more than one, and its
+    `hold_overlap` does not say no (unset is on). The hold compares a new card with the cards that
+    hold a place in a lane, and with one lane only one card does. A card may still be built there
+    while the pull request of the card before it waits for a person: that one holds no place
+    (ADR-0065), and a card that must wait for its merge says so itself (`depends_on`)."""
     return int(lane) > 1 and getattr(project, "hold_overlap", None) is not False
 
 

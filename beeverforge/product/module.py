@@ -109,6 +109,7 @@ from beeverforge.adapters.board.base import stage_column
 from beeverforge.adapters.tracker.base import CardInWork
 from beeverforge.adapters.tracker.parse import repository_named
 from beeverforge.contracts.document import INTERNAL
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 from beeverforge.contracts.refs import (
     REF_AS_WRITTEN,
     board_key,
@@ -7484,9 +7485,9 @@ class ProductModule:
         if not said:
             return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}",
                                detail=adjust_said("empty", ref=number, language=lang))
-        if len(said) > adjust.INSTRUCTION_LIMIT:
+        if len(said) > ADJUST_INSTRUCTION_CHARS:
             return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}", detail=adjust_said(
-                "too_long", ref=number, length=len(said), limit=adjust.INSTRUCTION_LIMIT,
+                "too_long", ref=number, length=len(said), limit=ADJUST_INSTRUCTION_CHARS,
                 language=lang))
         if not self.may_send_back(number, actor, vouched=vouched):
             return WriteResult(ok=False, refusal=NOT_YOURS, ref=f"#{number}",
@@ -7571,6 +7572,8 @@ class ProductModule:
         criteria = [c.text for c in parse_ticket_body(id="", title="", body=body,
                                                       repo="").acceptance_criteria]
         return {"offered": True, "left": gate.left, "passes": gate.passes,
+                # THE PAGE'S BOX TAKES WHAT THE PASS TAKES, and no number of its own
+                "limit": ADJUST_INSTRUCTION_CHARS,
                 # THE BAR IS EDITABLE ONLY WHERE `correct_card` MAY MOVE IT (`prepare_adjustment`)
                 "corrects": filed_by_the_product_role(body) in _WHAT_WAS_ASKED,
                 "criteria": criteria,
@@ -7632,6 +7635,8 @@ class ProductModule:
         body = self._card_body(number) or ""
         return {**where, "offered": True,
                 "may": parked_said("may_here", ref=number, language=lang),
+                # THE PAGE'S BOX TAKES WHAT `resume_parked` TAKES, and no number of its own
+                "limit": ADJUST_INSTRUCTION_CHARS,
                 "corrects": may_narrow(body),
                 "criteria": [c.text for c in parse_ticket_body(id="", title="", body=body,
                                                                repo="").acceptance_criteria],
@@ -7640,10 +7645,9 @@ class ProductModule:
     def _resume_refused(self, number: str, *, actor: str, said: str, bar: list[str],
                         vouched: bool) -> WriteResult | None:
         """Who may, then what was given — the cheap refusals, before the engine is asked."""
-        from beeverforge.product import adjust
         from beeverforge.product.voice import parked_said
 
-        lang, limit = getattr(self.project, "language", None), adjust.INSTRUCTION_LIMIT
+        lang, limit = getattr(self.project, "language", None), ADJUST_INSTRUCTION_CHARS
         if not self.may_resume_parked(actor, vouched=vouched):
             return WriteResult(ok=False, refusal=NOT_YOURS, ref=f"#{number}", detail=parked_said(
                 "not_yours", ref=number, language=lang, approvers=approvers_of(self.project)))

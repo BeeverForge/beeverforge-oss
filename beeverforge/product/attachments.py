@@ -178,29 +178,42 @@ def _keep_sealed(key: str, *, conversation: str, ident: str, name: str, kind: st
                  data: bytes, filed: str, folder: Path | None = None) -> None:
     """One copy in `folder` (the conversation's sealed one, unless named): bytes and description
     sealed with the conversation's key, or as they are with sealing off."""
-    from beeverforge.util.filelock import lock_beside, replace_atomically
+    from beeverforge.util.filelock import replace_atomically
 
     folder = folder or _sealed_dir(key, conversation)
     folder.mkdir(parents=True, exist_ok=True)
     meta = folder / f"{ident}.json"
-    lock = lock_beside(meta)
+    # SEALED BEFORE THE LOCK IS TAKEN: the drafts of a product share one, and what is held under
+    # it is the two writes alone, not the sealing of a large file
+    bytes_kept = sealed.seal_bytes(key, conversation, data, place=f"file/{ident}")
+    about = sealed.seal(key, conversation, json.dumps(
+        {"name": name, "type": kind, "size": len(data)}, ensure_ascii=False),
+        place=f"file-about/{ident}")
+    lock = _copy_lock(meta)
     lock.acquire(timeout=10.0)
     try:
-        _private(folder / ident,
-                 sealed.seal_bytes(key, conversation, data, place=f"file/{ident}"))
-        about = json.dumps({"name": name, "type": kind, "size": len(data)}, ensure_ascii=False)
+        _private(folder / ident, bytes_kept)
         replace_atomically(meta, json.dumps(
-            {"conversation": conversation, "filed": filed,
-             "about": sealed.seal(key, conversation, about, place=f"file-about/{ident}")},
+            {"conversation": conversation, "filed": filed, "about": about},
             ensure_ascii=False, sort_keys=True))
     finally:
         lock.release()
 
 
-def _drop_sealed(meta: Path) -> None:
+def _copy_lock(meta: Path):
+    """The lock of one kept copy: beside its description — except a draft's, which is one for all
+    of the product's drafts, so that erasing a draft leaves no file of its own behind. A lock file
+    of its own could not be removed: a caller already waiting on it would hold a file that is
+    gone while the next one locks a new file, both at once. The shared one is kept in the drafts
+    folder, so it goes when the product's drafts do."""
     from beeverforge.util.filelock import lock_beside
 
-    lock = lock_beside(meta)
+    drafts = meta.parents[2]      # drafts/<conversation>/<owner>/<id>.json
+    return lock_beside(drafts / "all" if drafts.name == "drafts" else meta)
+
+
+def _drop_sealed(meta: Path) -> None:
+    lock = _copy_lock(meta)
     lock.acquire(timeout=10.0)
     try:
         meta.with_suffix("").unlink(missing_ok=True)

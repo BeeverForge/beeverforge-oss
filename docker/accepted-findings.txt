@@ -1,0 +1,37 @@
+# HIGH findings the release scan of the sandbox image accepts, one per line:
+#
+#   <id> <package>@<installed version>  <reason>
+#
+# A fixable CRITICAL is never accepted, whatever this file says. A fixable HIGH that is not listed
+# here, with its reason, stops the release. An entry holds for that version alone, so a
+# package that moves is judged again. Remove an entry when its fix is taken.
+
+# pip vendors `pkg_resources` out of setuptools 70.3.0, its newest release (26.3.1) and its main
+# branch included, and nothing else of it. The flaw is in `setuptools.package_index`, which is not in the image.
+CVE-2025-47273 setuptools@70.3.0  pip's vendored copy is pkg_resources alone, without the flawed package_index module; no pip release vendors another
+
+# npm and pnpm bundle tar 7, and 7.5.24 is its last release: these are fixed only in tar 8, another
+# API. Measured on this image 2026-12-31: npm 11.21.3 with tar 8.0.2 in its place fails `npm pack` and
+# `npm install` with "tar.c(...).on is not a function"; the newest npm (12.2.3) still asks for
+# tar ^7.5.22. `docker/replace-bundled-tar.sh` has the rest, and says when these can go.
+CVE-2026-140118 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140119 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140229 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140230 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140231 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140234 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140235 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140236 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140238 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140239 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140240 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140241 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140244 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140245 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140246 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140247 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140248 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140249 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140250 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140251 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
+CVE-2026-140252 tar@7.5.24  fixed only in tar 8, with which npm cannot pack or install; no npm release takes it yet
