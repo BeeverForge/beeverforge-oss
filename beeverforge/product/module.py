@@ -123,6 +123,7 @@ from beeverforge.ops.impediment import PRODUCT_CANNOT_WRITE as _IMP_WRITE
 from beeverforge.ops.impediment import PRODUCT_CORPUS_UNREADABLE as _IMP_CORPUS
 from beeverforge.ops.impediment import PRODUCT_MOUNT_EMPTY as _IMP_MOUNT_EMPTY
 from beeverforge.ops.impediment import PRODUCT_NO_CODE as _IMP_NO_CODE
+from beeverforge.ops.modes import WHY_CHARS
 from beeverforge.product import card_home, card_text, known
 from beeverforge.product.authoring import (
     ALREADY_CLOSED,
@@ -156,6 +157,12 @@ from beeverforge.product.loader import ProductContext, load_product_context
 from beeverforge.product.queue import NAMED_CANDIDATES, PROPOSED_AT_ONCE, READ_WHOLE
 from beeverforge.product.requester import forge_identity_for
 from beeverforge.product.role import ProductAnswer, ProductRole
+from beeverforge.runtime.temporal.vocabulary import (
+    AT_THE_CEILING,
+    PASSES_LEFT,
+    SEAL_REFUSED,
+    UNCONFIRMED,
+)
 
 log = logging.getLogger("beeverforge.product")
 
@@ -1394,8 +1401,9 @@ def _the_gate_said(why: str, *, ref: str, detail: str) -> WriteResult:
     from beeverforge.product import accept, adjust
 
     waits = {adjust.NOT_WAITING, adjust.WORKING, adjust.DEAF, adjust.SPENT, accept.UNTRIED,
-             accept.MOVED}
-    failed = {adjust.UNREACHABLE, adjust.KEY_REFUSED, accept.UNRECORDED}
+             accept.MOVED, PASSES_LEFT, AT_THE_CEILING}
+    failed = {adjust.UNREACHABLE, adjust.KEY_REFUSED, accept.UNRECORDED, SEAL_REFUSED,
+              UNCONFIRMED}
     if why == "not_yours":
         return WriteResult(ok=False, refusal=NOT_YOURS, ref=ref, detail=detail)
     if why in waits:
@@ -7496,7 +7504,8 @@ class ProductModule:
         gate = adjust.pass_gate_of(self.project, number)
         if not gate.open:
             return _the_gate_said(gate.why, ref=f"#{number}", detail=adjust_said(
-                gate.why, ref=number, passes=gate.passes, language=lang, factory=gate.factory))
+                gate.why, ref=number, passes=gate.passes, language=lang, factory=gate.factory,
+                grantable=gate.grantable))
         landed = {"corrected": False, "residue": ""}
 
         def the_bar_and_the_pass() -> WriteResult | None:
@@ -7515,7 +7524,7 @@ class ProductModule:
             if not why:
                 return None
             detail = adjust_said(why, ref=number, passes=gate.passes, language=lang,
-                                 factory=gate.factory)
+                                 factory=gate.factory, grantable=gate.grantable)
             if landed["corrected"]:
                 detail += " " + adjust_said("corrected_anyway", ref=number, language=lang)
             return _the_gate_said(why, ref=f"#{number}", detail=detail)
@@ -7540,6 +7549,41 @@ class ProductModule:
                            corrected=bool(landed["corrected"]), passes=gate.passes,
                            merged=gate.merged, pass_number=pass_number)
 
+    def grant_pass(self, number: str, *, actor: str, reason: str) -> WriteResult:
+        """Grant ONE more pass to a card waiting at its merge gate with none left.
+
+        A PRODUCT ADMIN'S ALONE (`may_act`), never the requester's: it spends beyond the number
+        the operator declared. This asks and answers; the JOB that takes the grant records it on
+        the card (`pass_granted`: who, when and why), so one it did not take records nothing and
+        one it took is recorded whatever was heard here."""
+        from beeverforge.lifecycle import CardEvent
+        from beeverforge.lifecycle.card import would_refuse
+        from beeverforge.product import adjust
+        from beeverforge.product.voice import grant_said
+
+        number = canonical_ref(number)
+        lang = getattr(self.project, "language", None)
+        said = (reason or "").strip()
+        if not said or len(said) > WHY_CHARS:
+            why = "too_long" if said else "empty"
+            return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}", detail=grant_said(
+                why, ref=number, length=len(said), limit=WHY_CHARS, language=lang))
+        if not may_act(self.project, actor, via=self._via):
+            return WriteResult(ok=False, refusal=NOT_YOURS, ref=f"#{number}", detail=grant_said(
+                "not_yours", ref=number, language=lang, approvers=approvers_of(self.project)))
+        # ASKED BEFORE THE JOB IS: a card the door would not take this on gets no pass either,
+        # or the job would give one that its record could not keep
+        held = would_refuse(self.project, f"#{number}", CardEvent.PASS_GRANTED,
+                            tracker=self._tracker())
+        if held is not None:
+            return _the_door_said(held, ref=f"#{number}")
+        got = adjust.grant_pass(self.project, number, reason=said, by=actor)
+        if not got.ok:
+            return _the_gate_said(got.why, ref=f"#{number}", detail=grant_said(
+                got.why, ref=number, passes=got.passes, ceiling=got.ceiling, language=lang))
+        got.detail = grant_said("granted", ref=number, passes=got.passes, language=lang)
+        return got
+
     def adjust_view(self, number: str, *, actor: str, vouched: bool = False) -> dict:
         """What the card's "send back for another pass" control needs on the product view (#448):
         whether it is offered to THIS person, the card's criteria to edit, the words, and — when no
@@ -7563,7 +7607,8 @@ class ProductModule:
         if not gate.open:
             return {"offered": False, "note": adjust_said(gate.why, ref=number,
                                                           passes=gate.passes, language=lang,
-                                                          factory=gate.factory)}
+                                                          factory=gate.factory,
+                                                          grantable=gate.grantable)}
         try:
             body = getattr(self._tracker().get_ticket(f"#{number}"), "raw", "") or ""
         except Exception as exc:  # noqa: BLE001 — the control is a courtesy; the row asks again

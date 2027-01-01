@@ -92,7 +92,8 @@ def for_the_next_job(project: str, card: str) -> dict:
         return {}
     return {"takes_up": work, "change": work.change, "another_pass": work.another_pass,
             "passes_spent": work.passes_spent,
-            **({"passes_asked": work.passes_asked} if work.passes_asked is not None else {})}
+            **({"passes_asked": work.passes_asked} if work.passes_asked is not None else {}),
+            **({"passes_granted": work.passes_granted} if work.passes_granted else {})}
 
 
 def taken_up(project: str, card: str) -> None:

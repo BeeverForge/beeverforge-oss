@@ -38,7 +38,7 @@ from beeverforge.contracts.criteria import (
     READING,
     TEST,
     Proof,
-    gates_that_run,
+    gates_that_prove,
     parse,
 )
 from beeverforge.contracts.criteria import test_gates as criteria_test_gates
@@ -174,7 +174,7 @@ def the_named_test(named, criterion: int, gates: Sequence[str]) -> tuple[str, st
         return TESTS_UNREAD, ""
     by: list[str] = []
     for n in mine:
-        runs = [] if n.collected is False else gates_that_run(in_the_file(n.test)[0], gates)
+        runs = gates_that_prove(in_the_file(n.test)[0], n.collected, gates)
         if not runs:
             return NAMED_NOT_RUN, ""
         by += [g for g in runs if g not in by]

@@ -175,8 +175,14 @@ def create(product: str, *, name: str, by: str, from_private: bool = False,
 ABOUT_FIELDS = ("card", "cards", "requirement", "group", "kind", "question", "questions", "blocks",
                 "requester",
                 "asked_at", "marker", "trigger", "settled_at", "settled_by", "settled_where",
-                "answer", "text_changed_at")
+                "answer", "text_changed_at", "proposed")
 MAX_ABOUT = 600
+#: The one field of `about` that is a person's own words, kept whole up to here (the answer on a
+#: Needs Action entry; `util.cut.kept` marks a cut inside it, so the store never cuts one).
+MAX_ANSWER_ABOUT = 4000
+#: Kept whole: a plain yes writes it on the card as the person was shown it (`give_answer`). Each
+#: of its points is bounded where it is written (`contract.Missing`).
+WHOLE_ABOUT = "proposed"
 KIND_ACTION = "action"
 
 
@@ -205,8 +211,10 @@ def _about(raw: dict) -> dict:
         value = raw.get(name)
         if value in (None, ""):
             continue
-        out[name] = ([str(v)[:MAX_ABOUT] for v in value][:20] if isinstance(value, list)
-                     else str(value)[:MAX_ABOUT])
+        most = (None if name == WHOLE_ABOUT else
+                MAX_ANSWER_ABOUT if name == "answer" else MAX_ABOUT)
+        out[name] = ([str(v)[:most] for v in value][:20] if isinstance(value, list)
+                     else str(value)[:most])
     return out
 
 

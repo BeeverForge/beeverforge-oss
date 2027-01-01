@@ -31,7 +31,7 @@ import re
 from dataclasses import dataclass
 
 from beeverforge.contracts.criteria import MANUAL_VERIFY, parse
-from beeverforge.contracts.review import not_a_verdict
+from beeverforge.contracts.review import finding_place, not_a_verdict
 from beeverforge.review.plan import REPAIRABLE, checks_by_criterion, verify
 
 _FINDINGS, _WORDS = 6, 320
@@ -124,7 +124,8 @@ def by_a_pass(result, *, by_the_reviewers_word: bool = False) -> Settle | None:
                      + ". Add the test, where the project's gates run it, and name it.")
     if not lines:
         return None
-    found = [f"- [{f.severity}] {f'{f.file}: ' if f.file else ''}{_cut(f.description)}"
+    found = [f"- [{f.severity}] {f'{at}: ' if (at := finding_place(f.file, f.line)) else ''}"
+             f"{_cut(f.description)}"
              for f in review.findings if _about(f, numbers, titles)][:_FINDINGS]
     return Settle(
         instruction="\n".join([

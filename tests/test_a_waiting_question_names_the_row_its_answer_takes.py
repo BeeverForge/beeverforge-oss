@@ -107,15 +107,15 @@ def performed(monkeypatch):
 
 # ── what the read says ──────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("ask", [_plain, _notice])
-def test_a_question_that_stages_nothing_is_answered_as_ask_and_depends_on_no_card(deployment, ask):
+@pytest.mark.parametrize("ask, action", [(_plain, "ask"), (_notice, "notice_answer")])
+def test_a_question_that_stages_nothing_depends_on_no_card(deployment, ask, action):
     client, project, tokens = deployment
 
     question = _read(client, tokens["operator"], ask(project))
 
     # the notice is about card 12 and says so in its text; whether it may be answered does not
     # depend on it, so there is no card to ask about
-    assert (question["action"], question["issue"]) == ("ask", "")
+    assert (question["action"], question["issue"]) == (action, "")
 
 
 @pytest.mark.parametrize("entry, action, issue", [

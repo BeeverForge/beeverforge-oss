@@ -137,6 +137,12 @@ FOUR_EYES = "four_eyes"
 #: compare — it was opened by hand, or before the record existed.
 REQUESTER_UNKNOWN = "requester_unknown"
 
+#: A production release wants the person to sign in again: their sign-in cannot prove who they are
+#: now, and the identity provider asks by redirect. Told apart so a front end can offer it.
+SIGN_IN_AGAIN = "sign_in_again"
+#: A production release wants the person's own password, sent with the approval.
+PASSWORD_NEEDED = "password_needed"
+
 #: Every reason a refusal may carry. Closed, like `CODES`, so a typo is an error at the refusal
 #: rather than a word no program was told to expect.
 REASONS = (frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
@@ -144,7 +150,8 @@ REASONS = (frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_
                                        FORECAST_FIELD_NOT_DATE, FORECAST_CARD_MISSING,
                                        FORECAST_UNSUPPORTED,
                                        KEY_REUSED, KEY_IN_FLIGHT, KEY_STORE_FULL, KEY_AMBIGUOUS,
-                                       NOT_ADMIN, FOUR_EYES, REQUESTER_UNKNOWN})
+                                       NOT_ADMIN, FOUR_EYES, REQUESTER_UNKNOWN,
+                                       SIGN_IN_AGAIN, PASSWORD_NEEDED})
 
 
 # ── where an action lives, and where a credential may go ─────────────────────────────────────────

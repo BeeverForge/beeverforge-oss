@@ -12,8 +12,12 @@ cap is reached by calling what its timer calls, from inside the run: no test wai
 
 from __future__ import annotations
 
+import os
+import select
 import subprocess
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -331,6 +335,70 @@ def test_a_run_past_its_cap_whose_stderr_reader_has_gone_is_ended_and_the_next_o
         "test_next.py": "def test_it():\n    pass\n"})
 
     assert rc == 0 and out.splitlines()[0] == "124" and "1 passed" in out, out
+
+
+def test_a_run_past_its_cap_whose_stderr_is_a_full_pipe_nobody_reads_is_ended(session, tmp_path):
+    """stderr is a pipe filled to the brim, and the reader never reads: the sentence cannot be
+    written, and the write must not hold the run up. It exits 124 all the same, and leaves the
+    pipe waiting as it was for whoever else writes to it."""
+    rc, out = session(
+        f"python3 - <<'EOF'\n"
+        "import os, subprocess, sys\n"
+        "r, w = os.pipe()\n"
+        "os.set_blocking(w, False)\n"
+        "try:\n"
+        "    while True:\n"
+        "        os.write(w, b'x' * 4096)\n"
+        "except BlockingIOError:\n"
+        "    pass\n"
+        "os.set_blocking(w, True)\n"
+        f"done = subprocess.run({PYTEST!r} + ' test_0.py', shell=True, stderr=w, timeout=60)\n"
+        "print('it exited', done.returncode, 'and the pipe waits:', os.get_blocking(w))\n"
+        "EOF", {
+        "test_0.py": f"{TIME_IS_UP}def test_it():\n    _time_is_up()\n"})
+
+    assert "it exited 124 and the pipe waits: True" in out, out
+
+
+def test_a_reader_that_is_only_behind_still_gets_the_last_sentence(monkeypatch):
+    """The pipe is full, and its reader takes up again only once the guard waits for room: ordered
+    by that event and not by the clock. While it waits the pipe is as it was for who else writes."""
+    from beeverforge.orchestrator import session_guard
+
+    waiting, during = threading.Event(), []
+
+    class Poll:
+        def __init__(self):
+            self.real = select.poll()
+            self.register = self.real.register
+
+        def poll(self, most):
+            during.append(os.get_blocking(w))
+            waiting.set()
+            assert most == 1000, "the guard itself never waits without a limit"
+            return self.real.poll(None)  # …and here the reader's own pace ends the wait, no clock
+
+    monkeypatch.setattr(session_guard, "select", SimpleNamespace(poll=Poll, POLLOUT=select.POLLOUT))
+    r, w = os.pipe()
+    os.set_blocking(w, False)
+    try:
+        while True:
+            os.write(w, b"x" * 4096)
+    except BlockingIOError:
+        os.set_blocking(w, True)
+    read = []
+
+    def reader():
+        waiting.wait(timeout=30)
+        while b"the last sentence" not in b"".join(read[-2:]):
+            read.append(os.read(r, 65536))
+
+    behind = threading.Thread(target=reader, daemon=True)
+    behind.start()
+    session_guard._say(w, b"the last sentence")
+    behind.join(timeout=30)
+    assert not behind.is_alive() and os.get_blocking(w) and during == [True]
+    os.close(r), os.close(w)
 
 
 def test_a_run_that_is_killed_leaves_no_lock_with_a_child_it_forked(session):

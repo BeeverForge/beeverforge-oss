@@ -52,6 +52,7 @@ from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters.credential import foundry, package_feeds
+from beeverforge.adapters.sandbox import box_ca
 from beeverforge.adapters.sandbox.base import (
     DaemonTimedOut,
     OutputBuffer,
@@ -235,32 +236,103 @@ def _quietly(served: Sequence[str]) -> list[str]:
 REMOVE_RETRY_WAIT = 10.0
 
 
-def remove_the_box(cname: str, *, sleep: Callable[[float], None],
-                   at_start: bool) -> tuple[int, str]:
+#: How long `remove_the_box` waits for a removal the daemon says is "already in progress" (ten
+#: minutes), and how often it asks for the removal again until the container is gone. Seen on a
+#: busy host: the daemon needed over two minutes to remove the box of a card just built.
+REMOVE_PROGRESS_LIMIT = 600.0
+REMOVE_PROGRESS_LOOK = 10.0
+
+
+def _removal_state(out: str) -> str:
+    """What the answer of a failed `docker rm -f` says: "going" when the daemon is still removing
+    the box, "gone" when there is no such container, "" for any other error."""
+    low = (out or "").lower()
+    if "removal of container" in low and "already in progress" in low:
+        return "going"
+    if "no such container" in low:
+        return "gone"
+    return ""
+
+
+def _id_of(cname: str) -> str | None:
+    """The id of the container that holds the name `cname`; None when the daemon says there is no
+    such container, "" when it could not say."""
+    try:
+        rc, out = _host(["docker", "container", "inspect", "-f", "{{.Id}}", cname])
+    except subprocess.TimeoutExpired:
+        return ""
+    if rc == 0:
+        found = re.search(r"\b[0-9a-f]{64}\b", out)
+        return found.group() if found else ""
+    return None if _removal_state(out) == "gone" else ""
+
+
+def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool,
+                   clock: Callable[[], float] = time.monotonic) -> tuple[int, str]:
     """`docker rm -f <cname>`, tried again once after `REMOVE_RETRY_WAIT` when the daemon does not
     finish it within the bound, and refused with one sentence (`DaemonTimedOut`) when it does not
     finish the second time either.
 
-    `sleep` is the clock the wait is read from, so a test waits on none. `at_start` says which
-    removal this is: the leftover of an interrupted attempt, which keeps this job from starting,
-    or the job's own box after its run, which keeps nothing from finishing but is left on the
-    host. Either way the remedy is the same command, by name."""
+    A daemon that answers "removal ... is already in progress" is still removing the box: that is
+    not a failure, so the removal is asked for again every `REMOVE_PROGRESS_LOOK` s, which also
+    finishes one the daemon gave up on, until the box is gone, up to `REMOVE_PROGRESS_LIMIT` s, then
+    refused. "No such container" is a removal that succeeded. Those repeats name the box BY ITS ID,
+    read when the daemon first says so: the name is free once the box is gone, and a repeat by name
+    could remove the box the card was started again in. An id that could not be read then is not
+    read later for the same reason: the name is only looked at until no box holds it.
+
+    `sleep` and `clock` are the clocks the waits are read from, so a test waits on none. `at_start`
+    says which removal this is: the leftover of an interrupted attempt, which keeps this job from
+    starting, or the job's own box after its run, which keeps nothing from finishing but is left on
+    the host. Either way the remedy is the same command, by name."""
     argv = ["docker", "rm", "-f", cname]
+    then = ("so this job could not start; run `docker rm -f {name}`, then resume" if at_start
+            else "after its run, so it is still on the host; run `docker rm -f {name}` to "
+                 "remove it")
     try:
-        return _host(argv)
+        rc, out = _host(argv)
     except subprocess.TimeoutExpired:
         log.warning("the Docker daemon did not remove the box %s within %d s; trying once more in "
                     "%g s", cname, _HOST_TIMEOUT, REMOVE_RETRY_WAIT)
-    sleep(REMOVE_RETRY_WAIT)
-    try:
-        return _host(argv)
-    except subprocess.TimeoutExpired:
-        then = ("so this job could not start; run `docker rm -f {name}`, then resume" if at_start
-                else "after its run, so it is still on the host; run `docker rm -f {name}` to "
-                     "remove it")
-        raise DaemonTimedOut(
-            f"the Docker daemon did not remove the {'leftover ' * at_start}box {cname!r} within "
-            f"{_HOST_TIMEOUT} s, twice, {then.format(name=cname)}.", name=cname) from None
+        sleep(REMOVE_RETRY_WAIT)
+        try:
+            rc, out = _host(argv)
+        except subprocess.TimeoutExpired:
+            raise DaemonTimedOut(
+                f"the Docker daemon did not remove the {'leftover ' * at_start}box {cname!r} "
+                f"within {_HOST_TIMEOUT} s, twice, {then.format(name=cname)}.",
+                name=cname) from None
+    if rc == 0:
+        return rc, out
+    state = _removal_state(out)
+    if state == "gone":
+        return 0, out
+    if state != "going":
+        return rc, out
+    deadline = clock() + REMOVE_PROGRESS_LIMIT
+    box, last = _id_of(cname), ""
+    while box is not None:
+        sleep(REMOVE_PROGRESS_LOOK)
+        if box:
+            try:
+                rc, out = _host(["docker", "rm", "-f", box])
+            except subprocess.TimeoutExpired:
+                rc, out = 1, ""  # a daemon too busy to answer has not said that the box is gone
+            state = _removal_state(out)
+            if rc == 0 or state == "gone":
+                return 0, out
+            words = " ".join(_in_its_words(out).split()).rstrip(".")
+            if words and not state and words not in last:  # another refusal, said once
+                last = f"; the daemon last said: {words}"
+                log.warning("the Docker daemon did not remove the box %s%s", cname, last)
+        elif _id_of(cname) is None:
+            break
+        if clock() >= deadline:
+            raise DaemonTimedOut(
+                f"the Docker daemon did not finish removing the {'leftover ' * at_start}box "
+                f"{cname!r} within {REMOVE_PROGRESS_LIMIT:g} s, {then.format(name=cname)}{last}.",
+                name=cname)
+    return 0, out
 
 
 #: The link-local address a cloud machine's instance metadata — and the tokens of the identity its
@@ -652,6 +724,11 @@ _NO_INIT_BINARY = (" — the box is started with `--init` (#532), and this daemo
 
 
 class ContainerSandbox(SandboxAdapter):
+    #: THE IMAGE'S PYTHON IS THIS JOB'S ALONE: one container a job, so what appears in it is the
+    #: job's, and may be taken out again (`orchestrator/hand_installed.py`). A box that does not say
+    #: so is left alone. Read through `getattr`.
+    python_is_this_jobs_own = True
+
     #: WHETHER A STOP ENDS EVERY PROCESS THE JOB STARTED (#259, review of #504). The kill on the
     #: host reaches the `docker exec` client and the daemon keeps the process, so this box ends the
     #: container's own before a timed-out attempt keeps its work (#506, `_the_job_is_over`), and
@@ -709,6 +786,10 @@ class ContainerSandbox(SandboxAdapter):
         #: What `setup:` alone is handed (registry `box.setup_identity_env`, #570): the variable
         #: and who mints the token. `setup_credential.lent` is the one door that asks for it.
         setup_credential: SetupCredential | None = None,
+        #: The deployment's extra root certificates, as a path on the worker (`box_ca`): mounted
+        #: read-only and named to every command. Read from the environment by the composition
+        #: root, like `toolbox`, never from a project.
+        ca_file: str | None = None,
     ) -> None:
         bad = [v for v in extra_env if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v or "")]
         if bad:
@@ -745,6 +826,9 @@ class ContainerSandbox(SandboxAdapter):
         self.hands_feeds = False
         self._image_environment: dict[str, str] | None = None
         self.setup_credential, self.handed = setup_credential, None
+        self.ca_file = (ca_file or "").strip()
+        #: What the running box was told to trust; None while there is none, or no `ca_file`.
+        self.trust: box_ca.Trust | None = None
         # concurrency = 1 for now, so a single-job handle on the instance is fine.
         self._container: str | None = None
         self._host_clone: Path | None = None
@@ -761,6 +845,8 @@ class ContainerSandbox(SandboxAdapter):
         #: The clock the wait before a `docker rm -f` retry is read from (`remove_the_box`), so a
         #: test hands the box its own and waits on none.
         self.sleep: Callable[[float], None] = time.sleep
+        #: The clock the limit on a removal still in progress is read from (`remove_the_box`).
+        self.clock: Callable[[], float] = time.monotonic
         #: The clone `_start` made for a box that is not up yet, which `prepare` removes when the
         #: start times out: `_start` records the handle only once the box is up.
         self._starting: Path | None = None
@@ -987,6 +1073,10 @@ class ContainerSandbox(SandboxAdapter):
         is testable without a docker daemon."""
         safe = branch.replace("/", "-")
         self._repo_path = repo_path
+        self.trust = None
+        # BEFORE ANYTHING IS MADE, and at every start: the file can change under a running worker
+        if self.ca_file and (why := box_ca.problem(self.ca_file)):
+            raise box_ca.BoxCaRefused(why)
         self._pull_if_absent()
         # WHERE the clone lives decides whether the box can see it at all. `docker run -v <path>`
         # is resolved by the DAEMON, and under docker-out-of-docker the worker is itself a
@@ -1085,6 +1175,8 @@ class ContainerSandbox(SandboxAdapter):
             run_cmd += ["-v", f"{self.lent}:{PRODUCT_MOUNT}:ro"]
         if self.cache_volume:
             run_cmd += ["-v", f"{self.cache_volume}:/cache"]
+        if self.ca_file:
+            run_cmd += box_ca.mount_args(self.ca_file)
         passing = self._passthrough()
         for var in passing:
             run_cmd += ["-e", var]  # value inherited from the daemon client env
@@ -1120,6 +1212,14 @@ class ContainerSandbox(SandboxAdapter):
             _host(["docker", "rm", "-f", cname])
             shutil.rmtree(host_clone, ignore_errors=True)
             raise RuntimeError(refusal)
+        if self.ca_file:
+            rc, out = _host(["docker", "exec", cname, *box_ca.script_args(passing)])
+            try:
+                self.trust = box_ca.read(rc, out, box=cname)
+            except box_ca.BoxCaRefused:
+                _host(["docker", "rm", "-f", cname])
+                shutil.rmtree(host_clone, ignore_errors=True)
+                raise
 
         self._container, self._host_clone = cname, host_clone
         # A NEW container is a new HOME: the image may differ from the last job's (ADR-0037 D4
@@ -1152,7 +1252,8 @@ class ContainerSandbox(SandboxAdapter):
             return False
         logs.announce(log, f"BEEVERFORGE: removing the leftover box {cname!r} from an "
                            f"interrupted attempt: {why}", logging.WARNING)
-        rm_rc, rm_out = remove_the_box(cname, sleep=self.sleep, at_start=at_start)
+        rm_rc, rm_out = remove_the_box(cname, sleep=self.sleep, at_start=at_start,
+                                       clock=self.clock)
         if rm_rc != 0:
             # WHY goes to the trail instead of letting a later collision masquerade as new
             logs.announce(log, f"BEEVERFORGE: could not remove the leftover box {cname!r} "
@@ -1341,6 +1442,9 @@ class ContainerSandbox(SandboxAdapter):
         # burn n identical attempts on one dead credential (audit CRITICAL). Also covers a
         # pool-only deploy where no auth var existed yet at prepare() time.
         env_flags: list[str] = []
+        # THE EXTRA ROOTS FIRST, so a name `box.env` passes below wins: docker takes the last
+        for name, path in (self.trust.bundles if self.trust else {}).items():
+            env_flags += ["-e", f"{name}={path}"]
         fed = package_feeds.for_a_command(self, workspace)
         passing = {**fed, **self._passthrough()}  # a value the operator supplied is theirs
         for var in passing:
@@ -1444,9 +1548,12 @@ class ContainerSandbox(SandboxAdapter):
 
     def diff_paths(self, *, workspace: Workspace) -> list[str] | None:
         # committed changes on the branch vs base (orchestrator commits after execute)
+        since = workspace.diff_base_now(lambda commit: self.run(
+            workspace=workspace, timeout=60,
+            command=f"git merge-base --is-ancestor {shlex.quote(commit)} HEAD")[0] == 0)
         rc, out = self.run(
             workspace=workspace,
-            command=f"git diff --name-only {workspace.diff_base}..HEAD",
+            command=f"git diff --name-only {since}..HEAD",
             timeout=60,
         )
         if rc != 0:
@@ -1454,7 +1561,7 @@ class ContainerSandbox(SandboxAdapter):
             # `docker exec` may not have run at all, and a container that never answered is the
             # least safe thing to report as a change that touched no files.
             log.warning("could not read the diff of %s against %s (exit %s): %s",
-                        workspace.branch, workspace.diff_base, rc, out.strip()[:200])
+                        workspace.branch, since, rc, out.strip()[:200])
             return None
         return [line for line in out.splitlines() if line.strip()]
 
@@ -1652,13 +1759,15 @@ class ContainerSandbox(SandboxAdapter):
 
     def cleanup(self, *, workspace: Workspace) -> None:
         """Remove the box and its clone. RAISES `DaemonTimedOut` when the daemon did not remove the
-        container, twice (#608), and only after the clone and the handles are gone too: the
-        caller reports the box left on the host, and nothing else of this job is kept for it."""
+        container, twice (#608), or still says the removal is in progress after
+        `REMOVE_PROGRESS_LIMIT` s of waiting here, and only after the clone and the handles are
+        gone too: the caller reports the box left on the host, and nothing else of this job is kept
+        for it."""
         name, self._container = self._container, None
         self.lent = ""  # the lender gives its directory back; this box mounts it no more
         try:
             if name:
-                remove_the_box(name, sleep=self.sleep, at_start=False)
+                remove_the_box(name, sleep=self.sleep, at_start=False, clock=self.clock)
         finally:
             if self._host_clone and self._host_clone.exists():
                 shutil.rmtree(self._host_clone, ignore_errors=True)

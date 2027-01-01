@@ -56,6 +56,15 @@ class AcceptanceCheck(BaseModel):
         return v if v in ("pass", "decision") else None
 
 
+def finding_place(file: str | None, line: int | None) -> str:
+    """Where a finding points, as far as the review knew: `file:line`, the file alone when it
+    named no line, nothing when it named no file. THE ONE WRITER OF IT, so no surface prints a
+    line nobody gave as `None`, or drops one somebody did."""
+    if not file:
+        return ""
+    return f"{file}:{line}" if line else file
+
+
 class Finding(BaseModel):
     severity: Literal["low", "medium", "high", "critical"]
     description: str
@@ -166,6 +175,9 @@ class ReviewResult(BaseModel):
     num_turns: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    #: the input the prompt cache served and wrote; None where the reviewer does not say
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
     model: str | None = None
     harness: str | None = None
 

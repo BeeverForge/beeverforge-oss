@@ -1901,14 +1901,14 @@ class WorktreeSandbox(SandboxAdapter):
         return target.is_dir()
 
     def diff_paths(self, *, workspace: Workspace) -> list[str] | None:
-        rc, out = _run(
-            ["git", "diff", "--name-only", f"{workspace.diff_base}..HEAD"], cwd=workspace.path
-        )
+        since = workspace.diff_base_now(lambda commit: _run(
+            ["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=workspace.path)[0] == 0)
+        rc, out = _run(["git", "diff", "--name-only", f"{since}..HEAD"], cwd=workspace.path)
         if rc != 0:
             # NONE, NOT `[]` (#251): a missing base ref, a pruned object, a timeout — see the
             # port. An empty list here says the change touched nothing, which three gates read.
             log.warning("could not read the diff of %s against %s (exit %s): %s",
-                        workspace.branch, workspace.diff_base, rc, out.strip()[:200])
+                        workspace.branch, since, rc, out.strip()[:200])
             return None
         return [ln for ln in out.splitlines() if ln.strip()]
 

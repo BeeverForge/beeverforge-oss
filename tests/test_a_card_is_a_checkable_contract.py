@@ -332,7 +332,7 @@ def test_a_test_the_card_adds_needs_a_place_and_its_folder_is_the_cards_work(con
     write; a test named by its path alone must be there."""
     project = a_project(tmp_path)
     new_module = written("Every rule is mapped.", needs=[[]],
-                         proves=["new test: src/mapping/wizard/steps.test.ts"], pin=context.pin)
+                         proves=["new test: src/mapping/wizard/test_steps.py"], pin=context.pin)
     found = contract.validate(new_module, reach_of(project, new_module, code))
     assert found.missing == () and found.complete, "born ready: the folder is the card's work"
 

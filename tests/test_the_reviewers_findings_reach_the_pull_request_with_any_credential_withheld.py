@@ -239,7 +239,7 @@ def test_a_credential_in_a_findings_file_is_withheld_from_the_body_and_the_annou
     assert f"cfg/{WITHHELD_CREDENTIAL}.env:3" in section, (
         f"the finding's location does not say a credential was withheld: {section}")
     assert FILE_TOKEN not in said, f"the credential reached the ticket as written: {said}"
-    assert f"[cfg/{WITHHELD_CREDENTIAL}.env]" in said, (
+    assert f"[cfg/{WITHHELD_CREDENTIAL}.env:3]" in said, (
         f"the announcement does not say the file's credential was withheld: {said}")
     assert SENTINEL_FILE in said, f"the finding did not reach the announcement: {said}"
 

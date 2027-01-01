@@ -45,12 +45,16 @@ import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+from beeverforge.util.cut import kept
+
 log = logging.getLogger("beeverforge.product.techlead_asks")
 
 #: What a list of requests carries, and how much of what the person said and the Tech Lead answered
 #: is kept of each — the ledger is read through a window, and a request is a line, not an essay.
 MAX_LISTED = 30
-MAX_TEXT = 400
+MAX_TEXT = 4000
+#: How much of the Tech Lead's answer is said in its own words (`_answer`).
+MAX_SAID = 1200
 #: How long an open request still counts as an ask in flight. A process that died between the
 #: opening and the closing must not leave a card "being asked about" for ever.
 IN_FLIGHT_MINUTES = 10
@@ -121,7 +125,7 @@ def open_request(world, *, kind: str, card: str, by: str, text: str) -> str:
     ts = world.now()
     ident = hashlib.sha1(f"{ts}|{kind}|{card}|{by}".encode()).hexdigest()[:10]
     row = open_loop(TL_REQUEST, _cut(_bare(card), 40), owner="techlead", about=ident, ts=ts,
-                    context={"kind": kind, "by": _cut(by, 120), "text": _cut(text)})
+                    context={"kind": kind, "by": _cut(by, 120), "text": kept(text, MAX_TEXT)})
     try:
         world.write_ledger([row])
     except Exception as exc:  # noqa: BLE001 — see the docstring
@@ -143,7 +147,7 @@ def close_request(world, ident: str, answer: dict, *, card: str) -> None:
             log.warning("BEEVERFORGE_TL_REQUEST_UNRECORDED card=%s request=%s — the request's "
                         "opening is not in the ledger, so its answer is not kept", card, ident)
             return
-        context = {**opened.context, "said": _cut(answer.get("said")),
+        context = {**opened.context, "said": kept(answer.get("said"), MAX_TEXT),
                    "ok": "yes" if answer.get("ok") else "no", "at": world.now()}
         closing = close_by_observation(
             [replace(opened, context=context)],
@@ -193,7 +197,7 @@ def requests(rows, *, limit: int = MAX_LISTED) -> list[dict]:
 # ── asking to queue ────────────────────────────────────────────────────────────────────────────
 
 def _answer(ok: bool, outcome: str, said: str, **more) -> dict:
-    return {"ok": ok, "outcome": outcome, "said": _cut(said, 1200), "position": None,
+    return {"ok": ok, "outcome": outcome, "said": kept(said, MAX_SAID), "position": None,
             "waits_for": [], "thread": "", **more}
 
 

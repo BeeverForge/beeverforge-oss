@@ -85,6 +85,7 @@ from beeverforge.contracts.handover import (
     look,
     looked,
     may_be_a_test,
+    the_cards_tests,
     without_proven_by,
 )
 from beeverforge.contracts.item_space import (
@@ -94,7 +95,7 @@ from beeverforge.contracts.item_space import (
 )
 from beeverforge.contracts.refinement import RefinementFinding, parse_missing_material
 from beeverforge.contracts.refs import canonical_ref
-from beeverforge.contracts.review import not_a_verdict, unread_words
+from beeverforge.contracts.review import finding_place, not_a_verdict, unread_words
 from beeverforge.contracts.review_threads import GivenThread
 from beeverforge.contracts.review_threads import answers as thread_answers
 from beeverforge.contracts.run import (
@@ -145,6 +146,7 @@ from beeverforge.orchestrator import (
     dotnet_tests,
     gate_evidence,
     gate_on_base,
+    hand_installed,
     integration,
     merge_conflict,
     read_again,
@@ -393,7 +395,8 @@ def _gates_brief(validations: list[ValidationResult],
     if compared is not None and compared.only:
         # A CHECK THAT NAMES NO TEST, red on the base too: only what it says of the card is handed
         mine = dict(compared.only)
-        validations = [v.model_copy(update={"output_tail": mine[k]})
+        validations = [v.model_copy(update={
+                           "output_tail": hand_installed.kept_on(mine[k], v.output_tail)})
                        if (k := base_red.gate_key(v.name, v.command)) in mine else v
                        for v in validations]
     words = _failure_log(validations)
@@ -503,6 +506,10 @@ def _never_ran(validations: list[ValidationResult]) -> list[ValidationResult]:
     return [v for v in validations if v.unrunnable and not v.advisory]
 
 
+#: The red run of a `setup:` that had to run again before the gates and did not finish.
+_SETUP_AGAIN = "setup (run again)"
+
+
 def _out_of_time(validations: list[ValidationResult]) -> list[ValidationResult]:
     """The blocking gates stopped at their time, when nothing else is red; [] otherwise.
 
@@ -540,6 +547,10 @@ def _never_ran_reason(validations: list[ValidationResult], *, repaired: bool = F
     blocked = _never_ran(validations)
     if not blocked:
         return ""
+    if [v.name for v in blocked] == [_SETUP_AGAIN]:
+        return (f"nothing was proven about this diff: the gates did not run, because what was "
+                f"installed by hand had to be taken out and `setup:` run again, and that did not "
+                f"finish: {blocked[0].unrunnable}")
     named = "; ".join(f"`{v.name}` ({v.unrunnable})" for v in blocked[:3])
     more = f" and {len(blocked) - 3} more" if len(blocked) > 3 else ""
     tried = ("The repair pass made from what the gate printed did not change that — the command "
@@ -1374,7 +1385,8 @@ def _review_lines(review: ReviewResult) -> list[str]:
                        f"approval: check the change yourself before merging.")
             out += [f"> - {p}" for p in head["points"] if p.startswith("wire `")]
         for f in r.findings:
-            loc = f" ({f.file}:{f.line})" if f.file else ""
+            place = finding_place(f.file, f.line)
+            loc = f" ({place})" if place else ""
             words = _as_text(_without_reviewer_mentions(f.description))
             out.append(f"- **{f.severity}**{loc}: {words}")
             if f.severity_assumed:
@@ -2302,6 +2314,19 @@ def workflow_paths_named(ticket: Ticket) -> list[str]:
 FINDING_LIMIT = 600
 
 
+def _cut_to_a_finding(said: str) -> str:
+    """`said` cut at a word to `FINDING_LIMIT`, with a mark that it was cut."""
+    if len(said) <= FINDING_LIMIT:
+        return said
+    return said[:FINDING_LIMIT].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
+def _no_further_repair(words: str) -> str:
+    """What a hold says when red gates were given no repair after one that changed nothing."""
+    return ("The last repair changed nothing on the branch and the gates, run again, still fail, "
+            f"so no further repair was made. {words}")
+
+
 def _changed_nothing(ticket: Ticket, branch: str, finding: RefinementFinding | None = None,
                      account: str = "") -> str:
     """The finding of a pass that changed nothing, in one of two voices that never both speak.
@@ -2327,9 +2352,7 @@ def _changed_nothing(ticket: Ticket, branch: str, finding: RefinementFinding | N
         return (f"the agent finished its pass and changed nothing on `{branch}`, so “{title}” has "
                 f"no change delivered: {finding.text}")
     kind = deliverable_of(ticket)
-    said = " ".join(_without_credentials(account or "").split())
-    if len(said) > FINDING_LIMIT:
-        said = said[:FINDING_LIMIT].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    said = _cut_to_a_finding(" ".join(_without_credentials(account or "").split()))
     left = (f" Its last words: “{said}”" if said else
             " It left no account of what it looked at or what it would need.")
     if kind != "code":
@@ -2574,7 +2597,8 @@ def _review_repair_brief(review: ReviewResult) -> _Brief:
     if not shown and not _failed_criteria(review):
         shown = list(review.findings)
     for f in shown:
-        loc = f" ({f.file}:{f.line})" if f.file else (f" ({f.file})" if f.file else "")
+        place = finding_place(f.file, f.line)
+        loc = f" ({place})" if place else ""
         found.append(f"- [{f.severity}]{loc} {f.description}")
     return _Brief(
         instruction=("The independent code review REJECTED this change. Its findings are handed "
@@ -4093,6 +4117,11 @@ class JobRunner:
             # rehearsal's investigation, handed to the builder as its `## Plan` — the card's own
             # verdict, for the text it reads now. A planner stage below still writes its own.
             ctx.plan = self._rehearsed_plan(ticket)
+            # WHAT THE LIST AT THE BASE ALREADY ANSWERS OF THE END, before any pass is paid for
+            if names_tests and not from_the_branch:
+                stopped = self._no_end_would_count(ticket, owner, ws, branch)
+                if stopped is not None:
+                    return stopped
             # what the card delivers and how each criterion is proved, for the merge (K8)
             self._document = ctx.document
             self._criteria = list(ticket.acceptance_criteria)
@@ -4432,6 +4461,8 @@ class JobRunner:
 
             # Bounded repair loop (D-12): let the agent fix failing validations.
             attempts = 0
+            idle = ""       # what the hold says of a repair that changed nothing
+            unchanged = None  # the last repair, when it left the tree as it found it
             # A GATE THAT FAILS ONLY ON TESTS THAT READ WHAT `_commit` DROPPED is not a diff to
             # repair (#1122): no edit of the code makes a test read a workflow the bot may not
             # push. Asked after every gate run, so the loop below never spends a repair on it.
@@ -4451,8 +4482,14 @@ class JobRunner:
                 and not self._over_effort()
                 and not self._a_secret_is_on_the_forge(ws, validations)
             ):
+                # NO TREE IS REPAIRED TWICE. Asked here, where everything else would have bought
+                # another repair of it.
+                if unchanged is not None:
+                    idle = _no_further_repair(self._last_words_of(unchanged))
+                    break
                 attempts += 1
                 self._set_state(ticket, JobState.REPAIRING)
+                before = self._head(ws)
                 rep = self._repair(ws, self._build_context(ticket, ws),
                                    _gates_brief(validations, compared))
                 for action in rep.actions:
@@ -4480,8 +4517,12 @@ class JobRunner:
                 self._commit(ws, ticket)
                 passes.append(PassAccount(kind=f"gate repair {attempts}", words=_pass_words(rep),
                                           head=self._head(ws)))
+                unchanged = rep if self._repaired_nothing(ws, before, rep, total_cost) else None
                 touched, validations, needs_workflow, compared = self._gates_on_a_repair(
                     ticket, ws, base, compared)
+            # THE LAST ALLOWED REPAIR ends the loop before it can be said there
+            if unchanged is not None and self._none_left_after(attempts, validations):
+                idle = _no_further_repair(self._last_words_of(unchanged))
 
             if needs_workflow:
                 return self._hand_over_the_workflow_change(
@@ -4538,6 +4579,8 @@ class JobRunner:
                          "exit_code": v.exit_code,
                          "output_tail": _withheld(v.output_tail, secrets)}
                         for v in red])
+                    if idle:
+                        reason += "\n\n" + idle
                     reason += "\n\n" + _failing_gates_said(validations, secrets)
                     reason += self._not_compared_said(base)
                     if compared and compared.base_red:
@@ -5505,26 +5548,10 @@ class JobRunner:
         return res
 
     def _the_cards_tests(self) -> dict[int, str]:
-        """For each criterion (from 1) whose proof is `test`, the test the card itself names in it
-        (`new test: <path>`, with `::name` or `#name` after it for one test of the file), spelled
-        as a named test is looked for — "" where it names no test file."""
-        from beeverforge.contracts.criteria import TEST, fixed_at_the_start, is_a_test_path
-
+        """The test the card itself names for each criterion proven by a test
+        (`handover.the_cards_tests`), for the criteria a result keeps."""
         card = getattr(self, "_proof_card", None)
-        out: dict[int, str] = {}
-        for n, d in enumerate(fixed_at_the_start(card) if card is not None else (), start=1):
-            if n > CRITERIA_KEPT or d is None or d.proof is None or d.proof.kind != TEST:
-                continue
-            what = d.proof.what.strip()
-            # `file#test` IS ONE TEST OF THE FILE only where what precedes the mark is a file's
-            # whole name, extension and all: a `#` in a folder's name or in the file's own
-            # (`test_c#.py`) is part of the path
-            file, _, name = what.rpartition("#")
-            if ("::" not in what and name and "/" not in name and not name.startswith(".")
-                    and "." in file.rpartition("/")[2].strip(".")):
-                what = f"{file}::{name}"
-            out[n] = what if is_a_test_path(in_the_file(what)[0]) else ""
-        return out
+        return {n: t for n, t in the_cards_tests(card).items() if n <= CRITERIA_KEPT}
 
     def _tests_to_look_for(self) -> list[NamedTest]:
         """The tests named for this card's criteria, one row each: the builder's hand-over, or the
@@ -6326,6 +6353,7 @@ class JobRunner:
         self._account_for_gates_that_could_not_run(validations)
         spent, attempts = rep.cost_usd or 0.0, 0
         fixes: list[PassAccount] = []
+        idle, unchanged = "", None
         # A FAILURE THE BASE HAS TOO IS NOT THE PASS'S (#1143), asked after every gate run as the
         # first pass asks it
         compared = self._compare_with_base(ticket, ws, base, validations, False)
@@ -6338,8 +6366,12 @@ class JobRunner:
             and not self._over_effort()
             and not self._a_secret_is_on_the_forge(ws, validations)
         ):
+            if unchanged is not None:       # as in `run`: no tree is repaired twice
+                idle = _no_further_repair(self._last_words_of(unchanged))
+                break
             attempts += 1
             self._set_state(ticket, JobState.REPAIRING)
+            before = self._head(ws)
             fix = self._repair(ws, self._build_context(ticket, ws),
                                _gates_brief(validations, compared))
             for action in fix.actions:
@@ -6357,8 +6389,11 @@ class JobRunner:
             self._commit(ws, ticket)
             fixes.append(PassAccount(kind=f"adjust gate repair {attempts}",
                                      words=_pass_words(fix), head=self._head(ws)))
+            unchanged = fix if self._repaired_nothing(ws, before, fix, spent) else None
             _, validations, _, compared = self._gates_on_a_repair(
                 ticket, ws, base, compared, dropped=False)
+        if unchanged is not None and self._none_left_after(attempts, validations):   # as in `run`
+            idle = _no_further_repair(self._last_words_of(unchanged))
         if _all_passed(validations):
             return validations, None, fixes, ()
         if compared and compared.settled:
@@ -6376,6 +6411,7 @@ class JobRunner:
             ticket, owner,
             f"{reason}. Nothing was pushed: the pull request and its preview are as they were"
             + self._not_compared_said(base)
+            + (f"\n\n{idle}" if idle else "")
             # WHICH TESTS, under the sentence and never in it (#1250)
             + "".join(f"\n\n{said}" for said in [
                 _failing_gates_said(validations, self._in_the_gates_reach())] if said),
@@ -6780,6 +6816,61 @@ class JobRunner:
     # -- journal helpers --
 
     def _run_setup(self, ticket: Ticket, ws: Workspace, *, at_base: bool = False) -> None:
+        """`_set_up`, with what the environment holds read when it ends, and what was installed by
+        hand since the last one taken out before it starts (`hand_installed`): run again in an
+        environment that kept it, `setup:` would leave it there and it would pass for its own."""
+        clean = clean_environment.asked(self.manifest)
+        if not (clean or (self.manifest.setup and hand_installed.own_python(self.sandbox))):
+            self._set_up(ticket, ws, at_base=at_base)
+            return
+        record = getattr(self, "_held", None)
+        if record is not None and record.path != str(ws.path):
+            record = None
+        now = None if record is None else hand_installed.read(self.sandbox, ws)
+        taken: dict[str, str] = {}
+        if record is not None and now is not None:
+            taken = {k: now[k].name
+                     for k in hand_installed.differences(record.holds, now) if k in now}
+        ran = False
+        try:
+            # a clean environment is made again whole (`_set_up`), so nothing is removed from it
+            if record is not None and not clean:
+                if now is None:
+                    raise SetupFailed("what the environment holds could not be read again, so "
+                                      "what was installed by hand cannot be taken out",
+                                      command="python3", agent_may_follow=False)
+                if stuck := hand_installed.take_out(self.sandbox, ws, record.holds, now):
+                    raise SetupFailed(
+                        "packages installed by hand could not be removed from the environment: "
+                        + hand_installed.named(stuck), command="pip uninstall",
+                        agent_may_follow=False)
+            ran = True
+            self._set_up(ticket, ws, at_base=at_base)
+        except SetupFailed:
+            if record is not None:
+                record.stale = True
+                record.removed.update(taken)
+                # what it installed before it failed is its own, not a hand's at the next run
+                if ran and (left := hand_installed.read(self.sandbox, ws)) is not None:
+                    record.holds = left
+                    record.removed = hand_installed.still_out(record.removed, left)
+            elif (left := hand_installed.read(self.sandbox, ws)) is not None:
+                # what it left behind before the builder's turn: the mend's hand is told from it
+                self._held = hand_installed.Record(path=str(ws.path), holds=left, stale=True)
+            raise
+        after = hand_installed.read(self.sandbox, ws)
+        self._held = None
+        if after is not None:
+            removed = hand_installed.still_out(
+                {**(record.removed if record else {}), **taken}, after)
+            self._held = hand_installed.Record(
+                path=str(ws.path), holds=after, removed=removed,
+                head=self._head(ws) if removed else "")
+        if taken:
+            self._emit(ticket, "note", "installed by hand since `setup:` last ran, so taken out "
+                       "before `setup:` ran again: " + hand_installed.named(list(taken.values())))
+
+    def _set_up(self, ticket: Ticket, ws: Workspace, *, at_base: bool = False) -> None:
         """Run the manifest's `setup:` commands, stopping at the first failure.
 
         STOPPING IS THE POINT. Later commands presuppose the earlier ones — `dotnet build` after a
@@ -6838,6 +6929,46 @@ class JobRunner:
         # to widen from inside this PR.
         if at_base:
             self._census_before = self._take_census(ws)
+
+    def _setup_again_if_something_was_installed(self, ticket: Ticket,
+                                                ws: Workspace) -> SetupFailed | None:
+        """BEFORE THE GATES: `setup:` once more when the environment is not as it left it, so that a
+        green run is one of the committed files. One listing and nothing else when it is. The
+        failure, when that `setup:` did not finish."""
+        record = getattr(self, "_held", None)
+        if record is None or record.path != str(ws.path):
+            return None
+        # SOMETHING WAS TAKEN OUT AND THE CHANGE MOVED SINCE: it may declare it now, and a builder
+        # told to declare a package need not install it again
+        declared_since = bool(record.removed) and self._head(ws) != record.head
+        if not (record.stale or declared_since):
+            now = hand_installed.read(self.sandbox, ws)
+            if now is not None and not hand_installed.differences(record.holds, now):
+                return None
+        try:
+            self._run_setup(ticket, ws)
+        except SetupFailed as exc:
+            return exc
+        return None
+
+    def _setup_again_said(self, ticket: Ticket, failed: SetupFailed) -> ValidationResult:
+        """That `setup:`, as a red run: where a gate's failure goes, so does this one. The
+        repository's own files are a repair's to mend; anything else never ran."""
+        cause = whose(failed) if failed.command or failed.agent_may_follow else CREDENTIAL
+        ours = cause == REPOSITORY and failed.agent_may_follow
+        why = _without_credentials(str(failed))
+        record = getattr(self, "_held", None)
+        said = _withheld(failed.output or why, self._in_the_gates_reach())
+        tail = "\n".join([*said.splitlines()[-40:], hand_installed.said(
+            set(record.removed.values()) if record else set())]).strip()
+        result = ValidationResult(
+            name=_SETUP_AGAIN, command=_without_credentials(failed.command) or "setup",
+            exit_code=failed.exit_code or 1, passed=False, output_tail=tail,
+            unrunnable="" if ours else why.split("\n")[0])
+        self._emit(ticket, "validation", f"{_SETUP_AGAIN}: {'FAIL' if ours else 'COULD NOT RUN'}",
+                   command=result.command, exit_code=result.exit_code, gate=result.name,
+                   passed=False, advisory=False, output_tail=tail)
+        return result
 
     def _the_setup_credential(self, ticket: Ticket, ws: Workspace, *, at_base: bool):
         """What `setup:` runs inside (`setup_credential.lent`, #570): handed the token the project
@@ -7089,6 +7220,8 @@ class JobRunner:
             role=role or "agent", model=res.model or "", harness=res.harness or "",
             cost_usd=res.cost_usd, num_turns=res.num_turns,
             input_tokens=res.input_tokens, output_tokens=res.output_tokens,
+            cache_read_tokens=res.cache_read_tokens,
+            cache_creation_tokens=res.cache_creation_tokens,
             **JobRunner._trajectory_of(res)))
 
     def _count_review(self, review) -> None:
@@ -7105,7 +7238,9 @@ class JobRunner:
         self._agent_runs.append(AgentRunMetric(
             role="review", model=review.model or "", harness=review.harness or "",
             cost_usd=review.cost_usd, num_turns=review.num_turns,
-            input_tokens=review.input_tokens, output_tokens=review.output_tokens))
+            input_tokens=review.input_tokens, output_tokens=review.output_tokens,
+            cache_read_tokens=review.cache_read_tokens,
+            cache_creation_tokens=review.cache_creation_tokens))
 
     def _reported_cost(self) -> float | None:
         """The ticket's cost — summing ONLY invocations that actually reported one, and None when
@@ -7426,6 +7561,12 @@ class JobRunner:
         only stopped at their time (`_out_of_time`)."""
         return 0 if _out_of_time(validations) else self.manifest.repair_max_attempts
 
+    def _none_left_after(self, attempts: int, validations: list[ValidationResult]) -> bool:
+        """Whether `attempts` used up the project's repairs on gates that still fail on the change:
+        one that could not run, or only reached its time, says so itself."""
+        return (attempts >= self.manifest.repair_max_attempts and not _all_passed(validations)
+                and not _never_ran(validations) and not _out_of_time(validations))
+
     def _stop_of_the_gates(self, validations: list[ValidationResult], attempts: int,
                            reason: str) -> stops.Stop:
         """What gates that stay red stop the job on: a command that is not there, a secret already
@@ -7564,6 +7705,32 @@ class JobRunner:
         that could not be read is not a clean one."""
         rc, status = self.sandbox.run(workspace=ws, command="git status --porcelain", timeout=60)
         return rc == 0 and not status.strip() and self._unchanged(ws, base)
+
+    def _repaired_nothing(self, ws: Workspace, before: str, rep: AgentRunResult,
+                          cost: float) -> bool:
+        """Whether a repair pass FINISHED and left the tree as it found it: the branch at `before`,
+        the commit it was at when the pass began, once its work is committed, and nothing left in
+        the working tree. A fact git says, never what the builder says; what git cannot say is
+        a change. A pass that did not finish, or that took the job to its cost or effort limit,
+        keeps the end it has.
+
+        The gates still run once after it, since the red may have been where they run and not in
+        the tree; red again, no other repair is paid for."""
+        if not (rep.ok and before) or self._over_cost_ceiling(cost) or self._over_effort():
+            return False
+        if self._head(ws) != before:
+            return False
+        rc, status = self.sandbox.run(workspace=ws, command="git status --porcelain", timeout=60)
+        return rc == 0 and not status.strip()
+
+    def _last_words_of(self, rep: AgentRunResult) -> str:
+        """What the builder said in a pass that changed nothing, for the hold's note: its
+        missing-material finding where it gave one, else its final message, carried and never
+        judged, with credentials and what reached the gates' environment withheld."""
+        finding = _finding_of(rep)
+        said = finding.text if finding else without_proven_by(final_text(rep))
+        said = _cut_to_a_finding(" ".join(_withheld(said, self._in_the_gates_reach()).split()))
+        return f"The builder said: “{said}”" if said else "The builder left no account of why."
 
     def _unchanged(self, ws: Workspace, base: str) -> bool:
         """Whether the job's branch is the base it started from — True only when git SAID so: a
@@ -10034,6 +10201,68 @@ class JobRunner:
         discard_fetched_bundle(d)  # the temp layout is the pipeline's business, not ours
         self._bundle_dir = None
 
+    def _no_end_would_count(self, ticket: Ticket, owner: str | None, ws: Workspace,
+                            branch: str) -> RunResult | None:
+        """THE PART OF THE START CHECK THAT NEEDS THE PROJECT'S LIST OF ITS TESTS, which only a
+        prepared workspace can give (`rehearsal.unseen_by_the_end`): a test already in the tree
+        that the list at the base leaves out, and that nothing this run is to change could put in
+        it (`rehearsal.the_run_may_answer`), is one the end will call not run. None: nothing stops
+        the card — and so for a card an admin started as it is.
+
+        THE FACTORY'S OWN ENDS THE JOB AS A START REFUSED, never as a park: a park holds the lane
+        for a reason no card behind it shares. The worker records the refusal
+        (`RunResult.not_ready_missing`)."""
+        from beeverforge.product.contract import Reach, sentence
+        from beeverforge.product.readiness import docs_folders, gates_of
+        from beeverforge.runtime import product_material, ready, rehearsal
+
+        inventory = getattr(self, "_census_before", None)
+        if inventory is None:
+            return None
+        verdict, steps, requirement = None, [], None
+        if self.project is not None:
+            verdict = ready.latest(self.project, ticket.id)
+            steps = [rehearsal.Step(criterion=int(s.get("criterion") or 0),
+                                    check=str(s.get("check") or ""))
+                     for s in ready.steps_for(self.project, ticket)]
+            if product_material.docs_repo_of(self.project):
+                requirement = product_material.requirement_text(self.project, ticket)
+        if verdict is not None and verdict.kind == ready.FORCED:
+            return None
+        reach = Reach(gates=tuple(gates_of(self.manifest)), requirement=requirement,
+                      docs_folders=docs_folders(self.manifest))
+        # WHAT THE PLAN WRITES, of any verdict of this card, in shadow too: it only ever releases
+        written = [rehearsal.Step(criterion=0, changes=tuple(s.get("changes") or ()),
+                                  creates=tuple(s.get("creates") or ()))
+                   for s in (verdict.steps if verdict else ()) if isinstance(s, dict)]
+
+        def listed(test: str) -> bool | None:
+            path = in_the_file(test)[0]
+            if _listed_in(inventory, path) is not False or not may_be_a_test(test) \
+                    or rehearsal.the_run_may_answer(
+                        test, written, ticket, reach,
+                        declaration=str(getattr(self.project, "manifest_path", "") or ""),
+                        lists_by=str(self.manifest.test_inventory or "")):
+                return None
+            _rc, out = self.sandbox.run(workspace=ws, command=look([path]), timeout=_LOOK_TIMEOUT)
+            return False if looked(out, 1) == [True] else None
+
+        missing = rehearsal.unseen_by_the_end(ticket, steps, reach, listed)
+        if not missing:
+            return None
+        # ROUTED BY WHAT THE CARD NEEDS, when it needs anything, as at the door
+        theirs = [m for m in missing if not rehearsal.its_own(m)]
+        said = sentence(theirs or missing, getattr(self.project, "language", None))
+        if theirs:
+            return self._hold(ticket, owner, said, JobState.NEEDS_REFINEMENT, branch=branch,
+                              refinement_cause=refinement.CARD_CONTENT,
+                              stop=stops.of(stops.NOT_READY))
+        self._set_state(ticket, JobState.SKIPPED)
+        return self._charged(RunResult(
+            ticket_id=ticket.id, state=JobState.SKIPPED, note=f"not ready to start: {said}"[:400],
+            branch=branch, stop=stops.of(stops.NOT_READY),
+            not_ready_missing=[m.as_dict() for m in missing]))
+
     def _rehearsed_plan(self, ticket: Ticket) -> str:
         """The verified plan this card's door recorded (`runtime/ready.py::plan_for`), for the text
         the card reads now — `""` when there is none, or no project to ask: the builder plans
@@ -10472,6 +10701,7 @@ class JobRunner:
         request body is written by `_pr_body`."""
         self._why_not_compared = ""
         if (_all_passed(validations) or _never_ran(validations) or needs_workflow
+                or getattr(self, "_setup_broke", False)
                 or _out_of_time(validations)):
             return None
         criteria = "\n".join(c.text for c in ticket.acceptance_criteria)
@@ -10911,9 +11141,37 @@ class JobRunner:
         # would raise there, caught silently by that stage's own broad `except Exception`.
         profile = getattr(self, "_profile", None)
         promoted = profile.promoted_gates(self._risk.level) if profile is not None else frozenset()
+        # NOT BEFORE A SCOPED CHECK: only a red is taken from it, and the whole gates follow
+        failed = None
+        if scoped is None and getattr(self, "_held", None) is not None:
+            failed = self._setup_again_if_something_was_installed(ticket, ws)
+        self._setup_broke = failed is not None
+        if failed is not None:      # no gate is run in an environment `setup:` did not finish
+            got = [self._setup_again_said(ticket, failed)]
+            if unpushed.secret_scans(self.manifest, touched):
+                self._scanned = ""
+            self._whole_run = self._a_whole_run(ws, got)
+            return touched, got
+        record = getattr(self, "_held", None)
+        installs = record is not None and clean_environment.installs_into_the_images_python(
+            [as_gate(g).command
+             for g in applicable_validations(touched, self.manifest).values()])
+
+        def note() -> str:
+            # asked once a gate is red: what that gate installs itself is there again by then
+            now = hand_installed.read(self.sandbox, ws) if installs else None
+            return hand_installed.said(set(hand_installed.still_out(record.removed, now).values()))
+
         with check_base.told(self.sandbox, ws):
             got = self._run_validations(ws, touched, ticket, promoted_gates=promoted,
-                                        scoped=scoped, reach=self._in_the_gates_reach)
+                                        scoped=scoped, reach=self._in_the_gates_reach,
+                                        **({"note": note} if record and record.removed else {}))
+        # WHAT THE GATES THEMSELVES INSTALL IS THE PROJECT'S, not somebody's hand
+        if installs and scoped is None:
+            after = hand_installed.read(self.sandbox, ws)
+            if after is not None:
+                record.holds = after
+                record.removed = hand_installed.still_out(record.removed, after)
         # the head a declared secret scan passed on is pushed without a second one; asked of the
         # manifest in hand, as this method is also driven on a holder that has no method of ours
         if scans := unpushed.secret_scans(self.manifest, touched):
@@ -11084,7 +11342,10 @@ class JobRunner:
         *, promoted_gates: frozenset[str] = frozenset(),
         reach: Callable[[], tuple[str, ...]] = tuple,
         scoped: dict[str, Scoped | None] | None = None,
+        note: Callable[[], str] | None = None,
     ) -> list[ValidationResult]:
+        # `note` is said at the end of what every red gate printed (`hand_installed.said`), where
+        # every reader of a tail looks.
         # `promoted_gates` ARRIVES AS A PARAMETER, NEVER A `self.` READ — see the comment at the
         # one production call site (`_validate`) for why: this method also runs as a plain
         # function against `onboarding.firstrun._GateHost`, which carries no profile and no risk
@@ -11143,6 +11404,11 @@ class JobRunner:
                            if tests else {})}
                 if whole := failures_said(said):
                     kept["failures"] = whole
+            if note and rc != 0 and (aside := note()):
+                vr.output_tail = f"{vr.output_tail}\n{aside}"
+                if vr.failures:
+                    vr.failures = f"{vr.failures}\n{aside}"
+                kept["output_tail"] = f"{kept['output_tail']}\n{aside}"
             if vr.seconds is not None:
                 kept.update(seconds=vr.seconds, limit_seconds=vr.limit_seconds)
             if vr.tests is not None:

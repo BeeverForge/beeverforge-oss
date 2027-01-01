@@ -191,6 +191,7 @@ def test_the_daemon_probe_checks_a_server_not_just_a_client(monkeypatch):
 
 @pytest.mark.skipif(not (_HAS_DOCKER_DAEMON and _HAS_SH),
                     reason="Docker daemon is not answering on this machine")
+@pytest.mark.slow
 @pytest.mark.xdist_group("docker")
 def test_the_container_the_job_builds_has_docker_and_no_python():
     """THE CLAIM THE WHOLE JOB EXISTS FOR, exercised without needing a release: `debian:12-slim`

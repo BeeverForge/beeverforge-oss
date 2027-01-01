@@ -23,6 +23,8 @@ slice 6 (amended 2026-10-05), decides the requester's loop past the pull request
 undecided (amended 2026-12-13): a job began on the card — a fact the record keeps, which moves
 nothing (`MOVES_NOTHING`). `instructed` joined it (2026-12-15): a person's comment on a held card,
 read as an instruction — the one reading a start door lifts a hold by — which moves nothing either.
+`pass_granted` is a product admin giving a card at its merge gate one pass past the project's
+number: the card does not move, and the record keeps who and why.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ class CardEvent(StrEnum):
     PR_OPENED = "pr_opened"
     PARKED = "parked"
     RESUMED = "resumed"
+    PASS_GRANTED = "pass_granted"
     ADJUSTED = "adjusted"
     ACCEPTED = "accepted"
     MERGED = "merged"
@@ -254,6 +257,8 @@ ALLOWED: dict[CardEvent, frozenset[State]] = {
     CardEvent.STAGED: HELD,
     CardEvent.STAGE_REJECTED: HELD,
     CardEvent.RELEASED: HELD,
+    # ONE MORE PASS GRANTED AT THE MERGE GATE, on a card the factory holds. It moves nothing
+    CardEvent.PASS_GRANTED: HELD,
 }
 
 #: THE EVENTS WHOSE LEGALITY TURNS ON MERGED OR STAGED (#448 slice 6, ADR-0055 D2 amended
@@ -283,6 +288,7 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
     CardEvent.DELIVERED, CardEvent.ADJUSTED, CardEvent.FILED, CardEvent.PROMOTED,
     CardEvent.REORDERED, CardEvent.EDITED, CardEvent.QUESTION_ASKED, CardEvent.REFUSED,
     CardEvent.PR_OPENED, CardEvent.MERGED, CardEvent.PROMISED, CardEvent.PICKED_UP,
+    CardEvent.PASS_GRANTED,
     CardEvent.SIZED, CardEvent.INSTRUCTED, CardEvent.AMENDED, CardEvent.HELD_BEHIND,
     CardEvent.HOLD_LIFTED, *READ_FROM_THE_RECORD})
 
@@ -301,6 +307,7 @@ WHERE_NO_BOARD_PLACES_IT: frozenset[CardEvent] = frozenset({
 #: A SENTENCE OF ITS BODY BROUGHT UP TO DATE (`amended`): the write is the caller's, the record
 #: says who made it and why, and the card stays where it was — delivered, closed or under a job.
 MOVES_NOTHING: frozenset[CardEvent] = frozenset({CardEvent.PROMISED, CardEvent.PICKED_UP,
+                                                 CardEvent.PASS_GRANTED,
                                                  CardEvent.SIZED, CardEvent.INSTRUCTED,
                                                  CardEvent.AMENDED, CardEvent.HELD_BEHIND,
                                                  CardEvent.HOLD_LIFTED,
@@ -617,6 +624,8 @@ def _row(event: CardEvent, facts: Mapping[str, object]) -> tuple[Effect, ...]:
         # pull request, or from the last gate, as a new change. The bar was corrected and the pass
         # sent by the transition's act; the pass's progress marks are its column, and `adjusted`
         # ends it, so nothing else is written here
+        return (*_said(facts), Forget())
+    if event is CardEvent.PASS_GRANTED:
         return (*_said(facts), Forget())
     if event is CardEvent.ACCEPTED:
         if facts.get("gate") == "last" and facts.get("unreleased"):
