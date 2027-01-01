@@ -372,7 +372,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `product/cap.py::DEFAULT_PER_DEPLOYMENT` | `4` | turns of the deployment at once | the next waits | `said` | `BEEVERFORGE_PRODUCT_TURNS_PER_DEPLOYMENT` |
 | `runtime/temporal/conversation.py::FAST_CEILING` | `timedelta(minutes=5)` | one read-only answer | it ends | `said` | — |
 | `runtime/temporal/conversation.py::BURST_CEILING` | `4` | how long typing holds a turn | the turn starts with what was said | `silent` | — |
-| `runtime/temporal/conversation.py::HEARD_CHARS` | `4000` | one message shown to a room's other members | its end is cut | `silent` | — |
+| `runtime/temporal/conversation.py::HEARD_CHARS` | `4000` | one message shown to a room's other members | its end is cut, and a mark says where the whole is read | `said` | — |
 | `runtime/temporal/conversation.py::HEARD` | `32` | messages kept for them | the oldest go | `silent` | — |
 | `runtime/temporal/conversation.py::OUTBOX` | `64` | published entries kept for a transport | the oldest go; the transcript holds them | `silent` | — |
 | `product/staging.py::PROPOSAL_TTL_SECONDS` | `2 * 60 * 60` | how long a proposal may be confirmed | a later yes confirms nothing, and is told | `said` | — |

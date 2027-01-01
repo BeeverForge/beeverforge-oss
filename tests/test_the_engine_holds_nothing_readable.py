@@ -187,9 +187,44 @@ async def test_a_long_message_and_a_burst_reach_the_role_exactly_as_written(
 
     assert role.heard == [f"{long}\n\nand one more thing"]
     assert engine_words.HEARD_CHARS == HEARD_CHARS
-    kept = opened[0]["text"]
+    kept = opened[0]["text"].removesuffix(engine_words.CUT_MARK)
     assert long.startswith(kept) and len(kept.encode()) > 2900 and len(shown[0]["text"]) <= \
         HEARD_CHARS
+
+
+async def test_a_message_of_six_thousand_characters_is_shown_with_a_mark_that_it_was_cut(
+        env, registry, role):  # noqa: F811
+    """The display copy of a long message says it was cut and where the whole is read; the engine
+    still holds nothing of it readable, and a short message carries no mark."""
+    from beeverforge.product import engine_words
+
+    long = ("word " * 1200).strip() + " THE END"
+    async with _conversing(env.client):
+        first = await _send(env.client, _message(long, speaker=ALICE), registry["books"])
+        second = await _send(env.client, _message("short one", speaker=BOB), registry["books"])
+        await _wait(env.client, second)
+        shown = (await door.watch(env.client, first.workflow_id, 0))["entries"]
+        opened = engine_words.open_watched({"entries": shown}, first.product, "sala")["entries"]
+        raw = repr(shown).encode()
+
+    assert len(long) > 6000 - 10
+    assert b"word word" not in raw
+    texts = [e["text"] for e in opened if e.get("type") == "said"]
+    text = next(t for t in texts if t.startswith("word word"))
+    assert engine_words.CUT_MARK in text and "transcript" in text
+    assert "THE END" not in text
+    assert "short one" in texts
+
+
+def test_an_entry_kept_before_the_mark_existed_opens_as_it_did(registry):  # noqa: F811
+    """Upgrade: a history whose entries carry no `cut` still opens; the mark is the opener's."""
+    from beeverforge.product import engine_words
+
+    product = product_key(registry["books"])
+    text = engine_words.seal_text(product, "sala", "hello there")
+    entry = {"type": "said", "seq": 1, "id": "m", "speaker": ALICE, "text": text}
+    got = engine_words.open_watched({"entries": [entry]}, product, "sala")["entries"]
+    assert got[0]["text"] == "hello there"
 
 
 async def test_a_deleted_conversation_opens_nowhere_and_stops_no_other(
