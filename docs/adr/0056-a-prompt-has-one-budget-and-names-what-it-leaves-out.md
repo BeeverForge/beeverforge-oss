@@ -364,3 +364,24 @@ project that declares no guideline keeps the text it had, byte for byte.
   or not openable by the worker), in the sizer's text and in the brief. A document that raised out
   of `build_context` — not UTF-8, or one the worker may not open in any tier — now costs itself, not
   the card.
+
+## Amended 2027-01-01 — what people say on a card shares the budget, in an order
+
+A comment had a small ceiling of its own in every prompt that carries one, whatever room the budget
+left. It is now handed whole while the prompt stays within the budget, and is cut, with the mark it
+always had, when the budget is reached. It is never cut shorter than it was before.
+
+In a brief, and in the sizer's text, the room goes in this order:
+
+1. what nothing may leave out: the card, the plan, the pinned and the cited documents, and every
+   comment up to its old ceiling;
+2. the instructions on the card (its requester, a product admin, whoever answered its question),
+   the newest first;
+3. the documents that can be left out, in the fill order above, so a long instruction can leave a
+   guideline or a record named and not inlined;
+4. the remarks of people who may not instruct the card, with what is left. They displace no
+   document.
+
+The Tech Lead's prompts and the product role's page carry none of these documents: a comment there
+takes what the rest of the prompt leaves. A budget that cannot be measured keeps the old ceilings,
+and the log says so.
