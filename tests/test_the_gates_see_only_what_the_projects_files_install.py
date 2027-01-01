@@ -15,14 +15,17 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
-from beeverforge.adapters.sandbox import WorktreeSandbox
+from beeverforge.adapters.sandbox import WorktreeSandbox, container
 from beeverforge.adapters.sandbox.container import ContainerSandbox
 from beeverforge.contracts import (
     AcceptanceCriterion,
@@ -509,7 +512,6 @@ def test_a_box_on_the_machines_own_python_is_left_alone(repo, tmp_path, image_py
 
 
 def test_the_container_box_says_its_python_is_the_jobs_own_and_the_machines_does_not(tmp_path):
-    from beeverforge.adapters.sandbox import container
     from beeverforge.orchestrator import hand_installed
 
     assert hand_installed.own_python(container.ContainerSandbox(image="img:1"))
@@ -621,31 +623,37 @@ class Looked(ContainerSandbox):
     """The container box, looking inside once more before it removes the container."""
 
     def __init__(self, image: str) -> None:
-        super().__init__(image=image, project="hand", network="none")
+        # a container is named by project and card, and a new box removes whatever holds its
+        # name: with one project for all, a box takes the container of any other that is running
+        super().__init__(image=image, project=f"hand-{uuid.uuid4().hex[:8]}", network="none")
         self.seen: dict[str, str] = {}
 
     def look(self, workspace, command: str) -> str:
         return self.run(workspace=workspace, command=command, timeout=120)[1].strip()
 
     def cleanup(self, *, workspace):
-        if self._container:
-            self.seen["setups"] = self.look(workspace, "cat /tmp/setups")
-            self.seen["left"] = self.look(
-                workspace, 'ls "$(python3 -c \'import site; print(site.getusersitepackages())\')" '
-                           '2>/dev/null')
-            self.seen["importable"] = self.look(
-                workspace, 'python3 -c "import added_by_hand" 2>/dev/null && echo yes || echo no')
-        super().cleanup(workspace=workspace)
+        try:
+            if self._container:
+                self.seen["setups"] = self.look(workspace, "cat /tmp/setups")
+                self.seen["left"] = self.look(
+                    workspace, 'ls "$(python3 -c \'import site; '
+                               'print(site.getusersitepackages())\')" 2>/dev/null')
+                self.seen["importable"] = self.look(
+                    workspace,
+                    'python3 -c "import added_by_hand" 2>/dev/null && echo yes || echo no')
+        finally:
+            super().cleanup(workspace=workspace)
 
 
 class InTheBox(Builder):
     """Writes the feature and, unless `command` is "", installs by hand with it, in the box."""
 
-    def __init__(self, command: str, files: dict) -> None:
+    def __init__(self, command: str, files: dict, meet=lambda: None) -> None:
         super().__init__(files)
-        self.command = command
+        self.command, self.meet = command, meet
 
     def execute(self, *, sandbox, workspace, context):
+        self.meet()
         for rel, text in self.files.items():
             (Path(workspace.host_path) / rel).write_text(text)
         if self.command:
@@ -662,18 +670,23 @@ def in_a_box(repo, tmp_path, monkeypatch, image_of):
     work = tmp_path / "work"
     monkeypatch.setenv("BEEVERFORGE_WORK_DIR", str(work))
     images: list[str] = []
+    boxes: list[Looked] = []
 
-    def job(kind: str, command: str, feature: str, *, files=None, setup=()):
+    def job(kind: str, command: str, feature: str, *, files=None, setup=(), of=None,
+            meet=lambda: None):
         images.append(image_of(kind))
         box, forge = Looked(images[-1]), FakeForge()
-        agent = InTheBox(command, {"feature.py": feature, **(files or {})})
-        runner = _runner(repo, FakeTracker(_ticket()), Manifest(
+        boxes.append(box)
+        agent = InTheBox(command, {"feature.py": feature, **(files or {})}, meet)
+        runner = _runner(of or repo, FakeTracker(_ticket()), Manifest(
             setup=["echo ran >> /tmp/setups", *setup], repair_max_attempts=0,
             validate={"test": 'python3 -c "import feature"'}), tmp_path, agent=agent, forge=forge,
             sandbox=box)
         return box, forge, runner.run("#1")
 
     yield job
+    for box in boxes:     # a start that failed half way never reaches the job's own cleanup
+        box.remove_a_leftover("beeverforge/1")
     if images and work.exists():      # what a box that ran as root left is root's to remove
         subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", "0",
                         "-v", f"{work}:/work-left", images[0], "sh", "-c", "rm -rf /work-left/*"],
@@ -682,7 +695,7 @@ def in_a_box(repo, tmp_path, monkeypatch, image_of):
 
 def _on_a_daemon(test):
     """`slow` as every test on the daemon is: the run that takes the slow ones keeps the `docker`
-    group on one worker, and these share one container name."""
+    group on one worker."""
     return pytest.mark.slow(pytest.mark.skipif(
         not _docker_and_compose(), reason="needs a Docker daemon")(
         pytest.mark.xdist_group("docker")(test)))
@@ -755,3 +768,49 @@ def test_in_a_real_box_with_no_pip_a_package_with_no_record_holds_the_card(in_a_
     assert "added-by-hand" in result.note
     assert box.seen["setups"].split() == ["ran"] and box.seen["importable"] == "yes"
     assert [v.name for v in result.validations] == ["setup (run again)"]
+
+
+@_on_a_daemon
+def test_two_jobs_in_real_boxes_at_the_same_time_each_keep_their_own(
+        repo, tmp_path, image_of, in_a_box):
+    # a second project with an origin of its own: both jobs push a branch of the same name
+    other = tmp_path / "other"
+    shutil.copytree(repo, other / "repo")
+    shutil.copytree(tmp_path / "origin.git", other / "origin.git")
+    _git(["remote", "set-url", "origin", str(other / "origin.git")], other / "repo")
+    image_of("no-pip")      # built once, before two threads ask for it
+    start, both_up = threading.Event(), threading.Barrier(2, timeout=120)
+
+    def one(project: Path):
+        start.wait(60)
+        try:      # neither goes on until both boxes are running
+            return in_a_box("no-pip", "", "X = 1\n", of=project, meet=both_up.wait)
+        except BaseException:
+            both_up.abort()
+            raise
+
+    with ThreadPoolExecutor(2) as two:
+        jobs = [two.submit(one, project) for project in (repo, other / "repo")]
+        start.set()
+
+    assert [str(job.exception() or "") for job in jobs] == ["", ""]
+    for box, forge, result in (job.result() for job in jobs):
+        assert result.state is JobState.PR_OPEN, result.note
+        assert forge.opened is not None and box.seen["setups"].split() == ["ran"]
+
+
+def test_a_box_whose_look_inside_fails_is_removed_all_the_same(monkeypatch):
+    asked: list[list[str]] = []
+    monkeypatch.setattr(container, "_host", lambda cmd, *a, **k: asked.append(cmd) or (0, ""))
+    box = Looked("img:1")
+    box._container = "a-box"
+
+    def fails(*_a):
+        raise RuntimeError("the look failed")
+
+    monkeypatch.setattr(box, "look", fails)
+
+    with pytest.raises(RuntimeError, match="the look failed"):
+        box.cleanup(workspace=None)
+
+    assert any(cmd[:2] == ["docker", "rm"] and "a-box" in cmd for cmd in asked)
