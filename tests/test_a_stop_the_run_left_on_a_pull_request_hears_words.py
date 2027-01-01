@@ -17,16 +17,17 @@ from types import SimpleNamespace
 
 import pytest
 import test_the_merge_gate_is_heard_on_every_path as gate
-from gate_answers import answer_merge_gate
+from gate_answers import SEAL_CHECK, answer_merge_gate
 from temporalio import activity
 from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
 from beeverforge import gate_seal
 from beeverforge.contracts import JobState, RunResult, stop
 from beeverforge.contracts.checks import WAIT, CiDecision
-from beeverforge.runtime.temporal.io import AdjustInput, JobParams, RunJobInput
+from beeverforge.runtime.temporal.io import AdjustInput, GateSealInput, JobParams, RunJobInput
 from beeverforge.runtime.temporal.vocabulary import LEAD_HAS_IT
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 
@@ -40,6 +41,7 @@ _RUNS: list[RunJobInput] = []
 _ADJUSTS: list[AdjustInput] = []
 _STANDS = [True]        # whether what stopped the run still stands
 _END_TO_END = [False]
+_UNFILED = [False]      # the run stops with documents still to be filed
 _PATCH: list = [None]
 _LATER = [0]            # seconds the next run of the job takes, on the clock a seal is read by
 
@@ -56,6 +58,11 @@ async def env():
 @activity.defn(name="run_job")
 async def run_job(inp: RunJobInput) -> RunResult:
     _RUNS.append(inp)
+    if _UNFILED[0]:
+        return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD, pr_url=PR,
+                         branch="beeverforge/12", note="the documents were not filed",
+                         documents_unfiled=True,
+                         stop=stop.of(stop.MERGE_REFUSED, pull_request=PR))
     if _END_TO_END[0]:
         return RunResult(ticket_id=inp.issue, state=JobState.ON_HOLD, pr_url="https://x/run/7",
                          note="e2e suite is RED",
@@ -136,6 +143,7 @@ def _fresh():
     gate._AUTO[0] = False
     _RUNS.clear(), _ADJUSTS.clear()
     _STANDS[0], _END_TO_END[0], _LATER[0] = True, False, 0
+    _UNFILED[0] = False
 
 
 async def _stopped(h, env) -> dict:
@@ -165,6 +173,10 @@ async def test_words_at_it_are_one_pass_on_that_pull_request(env):
         assert [(a.instruction, a.pr_url) for a in _ADJUSTS] == [("keep both columns", PR)]
         assert len(_RUNS) == stopped_after + 1, "the run finds the pull request open before the pass is made"
         assert await h.query(JobWorkflow.gate_refused) == ""
+        # counted with the card's other passes: a number of its own, and one pass less left
+        waits = await h.query(JobWorkflow.awaiting_merge)
+        assert _ADJUSTS[0].attempt == 1, _ADJUSTS
+        assert waits["adjusts_left"] == waits["adjust_passes"] - 1, waits
         await answer_merge_gate(h, "discard", "", "ana")
         await h.result()
 
@@ -219,6 +231,43 @@ async def test_a_red_end_to_end_run_offers_no_pass_and_says_no_builder_runs(env)
         await h.result()
 
 
+async def test_documents_to_be_filed_again_offer_no_pass_and_say_no_builder_runs(env):
+    _UNFILED[0] = True
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow], activities=MOCKS):
+        h = await gate._start(env.client)
+        parked = await _stopped(h, env)
+        assert "hears_adjust" not in parked and parked.get("builds_nothing") is True, parked
+        await h.signal(JobWorkflow.act_on_impediment, args=["skip", ""])
+        await h.result()
+
+
+async def test_words_are_kept_when_the_worker_goes_while_their_seal_is_checked(env):
+    checked: list[str] = []
+
+    @activity.defn(name="verify_gate_seal")
+    async def seal(inp: GateSealInput):
+        checked.append(inp.kind)
+        if len(checked) == 1:
+            raise ApplicationError("Worker is shutting down", type="WorkerShutdown",
+                                   non_retryable=True)
+        return await SEAL_CHECK(inp)
+
+    mocks = [m for m in MOCKS
+             if getattr(m, "__temporal_activity_definition").name != "verify_gate_seal"]
+    async with Worker(env.client, task_queue=gate.TQ, workflows=[JobWorkflow],
+                      activities=[*mocks, seal]):
+        h = await gate._start(env.client)
+        await _stopped(h, env)
+        _STANDS[0] = False
+        await answer_merge_gate(h, "adjust", "keep both columns", "ana")
+        await _passed_and_waiting(h, env)
+
+        assert [a.instruction for a in _ADJUSTS] == ["keep both columns"]
+        assert len(checked) == 2, "the words were dropped with the worker that went"
+        await answer_merge_gate(h, "discard", "", "ana")
+        await h.result()
+
+
 async def test_a_stop_recorded_before_the_marker_replays(env, monkeypatch):
     from temporalio import workflow as tw
 
@@ -230,6 +279,11 @@ async def test_a_stop_recorded_before_the_marker_replays(env, monkeypatch):
             h = await gate._start(env.client)
             parked = await _stopped(h, env)
             assert "hears_adjust" not in parked, parked
+            # WORDS ARE ANSWERED ALL THE SAME: a replay that listened to them would go another way
+            await answer_merge_gate(h, "adjust", "keep both columns", "ana")
+            for _ in range(5):
+                await env.sleep(timedelta(seconds=1))
+            assert await _stopped(h, env) and not _ADJUSTS
             await h.signal(JobWorkflow.act_on_impediment, args=["skip", ""])
             await h.result()
         history = await h.fetch_history()

@@ -99,7 +99,8 @@ NEXT_ROUND_DOES_IT = frozenset({
 ITS_WORKFLOW_RUNS_IT_AGAIN: dict[str, tuple[bool, str]] = {
     "techlead_writes_cards": (True, "and it finds what it wrote"),
     "look_at_authorised_merge": (True, "and a change that went in is found merged"),
-    "work_out_card_comment": (False, "and what the comment ordered may be done twice"),
+    "work_out_card_comment": (False, "unless this was its last try, and what the comment "
+                                     "ordered may be done twice"),
 }
 
 
@@ -108,6 +109,9 @@ def after_a_restart(activity: str, attempt: int, maximum: int) -> tuple[bool, st
     it was scheduled with, 0 for no bound."""
     if maximum == 0 or attempt < maximum:
         return True, "it is run again on the new worker"
+    # ONLY THE LAST LOOK IS GIVEN RETRIES, and its workflow's loop ends after it
+    if activity == "look_at_authorised_merge" and maximum > 1:
+        return False, "this is the last try of the last look, and nothing looks again"
     if activity in ITS_WORKFLOW_RUNS_IT_AGAIN:
         safe, what = ITS_WORKFLOW_RUNS_IT_AGAIN[activity]
         return safe, f"its workflow runs it again on the new worker, {what}"

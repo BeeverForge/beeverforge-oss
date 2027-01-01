@@ -3081,6 +3081,8 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                             said_since=said)
         if not res.ok:
             if res.pause_reason:
+                if res.pause_reason == "auth":  # no reset lifts a refused sign-in
+                    _a_sizing_failed_in_the_harness(project, inp.issue, "agent paused: auth")
                 return unsized(f"agent paused: {res.pause_reason}")
             if rehearsal.at_its_limit(res.summary):
                 # NAMED, WITH WHAT SETS IT: read as an answer, it was "unparseable verdict"
@@ -7303,7 +7305,7 @@ def _run_conflict_pass(inp: ConflictPassInput, run_id: str | None = None) -> Run
                    **_the_decided_env(inp.decided_from), **_the_change_env(inp.change),
                    **_the_prefix_env(inp.branch_prefix)},
         journal=journal_for(events_file(project, inp.issue), dedup=True),
-        timeout=1800, run_id=run_id,
+        timeout=LAUNCHER_TIMEOUT, run_id=run_id,
     )
 
 
@@ -7633,7 +7635,7 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
         project, inp.sandbox, box, variant="-adjust" if human else "-ci-repair",
         extra_env={**extra, **_the_correlation_env(inp.correlation_id),
                    **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
-        journal=journal, timeout=1800, run_id=run_id,
+        journal=journal, timeout=LAUNCHER_TIMEOUT, run_id=run_id,
     )
     # The box hands `code_changed` back on its result line (`boxed_job._emit` dumps the whole
     # `RunResult`, measured by the box's own `repair_ci`), so the worker can decide here.

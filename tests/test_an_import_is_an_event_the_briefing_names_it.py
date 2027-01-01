@@ -247,6 +247,13 @@ def test_an_import_tried_again_on_another_day_is_still_told(deployment,  # noqa:
     # the import's own name for it: the library's would stay in every module first loaded here, and
     # stop the clock of the tests that run after
     monkeypatch.setattr(importing, "datetime", _Clock)
+    named, real = [], importing.import_id
+
+    def _named(brought, on):
+        named.append(real(brought, on))
+        return named[-1]
+
+    monkeypatch.setattr(importing, "import_id", _named)
 
     answers = []
     for on in (23, 24, 25):
@@ -255,6 +262,7 @@ def test_an_import_tried_again_on_another_day_is_still_told(deployment,  # noqa:
 
     assert all(a.ok for a in answers) and answers[1].data["existed"]
     assert len(told) == 1, told
+    assert len(set(named)) == 3, named      # each try did run on a day of its own
 
 
 def _git_ls(bare: Path) -> list[str]:
