@@ -659,6 +659,11 @@ async def main() -> None:
     overlay = gate_overlay.doctor_state()
     if overlay.status == "refused":
         raise logs.exiting(log, f"the worker cannot start: {overlay.message}")
+    # SO DOES A FILE NO BOX MAY BE HANDED (`box_ca`): every job would stop at its box's start
+    from beeverforge.adapters.sandbox import box_ca
+
+    if (named := box_ca.configured()) and (why := box_ca.problem(named)):
+        raise logs.exiting(log, f"the worker cannot start: {why}")
     # A PREFIX NO JOB BRANCH CAN HAVE (#742) is said at boot and stops no boot: the jobs already
     # running carry theirs, and each door that starts one refuses with this same sentence
     try:

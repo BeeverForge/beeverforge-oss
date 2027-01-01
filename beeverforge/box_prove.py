@@ -53,6 +53,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from beeverforge import gitowner, namespace
+from beeverforge.adapters.sandbox import box_ca
+from beeverforge.adapters.sandbox.box_ca import TRUST_VARS
 from beeverforge.adapters.sandbox.setup_credential import StillHeld, lent
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.adapters.sandbox.timeouts import TIMEOUT_MARKER, timed_out
@@ -439,6 +441,9 @@ class Probes:
     #: answers by presence: the value is a path into the client's image and the contents are their
     #: certificates. A name and a number are enough to say what is wrong.
     trust_files: Callable[[], dict[str, int | None] | None] = lambda: None
+    #: `(all trusted, message, remedy)` of the deployment's extra root certificates in this box
+    #: (`box_ca.said`), or None when the deployment names none or no box was started.
+    extra_ca: Callable[[], tuple[bool, str, str] | None] = lambda: None
     #: The same, streaming each line to a callback as it arrives. `None` = this probe set cannot
     #: stream, which is the honest answer for every test double and the reason `prove` falls back
     #: explicitly instead of catching a signature error.
@@ -1825,6 +1830,10 @@ def prove(project: str, image: str, p: Probes, *,
     # nothing here had ever READ the file a runtime is being told to load. This does — it is the
     # difference between a variable that is set and a variable that is usable, and it still costs
     # zero tokens.
+    if (extra := p.extra_ca()) is not None:
+        trusted, message, remedy = extra
+        proof.findings.append(Finding("extra CA", trusted, message, remedy, advisory=not trusted))
+
     counted = p.trust_files()
     if counted is None:
         pass                                  # this probe set cannot look inside; say nothing
@@ -1874,13 +1883,6 @@ def presence_script(names: tuple[str, ...]) -> str:
     instead of `VAR` would put a live credential in all three, from the one component whose whole
     purpose is to be safe to run before anything else does."""
     return "; ".join(f'[ -n "${n}" ] && echo {n}' for n in names) + "; true"
-
-
-#: Every variable a TLS stack in that box might be told to load extra roots from. Each belongs to a
-#: different runtime — node's, python-requests', curl's, git's — and a box can carry several at
-#: once, which is exactly how one of them stays broken while the others are fine.
-TRUST_VARS = ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
-              "GIT_SSL_CAINFO")
 
 
 def trust_script(names: tuple[str, ...] = TRUST_VARS) -> str:
@@ -2964,6 +2966,11 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
                 found[parts[0]] = None
         return found
 
+    def _extra_ca() -> tuple[bool, str, str] | None:
+        if not box_ca.configured() or workspace is None:
+            return None
+        return box_ca.said(getattr(box, "trust", None))
+
     def _env_in_box(names: tuple[str, ...]) -> dict[str, str] | None:
         """Which of these names are SET inside the box. Presence only — the probe prints the name
         of every variable it found non-empty and never its value, so a credential cannot reach a
@@ -3106,6 +3113,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             env_in_box=_env_in_box,
             worker_env=lambda: dict(os.environ),
             trust_files=_trust_files,
+            extra_ca=_extra_ca,
             # WHY IT DID NOT START, for a caller that must not run anything in it. Every other
             # probe here answers through `_in_box`, which reports a missing box as exit 1 — right
             # for `prove`, and read as the harness refusing by `box answer`.
