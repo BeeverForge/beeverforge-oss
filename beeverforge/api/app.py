@@ -18,8 +18,9 @@ import re
 import threading
 import time
 from concurrent.futures import Future
-from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from concurrent.futures import wait as wait_for_futures
+from contextvars import ContextVar, copy_context
+from dataclasses import dataclass, field, replace
 from html import escape as _h
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal, NamedTuple
@@ -2035,6 +2036,99 @@ _box_forgets = 0
 _box_remembered: ContextVar[bool] = ContextVar("box_remembered", default=False)
 
 
+#: How long the list of projects waits for one box. A read is a git fetch and docker calls, each
+#: with a limit of minutes, behind a sync lock waited for longer still; a healthy one is about a
+#: second. Past this the box is told as `unknown` and the read is left to finish by itself.
+_BOX_READ_LIMIT_S = 10.0
+
+
+@dataclass(eq=False)
+class _BoxRead:
+    """The one read of a project's box that is out, shared by everybody who asks while it is."""
+
+    deadline: float             # on `time.monotonic`, counted from when the read began
+    forgets: int                # `_box_forgets` when it began
+    answer: Future = field(default_factory=Future)
+    given_up: bool = False      # the log was told
+
+
+#: project name → the read of its box that has not returned yet.
+_box_reads: dict[str, _BoxRead] = {}
+
+#: The reads one list began for itself, all before it waits for any: boxes that do not answer then
+#: cost the list one limit together, not one each.
+_box_begun: ContextVar[dict[str, _BoxRead] | None] = ContextVar("box_begun", default=None)
+
+
+def _start_box_read(project) -> _BoxRead:
+    """The read of this box that is out, else a new one, on a thread of its own: a read that never
+    returns holds that one thread and none of the request's.
+
+    A read begun before a forget is waited for and then taken anew; past its limit it is handed
+    back as it is, so a box that hangs never has a second read."""
+    while True:
+        with _box_memo_lock:
+            read = _box_reads.get(project.name)
+            if read is None:
+                read = _BoxRead(deadline=time.monotonic() + _BOX_READ_LIMIT_S,
+                                forgets=_box_forgets)
+                _box_reads[project.name] = read
+                break
+            if read.forgets == _box_forgets or time.monotonic() >= read.deadline:
+                return read
+        wait_for_futures([read.answer], timeout=max(0.0, read.deadline - time.monotonic()))
+    try:
+        threading.Thread(target=copy_context().run, args=(_run_box_read, project, read),
+                         name=f"box-read-{project.name}", daemon=True).start()
+    except RuntimeError as exc:  # no thread to be had: the next asker tries again
+        with _box_memo_lock:
+            _box_reads.pop(project.name, None)
+        read.answer.set_exception(exc)
+    return read
+
+
+def _run_box_read(project, read: _BoxRead) -> None:
+    value, failure = None, None
+    try:
+        value = _box_health(project)
+    except BaseException as exc:  # noqa: BLE001 — handed to whoever waits
+        failure = exc
+    with _box_memo_lock:
+        _box_reads.pop(project.name, None)
+    if failure is None:
+        read.answer.set_result(value)
+    else:
+        read.answer.set_exception(failure)
+
+
+def _box_unread() -> dict:
+    """What is said of a box that could not be read: a statement about our reading."""
+    return {"state": "unknown", "detail": "the box could not be read from here",
+            "gate": "", "image": "", "at": ""}
+
+
+def _bounded_box_health(project) -> dict:
+    """`_box_health`, waited for no longer than `_BOX_READ_LIMIT_S` from when the read began."""
+    read = (_box_begun.get() or {}).get(project.name)
+    if read is None or read.forgets != _box_forgets:
+        read = _start_box_read(project)
+    wait_for_futures([read.answer], timeout=max(0.0, read.deadline - time.monotonic()))
+    if read.answer.done():
+        return copy.deepcopy(read.answer.result())
+    with _box_memo_lock:
+        first, read.given_up = not read.given_up, True
+    if first:
+        log.warning("gave up on reading the box of %s after %ss; it is told as unknown",
+                    project.name, _BOX_READ_LIMIT_S)
+    return _box_unread()
+
+
+def _box_is_remembered(name: str) -> bool:
+    with _box_memo_lock:
+        held = _box_memo.get(name)
+    return held is not None and _box_clock() < held[0]
+
+
 def _forget_box(project: str) -> None:
     """The next tick reads this project's box again."""
     global _box_forgets
@@ -2067,11 +2161,10 @@ def _stream_box_health(project) -> dict:
     if held is not None and now < held[0]:
         return copy.deepcopy(held[1])   # every reader its own: a caller's edit never reaches the memo
     try:
-        read = _box_health(project)
+        read = _bounded_box_health(project)
     except Exception as exc:  # one project's box must not empty the stream
         log.warning("stream: could not read the box of %s (%s)", project.name, str(exc)[:160])
-        return {"state": "unknown", "detail": "the box could not be read from here",
-                "gate": "", "image": "", "at": ""}
+        return _box_unread()
     # AN UNKNOWN IS NOT REMEMBERED, returned or raised (the review of #800): it is a statement
     # about our reading — a git or cache failure inside `health` — and the next tick asks again,
     # as `floor.reading.intake_cached` does not keep an unknown either.
@@ -2122,32 +2215,37 @@ async def floor_state(project: str = "", request: Request = None) -> dict:
 @_read("/api/projects", read_models.ProjectsRead)
 def list_projects(request: Request = None) -> object:
     actor = _request_actor(request)
-    box_of = _stream_box_health if _box_remembered.get() else _box_health
+    box_of = _stream_box_health if _box_remembered.get() else _bounded_box_health
     registered = ProjectRegistry().list()
     if _box_remembered.get():
         _forget_removed_boxes({p.name for p in registered})
     projects = [p for p in registered if _visible(actor, p.name)]
-    rows = [
-        {
-            "name": p.name, "repo_path": p.repo_path,
-            "tracker": p.tracker.kind,
-            "forge": p.forge.kind if p.forge else p.tracker.kind,
-            "ci": p.ci.kind if p.ci else p.tracker.kind,
-            "board": p.tracker.options.get("board_number"),
-            "enabled": p.enabled,
-            "rounds": getattr(p, "rounds", "on"),
-            # WHY IT TRAVELS WITH THE PROJECT ROW rather than on its own endpoint: `enabled` is
-            # already here and the two are read together — "the poller includes this project" and
-            # "the poller will refuse every card anyway" is one answer, and splitting it across two
-            # requests is how a panel comes to show a green project with a dead queue.
-            "box": box_of(p),
-            # WHY A CARD JUMPED THE QUEUE: the labels this project picks up first, in order
-            "pickup_priority": list(getattr(p, "pickup_priority", None) or []),
-            # AND WHY A CARD IS NOT PICKED UP: the labels it must carry one of; empty holds none
-            "pickup_requires_any": list(getattr(p, "pickup_requires_any", None) or []),
-        }
-        for p in projects
-    ]
+    begun = _box_begun.set({p.name: _start_box_read(p) for p in projects
+                            if not (_box_remembered.get() and _box_is_remembered(p.name))})
+    try:
+        rows = [
+            {
+                "name": p.name, "repo_path": p.repo_path,
+                "tracker": p.tracker.kind,
+                "forge": p.forge.kind if p.forge else p.tracker.kind,
+                "ci": p.ci.kind if p.ci else p.tracker.kind,
+                "board": p.tracker.options.get("board_number"),
+                "enabled": p.enabled,
+                "rounds": getattr(p, "rounds", "on"),
+                # WHY IT TRAVELS WITH THE PROJECT ROW rather than on its own endpoint: `enabled` is
+                # already here and the two are read together — "the poller includes this project" and
+                # "the poller will refuse every card anyway" is one answer, and splitting it across two
+                # requests is how a panel comes to show a green project with a dead queue.
+                "box": box_of(p),
+                # WHY A CARD JUMPED THE QUEUE: the labels this project picks up first, in order
+                "pickup_priority": list(getattr(p, "pickup_priority", None) or []),
+                # AND WHY A CARD IS NOT PICKED UP: the labels it must carry one of; empty holds none
+                "pickup_requires_any": list(getattr(p, "pickup_requires_any", None) or []),
+            }
+            for p in projects
+        ]
+    finally:
+        _box_begun.reset(begun)
     return _list_answer(actor, rows)
 
 
