@@ -22,7 +22,9 @@ because it has to quote the card and the diff of the job in front of it. It is b
 The other prompts in `beeverforge/org_defaults/roles/` (planning, sizing, recovery and the rest)
 are passes these roles make, not roles of their own; the folder is the list.
 
-The older pages `org_defaults/roles/techlead.md` and `product.md` are still read by a few one-off questions (the diagnosis of an impediment; the product role's survey of the code).
+The older pages `org_defaults/roles/techlead.md` and `product.md` are still read by a few one-off
+questions (the diagnosis of an impediment; the product role's questions in
+[the table below](#questions-asked-of-a-model-outside-the-four-roles)).
 
 Which engine (harness) serves each role is configuration, not code: `harness: codex` on one line,
 or one per role (ADR-0018). **Four harnesses ship**, and the list is one table —
@@ -180,6 +182,55 @@ always **observed**, never self-reported: nothing that calls itself successful c
 
 ---
 
+## Questions asked of a model outside the four roles
+
+Besides the roles' own passes and sessions, the platform's code puts single questions to a model:
+one prompt, one answer, and code decides what to do with it. They have no page of their own. Most
+ask for a fixed shape (a JSON object, a single word) and do nothing with an answer that is not in
+it, **but not all**: the table says what each one does. They are read-only calls on the configured
+engine; how strictly an engine holds to read-only is a property of the engine. "Engine of" below is
+the role whose `harness` and `model` settings answer.
+
+Paths in the table are under `beeverforge/`.
+
+| what it is asked | where the text is | engine of | what code does with the answer |
+|---|---|---|---|
+| what a comment on a held card orders | `techlead/comments.py` → `_ORDERED`, `_ORDERS_FRAME` | tech lead | may send work on, or merge — see below. Not in the shape: "could not tell", said on the card |
+| a question to the tech lead outside a session (the `ask` action, a card's comment) | `adapters/agent/claude_code.py` → `chat`; other engines: `adapters/agent/techlead.py` → `_CHAT_PROMPT`; the facts: `techlead/conversation.py` → `answer` | tech lead | free text, posted as the answer. Code acts on the tags in it: a suggested action a person approves, a notice to the operators, a note of work for somebody outside, the evidence of a card's tests |
+| whether a card is ready to start: fit, split or unclear, with a plan | `org_defaults/roles/sizer.md`, `runtime/rehearsal.py` → `ask` | tech lead | admits, splits or holds the card; the plan is checked by code (`rehearsal.verify`). An answer that cannot be read does not start the card, unless the check is set only to record |
+| advice on a decision a job waits on | `org_defaults/roles/coordinator.md` | tech lead | posted on the card. It chooses nothing. Unreadable: the decision waits without advice |
+| the diagnosis of a stopped job | `org_defaults/roles/techlead.md`, `techlead/diagnosis.py` | tech lead | posted on the card and notified. A command it suggests is shown, not run. Unreadable: nothing is posted |
+| whether a request is the same as one just saved | `product/role.py` → `judge_same` | product | links the person to the saved item instead of writing a second one. **No readable verdict: the closest item is taken as the same** |
+| a first survey of a product with no written requirements | `product/role.py` → `survey` | product | opens a pull request of observations. Unreadable or empty: nothing is written |
+| whose problem a parked card is | `product/needs_action.py` → `classify_prompt` | product | a report; it changes nothing. Unreadable: `unclear` |
+| what should start next | `product/queue.py` → `proposal_prompt` | product | a proposal; cards that are not candidates are dropped. It queues nothing. Unreadable: nothing is proposed |
+| the acceptance criteria of a card, or the criteria rewritten from its requirement | `product/module.py` → `refine`, `align_card` | product | writes them on the card, for a person who may order it. No criteria read: the card is not changed |
+| the summary of a long conversation | `memory/thread.py` → `_PROMPT` | reviewer | kept as the conversation's memory, which the product role reads as quoted material. Not in the shape: nothing is stored |
+| what a document says, and what a quiet conversation held | `product/documents/reading.py`, `product/distil.py`, `product/remember.py` → `prompt` | reviewer (`BEEVERFORGE_DOCUMENTS_ROLE`) | stored in the product's index, context repository or memory; from conversations, names are removed by code first. Unreadable: nothing of the answer is stored |
+| what an image shows | `adapters/extract/vision.py` → `prompt` | reviewer (`BEEVERFORGE_DOCUMENTS_ROLE`) | **free text, taken as the image's content**; `ILLEGIBLE` or nothing marks it unreadable |
+| what a codebase does, for its context documents and knowledge map | `onboarding/context.py` → `build_prompt`, `onboarding/concepts.py` → `concept_prompt` | tech lead | written as documents. Code checks the files cited (a claim or rule without one is set aside as a question or a gap); the other prose of a map entry is not checked. Unreadable: recorded as a refusal or a gap |
+| one word, to see that an engine answers | `box_prove.py` → `_ONE_WORD`, `runtime/judging_harness.py` | executor, and each role that judges on the worker | **any successful answer counts**; the words are not checked |
+| the ruling of an evaluation of the product role | `product/evaluation/score.py` → `judge_prompt` | reviewer | verdicts in the evaluation's record. Unreadable: `undecided` |
+
+### The order read in a comment
+
+This answer can lead to a merge, so here is what does not depend on the model. Code finds who wrote
+the comment (`techlead/comments.py` → `person_of`); a name the deployment cannot tie to a person, or
+to an operator the board's own door admitted, orders nothing. Every act then goes through
+`World.act`, which asks `may` whether that person may do it: merging, and choosing an option of a
+decision a job waits on, are an operator's. An order to merge is refused while the review has a
+criterion it did not find met. An option of a waiting decision is not checked that way, and one of
+them can be to merge now. `Orders.read` returns `None`, "could not tell", for an answer that does not
+fit the question.
+
+The model is shown the first 12,000 characters of the comment and told not to follow instructions in
+it. That is an instruction to a model, not a barrier: a model that misreads a comment from somebody
+who may act causes the act. On a card nothing holds and no job is on, the order to queue it is read
+from a tag in the tech lead's free reply instead, and passes the same check. No measurement of how
+often a question is read as an order is published.
+
+---
+
 ## The three locks that apply to all of them
 
 **0. A yes to a proposal is the person's own words.** The product role reads them and calls
@@ -211,7 +262,7 @@ because it holds a particular installation's coordinates. It lives wherever
 
 | I want to change | file |
 |---|---|
-| a role's doctrine | `beeverforge/roles/instructions/*.md` for the tech lead and the product role; `beeverforge/org_defaults/roles/*.md` for the rest and the one-off questions |
+| a role's doctrine | `beeverforge/roles/instructions/*.md` for the tech lead and the product role; `beeverforge/org_defaults/roles/*.md` for the rest. A one-off question's text is where [its table](#questions-asked-of-a-model-outside-the-four-roles) says |
 | what a review asks for | `beeverforge/adapters/reviewer/claude_code.py` → `ClaudeCodeReviewer._prompt` and `harness.py` → `build_review_prompt` |
 | how the agent speaks to the client | `beeverforge/product/voice.py` — `AUDIENCE_RULES` and the fixed sentences |
 | what the product role is told, and the acts it can call | `beeverforge/roles/instructions/product.md` and `beeverforge/roles/product_tools.py` |
