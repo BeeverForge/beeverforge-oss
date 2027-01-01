@@ -1125,7 +1125,6 @@ def pytest_configure(config) -> None:
     _the_shard(config)
 
 
-@pytest.hookimpl(trylast=True)
 def on_the_daemon_and_not_slow(items) -> list[str]:
     """The tests that carry the `docker` group and would still run with the unit tests.
 
@@ -1134,7 +1133,8 @@ def on_the_daemon_and_not_slow(items) -> list[str]:
     with the unit tests, spread over every worker, where tests that share a container's name take
     it from each other: five of them failed other pull requests' checks that way, at random."""
     return [item.nodeid for item in items
-            if any(mark.args[:1] == ("docker",) for mark in item.iter_markers("xdist_group"))
+            if any((mark.args[0] if mark.args else mark.kwargs.get("name")) == "docker"
+                   for mark in item.iter_markers("xdist_group"))
             and not item.get_closest_marker("slow")
             and not item.get_closest_marker(OWNS_ITS_ENGINE)]
 
@@ -1147,6 +1147,7 @@ def pytest_collection_modifyitems(config, items) -> None:
             "worker at once: mark it @pytest.mark.slow too. " + ", ".join(loose[:5]))
 
 
+@pytest.hookimpl(trylast=True)
 def pytest_runtest_teardown(item, nextitem) -> None:
     """A TEST MODULE'S TREES GO WITH IT (#619). When the next test is in another file, or there is
     none, the tree cache drops what this module parsed and undoes its freezes
