@@ -7133,10 +7133,15 @@ async def say_who_acts(inp: WhoActsInput) -> bool:
 
         project = ProjectRegistry().get(inp.project)
         language = getattr(project, "language", None)
+        why = why_it_stopped(inp.why, language)
+        if inp.said == "merge.by-hand":
+            # the forge's name for whoever merged: mentions nobody, links nothing, is bounded
+            from beeverforge.orchestrator.only_the_factory_pushed import _as_plain_words
+
+            why = _as_plain_words(why) or "somebody the forge did not name"
         text = say(NARRATION if inp.said in NARRATION else REMEDY, inp.said, language,
                    detail=say(DETAIL, inp.detail or "network", language), minutes=inp.minutes,
-                   hours=inp.hours, tries=inp.tries,
-                   why=why_it_stopped(inp.why, language))
+                   hours=inp.hours, tries=inp.tries, why=why)
         if inp.why:
             # the platform's own logger: the worker keeps its INFO, and not the engine library's
             _log.info("BEEVERFORGE_STOP_PASSED %s#%s had stopped on: %s", inp.project, inp.issue,

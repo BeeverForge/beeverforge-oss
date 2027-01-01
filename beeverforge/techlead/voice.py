@@ -1465,6 +1465,40 @@ NARRATION: dict[str, dict[str, str]] = {
               "{named}. What went in was not what was read: read that difference now.",
         "pt-BR": "#{issue}: o merge de {pr} foi feito em {went}, e o commit que devia entrar é "
                  "{named}. O que entrou não é o que foi lido: leia essa diferença agora."},
+    # A PULL REQUEST THAT WAITED FOR A PERSON AND WAS MERGED BY HAND: the card's event says who,
+    # and the merge note names the commits (`JobWorkflow._the_commits_that_went_in`)
+    "merge.by-hand": {
+        "en": "Merged by hand on the forge by {why}, outside this job: the merge policy held it "
+              "for a person and nothing here merged it.",
+        "pt-BR": "Mesclado à mão no repositório por {why}, fora deste trabalho: a política de "
+                 "merge o deixou para uma pessoa e nada aqui o mesclou."},
+    "merge.commits": {
+        "en": "Commits: went in {went}; the review read {read}; the factory's checks ran on "
+              "{checked}.",
+        "pt-BR": "Commits: entrou {went}; a revisão leu {read}; as verificações da fábrica "
+                 "rodaram em {checked}."},
+    "merge.commits.same": {
+        "en": "The commit that went in is the one that was reviewed.",
+        "pt-BR": "O commit que entrou é o que foi revisado."},
+    "merge.commits.other": {
+        "en": "The commit that went in was not the one that was reviewed: another commit went in "
+              "after the review read this pull request.",
+        "pt-BR": "O commit que entrou não é o que foi revisado: outro commit entrou depois que a "
+                 "revisão leu este pull request."},
+    "merge.commits.checks-other": {
+        "en": "The factory's checks did not run on the commit that went in.",
+        "pt-BR": "As verificações da fábrica não rodaram no commit que entrou."},
+    "merge.commits.unread": {
+        "en": "The commit that went in could not be read back from the forge; the review read "
+              "{read} and the factory's checks ran on {checked}.",
+        "pt-BR": "O commit que entrou não pôde ser lido de volta no repositório; a revisão leu "
+                 "{read} e as verificações da fábrica rodaram em {checked}."},
+    "merge.commits.unknown": {
+        "en": "unknown", "pt-BR": "desconhecido"},
+    # …the commit the checks ran on, on the pull request's own Validations (`JobRunner._pr_body`)
+    "pr.validations.of": {
+        "en": "The checks below ran on commit `{commit}`.",
+        "pt-BR": "As verificações abaixo rodaram no commit `{commit}`."},
     # …and what had been given to what was there before (`JobWorkflow._what_was_given_before`)
     "job.after-a-pass.taken-back.order": {
         "en": "The Merge that had been given no longer stands: it was given to what was there "

@@ -11692,6 +11692,13 @@ class JobRunner:
                 note += f" · could not run: {v.unrunnable}"
             lines.append(f"- {mark} `{v.name}`: `{gate_evidence.command(v)}` "
                          f"(exit {v.exit_code}){note}{gate_evidence.said(v)}")
+        # WHICH COMMIT THE CHECKS ABOVE RAN ON, where the run knows it: a person reading them
+        # beside a head that moved must be able to tell what they are the checks of
+        if result.validations and result.validated_head:
+            lines.append(tl_voice.say(
+                tl_voice.NARRATION, "pr.validations.of",
+                str(getattr(getattr(self, "project", None), "language", "") or ""),
+                commit=result.validated_head[:12]))
         known = [t for t in result.base_red if audit_on_base.advisories(t)]
         if tests := [t for t in result.base_red if t not in known]:
             lines += ["", "## Red on base",

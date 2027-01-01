@@ -887,6 +887,10 @@ _THE_PERSON_WHO_MERGED_IS_NAMED = "the-person-who-merged-it-is-named"
 #: forge took the commit the job asked for, the merge is its own on its own word, never on the
 #: name the forge gives (an account that is not the factory's reads as a hand's).
 _THE_LEADS_OWN_MERGE_IS_SAID = "the-leads-own-merge-is-said-as-its-own"
+#: THE MARKER OF A MERGE BY HAND THAT NAMES THE COMMITS (`_the_commits_that_went_in`): an activity
+#: that reads back what went in, and an event of the card that says who merged. A job whose history
+#: predates it replays without either (TMPRL1100).
+_THE_COMMITS_AT_A_HAND_MERGE_ARE_NAMED = "the-commits-at-a-hand-merge-are-named"
 #: Who the record names when the forge cannot say who merged a pull request by hand.
 _UNNAMED = "somebody the forge did not name"
 #: THE MARKER OF A PULL REQUEST'S DESCRIPTION BROUGHT BACK TO WHAT IS TRUE (`_the_description_is_
@@ -2582,6 +2586,8 @@ class JobWorkflow:
         #: The commit the forge took when the Tech Lead's own merge was asked (`""`: none was):
         #: plain state read at the merge watch, behind its own marker (`_a_person_merged_it`).
         self._lead_took_merge: str = ""
+        #: the card was told of a merge by hand (`_the_hand_merge_is_an_event`), once
+        self._a_hand_merge_was_said = False
         # Set while the job is in the durable merge watch — the PR exists and the job is
         # waiting for it to land. The panel reads this so "waiting for YOUR merge" (human
         # path) is never invisible again (#69 sat 7.5h showing "starting…"). Display-only:
@@ -4964,8 +4970,57 @@ class JobWorkflow:
         note = (f"{pr_url} was merged by hand on the forge by "
                 f"{who or 'somebody it could not name'}, outside this job: the merge policy held "
                 f"it for a person, and nothing here merged it.")
+        if workflow.patched(_THE_COMMITS_AT_A_HAND_MERGE_ARE_NAMED):
+            note += " " + await self._the_commits_that_went_in(
+                params, pr_url, checked=result.validated_head, read=_the_commit_it_read(result))
         self._merged_note, self._merged_by = note, who or _UNNAMED
         result.note, result.merged_by, result.merged_by_hand = note, who, True
+        await self._the_hand_merge_is_an_event(who)
+
+    async def _the_hand_merge_is_an_event(self, who: str) -> None:
+        """WHO MERGED BY HAND, OUTSIDE THE JOB, AS AN EVENT OF THE CARD: it was in the job's result
+        and nowhere on the card. Said once (`_a_hand_merge_was_said`), whichever look saw the merge
+        first; best-effort (`_say_who_acts`), so a tracker that does not answer never holds the
+        merge. Patched with the commits: an activity."""
+        if self._a_hand_merge_was_said or not workflow.patched(
+                _THE_COMMITS_AT_A_HAND_MERGE_ARE_NAMED):
+            return
+        self._a_hand_merge_was_said = True
+        await self._say_who_acts("merge.by-hand", why=who or _UNNAMED)
+
+    async def _the_commits_that_went_in(self, params: JobParams, pr_url: str, *, checked: str,
+                                        read: str) -> str:
+        """THE THREE COMMITS OF A MERGE A PERSON MADE, in plain words: the one that went in (read
+        back from the forge), the one the review read and the one the factory's checks ran on, and
+        whether what went in is what was reviewed. The review's own commit is the one the verdict
+        on the card is of (`_verdict_of`) where it has one.
+
+        A READ-BACK THAT FAILS OR IS EMPTY WRITES THE NOTE WITHOUT THE COMMIT, and never fails the
+        job: the merge stands whatever this manages to say of it."""
+        read = self._verdict_of or read
+        unknown = tl_voice.say(tl_voice.NARRATION, "merge.commits.unknown", params.language)
+        said = dict(read=(read or "")[:10] or unknown, checked=(checked or "")[:10] or unknown)
+        try:
+            went = await workflow.execute_activity(
+                the_commit_it_is_at, MergeCheckInput(project=params.project, pr_url=pr_url),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+        except ActivityError as exc:
+            workflow.logger.warning("#%s: which commit of %s went in could not be read back (%s)",
+                                    params.issue, pr_url, describe(exc))
+            went = ""
+        if not went:
+            return tl_voice.say(tl_voice.NARRATION, "merge.commits.unread", params.language,
+                                **said)
+        rows = [tl_voice.say(tl_voice.NARRATION, "merge.commits", params.language,
+                             went=went[:10], **said)]
+        if read:
+            rows.append(tl_voice.say(
+                tl_voice.NARRATION,
+                "merge.commits.same" if went == read else "merge.commits.other", params.language))
+        if checked and went != checked:
+            rows.append(tl_voice.say(tl_voice.NARRATION, "merge.commits.checks-other",
+                                     params.language))
+        return " ".join(rows)
 
     async def _what_went_in_is_what_was_named(self, params: JobParams, result: RunResult) -> None:
         """THE COMMIT THAT MERGED IS READ BACK and compared with the one this job named. The forge
@@ -5044,6 +5099,14 @@ class JobWorkflow:
                     self._merged_by = "the Tech Lead"
                 elif mine is not True and workflow.patched(_THE_PERSON_WHO_MERGED_IS_NAMED):
                     self._merged_by = who or _UNNAMED
+                    if mine is False and workflow.patched(_THE_COMMITS_AT_A_HAND_MERGE_ARE_NAMED):
+                        # the forge said it was not the factory's own account: by hand, outside
+                        note += " " + await self._the_commits_that_went_in(
+                            params, pr_url, read="",
+                            checked=getattr(self._carried, "validated_head", "") or "")
+                        self._merged_note = note
+                        landed = landed.model_copy(update={"note": note})
+                        await self._the_hand_merge_is_an_event(who)
                     landed = landed.model_copy(update={"merged_by": who, "merged_by_hand": True})
                 if self._carried is not None:
                     # what the run that opened it knew of the project and the change, and none of
