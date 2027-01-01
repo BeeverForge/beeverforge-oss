@@ -1170,7 +1170,9 @@ switch decides who answers what people write on the cards: the deployment whose 
   running in its namespace, and its card's journal not ending on a park — is released, naming that
   run, one `BEEVERFORGE_CLAIM_RELEASED_AT_BOOT` line each. Only the project's own repository is
   listed: a card qualified with another repository (`acme/web#9`) is released by its job's own
-  exit or by hand.
+  exit or by hand. The worker takes work while these releases run. A claim the forge refuses to
+  release is one `BEEVERFORGE_CLAIM_NOT_RELEASED_AT_BOOT` line naming the card, and the others are
+  still tried.
 - **`doctor` lists the claims a deployment holds for a job that is gone** on a failed `claims`
   line, so a stuck claim is visible before anybody asks why a card is never picked up.
 - **By hand**: `claim_release` (`project`, `card`) releases a card's claim whatever deployment holds

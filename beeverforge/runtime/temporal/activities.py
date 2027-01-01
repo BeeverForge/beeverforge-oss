@@ -7828,18 +7828,30 @@ async def _claimed_again(project, issue: str, me, said, forge):
     and a person moved the card back to the pickup column, so the poller started it again with a
     fresh run. Its workflow id is this job's, so no job of it runs here: the old claim is released,
     naming its holder, and the card claimed again in this job's name — the claim names the job that
-    works it, and this job's exit releases it. A release that failed keeps the old claim, which is
-    still this deployment's: the job works the card, and says why its claim names another run."""
+    works it, and this job's exit releases it.
+
+    A RELEASE THAT RAISED MAY STILL HAVE LOST THE CLAIM (someone else released it meanwhile), so the
+    holder is read again. Gone, or another deployment's: the card is claimed as after a release, and
+    that answer stands. Still this deployment's, or unread: the job works the card under the old
+    claim, and says why its claim names another run."""
     from beeverforge.runtime import claims
 
     try:
         await _release_as(project, issue, said.holder, forge,
                           why="an earlier job of this deployment held it; this job claims it again")
-    except Exception as exc:  # noqa: BLE001 — the card is still this deployment's; said here
-        activity.logger.warning("the claim of %s#%s by an earlier job (%s) was not released (%s) — "
-                                "this job works the card under it", project.name, issue,
-                                said.holder, str(exc)[:200])
-        return said
+    except Exception as exc:  # noqa: BLE001 — what the card holds now decides, read below
+        try:
+            now = await asyncio.to_thread(claims.holder_of, project, issue, forge=forge)
+        except Exception:  # noqa: BLE001 — unread: the old claim is taken to be there
+            now = said.holder
+        if now is not None and now.deployment == me.deployment:
+            activity.logger.warning("the claim of %s#%s by an earlier job (%s) was not released "
+                                    "(%s) — this job works the card under it", project.name,
+                                    issue, said.holder, str(exc)[:200])
+            return said
+        activity.logger.warning("the release of the claim of %s#%s by an earlier job (%s) failed "
+                                "(%s), and that claim is gone — claiming the card again",
+                                project.name, issue, said.holder, str(exc)[:200])
     return await asyncio.to_thread(claims.claim, project, issue, me, forge=forge)
 
 

@@ -54,6 +54,7 @@ import os
 
 from beeverforge.adapters.forge.base import (
     Claimed,
+    ClaimVanished,
     HeldBy,
     Holder,
     Released,
@@ -172,9 +173,15 @@ def _where(project, card: str) -> tuple[str, str]:
 
 def claim(project, card: str, holder: Holder, *, forge) -> Claimed | HeldBy:
     """Claim `card` of `project` for `holder` through `forge`. Raises `ClaimFailed` for anything
-    that is neither a claim this deployment holds nor one another holds."""
+    that is neither a claim this deployment holds nor one another holds.
+
+    A CLAIM RELEASED BETWEEN THE REFUSED CREATE AND THE HOLDER'S READ (a boot's release, an
+    operator's) is asked for ONCE more; the second answer stands."""
     repo, bare = _where(project, card)
-    return claim_card(forge, bare, holder, repo=repo)
+    try:
+        return claim_card(forge, bare, holder, repo=repo)
+    except ClaimVanished:
+        return claim_card(forge, bare, holder, repo=repo)
 
 
 def holder_of(project, card: str, *, forge) -> Holder | None:
@@ -266,11 +273,12 @@ async def orphans(project, deployment: str, *, forge, client) -> list[tuple[str,
 
 
 async def release_orphans(client) -> list[str]:
-    """AT THE WORKER'S BOOT: release every claim this deployment holds for a job that is gone — its
-    run not running in this namespace, and its card not parked on a person (`claim_kept`) — one
-    `BEEVERFORGE_CLAIM_RELEASED_AT_BOOT` line each; `project#card` for each released. Only projects
-    that share their board are read; a project whose claims could not be listed is said and
-    skipped, and the boot goes on.
+    """AT THE WORKER'S BOOT, beside its polling: release every claim this deployment holds for a job
+    that is gone — its run not running in this namespace, and its card not parked on a person
+    (`claim_kept`) — one `BEEVERFORGE_CLAIM_RELEASED_AT_BOOT` line each; `project#card` for each
+    released. Only projects that share their board are read; a project whose claims could not be
+    listed is said and skipped, and a claim the forge refuses to release is one
+    `BEEVERFORGE_CLAIM_NOT_RELEASED_AT_BOOT` line: the others are still tried.
 
     EACH RELEASE NAMES THE HOLDER IT LISTED, deployment AND run (`base.release_card` matches it
     exactly, and the forge's delete is conditional on the claim it read): a job of this deployment
@@ -291,7 +299,13 @@ async def release_orphans(client) -> list[str]:
 
             forge = _forge_for(project)
             for card, holder in await orphans(project, me, forge=forge, client=client):
-                said = await asyncio.to_thread(release, project, card, holder, forge=forge)
+                try:
+                    said = await asyncio.to_thread(release, project, card, holder, forge=forge)
+                except Exception as exc:  # noqa: BLE001 — one refusal must not keep the others held
+                    log.warning("BEEVERFORGE_CLAIM_NOT_RELEASED_AT_BOOT %s#%s held by %s was not "
+                                "released (%s) — doctor lists it, and `claim_release` frees it",
+                                project.name, card, holder, str(exc)[:200])
+                    continue
                 if isinstance(said, Released):
                     log.warning("BEEVERFORGE_CLAIM_RELEASED_AT_BOOT %s#%s held by %s, a job that "
                                 "is gone — released", project.name, card, said.holder)
