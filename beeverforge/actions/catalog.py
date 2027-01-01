@@ -2117,9 +2117,9 @@ async def _enable(*, project: str, by: Actor, enabled: bool = True) -> Outcome:
     # A project whose rounds are on and which lacks one gets it at once, not at the next worker
     # boot. The switch is already made: an engine that cannot be reached is said, and the boot
     # reconcile converges.
-    from beeverforge.runtime.temporal import schedule
-
     try:
+        from beeverforge.runtime.temporal import schedule
+
         await schedule.schedule_project_rounds(found.name)
     except Exception as exc:  # the registry write stands; the boot reconciles
         log.warning("could not schedule %s's rounds (%s)", found.name, exc)
@@ -2141,7 +2141,10 @@ async def _project_set_rounds(*, project: str, by: Actor, rounds: str = "") -> O
 
     The registry write is the decision and it stands; the schedules follow at once, and an engine
     that cannot be reached is said — the boot reconcile converges."""
+    import asyncio
+
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal.deadlines import read_deadline
 
     found, bad = _project(project)
     if bad:
@@ -2161,7 +2164,14 @@ async def _project_set_rounds(*, project: str, by: Actor, rounds: str = "") -> O
         if word == "on":
             await schedule.schedule_project_rounds(found.name)
         else:
-            await schedule.retire_project_rounds(found.name, product=True)
+            # within the deadline every read of the engine has: one that took the connection and
+            # answers nothing would otherwise hold the person for as long as it stays silent
+            bound = read_deadline()
+            try:
+                await asyncio.wait_for(
+                    schedule.retire_project_rounds(found.name, product=True), bound)
+            except TimeoutError as exc:
+                raise TimeoutError(str(exc) or f"it did not answer within {bound:g}s") from exc
     except Exception as exc:  # the write stands; the boot reconciles
         log.warning("could not %s %s's rounds (%s)", "schedule" if word == "on" else "retire",
                     found.name, exc)
@@ -7111,7 +7121,7 @@ def _proposals_of(proj, by: Actor) -> tuple[list[dict], bool]:
     With whether all of them could be read: what was read is listed, and the rest is said."""
     from datetime import UTC, datetime
 
-    from beeverforge.api.product_chat import staged_for
+    from beeverforge.api.product_chat import drawn_for
     from beeverforge.memory import messages
     from beeverforge.product.conversation import is_private, owner_of
     from beeverforge.product.staging import _thaw, conversation_of, requester_of
@@ -7129,14 +7139,14 @@ def _proposals_of(proj, by: Actor) -> tuple[list[dict], bool]:
         rooms = {conversation_of(q.token.partition("|")[0], _thaw(q.payload), person=by.id)
                  for q in messages.pending(proj.name) if q.payload}
         for where in filter(may_see, rooms):
-            drawn = staged_for(proj, where, by.id) or {}      # what a page there draws it from
             for one in in_conversation(proj, where, by.id):
                 entry = _thaw(one.payload) if one.kind == PROPOSAL else None
                 if entry is not None and requester_of(entry) in ("", by.id):
                     found[one.token] = {
                         "id": one.token, "token": one.token, "text": one.text,
                         "conversation": where, "since": one.ts,
-                        "staged": drawn if drawn.get("token") == one.token else {}}
+                        # what a page there draws it from, each by its own ask
+                        "staged": drawn_for(proj, where, by.id, one)}
         rows, whole = kept.of_person(proj, by.id)
         for row in rows:
             if may_see(row["conversation"]):

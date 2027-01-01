@@ -253,7 +253,8 @@ it comes, it takes the place of an older turn's `asked` with that token.
 is. A `proposal` is one of their own waiting for their yes, in the room or in a conversation of
 theirs: `text`, `since` (when it was put to them), `thread` with `at` and `session` (which
 conversation it opens) and `subject`, its id. One with a `token` is answered with `product_answer`
-and carries what the `staged` frame of its conversation carries;
+and carries, for its own `token`, the fields a `staged` frame carries (`token`, `approve`,
+`reject`, `proposal`, and `batch` when it is one);
 one without has no button and no act, and is agreed by saying so in its conversation, which its
 `said` line says. A private conversation's proposal is listed to its owner alone, an admin
 included. An `import` is something the newest import left open. A question the requester had
