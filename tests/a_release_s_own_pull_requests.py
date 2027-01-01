@@ -6,7 +6,7 @@ The version pull request is made by the release's own writers: `declare` for the
 and `scripts/release_notes.py assemble`, run for real, for the notes and the fragments it
 removes. Its branches:
 
-  · `main`, which declares `BEFORE` and holds two fragments; `main-moved`, one commit past it;
+  · `main`, which declares `BEFORE` and holds three fragments, one named by a card's key; `main-moved`, one commit past it;
   · `version/0.3.12`, the version pull request, and `version/0.3.13.dev0` on it, the
     development version's;
   · `more/…`, the version pull request and one commit more (`more/submodule` adds a submodule
@@ -104,6 +104,8 @@ def _build(bed: the_git_bed.Bed, where: Path) -> None:
         "CHANGELOG.md": CHANGELOG,
         **{f"changes/{name}": text for name, text in FRAGMENTS.items()}})
     _commit(where, "the package, before its release")
+    _write(where, {"changes/ABC-12.fix.md": "A fix named by its card's key.\n"})
+    _commit(where, "The card's fix (#70999)")
 
     git(where, "switch", "-q", "-c", "main-moved", "main")
     _write(where, {"beeverforge/later.py": "LATER = True\n"})
