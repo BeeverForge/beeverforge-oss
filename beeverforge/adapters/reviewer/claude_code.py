@@ -166,6 +166,8 @@ class ClaudeCodeReviewer(ReviewerAdapter):
                 "num_turns": envelope.get("num_turns"),
                 "input_tokens": usage.get("input_tokens"),
                 "output_tokens": usage.get("output_tokens"),
+                "cache_read_tokens": usage.get("cache_read_input_tokens"),
+                "cache_creation_tokens": usage.get("cache_creation_input_tokens"),
                 "model": self.model, "harness": "claude_code",
             })
         except (json.JSONDecodeError, ValueError, TypeError):
@@ -225,6 +227,8 @@ class ClaudeCodeReviewer(ReviewerAdapter):
         return {
             "cost_usd": event.get("total_cost_usd"), "num_turns": event.get("num_turns"),
             "input_tokens": spent.get("input_tokens"), "output_tokens": spent.get("output_tokens"),
+            "cache_read_tokens": spent.get("cache_read_input_tokens"),
+            "cache_creation_tokens": spent.get("cache_creation_input_tokens"),
             "model": self.model, "harness": self.name,
         }
 

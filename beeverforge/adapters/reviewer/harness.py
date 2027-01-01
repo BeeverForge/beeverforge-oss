@@ -127,6 +127,8 @@ def with_telemetry(review: ReviewResult, res) -> ReviewResult:
         "num_turns": getattr(res, "num_turns", None),
         "input_tokens": getattr(res, "input_tokens", None),
         "output_tokens": getattr(res, "output_tokens", None),
+        "cache_read_tokens": getattr(res, "cache_read_tokens", None),
+        "cache_creation_tokens": getattr(res, "cache_creation_tokens", None),
         "model": getattr(res, "model", None),
         "harness": getattr(res, "harness", None),
     })

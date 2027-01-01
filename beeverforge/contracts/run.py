@@ -112,6 +112,9 @@ class AgentRunMetric(BaseModel):
     num_turns: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    #: None is "the harness did not say", never zero; so is a pass recorded before these existed
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
 
     # -- what the pass DID, not only what it cost (observability.trajectory) ---------------------
     # Cost and turns say how much was spent; these say on what. They are the instruments for the

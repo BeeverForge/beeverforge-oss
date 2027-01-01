@@ -687,6 +687,28 @@ comparison:
   `key`. They are in `knowledge_ab.baseline`, never in `knowledge_ab.arms`, and are compared with
   nothing.
 
+**Tokens and the prompt cache.** `GET /api/v1/metrics` carries four counts: `input_tokens` (input
+that was neither read from the cache nor written to it), `output_tokens`, `cache_read_tokens` and
+`cache_creation_tokens`. Each of `runs` has them, and a cache count is `null` when the harness did
+not report it. Each of `tasks`, `totals`, `product`, each entry of `product.by_kind` and of
+`cache_by_day`, `cache_by_model`, `cache_by_harness` and `cache_by_role` has them added up, with:
+
+- `cache_share`: `cache_read / (input + cache_read + cache_creation)`, from 0 to 1, over the
+  measured runs alone: those that carry the input and both cache counts. `null` when none does.
+  Where some runs are not measured, the counts beside it do not work out to it.
+- `cache_unmeasured_runs`: the runs left out of the share. Not measured is not zero.
+- `all_tokens`: the four counts added. `null` unless every run is measured.
+
+`tokens` is still input plus output, with no cache in it. `totals` is the board's runs, as
+`totals.tokens` is; the product role's are in `product`; the `cache_by_*` maps have both. Each arm
+of `knowledge_ab` compares `cache_read_tokens`, `cache_creation_tokens` and `all_tokens` too, over
+the tickets measured throughout, and counts the others in `cache_unmeasured_tasks`.
+
+Of the harnesses that ship, `claude_code` reports the two cache counts: the builder's passes, the
+reviews, the product role's calls and the tech lead's answers are measured on it. `codex`,
+`opencode` and `kimi` read as not measured until they report them, and so does a ticket's
+`all_tokens` when any of its passes ran on one of them.
+
 Each job of `/api/v1/temporal/jobs` and of the temporal stream says why it needs a person, in
 `need` (a key of `needs`), and which choices are offered, in `options`, the same two
 `/api/v1/inbox` answers: `[]` where the ask carries no list, and both `null` on a job nobody is

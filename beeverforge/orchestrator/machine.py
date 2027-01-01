@@ -7079,6 +7079,8 @@ class JobRunner:
             role=role or "agent", model=res.model or "", harness=res.harness or "",
             cost_usd=res.cost_usd, num_turns=res.num_turns,
             input_tokens=res.input_tokens, output_tokens=res.output_tokens,
+            cache_read_tokens=res.cache_read_tokens,
+            cache_creation_tokens=res.cache_creation_tokens,
             **JobRunner._trajectory_of(res)))
 
     def _count_review(self, review) -> None:
@@ -7095,7 +7097,9 @@ class JobRunner:
         self._agent_runs.append(AgentRunMetric(
             role="review", model=review.model or "", harness=review.harness or "",
             cost_usd=review.cost_usd, num_turns=review.num_turns,
-            input_tokens=review.input_tokens, output_tokens=review.output_tokens))
+            input_tokens=review.input_tokens, output_tokens=review.output_tokens,
+            cache_read_tokens=review.cache_read_tokens,
+            cache_creation_tokens=review.cache_creation_tokens))
 
     def _reported_cost(self) -> float | None:
         """The ticket's cost — summing ONLY invocations that actually reported one, and None when
