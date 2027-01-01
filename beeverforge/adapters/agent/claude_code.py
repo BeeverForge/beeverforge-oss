@@ -1151,11 +1151,11 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         # the transcript is already on local disk.
         if resume_session is None:
             resume_session = self._resume_session_for(phase, context, sandbox, workspace)
+        # before the `@` of a secret is given its mark below: a secret is found as it is held
+        prompt, system = as_a_model_reads(self._localised(prompt, phase)), as_a_model_reads(system)
         if from_outside:
             # a role that reads text a person, a card or a log wrote, and answers; never a builder
             prompt, system = harmless_for_the_cli(prompt), harmless_for_the_cli(system)
-        prompt = as_a_model_reads(self._localised(prompt, phase))
-        system = as_a_model_reads(system)
         # OFF THE COMMAND LINE, ONCE, BEFORE THE LAP (#5). Every attempt runs the same prompt, so it
         # is staged here rather than per token: a prompt too large for an argv element cannot reach
         # the CLI as one, and a box with no channel refuses BY NAME instead of raising OSError.

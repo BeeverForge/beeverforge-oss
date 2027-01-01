@@ -62,6 +62,18 @@ _CREDENTIAL_SHAPES = re.compile(
 #: `PRIVATE KEY-----` took 2.6 s, and four times the text sixteen times as long (#446).
 _PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*"
                         r"PRIVATE KEY-----|\Z)", re.S)
+#: THE SAME KEY WHERE THE TEXT AROUND IT MUST STAY (`on_the_way_in`): the BEGIN line, the lines of
+#: base64 under it (with a diff's sign, a quote or a comment's mark around each, and also when the
+#: line ends are written `\n` in one string) and the END line when it is there. It ends where a
+#: line is anything else, so words between two such lines are never part of it. Possessive
+#: throughout: no character is read twice.
+_KEY_AS_LINES = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+    r"(?P<lines>(?:(?:[ \t\"'`,;+]|\\(?![nr]))*+(?:\r?\n|(?:\\r)?\\n)(?:[+ ]|-(?!----END ))?+"
+    r"[ \t]*+(?:[#*][ \t]*+)?+"
+    r"[\"'`]?+(?:(?:Proc-Type|DEK-Info):[^\n\\]*+|[A-Za-z0-9+/=]*+)"
+    r"(?=[ \t\"'`,;+]*+(?:\\|\r?\n|-----END |\Z)))*+)"
+    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY-----)?+")
 _PEM_TAIL = re.compile(r"(?:[A-Za-z0-9+/=]++[ \t]*+\n)*+[A-Za-z0-9+/=]*+[ \t]*+"
                        r"(-----END [A-Z0-9 ]*PRIVATE KEY-----)?")
 _BASE64_LINES = re.compile(r"(?:^[A-Za-z0-9+/]{60,76}={0,2}[ \t]*(?:\r?\n|\Z)){3,}", re.M)
@@ -281,15 +293,15 @@ def scrub_credentials(text: str, *, userinfo: str = "", on_the_way_in: bool = Fa
 
     `on_the_way_in` is for what a model is about to read: code, diffs and logs it has to work
     from, so only what is a credential on sight is withheld, and every line stays where it was.
-    The shapes that go by a name (`token = …`), a URL's userinfo, and a key with no BEGIN or no
-    END line are left as written there: they match ordinary source (`token = next_token()`,
+    The shapes that go by a name (`token = …`), a URL's userinfo, and a key with no BEGIN line are
+    left as written there: they match ordinary source (`token = secrets.token_hex(12)`,
     `https://{user}@…`)."""
     # A function, not a template: a template reads every backslash of `userinfo` as an escape or a
     # group (`re.sub("(a)", r"\1x\d", "a")` raises `bad escape \d`, Python 3.12), so the text
     # would depend on what the caller's marker happens to contain.
     if "PRIVATE KEY-----" in text:                  # the block shapes need their own marker
         if on_the_way_in:
-            text = _PEM_BLOCK.sub(_whole_key_withheld_line_for_line, text)
+            text = _KEY_AS_LINES.sub(_key_withheld_line_for_line, text)
         else:
             text = _PEM_BLOCK.sub(WITHHELD_CREDENTIAL, text)
             text = _PEM_TAIL.sub(_key_tail_withheld, text)
@@ -314,16 +326,17 @@ def scrub_credentials(text: str, *, userinfo: str = "", on_the_way_in: bool = Fa
     return text
 
 
-def _whole_key_withheld_line_for_line(m: re.Match) -> str:
-    """A key block that has its END line, as the marker followed by as many lines as it had, each
-    keeping a diff's `+`, `-` or blank. One with no END is left: it may be prose naming the line,
-    and everything after it would be lost."""
+def _key_withheld_line_for_line(m: re.Match) -> str:
+    """A key as the marker followed by as many lines as it had, each keeping a diff's `+`, `-` or
+    blank. A BEGIN line that no line of a key follows is left: it is prose, or a constant."""
     block = m.group(0)
-    if "-----END" not in block:
+    if not any(re.search(r"\d", run) and re.search(r"[A-Z]", run)
+               for run in re.findall(r"[A-Za-z0-9+/]{40,}", m.group("lines"))):
         return block
     rest = block.split("\n")[1:]
-    return "\n".join([WITHHELD_CREDENTIAL, *(line[:1] if line[:1] in ("+", "-", " ") else ""
-                                             for line in rest)])
+    return "\n".join([WITHHELD_CREDENTIAL, *(
+        line[:1] if line[:1] in ("+", "-", " ") and not line.startswith("-----END ") else ""
+        for line in rest)])
 
 
 def _key_tail_withheld(m: re.Match) -> str:

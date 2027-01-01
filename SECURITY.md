@@ -198,7 +198,7 @@ interesting surface is well-defined:
   `tests/test_the_environment_carries_the_products_name.py`, which fails when the two disagree.
   **What a model is sent** by a job's passes, the review and the one-shot readings has the
   credentials recognisable on sight taken out first (a vendor's token prefix, an `Authorization`
-  value, a signed address, a whole private key block, a secret this process holds), not a password
+  value, a signed address, a private key under its BEGIN line, a secret this process holds), not a password
   that is one only by the name beside it or inside a URL. The product owner's and tech lead's
   sessions are not filtered, neither what is said to them nor what they read with their own tools,
   and neither is a file any agent opens itself.
