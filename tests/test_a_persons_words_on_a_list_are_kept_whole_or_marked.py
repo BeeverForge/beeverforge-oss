@@ -8,6 +8,7 @@ import pytest
 from beeverforge.product import action_sessions as sessions
 from beeverforge.product import shared
 from beeverforge.product import techlead_asks as asks
+from beeverforge.roles import open_questions
 from beeverforge.runtime.temporal import asks as the_asks
 from beeverforge.util.cut import kept
 
@@ -173,3 +174,30 @@ def test_the_registry_keeps_the_correction_for_the_roles_list_of_open_questions(
     thread = shared.action_key("acme-kept-proposal", "card:21")
     proposing("Yes.", proposed=WHOLE)
     assert shared.get("acme-kept-proposal", thread).about["proposed"] == WHOLE.strip()
+
+
+def _told_to_the_role(monkeypatch, *, question: str, proposed: str) -> str:
+    """The line of the role's open questions for a conversation opened through the registry."""
+    product = "acme-told-proposal"
+    monkeypatch.setattr(sessions, "_product", lambda project: product)
+    monkeypatch.setattr("beeverforge.product.key.product_key", lambda project: product)
+    monkeypatch.setattr(sessions, "_record", lambda project, thread, role, text, **kw: None)
+    project = SimpleNamespace(name="acme", language="en", product=None)
+    thread = sessions.open_session(
+        project, ticket=SimpleNamespace(id="#21", title="Apply the rates", raw=""),
+        to_person=[question], group="gate", requester="ana", proposed=proposed)
+    desk = SimpleNamespace(project=project, person="ana", conversation=thread)
+    [told] = [x for x in open_questions._techlead(desk) if x.about[0] == thread]
+    return told.line()
+
+
+def test_a_long_question_does_not_take_the_wording_from_what_the_role_is_told(monkeypatch):
+    told = _told_to_the_role(monkeypatch, question="Which rates? " + "It matters. " * 60,
+                             proposed="Use the rates of 2026.")
+    assert "Use the rates of 2026." in told
+
+
+def test_a_wording_longer_than_the_role_is_told_says_where_it_was_cut(monkeypatch):
+    told = _told_to_the_role(monkeypatch, question="Which rates?", proposed=WHOLE)
+    assert WHOLE[:open_questions.SHOWN] in told and WHOLE.strip() not in told
+    assert f"{len(WHOLE.strip()):,} characters" in told      # the mark says how long it is

@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from beeverforge.roles import door
 from beeverforge.roles.desk import Desk
 from beeverforge.roles.tool import Done, Refused
+from beeverforge.util.cut import line_of
 
 log = logging.getLogger("beeverforge.roles")
 
@@ -66,6 +67,8 @@ class Open:
     at: str = ""
     #: whether this conversation is the one it was asked in
     here: bool = True
+    #: the wording proposed to them with the question
+    proposed: str = ""
 
     @property
     def id(self) -> str:
@@ -75,7 +78,11 @@ class Open:
     def line(self) -> str:
         asked = " ".join(self.asked.split())
         asked = asked if len(asked) <= SHOWN else asked[:SHOWN].rstrip() + "…"
-        return f"- {self.id}: “{asked}” {self.does}"
+        # cut apart from the question: a long one must not take away what a plain yes writes
+        wording = " ".join(self.proposed.split())
+        offered = (f" (proposed to them: “{line_of(wording, SHOWN, 'this wording')}”)"
+                   if wording else "")
+        return f"- {self.id}: “{asked}”{offered} {self.does}"
 
 
 @dataclass(frozen=True)
@@ -232,8 +239,7 @@ def _asked_by_the_techlead(desk: Desk) -> Iterable[Open]:
         since = card_changes.since(desk.project, card, asked_at) if card else ""
         yield Open(
             kind="question", about=(item.key, str(about.get("question") or "")), words=True,
-            asked=f"{on}: {action_sessions.as_asked(about)}"
-                  + (f" (proposed to them: “{proposed}”)" if proposed else ""),
+            asked=f"{on}: {action_sessions.as_asked(about)}", proposed=proposed,
             does=(f"Their words go to the tech lead, onto {on}"
                   + (", and it goes back to work." if card and about.get("group") != "gate"
                      else ".") + (f" {since}" if since else "")), at=asked_at,
