@@ -194,6 +194,27 @@ def test_azure_lists_the_active_threads_and_never_the_platforms_own():
     assert got[0].url.endswith("/pullrequest/7?discussionId=1")
 
 
+def test_azure_tells_the_platforms_signed_comment_from_one_written_with_its_credential():
+    from beeverforge.adapters.forge.azure_devops import AzureReposForge
+    from beeverforge.contracts import platform_mark
+
+    def dated(who, text):
+        return {**_say(who, text), "publishedDate": "2099-01-01T00:00:00Z"}
+
+    forge = AzureReposForge("shop-api", organization="acme", project="Shop", token="t")
+    forge._client = lambda: _AzureThreads([_ado(
+        1, "active",
+        dated("the-factory", platform_mark.signed("the platform's own review")),
+        # a person who works with the credential the factory has
+        dated("the-factory", "typed by hand"),
+        # a signature means nothing under somebody else's name
+        dated("ana", platform_mark.signed("pasted back")))])
+
+    got = forge.review_comments(pr="7")
+
+    assert [c.body for c in got] == ["typed by hand", platform_mark.signed("pasted back")]
+
+
 # ═══ the brief: data, in order, bounded ═════════════════════════════════════════════════════════
 
 def _comments(n, size=40):

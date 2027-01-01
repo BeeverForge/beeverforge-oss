@@ -964,12 +964,17 @@ class GitHubIssuesTracker(TrackerAdapter):
         accepts in characters (65,536) can exceed one argv element in bytes (131,072) once it is
         multi-byte, which the kernel refuses before `gh` starts (#807)."""
         repo, num = self._locate(ref)
-        p = subprocess.run(
-            ["gh", "issue", "edit", num, "--repo", repo, "--body-file", "-"],
-            input=body, text=True, capture_output=True, timeout=60, check=False, env=self._env(),
-        )
-        drop_shared_board_after(["issue", "edit"])
-        github_spend.SPEND.note(self.token, ["issue", "edit"], p)
+        p = None
+        try:
+            p = subprocess.run(
+                ["gh", "issue", "edit", num, "--repo", repo, "--body-file", "-"],
+                input=body, text=True, capture_output=True, timeout=60, check=False,
+                env=self._env(),
+            )
+        finally:
+            # a call that timed out may still have written
+            drop_shared_board_after(["issue", "edit"])
+            github_spend.SPEND.note(self.token, ["issue", "edit"], p)
         if p.returncode != 0:
             # The only write here that replaces rather than appends: reporting it as landed when it
             # did not is how a card keeps criteria written against a retired requirement while

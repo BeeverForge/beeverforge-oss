@@ -1212,7 +1212,8 @@ def test_a_later_attempt_anybody_else_started_has_no_go(role):
     assert "Re-run ALL of this run's jobs, which asks whose go it has again" in said
 
 
-@pytest.mark.parametrize("attempt, given", [(1, ""), (2, " "), (1, "one"), (1, "-1"), (1, "2")])
+@pytest.mark.parametrize("attempt, given", [(1, ""), (2, " "), (1, "one"), (1, "-1"), (1, "2"),
+                                            (1, "\u00b2")])
 def test_an_attempt_that_is_missing_or_still_to_come_is_no_go_even_for_an_admin(attempt, given):
     asked = Asked(role="admin")
     with pytest.raises(NIGHT.Stop, match="Nothing was written as the release App"):
@@ -3670,7 +3671,10 @@ def test_a_number_that_is_not_one_stops_with_a_reason(monkeypatch, tmp_path):
                         (["labelled", "--label", "hotfix", "--pull", "7", "--issue", "4x",
                           "--started"], "issue"),
                         (["go", "--event", "workflow_dispatch", "--attempt", "1",
-                          "--actor", "somebody", "--merge", "#7"], "merge")):
+                          "--actor", "somebody", "--merge", "#7"], "merge"),
+                        # a digit to `str.isdigit`, and none to `int`
+                        (["go", "--event", "workflow_dispatch", "--attempt", "1",
+                          "--actor", "somebody", "--merge", "\u00b2"], "merge")):
         assert NIGHT.main(argv) == 1, argv
         said = outputs.read_text().splitlines()[-1]
         assert said.startswith("stopped=") and f"`{named}`" in said and "number" in said, said

@@ -1,7 +1,9 @@
 """A stopped night gets one recovery before merge and a separate Teams alert."""
 
 import json
-from datetime import UTC, datetime
+import os
+import subprocess
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -91,6 +93,71 @@ def test_a_second_plan_consumes_the_night_even_if_it_cannot_be_recovered():
                                recover_at=start.replace(hour=5))) == 2
 
 
+@pytest.mark.parametrize("wrong", ["branch", "listing", "job"])
+def test_a_night_that_is_not_plainly_unmerged_is_not_recovered(wrong):
+    start = datetime(2027, 1, 1, 2, tzinfo=UTC)
+    listed = dict(id=1, event="schedule", head_branch="main", conclusion="failure",
+                  run_attempt=1, created_at=start.isoformat())
+    jobs = [dict(name=night.PLAN_JOB, steps=[dict(name=night.PLAN_STEP, status="completed",
+                                                  conclusion="success")]),
+            dict(name="the version pull request", conclusion="failure",
+                 steps=[dict(name=night.RECOVERY_STEP, conclusion="success")]),
+            dict(name=night.TAG_JOB, conclusion="skipped")]
+    total = len(jobs)
+    if wrong == "branch":
+        listed["head_branch"] = "release/0.3"
+    elif wrong == "listing":
+        total += 1
+    else:
+        jobs[1]["conclusion"] = "cancelled"
+
+    def run(command):
+        if "/workflows/" in command[2]:
+            return json.dumps({"workflow_runs": [listed]})
+        return json.dumps({"jobs": jobs, "total_count": total})
+
+    assert night.went_past(start, 42, repo="o/r", run=run, recover_at=start.replace(hour=5))
+
+
+def test_the_version_pull_request_is_waited_for_55_minutes(monkeypatch):
+    asked = {}
+    monkeypatch.setattr(night, "pull_request", lambda version, **given: asked.update(given) or "abc")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    for name in ("RELEASE_PR_TIMEOUT", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"):
+        monkeypatch.delenv(name, raising=False)
+    assert night.main(["pull-request", "0.3.16"]) == 0
+    assert asked["timeout"] == 55 * 60
+
+
+def _run_step(tmp_path, job: str, step_id: str, python: str, exits: int = 0, **env):
+    """One step of the nightly workflow in the runner's shell, its interpreter a stand-in that
+    keeps what it was asked. Returns the arguments, and the lines the step wrote as outputs."""
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/nightly-release.yml"
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    step, = [s for s in jobs[job]["steps"] if s.get("id") == step_id]
+    stand_in = tmp_path / python
+    stand_in.write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/asked"\necho abc\nexit {exits}\n')
+    stand_in.chmod(0o755)
+    (tmp_path / "outputs").write_text("")
+    subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], capture_output=True, text=True,
+                   timeout=60, env={"PATH": f"{tmp_path}:{os.environ['PATH']}",
+                                    "GITHUB_OUTPUT": str(tmp_path / "outputs"), **env})
+    return (tmp_path / "asked").read_text(), (tmp_path / "outputs").read_text().splitlines()
+
+
+@pytest.mark.parametrize("kind,retries", [("nightly", True), ("patch", False), ("minor", False)])
+def test_only_a_nightly_plan_runs_ci_again(tmp_path, kind, retries):
+    asked, _ = _run_step(tmp_path, "plan", "ci", "python3", KIND=kind, SHA="abc")
+    assert ("--retry" in asked.split()) is retries
+
+
+@pytest.mark.parametrize("exits,marked", [(night.MOVED, True), (1, False), (0, False)])
+def test_a_main_that_moved_twice_marks_the_night_recoverable(tmp_path, exits, marked):
+    _, outputs = _run_step(tmp_path, "version", "second", "python", exits,
+                           VERSION="0.3.16", ISSUE="", AUTHOR="app")
+    assert ("retryable=true" in outputs) is marked
+
+
 def test_workflow_records_the_recovery_marker_only_before_merge():
     workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
     jobs = yaml.safe_load((workflows / "nightly-release.yml").read_text())["jobs"]
@@ -124,6 +191,22 @@ def test_deadline_is_in_lisbon_even_if_the_runner_is_late(monkeypatch, month, ho
     release.update(draft=False, published_at=now.isoformat())
     assert "06:00" in alerts.alert(event, now, "")
     assert alerts.alert({"schedule": f"7 {11-hour} * * *"}, now, "") is None
+
+
+# Lisbon's clocks change on 28 March and 31 October 2027.
+@pytest.mark.parametrize("day", [date(2027, 1, 5), date(2027, 3, 27), date(2027, 3, 28),
+                                 date(2027, 3, 29), date(2027, 7, 5), date(2027, 10, 30),
+                                 date(2027, 10, 31), date(2027, 11, 1)])
+@pytest.mark.parametrize("late", [timedelta(0), timedelta(hours=19)],
+                         ids=["on time", "past midnight"])
+def test_one_schedule_alone_tells_of_each_night_however_late_it_starts(monkeypatch, day, late):
+    monkeypatch.setattr(alerts.subprocess, "check_output", lambda *a, **k: "[]")
+    said = []
+    for hour in (5, 6):
+        started = datetime(day.year, day.month, day.day, hour, 7, tzinfo=UTC) + late
+        said.append(alerts.alert({"schedule": f"7 {hour} * * *"}, started, ""))
+    told, = [one for one in said if one]
+    assert str(day) in told
 
 
 def test_failure_alert_only_for_automatic_runs():
