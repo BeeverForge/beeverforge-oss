@@ -56,6 +56,9 @@ class ProductContext(BaseModel):
     domain: Domain = Field(default_factory=Domain)
     docs_path: str = ""
     docs_commit: str = ""
+    #: the address of the context repository this was read from, without credentials — taken from
+    #: the URL that was cloned, so a project changed meanwhile cannot rename it
+    docs_source: str = ""
     #: where the requirements live inside the docs repo — carried so a writer never has to re-read
     #: the manifest to find out where to put a file
     requirements_dir: str = "requirements"
@@ -282,6 +285,7 @@ def load_product_context(
     def claim() -> str | None:
         return source_claim if claiming is None else claiming.result()
 
+    source = ""
     try:
         # THROUGH THE FORGE REGISTRY, NOT `entrypoint.clone_url`. That helper spells `github.com`
         # as a literal, so on an Azure Repos deployment this cloned
@@ -290,6 +294,7 @@ def load_product_context(
         # requirements" with the host it looked on named nowhere. `clone_url_for` asks the project's
         # own forge, which also settles the credential: it hands the ADO adapter its own PAT rather
         # than the GitHub token every caller on this path carries (see the registry's Azure row).
+        from beeverforge.adapters.forge.base import address_of
         from beeverforge.adapters.forge.registry import clone_url_for
         from beeverforge.runtime.repo_cache import RepoCache
 
@@ -297,16 +302,18 @@ def load_product_context(
         # THE BRANCH THE REGISTRY NAMES, or none — `cfg.docs_branch` reads `main` whether a client
         # declared it or left the field alone, and onboarding keeps a reused context repository on
         # ITS own default branch. A `master` context repo was cloned at a branch it does not have.
-        path = cache.sync(f"{project.name}{DOCS_CACHE_SUFFIX}",
-                          clone_url_for(project, cfg.docs_repo, token=token),
+        url = clone_url_for(project, cfg.docs_repo, token=token)
+        # with no context repository declared, that URL is the code's: not a source to name
+        source = address_of(url) if cfg.docs_repo.strip() else ""
+        path = cache.sync(f"{project.name}{DOCS_CACHE_SUFFIX}", url,
                           cfg.declared_docs_branch)
     except Exception as exc:  # noqa: BLE001 — a checkout problem turns the module off, never up
-        return ProductContext(link=resolve_product_link(
+        return ProductContext(docs_source=source, link=resolve_product_link(
             project=project, manifest_docs_repo=claim(), docs=None,
             docs_error=f"the documentation repo could not be checked out ({str(exc)[:160]})"))
 
     if path is None:
-        return ProductContext(link=resolve_product_link(
+        return ProductContext(docs_source=source, link=resolve_product_link(
             project=project, manifest_docs_repo=claim(), docs=None,
             docs_error=f"could not check out {cfg.docs_repo} (branch {cfg.docs_branch!r})"))
 
@@ -314,10 +321,11 @@ def load_product_context(
     link = resolve_product_link(project=project, manifest_docs_repo=claim(),
                                 docs=docs, docs_error=error)
     if not link.active or docs is None:
-        return ProductContext(link=link, docs_path=str(path), docs_commit=_head(path))
+        return ProductContext(link=link, docs_path=str(path), docs_commit=_head(path),
+                              docs_source=source)
 
     corpus = load_corpus(path / docs.requirements_dir, product=product_key(project))
     domain = load_domain(path / DOMAIN_DIRNAME)
     return ProductContext(link=link, corpus=corpus, domain=domain, docs_path=str(path),
                           docs_commit=_head(path), requirements_dir=docs.requirements_dir,
-                          docs=docs)
+                          docs=docs, docs_source=source)

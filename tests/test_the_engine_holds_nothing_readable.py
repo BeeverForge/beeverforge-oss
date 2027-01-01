@@ -30,7 +30,7 @@ from beeverforge.runtime.temporal.activities import (
     conversation_turn,
 )
 from beeverforge.runtime.temporal.conversation import HEARD_CHARS, ConversationWorkflow
-from beeverforge.runtime.temporal.io import JobParams, TicketRef
+from beeverforge.runtime.temporal.io import Arrival, ConversationInput, JobParams, TicketRef
 from tests.test_the_one_door import (  # noqa: F401 — the fixture, imported to be requested here
     ALICE,
     BOB,
@@ -187,9 +187,71 @@ async def test_a_long_message_and_a_burst_reach_the_role_exactly_as_written(
 
     assert role.heard == [f"{long}\n\nand one more thing"]
     assert engine_words.HEARD_CHARS == HEARD_CHARS
-    kept = opened[0]["text"]
+    kept = opened[0]["text"].removesuffix(engine_words.CUT_MARK)
     assert long.startswith(kept) and len(kept.encode()) > 2900 and len(shown[0]["text"]) <= \
         HEARD_CHARS
+
+
+async def test_a_message_of_six_thousand_characters_is_shown_with_a_mark_that_it_was_cut(
+        env, request, role):
+    """The display copy of a long message says it was cut and where the whole is read; the engine
+    still holds nothing of it readable, and a short message carries no mark."""
+    from beeverforge.product import engine_words
+
+    books = request.getfixturevalue("registry")["books"]
+    long = ("word " * 1200).strip() + " THE END"
+    async with _conversing(env.client):
+        first = await _send(env.client, _message(long, speaker=ALICE), books)
+        second = await _send(env.client, _message("short one", speaker=BOB), books)
+        await _wait(env.client, second)
+        shown = (await door.watch(env.client, first.workflow_id, 0))["entries"]
+        opened = engine_words.open_watched({"entries": shown}, first.product, "sala")["entries"]
+        raw = repr(shown).encode()
+
+    assert len(long) > 6000 - 10
+    assert b"word word" not in raw
+    texts = [e["text"] for e in opened if e.get("type") == "said"]
+    text = next(t for t in texts if t.startswith("word word"))
+    assert engine_words.CUT_MARK in text and "transcript" in text
+    assert "THE END" not in text
+    assert "short one" in texts
+
+
+def _in_the_room(product: str, text: str, *, by_an_older_worker: bool = False) -> str:
+    """`text` as the workflow keeps it for the room and as whoever watches the room is shown it."""
+    from beeverforge.product import engine_words
+
+    kept = ConversationWorkflow(ConversationInput(product=product, conversation="sala"))
+    kept._hear(Arrival(project=product, conversation="sala", id="m", speaker=ALICE,
+                       text=engine_words.seal_text(product, "sala", text)))
+    [entry] = kept._heard
+    if by_an_older_worker:
+        del entry["cut"]
+    [shown] = engine_words.open_watched({"entries": [entry]}, product, "sala")["entries"]
+    return shown["text"]
+
+
+def test_a_cut_entry_of_an_older_worker_opens_as_it_did(request):
+    """An entry that was cut and does not say so: what is left of it is shown, with no mark."""
+    product = product_key(request.getfixturevalue("registry")["books"])
+    long = "word " * 1200
+
+    shown = _in_the_room(product, long, by_an_older_worker=True)
+
+    assert long.startswith(shown) and 2_900 < len(shown) < len(long)
+
+
+@pytest.mark.parametrize("sealing", ["on", "off"])
+def test_a_message_is_marked_as_cut_from_the_first_character_that_is_not_shown(
+        request, monkeypatch, sealing):
+    from beeverforge.product import engine_words
+
+    product = product_key(request.getfixturevalue("registry")["books"])
+    monkeypatch.setenv("BEEVERFORGE_SEAL", sealing)
+    fits = engine_words.HEAD_BYTES if sealing == "on" else HEARD_CHARS
+
+    assert _in_the_room(product, "x" * fits) == "x" * fits
+    assert _in_the_room(product, "x" * (fits + 1)) == "x" * fits + engine_words.CUT_MARK
 
 
 async def test_a_deleted_conversation_opens_nowhere_and_stops_no_other(
