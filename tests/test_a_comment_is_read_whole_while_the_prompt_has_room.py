@@ -494,12 +494,6 @@ async def test_the_activity_hands_the_rule_of_a_comment_to_its_answer(monkeypatc
     assert worked["state"] == comments.DONE and given == {"world": whole, "reply": whole}
 
 
-def test_what_the_product_page_keeps_back_holds_what_a_session_is_told_of_before():
-    from beeverforge.roles import recollection, session
-
-    assert page._PROMPT_AROUND >= session.PAST + session.MEANWHILE + recollection.ELSEWHERE + 12_000
-
-
 def test_an_answer_begun_before_the_change_cuts_a_comment_at_400_as_it_did():
     digest = conversation.comment_digest(_jobs(BODY))
 
@@ -550,9 +544,9 @@ def test_a_comment_of_6000_characters_reaches_the_product_role_whole_within_the_
 def test_with_the_prompt_at_its_budget_the_product_role_cuts_the_comment_with_its_mark(
         board, monkeypatch):
     board(BODY)
-    monkeypatch.setenv(orchestrator_context.ENV_VAR_PROMPT_BUDGET, str(page._PROMPT_AROUND + 2_000))
+    monkeypatch.setenv(orchestrator_context.ENV_VAR_PROMPT_BUDGET, "52000")
 
-    text = page._the_card(SimpleNamespace(name="acme"), "7")
+    text = page._the_card(SimpleNamespace(name="acme"), "7", around=48_000)
 
     assert "more characters left out — read the whole comment on card #7 on the board]" in text
     assert "END-OF-THE-COMMENT" not in text

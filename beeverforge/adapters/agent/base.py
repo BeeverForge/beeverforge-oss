@@ -28,7 +28,7 @@ from beeverforge.adapters.tracker.parse import unnamed_text
 from beeverforge.contracts import AgentRunResult, Ticket
 from beeverforge.contracts.handover import PROVEN_BY, parse_proven_by
 from beeverforge.contracts.ticket import INSTRUCTS
-from beeverforge.util.room import UNREAD, chars_within
+from beeverforge.util.room import UNREAD, Elastic, chars_within
 
 _log = logging.getLogger("beeverforge.adapters.agent.base")
 
@@ -551,6 +551,32 @@ def stage_prompt(
     if _argv_bytes(prompt) > ARGV_PROMPT_CEILING:
         raise PromptTooLarge(_prompt_too_large_finding(prompt, phase=phase, project=project))
     return None
+
+
+def hand_over(
+    sandbox, workspace, prompt: str, *, phase: str, project: str, channel: bool = True
+) -> tuple[str, str | None]:
+    """`(the prompt, its path in the box or None)`: `stage_prompt`, for a prompt that may carry what
+    people said on a card.
+
+    A COMMENT NEVER MAKES A PROMPT UNDELIVERABLE. Comments are handed whole while the prompt budget
+    has room (160,000 bytes), and one argument carries about 127,000, quoted: on a harness or a box
+    that takes the prompt on the command line, a long comment, a passer-by's too, had the pass
+    refused. Such a prompt (`Elastic`) is said again with its comments as long as the argument has
+    room for, and no shorter than they were before they shared the budget. Measured HERE, on the
+    prompt as it will travel, because nobody who composes it sees all of it: the role's page, the
+    plan, the language, the quotes. What is still too large is refused as `stage_prompt` does."""
+    try:
+        return prompt, stage_prompt(sandbox, workspace, prompt, phase=phase, project=project,
+                                    channel=channel)
+    except PromptTooLarge:
+        if not isinstance(prompt, Elastic):
+            raise
+    shorter = prompt.within(ARGV_PROMPT_CEILING, _argv_bytes)
+    path = stage_prompt(sandbox, workspace, shorter, phase=phase, project=project, channel=False)
+    _log.info("the %s prompt for %s is one argument of a command line: what was said on the card "
+              "was cut shorter than the prompt budget allows, to fit it", phase, project or "?")
+    return shorter, path
 
 
 def prompt_too_large_result(
@@ -1214,8 +1240,8 @@ def said_room(context: AgentContext, measure: _Measure) -> int | None:
 
 
 def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str = "repair",
-                  nonce: str | None = None,
-                  render: Callable[..., str] | None = None) -> DocumentFit:
+                  nonce: str | None = None, render: Callable[..., str] | None = None,
+                  most: int | None = None) -> DocumentFit:
     """Which of `context.documents` the brief inlines under `context.prompt_budget`.
 
     THE WHOLE DECLARED SECTION SHARES ONE BUDGET, not one cap per role (#359 measured the
@@ -1239,7 +1265,10 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
 
     `render(context, kept, left_out, room=, spare=)` is the text of a pass that is not handed the
     brief — the sizer's ticket text (`techlead._ticket_text`, #1008): the fit is measured on it
-    instead, whole."""
+    instead, whole.
+
+    `most` bounds the bytes the comments take past their old ceilings, for a prompt that the budget
+    allows and its way to the harness does not (`hand_over`)."""
     nonce = nonce or _brief_nonce(context, failures)
 
     def size_of(context: AgentContext, inlined: list[InlinedDocument],
@@ -1251,6 +1280,8 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
         return _size(brief) + _size(context.plan)
 
     room = said_room(context, size_of)
+    if room is not None and most is not None:
+        room = min(room, _said_floor(context.said_since) + most)
     documents = context.documents
     budget = context.prompt_budget
     if budget is None:
@@ -1275,6 +1306,9 @@ def fit_documents(context: AgentContext, *, failures: str = "", this_pass: str =
     spare = 0
     if budget is not None and room is not None and any(not c.instructs for c in context.said_since):
         spare = max(budget - used - _SAID_MARKS, 0)
+        if most is not None:
+            asked = [c for c in context.said_since if c.instructs]
+            spare = min(spare, max(most - _past_floor(asked, SAID_SINCE_MAX_CHARS), 0))
         used = measure(spare)
     return DocumentFit(kept=[d for i, d in enumerate(documents) if i in kept],
                        left_out=[d for i, d in enumerate(documents) if i not in kept],
@@ -1364,7 +1398,7 @@ def say_what_was_left_out(fit: DocumentFit) -> None:
 
 
 def ticket_brief(context: AgentContext, *, failures: str = "",
-                 this_pass: str = "repair") -> str:
+                 this_pass: str = "repair", most: int | None = None) -> str:
     """The ticket and its knowledge cascade, as EVERY harness hands it to its CLI — one builder.
 
     THE PROMPT BUDGET IS APPLIED HERE, and nowhere earlier (#364, ADR-0056). `build_context` reads
@@ -1396,7 +1430,7 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
     objective and criteria (`Ticket.from_parent`, #624) — the parent is closed, so this is the
     only place the job reads its Scope — fenced like the rest of the card."""
     nonce = _brief_nonce(context, failures)
-    fit = fit_documents(context, failures=failures, this_pass=this_pass, nonce=nonce)
+    fit = fit_documents(context, failures=failures, this_pass=this_pass, nonce=nonce, most=most)
     say_what_was_left_out(fit)
     return _render(context, fit.kept, fit.left_out, failures=failures, this_pass=this_pass,
                    nonce=nonce, room=fit.room, spare=fit.spare)
@@ -1537,8 +1571,7 @@ def said_since_section(said: list[CardComment], nonce: str, *, room: int | None 
     out: list[str] = []
     if instructions:
         # what every comment is handed in any case, the remarks too, is not there to be taken
-        past = (room or 0) - _floor_of(instructions, SAID_SINCE_MAX_CHARS) \
-            - _floor_of(context, SAID_CONTEXT_MAX_CHARS)
+        past = (room or 0) - _said_floor(said)
         out += ["", f"## What this run is asked — {_INSTRUCTED}", "", INSTRUCTIONS_HEADING,
                 *_bounded(instructions, nonce, SAID_SINCE_MAX_CHARS, kind=_AN_INSTRUCTION,
                           spare=max(past, 0))]
@@ -1624,6 +1657,17 @@ def _floor_of(said: list[CardComment], limit: int) -> int:
     """The bytes of the words a section hands whatever room the prompt has: each kept comment up to
     `SAID_ONE_MAX_CHARS`."""
     return sum(_size(_cut_at(c.text, SAID_ONE_MAX_CHARS)) for c in _kept_of(said, limit))
+
+
+def _said_floor(said: list[CardComment]) -> int:
+    """`_floor_of` the two sections what people said is handed in."""
+    return (_floor_of([c for c in said if c.instructs], SAID_SINCE_MAX_CHARS)
+            + _floor_of([c for c in said if not c.instructs], SAID_CONTEXT_MAX_CHARS))
+
+
+def _past_floor(said: list[CardComment], limit: int) -> int:
+    """The bytes a section would take past its floor if each comment it hands were whole."""
+    return sum(_size(c.text[SAID_ONE_MAX_CHARS:]) for c in _kept_of(said, limit))
 
 
 def _bounded(said: list[CardComment], nonce: str, limit: int, *, kind: str = _A_DATA,

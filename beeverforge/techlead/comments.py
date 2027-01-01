@@ -83,7 +83,7 @@ from beeverforge.adapters.abilities import TRACKER
 from beeverforge.techlead import comment_room
 from beeverforge.util.bounded import BoundedDict
 from beeverforge.util.cut import first_of
-from beeverforge.util.room import UNREAD, chars_within, room_left, size
+from beeverforge.util.room import UNREAD, chars_within, elastic, room_left, size
 
 log = logging.getLogger("beeverforge.techlead.comments")
 
@@ -1172,11 +1172,17 @@ def reply_to(project, world: World, pending: Pending, *, whole: bool = False) ->
         rest += _CARRIES_NOTHING_OUT + (_HOW_TO_ASK if kind in _LIFTABLE else "")
     quoted = _quoted_of(pending.body, whole, shown, language, pending.at, rest,
                         lambda: world.around(pending.card, can))
-    prompt = _ASKED.format(card=shown, at=pending.at or "an unknown time",
-                           body=first_of(pending.body, quoted, "this comment"), language=language)
-    if len(pending.body) > quoted:
-        prompt += _READ_IN_PART
-    prompt += rest
+
+    def asked(most: int | None) -> str:
+        # `most`: the room past `QUOTED` of a prompt that could not be delivered (`util.room`)
+        shown_of_it = quoted if most is None else min(quoted, max(QUOTED, chars_within(
+            pending.body, size(pending.body[:QUOTED]) + most)))
+        return _ASKED.format(card=shown, at=pending.at or "an unknown time",
+                             body=first_of(pending.body, shown_of_it, "this comment"),
+                             language=language) + (
+            _READ_IN_PART if len(pending.body) > shown_of_it else "") + rest
+
+    prompt = elastic(asked)
     scope = _ABOUT.set(pending.card)
     try:
         text, act = world.reply(prompt, can)

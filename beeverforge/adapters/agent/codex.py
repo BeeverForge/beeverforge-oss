@@ -67,9 +67,9 @@ from beeverforge.adapters.agent.base import (
     AgentContext,
     PromptTooLarge,
     failures_shown,
+    hand_over,
     prompt_too_large_result,
     prose_only,
-    stage_prompt,
     ticket_brief,
     wall_result,
 )
@@ -77,6 +77,7 @@ from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
+from beeverforge.util.room import elastic, joined
 
 # The agent's final message is written here (inside the workspace's container/worktree) and read
 # back THROUGH the sandbox — on a container sandbox the host cannot see the file at all.
@@ -139,8 +140,8 @@ class CodexAdapter:
         reaches this harness too, rather than the fixed sentence below (kept only for an
         install that could not read its own role file)."""
         role = role_prompt("planner")
-        prompt = f"{role}\n\n{ticket_brief(context)}" if role else (
-            f"{PLANNER_FALLBACK}\n\n{ticket_brief(context)}")
+        prompt = elastic(
+            lambda most: f"{role or PLANNER_FALLBACK}\n\n{ticket_brief(context, most=most)}")
         return self._run(sandbox, workspace, prompt, "planner",
                          model=self.planner_model, sandbox_mode="read-only",
                          project=context.ticket.repo)
@@ -162,9 +163,9 @@ class CodexAdapter:
         so `org_defaults/roles/executor.md` (TDD discipline, scope limits) reaches this harness
         rather than a role-neutral ticket brief."""
         role = role_prompt("executor")
-        prompt = f"{role}\n\n{ticket_brief(context)}" if role else ticket_brief(context)
-        if context.plan:
-            prompt += f"\n\n## The plan to follow\n{context.plan}"
+        lead = f"{role}\n\n" if role else ""
+        plan = f"\n\n## The plan to follow\n{context.plan}" if context.plan else ""
+        prompt = elastic(lambda most: f"{lead}{ticket_brief(context, most=most)}{plan}")
         return self._run(sandbox, workspace, prompt, "executor", model=self.model,
                          resume_session=context.resume_handle, project=context.ticket.repo)
 
@@ -185,10 +186,10 @@ class CodexAdapter:
         # nobody here wrote goes: inside the brief, under a DATA heading, below the rule. It used
         # to sit ABOVE `ticket_brief`, which put a stranger's text before the only sentence that
         # says how to read a stranger's text (review of #108).
-        prompt = (
+        prompt = elastic(lambda most: (
             lead + f"{instruction or REPAIR_INSTRUCTION}\n\n"
-            + ticket_brief(context, failures=failures_shown(failure_log))
-        )
+            + ticket_brief(context, failures=failures_shown(failure_log), most=most)
+        ))
         return self._run(sandbox, workspace, prompt, "repair", model=self.model,
                          project=context.ticket.repo)
 
@@ -282,12 +283,13 @@ class CodexAdapter:
         model: str | None, sandbox_mode: str = "workspace-write", resume_session: str = "",
         project: str = "",
     ) -> AgentRunResult:
-        prompt = self._localised(prompt, role)
+        prompt = joined(lambda said: self._localised(said, role), prompt)
         # OFF THE COMMAND LINE (#5): stage the prompt so a corpus past the argv ceiling reaches the
         # CLI over stdin rather than raising `OSError: Argument list too long`, and a box that
         # cannot stage refuses BY NAME instead of crashing.
         try:
-            prompt_path = stage_prompt(sandbox, workspace, prompt, phase=role, project=project)
+            prompt, prompt_path = hand_over(sandbox, workspace, prompt, phase=role,
+                                            project=project)
         except PromptTooLarge as exc:
             return prompt_too_large_result(exc, model=model, harness=self.name)
         command = self._cli(prompt, harness=sandbox.harness_path("codex"),

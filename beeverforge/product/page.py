@@ -61,11 +61,9 @@ _REF_MAX = 64
 #: or cannot be read.
 COMMENTS = 4
 COMMENT_CHARS = 3000
-#: Bytes of the role's prompt that this page does not measure, kept out of what the comments may
-#: take: 12,000 for its instructions and the person's message, and what a session is told in the
-#: same message of what was said before (`roles/session.py::PAST` and `MEANWHILE`,
-#: `roles/recollection.py::ELSEWHERE`).
-_PROMPT_AROUND = 12_000 + 24_000 + 8_000 + 4_000
+#: What is said at the end of a comment that was cut.
+_LEFT_OUT = (" [… {n} more characters left out — read the whole comment on card #{ref} on the "
+             "board]")
 
 
 def _refusal(why: str) -> tuple[dict, str]:
@@ -137,8 +135,10 @@ def card_of(project, card: str) -> tuple[str, str]:
     return bare, ""
 
 
-def looking_at(project, context: dict | None) -> str:
+def looking_at(project, context: dict | None, *, around: int) -> str:
     """What the person was looking at, as the role's "current state" — or "" when nothing.
+    `around` is the bytes of everything else in the role's prompt, which the card's comments leave
+    free.
 
     NEVER RAISES: this is read inside a turn, and a card that cannot be read costs the card and
     never the answer. The sentence then says the card could not be read, so the role does not
@@ -157,14 +157,14 @@ def looking_at(project, context: dict | None) -> str:
         return ""
     head = f"The person is looking at card #{ref} on the board, and asks about it."
     try:
-        return f"{head}\n{_the_card(project, ref)}"
+        return f"{head}\n{_the_card(project, ref, around=around + size(head))}"
     except Exception:  # noqa: BLE001 — the card is context; the answer must still go out
         log.warning("[%s] could not read card %s for the page context",
                     getattr(project, "name", "?"), ref, exc_info=True)
         return f"{head}\nThe card could not be read just now — say so rather than guess."
 
 
-def _the_card(project, ref: str) -> str:
+def _the_card(project, ref: str, *, around: int = 0) -> str:
     """Card #ref as the project's own tracker has it: title, state, labels, the latest comments."""
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
@@ -189,17 +189,18 @@ def _the_card(project, ref: str) -> str:
         shown = list(thread)[-COMMENTS:]
         # EACH COMMENT TAKES ITS SHARE OF WHAT THE PROMPT'S ONE BUDGET LEAVES, and is cut
         # at `COMMENT_CHARS` only where that cannot be read
-        share = room_left(size("\n".join(lines)) + _PROMPT_AROUND, what=f"the comments of #{ref}",
-                          shares=len(shown))
-        for c in shown:
+        authors = [getattr(c, "author", "") or "somebody" for c in shown]
+        beside = sum(size(f"- {who}: {_LEFT_OUT.format(n=10**9, ref=ref)}\n") for who in authors)
+        share = room_left(size("\n".join(lines)) + beside + around,
+                          what=f"the comments of #{ref}", shares=len(shown))
+        for who, c in zip(authors, shown, strict=True):
             whole = " ".join(str(getattr(c, "body", "") or "").split())
             most = COMMENT_CHARS if share is None else max(COMMENT_CHARS,
                                                            chars_within(whole, share))
             said = whole[:most]
             if len(whole) > most:
-                said += (f" [… {len(whole) - most} more characters left out — "
-                         f"read the whole comment on card #{ref} on the board]")
-            lines.append(f"- {getattr(c, 'author', '') or 'somebody'}: {said}")
+                said += _LEFT_OUT.format(n=len(whole) - most, ref=ref)
+            lines.append(f"- {who}: {said}")
     else:
         lines.append("Nobody has commented on it.")
     return "\n".join(lines)

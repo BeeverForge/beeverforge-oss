@@ -65,7 +65,7 @@ from beeverforge.runtime.temporal.vocabulary import MERGE_WAIT as _MERGE_WAIT
 from beeverforge.techlead import pack
 from beeverforge.util import scratch
 from beeverforge.util.cut import at_a_word
-from beeverforge.util.room import chars_within, room_left, size
+from beeverforge.util.room import chars_within, elastic, room_left, size
 
 log = logging.getLogger("beeverforge.techlead")
 
@@ -305,7 +305,6 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     # dicts. Every provider call it could have made was already made and already caught, inside
     # `gather_jobs`.
     room = _comment_room(jobs, question, snapshot, thread, can) if whole else None
-    comments = comment_digest(jobs, room=room)
 
     tmp, cloned = clone_repo(project)
     # THE THREAD FIRST, AND AS EVIDENCE RATHER THAN INSTRUCTION (#168). Every question used
@@ -357,13 +356,16 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
             "\n\n") + (facts / "README.md").read_text(encoding="utf-8") + (
             "\n\nThe repository is checked out at the workspace root — open files to verify.")
     else:
-        context = ((thread + "\n\n") if thread else "") + _guidance(can) + (
+        shared = _comments_rendered(jobs)
+        context = elastic(lambda most: (
+            (thread + "\n\n") if thread else "") + _guidance(can) + (
             "Current jobs (Temporal × what each is waiting on × the factory's own review and "
             "gates × the tracker's real ticket state × board column × title):\n") + snapshot + (
-            "\n\n") + comments + (
+            "\n\n") + comment_digest(jobs, room=(
+                room if room is None or most is None else min(room, most // shared))) + (
             "\n\nThe repository is checked out at the workspace root — open files to verify."
             if cloned else "\n\n(The repo could not be checked out — reason from the state above.)"
-        )
+        ))
     try:
         res = build_techlead(project).chat(
             sandbox=judging_worktree(project, root=tmp),
@@ -1332,6 +1334,13 @@ def bytes_around(factory: Factory, can: tuple[str, ...] = ()) -> int:
             + _PROMPT_AROUND)
 
 
+def _comments_rendered(jobs) -> int:
+    """How many comments `comment_digest` renders, at least one: who shares the room."""
+    threads = {str(j.get("issue")): j["comments"] for j in jobs or []
+               if parked(j) and isinstance(j.get("comments"), list)}
+    return max(sum(len(said) for said in threads.values()), 1)
+
+
 def _comment_room(jobs, question: str, snapshot: str, thread: str, can) -> int | None:
     """How many bytes each comment of a parked card may take of the prompt's budget: what
     the question, the thread and everything else around them (`bytes_around`) leave of it, shared by
@@ -1340,11 +1349,9 @@ def _comment_room(jobs, question: str, snapshot: str, thread: str, can) -> int |
 
     TOTAL, like the rendering it serves (`comment_digest`): it runs outside the guard that catches
     agent trouble, so a thread that is no list could not be read, and counts for none."""
-    threads = {str(j.get("issue")): j["comments"] for j in jobs or []
-               if parked(j) and isinstance(j.get("comments"), list)}
-    shared = sum(len(said) for said in threads.values())
     fixed = size(question) + size(thread) + bytes_around(Factory(None, jobs or [], snapshot), can)
-    return room_left(fixed, what="the comments of the parked cards", shares=max(shared, 1))
+    return room_left(fixed, what="the comments of the parked cards",
+                     shares=_comments_rendered(jobs))
 
 
 def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS,

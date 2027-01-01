@@ -38,6 +38,7 @@ from beeverforge.adapters.agent.base import (
 from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import AgentRunResult
+from beeverforge.util.room import elastic, joined
 
 _SIZER_FALLBACK = (
     "Judge whether this ticket is one small, testable change; output a fenced json verdict "
@@ -83,7 +84,8 @@ class HarnessTechLead:
         estimate over the checkout. Its verdict gates the whole pipeline, which is why the
         tech-lead axis exists separately from the executor's."""
         role = role_prompt("sizer", size_rule=bool(context.size_rule)) or _SIZER_FALLBACK
-        return self._ask(sandbox, workspace, f"{role}\n\n{_ticket_text(context)}", "size")
+        prompt = elastic(lambda most: f"{role}\n\n{_ticket_text(context, most=most)}")
+        return self._ask(sandbox, workspace, prompt, "size")
 
     def advise(
         self, *, sandbox: SandboxAdapter, workspace: Workspace, situation: str
@@ -104,14 +106,14 @@ class HarnessTechLead:
         self, *, sandbox: SandboxAdapter, workspace: Workspace, question: str, context: str = ""
     ) -> AgentRunResult:
         """A teammate's free-text question in Slack (ADR-0015 v2) — prose back, no forced JSON."""
-        prompt = (
+        prompt = joined(lambda question, context: (
             f"{_CHAT_PROMPT}\n\n## Question\n{question}"
             + (f"\n\n## Current factory state\n{context}" if context else "")
-        )
+        ), question, context)
         return self._ask(sandbox, workspace, prompt, "chat")
 
 
-def _ticket_text(context: AgentContext) -> str:
+def _ticket_text(context: AgentContext, *, most: int | None = None) -> str:
     """The ticket as the sizer needs to see it: the REQUEST, and the project's own guidelines it is
     judged and split under (#1008) — how large a card may be, what every story must state. It
     deliberately does not receive plans, knowledge maps, or the rest of the declared documents,
@@ -120,10 +122,10 @@ def _ticket_text(context: AgentContext) -> str:
     UNDER THE BRIEF'S OWN RULES (ADR-0056): `fit_documents` fills the operator's prompt budget in
     the brief's order, measured on this text whole; what does not fit, or is cut, is named by path
     in the brief's own notice, and the job's log says how many were left out. A project that
-    declares no guideline gets the text it always got."""
+    declares no guideline gets the text it always got. `most` is the brief's (`fit_documents`)."""
     own = context.model_copy(update={
         "documents": [d for d in context.documents if is_project_guideline(d.source)]})
-    fit = fit_documents(own, render=_rendered)
+    fit = fit_documents(own, render=_rendered, most=most)
     say_what_was_left_out(fit)
     return _rendered(own, fit.kept, fit.left_out, room=fit.room, spare=fit.spare)
 

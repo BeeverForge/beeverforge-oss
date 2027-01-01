@@ -383,5 +383,15 @@ In a brief, and in the sizer's text, the room goes in this order:
    document.
 
 The Tech Lead's prompts and the product role's page carry none of these documents: a comment there
-takes what the rest of the prompt leaves. A budget that cannot be measured keeps the old ceilings,
-and the log says so.
+takes what the rest of the prompt leaves. For the page, the rest is measured where the message is
+put together: the role's instructions, what the session remembers and what was said before, in
+bytes. A budget that cannot be measured keeps the old ceilings, and the log says so.
+
+**A comment never makes a prompt undeliverable.** The budget is not a delivery limit, and one
+argument of a command line carries less than the default budget: about 127,000 bytes, quoted. Where
+the prompt travels that way (a harness that reads no staged prompt, a box that stages none or whose
+staging failed), what is cut first is the comments past their old ceilings, by as much as the
+argument needs, in every pass that carries them. It is measured on the whole prompt as it travels,
+the role prompt, the plan and the quoting included (`base.hand_over`). Only a prompt that is too
+large with its comments at those ceilings is refused, as it was. A harness adapter gets this by
+composing its prompt with `util.room.elastic` and handing it over with `hand_over`.
