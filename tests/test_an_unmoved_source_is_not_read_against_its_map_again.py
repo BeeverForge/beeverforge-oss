@@ -124,3 +124,23 @@ def test_a_turn_with_nothing_moved_reads_no_source_behind_a_map_that_matched(bed
     assert mapped and again == mapped
     assert mapped <= first
     assert not second & mapped
+
+
+def test_a_turn_checks_each_map_at_the_commit_mounted_for_its_source(bed, monkeypatch):
+    asked: dict[str, str] = {}
+    real = sources.module_map
+
+    def recording(docs_root, repo, code, *, at=""):
+        asked[repo] = at
+        return real(docs_root, repo, code, at=at)
+
+    monkeypatch.setattr(sources, "module_map", recording)
+    module = bed.module()
+    module._workspace()
+    module.mounts()
+    module.release()
+
+    held = {repo: subprocess.run(["git", "-C", str(bed.repos[repo]), "rev-parse", "HEAD"],
+                                 check=True, capture_output=True, text=True).stdout.strip()
+            for repo in asked}
+    assert held and all(asked[repo].startswith(held[repo]) for repo in held), (asked, held)

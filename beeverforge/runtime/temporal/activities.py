@@ -1730,10 +1730,10 @@ def _tracker_for_the_card(project, issue: str):
     """The card's tracker, built on the worker for what a remote box cannot read itself — or None,
     said in the log, when it cannot be built: the box is launched with the card alone."""
     try:
-        from beeverforge.adapters.tracker.registry import build_tracker
+        from beeverforge.runtime import start_scope
 
         view, _repo = _runner_view(project, issue)
-        return build_tracker(view)
+        return start_scope.tracker_of(view)
     except Exception as exc:  # noqa: BLE001 — the run goes on with the card alone, said here
         activity.logger.warning("BEEVERFORGE_INSTRUCTION_UNREAD card=%s — the card's tracker "
                                 "could not be built (%s)", issue, str(exc)[:160])

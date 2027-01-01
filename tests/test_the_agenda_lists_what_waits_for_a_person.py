@@ -208,3 +208,14 @@ def test_a_page_hears_that_its_proposal_was_answered_through_the_act(product, mo
     frames = asyncio.run(answered_elsewhere())
 
     assert {"kind": "staged", "staged": None} in frames, frames
+
+
+def test_a_second_proposal_of_a_conversation_has_its_own_buttons(product):
+    anybodys = _stage(product, MINE, "")
+    mine = _stage(product, MINE, ADMIN)
+
+    listed = {i["token"]: i for i in _proposals(_agenda()).values()}
+
+    assert set(listed) == {anybodys, mine}
+    for token, item in listed.items():
+        assert item["approve"] and item["reject"] and "proposal" in item, (token, item)

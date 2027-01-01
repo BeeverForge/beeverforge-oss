@@ -110,6 +110,18 @@ def staged_for(project, conversation: str, person: str) -> dict | None:
     waiting = waiting_in(project, conversation, person)
     if waiting is None:
         return None
+    return _drawn(project, conversation, person, waiting)
+
+
+def drawn_for(project, conversation: str, person: str, wait) -> dict:
+    """`staged_for`'s fields for `wait`, one of the proposals waiting in `conversation`
+    (`waiting.Wait`): a second one has buttons of its own."""
+    from beeverforge.product.staging import buttons_of
+
+    return _drawn(project, conversation, person, buttons_of(project, wait))
+
+
+def _drawn(project, conversation: str, person: str, waiting: dict) -> dict:
     proposal, batch = _what_waits(project, conversation, person, waiting["token"])
     # THE BATCH ONLY WHEN THERE IS ONE: what a subscriber was last told is compared whole, and a
     # key that is always null would read as a change to every page told before it existed
