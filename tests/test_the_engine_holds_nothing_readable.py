@@ -30,7 +30,7 @@ from beeverforge.runtime.temporal.activities import (
     conversation_turn,
 )
 from beeverforge.runtime.temporal.conversation import HEARD_CHARS, ConversationWorkflow
-from beeverforge.runtime.temporal.io import JobParams, TicketRef
+from beeverforge.runtime.temporal.io import Arrival, ConversationInput, JobParams, TicketRef
 from tests.test_the_one_door import (  # noqa: F401 — the fixture, imported to be requested here
     ALICE,
     BOB,
@@ -217,15 +217,41 @@ async def test_a_message_of_six_thousand_characters_is_shown_with_a_mark_that_it
     assert "short one" in texts
 
 
-def test_an_entry_kept_before_the_mark_existed_opens_as_it_did(request):
-    """Upgrade: a history whose entries carry no `cut` still opens; the mark is the opener's."""
+def _in_the_room(product: str, text: str, *, by_an_older_worker: bool = False) -> str:
+    """`text` as the workflow keeps it for the room and as whoever watches the room is shown it."""
+    from beeverforge.product import engine_words
+
+    kept = ConversationWorkflow(ConversationInput(product=product, conversation="sala"))
+    kept._hear(Arrival(project=product, conversation="sala", id="m", speaker=ALICE,
+                       text=engine_words.seal_text(product, "sala", text)))
+    [entry] = kept._heard
+    if by_an_older_worker:
+        del entry["cut"]
+    [shown] = engine_words.open_watched({"entries": [entry]}, product, "sala")["entries"]
+    return shown["text"]
+
+
+def test_a_cut_entry_of_an_older_worker_opens_as_it_did(request):
+    """An entry that was cut and does not say so: what is left of it is shown, with no mark."""
+    product = product_key(request.getfixturevalue("registry")["books"])
+    long = "word " * 1200
+
+    shown = _in_the_room(product, long, by_an_older_worker=True)
+
+    assert long.startswith(shown) and 2_900 < len(shown) < len(long)
+
+
+@pytest.mark.parametrize("sealing", ["on", "off"])
+def test_a_message_is_marked_as_cut_from_the_first_character_that_is_not_shown(
+        request, monkeypatch, sealing):
     from beeverforge.product import engine_words
 
     product = product_key(request.getfixturevalue("registry")["books"])
-    text = engine_words.seal_text(product, "sala", "hello there")
-    entry = {"type": "said", "seq": 1, "id": "m", "speaker": ALICE, "text": text}
-    got = engine_words.open_watched({"entries": [entry]}, product, "sala")["entries"]
-    assert got[0]["text"] == "hello there"
+    monkeypatch.setenv("BEEVERFORGE_SEAL", sealing)
+    fits = engine_words.HEAD_BYTES if sealing == "on" else HEARD_CHARS
+
+    assert _in_the_room(product, "x" * fits) == "x" * fits
+    assert _in_the_room(product, "x" * (fits + 1)) == "x" * fits + engine_words.CUT_MARK
 
 
 async def test_a_deleted_conversation_opens_nowhere_and_stops_no_other(
