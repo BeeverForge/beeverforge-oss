@@ -536,11 +536,11 @@ async def test_what_was_said_before_a_chat_sockets_reader_first_read_is_told_on_
     reading, followed_too = asyncio.Event(), asyncio.Event()
     watch, subscribe = door.watch, hub.subscribe
 
-    async def held_first_read(client, wid, cursor):
+    async def held_first_read(client, wid, cursor, **how):
         if not reading.is_set() and wid == door.workflow_id(product, "person:bruno"):
             reading.set()
             await followed_too.wait()
-        return await watch(client, wid, cursor)
+        return await watch(client, wid, cursor, **how)
 
     async def noted(sub, *, since=None):
         if sub is not socket and sub.conversation == "person:bruno":
