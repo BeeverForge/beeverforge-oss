@@ -9,8 +9,8 @@ sold.
 THE PIECES ALL EXISTED, and that is why this module is small. The workflow already parks durably
 on a signal (days, no compute burned). `temporal_view.approve_job` already queries the gate BEFORE
 signalling, so an approval is never silently dropped. The acceptance loop already asks a client
-whether something worked and reads the answer with a model judge (ADR-0029). What was missing was
-the wire between them.
+whether something worked; the product role's session reads the answer and records it with its
+`acceptance` act. What was missing was the wire between them.
 
 WHY IT IS NOT `bot.act_job`. That function carries a deliberate hard guardrail — Slack may only
 ever `resume`/`skip`/`ack`, so a prod release "can never be driven from here even if a caller

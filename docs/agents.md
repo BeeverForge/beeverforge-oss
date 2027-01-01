@@ -190,8 +190,9 @@ always **observed**, never self-reported: nothing that calls itself successful c
 **0. The confirmation is a click, not a sentence.** Every proposal arrives with **Confirm and
 record** / **Do not record**. The click carries who clicked and names exactly what was shown — if the
 proposal has changed since, it **refuses** rather than recording something you did not read. Whoever
-prefers to type still can: then the sentence is read by a model, and it is the less certain of the
-two paths (ADR-0029).
+prefers to type still can: then the product role itself reads the sentence, with no second model
+checking it, and it is the less certain of the two paths (ADR-0029). Whether that person may confirm
+is decided by code either way.
 
 **1. One confirmation, from somebody who may.** Reading is free for anyone in the channel. Writing
 requires a "yes" from somebody on the administrators list. An unauthorised "yes" does **not consume**

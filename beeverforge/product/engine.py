@@ -316,8 +316,7 @@ class Message(BaseModel):
     door deduplicates on it (`product/door.py`). `in_reply_to` is the message this one replies to,
     and both are kept in the transcript (#266 slice 4): the person's turn under its own id and what
     it replies to, the role's turn as the reply to this id. FROZEN: a message is what was said, and
-    no stage may rewrite it — the verdict of the confirmation judge is carried beside the text,
-    never written over it (see `settle`).
+    no stage may rewrite it.
 
     `replies` is empty for everything a PERSON says. It is how an INTERNAL EVENT comes through the
     same door (ADR-0051 D1, D6): the outcome of an asynchronous task the role started — the first
