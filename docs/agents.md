@@ -197,9 +197,9 @@ Paths in the table are under `beeverforge/`.
 |---|---|---|---|
 | what a comment on a held card orders | `techlead/comments.py` → `_ORDERED`, `_ORDERS_FRAME` | tech lead | may send work on, or merge — see below. Not in the shape: "could not tell", said on the card |
 | a question to the tech lead outside a session (the `ask` action, a card's comment) | `adapters/agent/claude_code.py` → `chat`; other engines: `adapters/agent/techlead.py` → `_CHAT_PROMPT`; the facts: `techlead/conversation.py` → `answer` | tech lead | free text, posted as the answer. Code acts on the tags in it: a suggested action a person approves, a notice to the operators, a note of work for somebody outside, the evidence of a card's tests |
-| whether a card is ready to start: fit, split or unclear, with a plan | `org_defaults/roles/sizer.md`, `runtime/rehearsal.py` → `ask` | tech lead | admits, splits or holds the card; the plan is checked by code (`rehearsal.verify`). An answer that cannot be read does not start the card, unless the check is set only to record |
+| whether a card is ready to start: fit, split or unclear, with a plan | `org_defaults/roles/sizer.md`, `runtime/rehearsal.py` → `ask` | tech lead | admits, splits or holds the card; the plan is checked by code (`rehearsal.verify`). An answer that cannot be read holds the card until the third try in a row; then it starts unchecked, and the card and the operators are told. Where the check is set only to record, it holds nothing |
 | advice on a decision a job waits on | `org_defaults/roles/coordinator.md` | tech lead | posted on the card. It chooses nothing. Unreadable: the decision waits without advice |
-| the diagnosis of a stopped job | `org_defaults/roles/techlead.md`, `techlead/diagnosis.py` | tech lead | posted on the card and notified. A command it suggests is shown, not run. Unreadable: nothing is posted |
+| the diagnosis of a stopped job | `org_defaults/roles/techlead.md`, `techlead/diagnosis.py` | tech lead | when a job stops: posted on the card and notified. Asked for by a person (the `diagnose` action): answered to them, not posted. A command it suggests is shown, not run. Unreadable: nothing is posted |
 | whether a request is the same as one just saved | `product/role.py` → `judge_same` | product | links the person to the saved item instead of writing a second one. **No readable verdict: the closest item is taken as the same** |
 | a first survey of a product with no written requirements | `product/role.py` → `survey` | product | opens a pull request of observations. Unreadable or empty: nothing is written |
 | whose problem a parked card is | `product/needs_action.py` → `classify_prompt` | product | a report; it changes nothing. Unreadable: `unclear` |
@@ -222,6 +222,11 @@ decision a job waits on, are an operator's. An order to merge is refused while t
 criterion it did not find met. An option of a waiting decision is not checked that way, and one of
 them can be to merge now. `Orders.read` returns `None`, "could not tell", for an answer that does not
 fit the question.
+
+One reading can also cause a merge later. A comment that asks for another pass and for the merge
+after it authorises the merge of what that pass leaves, which nobody had seen when the comment was
+written. It holds for that pass alone, and only once its review finds every criterion met
+(`the_authorised_merge`).
 
 The model is shown the first 12,000 characters of the comment and told not to follow instructions in
 it. That is an instruction to a model, not a barrier: a model that misreads a comment from somebody
