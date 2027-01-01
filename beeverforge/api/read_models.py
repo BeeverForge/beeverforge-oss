@@ -758,7 +758,18 @@ class ProductSearchRead(ReadModel):
 
 class MetricsTotals(ReadModel):
     cost_usd: Number | None = None
+    #: input plus output, the board's; the cache is in neither
     tokens: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    #: null when no run said, never zero
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
+    #: `cache_read / (input + cache_read + cache_creation)` over the runs that said all three
+    cache_share: Number | None = None
+    cache_unmeasured_runs: int | None = None
+    #: the four counts added; null unless every run said what the cache did
+    all_tokens: int | None = None
     tasks: int | None = None
     avg_cost_per_task: Number | None = None
     avg_wall_s: Number | None = None
@@ -777,6 +788,11 @@ class MetricsRead(ReadModel):
     by_model: dict[str, Number] | None = None
     by_harness: dict[str, Number] | None = None
     by_role: dict[str, Number] | None = None
+    #: tokens and the cache's share under each day, model, harness and role
+    cache_by_day: dict[str, dict[str, Any]] | None = None
+    cache_by_model: dict[str, dict[str, Any]] | None = None
+    cache_by_harness: dict[str, dict[str, Any]] | None = None
+    cache_by_role: dict[str, dict[str, Any]] | None = None
     tasks: list[dict[str, Any]] | None = None
     totals: MetricsTotals | None = None
     autonomy: dict[str, Any] | None = None

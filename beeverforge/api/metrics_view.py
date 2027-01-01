@@ -163,10 +163,57 @@ def _stats(xs: list[float]) -> dict:
     }
 
 
+def _tokens(runs: list[dict]) -> dict:
+    """The four token counts of some runs, the share of their input the cache served, and how many
+    of them did not say.
+
+    A run is MEASURED when it carries the input and both cache counts. An absent one is "the harness
+    did not say", never zero: such a run is left out of the share, top and bottom, and counted in
+    `cache_unmeasured_runs`. A cache count nobody reported is None, and so is the share of no
+    measured run. `all_tokens` is the four counts added, and None unless every run is measured: a
+    sum missing somebody's cache would read as the whole and be short of it."""
+    read = [_opt_int(r.get("cache_read_tokens")) for r in runs]
+    written = [_opt_int(r.get("cache_creation_tokens")) for r in runs]
+    measured = [(i, c, w) for i, c, w in
+                zip((_opt_int(r.get("input_tokens")) for r in runs), read, written, strict=True)
+                if i is not None and c is not None and w is not None]
+    of = sum(i + c + w for i, c, w in measured)
+    out = {
+        "input_tokens": sum(int(r.get("input_tokens") or 0) for r in runs),
+        "output_tokens": sum(int(r.get("output_tokens") or 0) for r in runs),
+        "cache_read_tokens": _reported(read),
+        "cache_creation_tokens": _reported(written),
+        "cache_share": round(sum(c for _, c, _w in measured) / of, 4) if of else None,
+        "cache_unmeasured_runs": len(runs) - len(measured),
+    }
+    whole = runs and len(measured) == len(runs)
+    out["all_tokens"] = (out["input_tokens"] + out["output_tokens"] + out["cache_read_tokens"]
+                         + out["cache_creation_tokens"]) if whole else None
+    return out
+
+
+def _reported(counts: list[int | None]) -> int | None:
+    said = [n for n in counts if n is not None]
+    return sum(said) if said else None
+
+
+def _tokens_by(runs: list[dict], name) -> dict:
+    """`_tokens` of the runs under each name; a run `name` gives "" is in no bucket."""
+    buckets: dict[str, list[dict]] = defaultdict(list)
+    for r in runs:
+        if key := name(r):
+            buckets[key].append(r)
+    return {k: _tokens(buckets[k]) for k in sorted(buckets)}
+
+
 def _knowledge_ab(tasks: list[dict]) -> dict:
     """The Knowledge Layer's A/B readout (ADR-0017's gate), grouped by which arm each ticket ran
     in. What each arm is, and its part in the comparison, is `knowledge/experiment.py`'s to say;
     a ticket whose job recorded none is the baseline's.
+
+    `tokens` is input plus output, as it always was. `all_tokens` adds the cache to them; it and the
+    two cache counts are taken over the tickets whose every run said what the cache did, so their
+    `n` can be smaller, and `cache_unmeasured_tasks` counts the others.
 
     TOKENS ARE THE HEADLINE MEASURE, not cost. The claim being tested is that the map makes the
     agent read less to find the same code, and tokens measure that directly. Cost is a derived
@@ -186,7 +233,8 @@ def _knowledge_ab(tasks: list[dict]) -> dict:
         # (review-repair started being counted 2026-07-26), so putting them beside a chosen arm
         # invites exactly the comparison that would be wrong. Reported separately, below.
         a = arms.setdefault(arm, {"cost": [], "wall": [], "turns": [], "tokens": [],
-                                  "input": [], "output": []})
+                                  "input": [], "output": [], "all": [], "read": [],
+                                  "written": [], "unmeasured": 0})
         a["cost"].append(float(t.get("cost_usd") or 0.0))
         if t.get("wall_s"):
             a["wall"].append(float(t["wall_s"]))
@@ -195,6 +243,12 @@ def _knowledge_ab(tasks: list[dict]) -> dict:
             a["tokens"].append(float(t["tokens"]))
             a["input"].append(float(t.get("input_tokens") or 0))
             a["output"].append(float(t.get("output_tokens") or 0))
+        if t.get("all_tokens") is None:
+            a["unmeasured"] += 1
+        else:
+            a["all"].append(float(t["all_tokens"]))
+            a["read"].append(float(t["cache_read_tokens"]))
+            a["written"].append(float(t["cache_creation_tokens"]))
 
     out: dict[str, dict] = {}
     for arm, a in arms.items():
@@ -203,6 +257,10 @@ def _knowledge_ab(tasks: list[dict]) -> dict:
             "tokens": _stats(a["tokens"]),
             "input_tokens": _stats(a["input"]),
             "output_tokens": _stats(a["output"]),
+            "cache_read_tokens": _stats(a["read"]),
+            "cache_creation_tokens": _stats(a["written"]),
+            "all_tokens": _stats(a["all"]),
+            "cache_unmeasured_tasks": a["unmeasured"],
             "cost_usd": _stats(a["cost"]),
             "wall_s": _stats(a["wall"]),
             "turns": _stats(a["turns"]),
@@ -223,7 +281,8 @@ def _delta(arms: dict) -> dict | None:
         return None
     c = arms[control_name]
     out = {"control": control_name, "treatment": TREATMENT, "measures": {}}
-    for m in ("tokens", "input_tokens", "output_tokens", "cost_usd", "wall_s", "turns"):
+    for m in ("tokens", "input_tokens", "output_tokens", "cache_read_tokens",
+              "cache_creation_tokens", "all_tokens", "cost_usd", "wall_s", "turns"):
         base, got = c[m].get("median"), t[m].get("median")
         if base:  # a zero or missing baseline yields no percentage, not a division by zero
             out["measures"][m] = {
@@ -268,8 +327,10 @@ def _product_section(calls: list[dict]) -> dict:
     """The product role's calls, apart from the board's: their count by kind, cost, tokens and the
     average cost of a call. Empty (`calls` 0) for a project whose product role never ran."""
     by_kind: dict[str, dict] = {}
+    of_kind: dict[str, list[dict]] = defaultdict(list)
     for r in calls:
         kind = str(r.get("role") or str(r.get("ticket") or "").strip("_") or "unknown")
+        of_kind[kind].append(r)
         k = by_kind.setdefault(kind, {"calls": 0, "cost_usd": 0.0, "tokens": 0})
         k["calls"] += 1
         k["cost_usd"] += r.get("cost_usd") or 0.0
@@ -277,8 +338,9 @@ def _product_section(calls: list[dict]) -> dict:
     cost = sum(k["cost_usd"] for k in by_kind.values())
     return {
         "calls": len(calls),
-        "by_kind": {k: {**v, "cost_usd": round(v["cost_usd"], 4)}
+        "by_kind": {k: {**v, **_tokens(of_kind[k]), "cost_usd": round(v["cost_usd"], 4)}
                     for k, v in sorted(by_kind.items())},
+        **_tokens(calls),
         "cost_usd": round(cost, 4),
         "tokens": sum(k["tokens"] for k in by_kind.values()),
         "avg_cost_per_call": round(cost / len(calls), 4) if calls else 0.0,
@@ -324,7 +386,7 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
     # per-ticket rollup (the table). Group runs by ticket; join the job record for time/state.
     per: dict[str, dict] = defaultdict(lambda: {"cost": 0.0, "turns": 0, "models": set(),
                                                 "harnesses": set(), "ts": "",
-                                                "in_tok": 0, "out_tok": 0,
+                                                "runs": [],
                                                 "calls": 0, "repeats": 0, "refused": 0,
                                                 "read": 0})
     for r in board_runs:
@@ -334,8 +396,7 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         p["turns"] += int(r.get("num_turns") or 0)
         # tokens were recorded per invocation but never rolled up, so the measure the Knowledge
         # Layer exists to move was invisible on the dashboard that decides its fate
-        p["in_tok"] += int(r.get("input_tokens") or 0)
-        p["out_tok"] += int(r.get("output_tokens") or 0)
+        p["runs"].append(r)
         # WHAT THE PASSES DID, summed across the ticket's invocations. `turns_to_first_edit` is
         # deliberately NOT here: it is a per-pass shape and adding two of them means nothing.
         # `read` counts the passes whose trajectory could be read at all, so a ticket whose
@@ -353,15 +414,15 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
     tasks = []
     for tk, p in per.items():
         job = jobs.get(tk, {})
+        spent = _tokens(p["runs"])
         tasks.append({
             "ticket": tk,
             "date": (p["ts"] or str(job.get("ts") or ""))[:10],
             "model": ", ".join(sorted(p["models"])) or "—",
             "harness": ", ".join(sorted(p["harnesses"])) or "—",
             "turns": p["turns"],
-            "input_tokens": p["in_tok"],
-            "output_tokens": p["out_tok"],
-            "tokens": p["in_tok"] + p["out_tok"],
+            **spent,
+            "tokens": spent["input_tokens"] + spent["output_tokens"],
             "wall_s": job.get("wall_s"),
             "cost_usd": round(p["cost"], 4),
             # None, not 0, when no pass on this ticket had a readable stream — the panel renders a
@@ -391,6 +452,9 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         "cost_reported": r.get("cost_usd") is not None,
         "input_tokens": int(r.get("input_tokens") or 0),
         "output_tokens": int(r.get("output_tokens") or 0),
+        # None where the harness did not say: a reader re-adding these must not count it as zero
+        "cache_read_tokens": _opt_int(r.get("cache_read_tokens")),
+        "cache_creation_tokens": _opt_int(r.get("cache_creation_tokens")),
         # Per invocation these stay None where they were not measured, for the same reason: the
         # client-side re-aggregation must be able to skip them rather than average in zeros.
         "tool_calls": _opt_int(r.get("tool_calls")),
@@ -407,9 +471,16 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         "by_model": _sum_by("model"),
         "by_harness": _sum_by("harness"),
         "by_role": _sum_by("role"),
+        # beside the spend maps above, which stay plain numbers: what the cache did, same names
+        "cache_by_day": _tokens_by(runs, lambda r: str(r.get("ts") or "")[:10]),
+        "cache_by_model": _tokens_by(runs, lambda r: str(r.get("model") or "unknown")),
+        "cache_by_harness": _tokens_by(runs, lambda r: str(r.get("harness") or "unknown")),
+        "cache_by_role": _tokens_by(runs, lambda r: str(r.get("role") or "unknown")),
         "tasks": tasks,
         "product": product,
         "totals": {
+            # the board's, like `tokens`; the product role's are in `product`
+            **_tokens(board_runs),
             "cost_usd": total_cost,
             "board_cost_usd": board_cost,
             "product_cost_usd": product["cost_usd"],

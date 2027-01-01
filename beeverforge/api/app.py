@@ -4236,7 +4236,8 @@ async def product_stream(ws: WebSocket) -> None:
 @_read("/api/metrics", read_models.MetricsRead)
 def cost_metrics(project: str | None = None, request: Request = None) -> dict:
     """The PER-PROJECT cost dashboard payload — spend by period / model / harness / role + a
-    per-task table, from the metrics table (observability.metrics). `project` scopes it (defaults
+    per-task table, from the metrics table (observability.metrics), with the token counts and the
+    share of the input the prompt cache served (`cache_by_*`). `project` scopes it (defaults
     to the first project). Best-effort: empty series when the table is unset/unreadable, so the
     Costs view renders 'no data yet' instead of erroring.
 

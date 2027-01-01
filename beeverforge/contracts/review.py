@@ -166,6 +166,9 @@ class ReviewResult(BaseModel):
     num_turns: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    #: the input the prompt cache served and wrote; None where the reviewer does not say
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
     model: str | None = None
     harness: str | None = None
 
