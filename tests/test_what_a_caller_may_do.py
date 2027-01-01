@@ -303,7 +303,7 @@ def test_version_lists_the_reads_and_the_old_reads_keep_their_shape(bench):
     headers = _headers(_oidc(issuer, "adm@acme.test", ("admin",)))
     version = client.get("/api/v1/version", headers=headers)
     assert version.status_code == 200 and "may" in version.json()["reads"]
-    assert "may_card" in version.json()["reads"]
+    assert {"may_card", "may_room", "may_question"} <= set(version.json()["reads"])
     whoami = client.get("/api/v1/whoami", headers=headers)
     assert set(whoami.json()) >= {"id", "display", "known", "scopes", "roles"}
     listed = client.get("/api/v1/actions", headers=headers)

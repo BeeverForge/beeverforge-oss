@@ -959,6 +959,12 @@ def _confined_answer(template: str, params: dict, query: str, key_method: str,
                                   body=_no_such_project_body(project) if may else None)
 
 
+def _out_of_area(scopes, wanted: str) -> str:
+    """What the gate says to a credential whose areas do not hold the route's."""
+    return (f"this credential is scoped to {', '.join(sorted(scopes)) or 'nothing'} and that is "
+            f"part of the {wanted}.")
+
+
 def _gate_verdict(path: str, credential: str, query: str = "",
                   method: str = "GET", facts: dict | None = None) -> _Refusal | None:
     """WHO IS THIS, AND MAY THEY READ THAT — the HTTP gate's whole decision, in one function.
@@ -1014,10 +1020,7 @@ def _gate_verdict(path: str, credential: str, query: str = "",
         if not opened:
             log.warning("DENIED_SCOPE_READ %s (%s) for a credential scoped to %s",
                         path, wanted, ", ".join(sorted(scopes)) or "nothing")
-            return _Refusal(403, {
-                "detail": f"this credential is scoped to "
-                          f"{', '.join(sorted(scopes)) or 'nothing'} and that is part of the "
-                          f"{wanted}."})
+            return _Refusal(403, {"detail": _out_of_area(scopes, wanted)})
     projects = _projects_of(subject)
     if facts is not None:
         facts["subject"] = subject
@@ -3684,9 +3687,10 @@ def _waiting_question(project: str, question) -> dict:
     """One question that waits, as a page is served it.
 
     `action` AND `issue` ARE WHAT ITS ANSWER IS ADMITTED AS, read by the function the answer's own
-    route asks (`actions.row_for_answer`), so a page can ask `GET /api/v1/may` before it offers the
-    buttons. Whose proposal it is stays out: the admission reads it, and a person reading the floor
-    is not told it here."""
+    route reads (`actions.row_for_answer`). Whether this caller is admitted to it is `GET
+    /api/v1/may`'s to say, asked with the question's `token` before a page offers the buttons. Whose
+    proposal it is stays out: the admission reads it, and a person reading the floor is not told it
+    here."""
     admitted = _row_named(question.token, question.payload)
     return {
         "token": question.token, "text": question.text, "ts": question.ts,
@@ -3751,6 +3755,11 @@ class ChannelAnswerResult(BaseModel):
     message: str | None = None
 
 
+#: An answer to no open question: the route's 409 and what `GET /api/v1/may?question=` says of it.
+_QUESTION_NOT_OPEN = ("that question is not open — it was answered already, or it belongs to "
+                      "another project. Nothing was recorded.")
+
+
 @app.post("/api/messages/{project}/answer", dependencies=_AUTH,
           response_model=ChannelAnswerResult, response_model_exclude_unset=True,
           responses=_detail_refusals(400))
@@ -3804,14 +3813,14 @@ def answer_channel_message(project: str, body: dict, request: Request) -> dict:
     open_now = [q.token for q in questions]
     # WHICH ROW'S DECISION THIS ANSWER TAKES (#1173): the staged product proposal's own row,
     # `notice_answer` for a notice to the operators, or `ask` for any other question that stages
-    # nothing — read by the function that names it on the question (`_waiting_question`), so what a
-    # page was told is what decides here. The policy is asked before anything is recorded or run,
-    # and one audit line in `perform`'s format leaves for either outcome.
+    # nothing — read by the function that names it on the question (`_waiting_question`) and that
+    # `GET /api/v1/may?question=` asks too, so what a page was told is what decides here. The policy
+    # is asked before anything is recorded or run, and one audit line in `perform`'s format leaves
+    # for either outcome.
     question = next((q for q in questions if q.token == token), None)
-    admitted = actions.row_for_answer(token, getattr(question, "payload", ""))
+    admitted, got = actions.admit_answer(token, getattr(question, "payload", ""), by=actor,
+                                         project=project)
     row = admitted.action
-    spec = actions.CATALOG.get(row) or actions.CATALOG["product_answer"]
-    got = actions.admit(spec, by=actor, project=project, on=admitted.on)
     if not got.allowed:
         out = actions.refused(got.code, got.why, reason=got.reason,
                               **({"role": got.role} if got.reason == actions.NOT_ROLE else {}))
@@ -3819,10 +3828,7 @@ def answer_channel_message(project: str, body: dict, request: Request) -> dict:
         return _catalog_refusal(out)
     try:
         if token not in open_now:
-            raise HTTPException(
-                status_code=409,
-                detail="that question is not open — it was answered already, or it belongs to "
-                       "another project. Nothing was recorded.")
+            raise HTTPException(status_code=409, detail=_QUESTION_NOT_OPEN)
         # A STAGED PRODUCT PROPOSAL RESOLVES THROUGH THE SAME GATE THE SLACK CLICK USES (C-33,
         # #70). Its token carries a `|fingerprint`; a plain question's does not. The staging is
         # DURABLE now — remember() mirrors every proposal into this store with a frozen payload,
@@ -6020,14 +6026,52 @@ async def _may_card(project, ref: str) -> tuple[dict | None, JSONResponse | None
     return {"ref": ref, "requester": requester}, None
 
 
+async def _may_question(project: str, token: str, actor, scopes) -> tuple[dict | None,
+                                                                          JSONResponse | None]:
+    """What `POST /api/messages/{project}/answer` would decide about this caller's answer to the
+    question `token`, in the order that route decides it: the area its door asks for, the
+    admission, then whether the question is open."""
+    import asyncio
+
+    from beeverforge.memory import messages as channel
+
+    wanted = _scope_of_path(f"/api/messages/{project}/answer")
+    if scopes is not None and wanted not in scopes:
+        # refused at the door, before any question is read: the same for every token
+        return {"token": token, "action": "", "allowed": False, "reason": actions.OUT_OF_SCOPE,
+                "why": _out_of_area(scopes, wanted)}, None
+    try:
+        with _readable_store("check that question"):
+            questions = await asyncio.to_thread(channel.pending, project)
+    except HTTPException as exc:
+        return None, JSONResponse({"detail": str(exc.detail), "code": "unavailable"},
+                                  status_code=exc.status_code)
+    question = next((q for q in questions if q.token == token), None)
+    admitted, got = actions.admit_answer(token, getattr(question, "payload", ""), by=actor,
+                                         project=project)
+    said = {"token": token, "action": admitted.action, "allowed": got.allowed}
+    if not got.allowed:
+        said.update(reason=got.reason or got.code, why=got.why)
+    elif question is None:
+        said.update(allowed=False, reason=actions.CONFLICT, why=_QUESTION_NOT_OPEN)
+    return said, None
+
+
 @app.get(API_V1 + "/may", **_reads(read_models.MayRead), responses={
-    400: {"model": read_models.NoSuchProjectRead, "description": "The card reference is not valid."},
+    400: {"model": read_models.NoSuchProjectRead,
+          "description": "The card reference is not valid, or a question was asked with no "
+                         "project."},
     404: {"model": read_models.NoSuchProjectRead, "description": "No such project or card."},
-    503: {"model": read_models.NoSuchProjectRead, "description": "A grant source or the board "
-                                                               "could not be read."}})
-async def what_a_caller_may_do(request: Request, project: str = "", card: str = "") -> object:
-    """`GET /api/v1/may?project=<p>[&card=<ref>]` — what this caller may do, from the one admission
-    function `perform` asks (#1172, #1174).
+    503: {"model": read_models.NoSuchProjectRead,
+          "description": "A grant source, the board or the waiting questions could not be read."}})
+async def what_a_caller_may_do(request: Request, project: str = "", card: str = "",
+                               room: str = "", question: str = "") -> object:
+    """`GET /api/v1/may?project=<p>[&card=<ref>][&room=1][&question=<token>]` — what this caller may
+    do, from the one admission function `perform` asks.
+
+    `room` is the parameter of the rows that answer by it (`per_param`): with it they answer for the
+    project's room. `question` is the `token` of a waiting question: the answer then carries
+    `question`, what that answer is admitted as, decided as the answer's route decides it.
 
     `roles` names every role the caller holds on that project, from every grant source; `actions`
     maps every catalogued row to its decision, the reason and the policy's own sentence. Without
@@ -6067,18 +6111,15 @@ async def what_a_caller_may_do(request: Request, project: str = "", card: str = 
         problem = f"the approver store could not be read — {unread}" if unread else ""
     if problem:
         return JSONResponse({"detail": problem, "code": "unavailable"}, status_code=503)
+    asked = (question or "").strip()
+    if asked and proj is None:
+        return JSONResponse({"detail": "a question is one project's — name the project",
+                             "code": "no_project"}, status_code=400)
     on: dict[str, object] | None = None
-    if proj is not None and has_product:
-        try:
-            from beeverforge.api.product_chat import conversation_for
-
-            conversation, _why = conversation_for(actor, proj, {"room": False, "session": ""})
-            if conversation:
-                on = {"conversation": conversation}
-        except Exception as exc:  # noqa: BLE001 — the row's need falls back to the role alone
-            log.info("could not resolve the caller's conversation for the may read (%s)",
-                     type(exc).__name__)
-            on = None
+    by_room = actions.CATALOG.get("product_discard_attachment")
+    if proj is not None and has_product and by_room is not None:
+        # the conversation `perform` would hand the admission of the row that answers by `room`
+        on = await actions._call_context(by_room, {"project": proj.name, "room": room}, actor)
     card_out: str | None = None
     if proj is not None and card:
         ref, bad = _may_card_reference(card, has_product=has_product)
@@ -6109,8 +6150,14 @@ async def what_a_caller_may_do(request: Request, project: str = "", card: str = 
         if spec.step_up and got.allowed and _may_step_up_on():
             entry["step_up"] = True
         out_actions[row_name] = entry
-    return {"project": proj.name if proj is not None else None, "card": card_out,
+    body = {"project": proj.name if proj is not None else None, "card": card_out,
             "roles": sorted(roles), "actions": out_actions}
+    if asked:
+        said, refusal = await _may_question(proj.name, asked, actor, scopes)
+        if refusal is not None:
+            return refusal
+        body["question"] = said
+    return body
 
 
 @_read("/api/whoami", read_models.WhoamiRead)
@@ -6796,7 +6843,7 @@ def deployment_version(request: Request) -> dict:
     scopes = _scopes_of(subject) if subject is not None else None
     said = (health.version() if scopes is None or actions.FLOOR in scopes
             else {"version": __version__})
-    return {**said, "reads": ["may", "may_card"]}
+    return {**said, "reads": ["may", "may_card", "may_room", "may_question"]}
 
 
 @app.get(factory_health.PATH, **_reads(read_models.HealthRead))

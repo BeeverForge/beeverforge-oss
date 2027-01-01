@@ -638,6 +638,15 @@ def _card_decided_on(row: str, entry: dict) -> str:
     return canonical_ref(entry.get("card" if kind == "manual_verify" else "number"))
 
 
+def admit_answer(token: str, payload: str = "", *, by: Actor,
+                 project: str) -> tuple[AnswerRow, Admission]:
+    """Whether this actor's answer to a waiting question is admitted, and as which row. The answer's
+    route and `GET /api/v1/may?question=` both ask this, so what a page is told is what decides."""
+    admitted = row_for_answer(token, payload)
+    found = _catalog().get(admitted.action) or _catalog()["product_answer"]
+    return admitted, admit(found, by=by, project=project, on=admitted.on)
+
+
 #: The rows `read_unrecorded` runs: reads alone, each named here.
 _WATCHED_READS = frozenset({"product_sessions"})
 
