@@ -25,14 +25,19 @@ BOT = ("GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@x GIT_AUTHOR_NAME=b "
        "GIT_AUTHOR_EMAIL=b@x ")
 
 
+#: Every check the python stack would add by itself (`mypy`, `bandit`), named here: those are tools
+#: of whoever runs this suite, and they are on no PATH where its interpreter is called by its path.
+NO_TOOL = {"lint": "true", "type": "true", "security": "true"}
+
+
 def _two_components(world: beds.World, own_check: str = "") -> dict:
     return {
         "validate": {},
         "components": {
             "own": {"path": "shared.py", "stack": "python",
-                    "validate": {"lint": "true", "test": own_check or world.check("own")}},
+                    "validate": {**NO_TOOL, "test": own_check or world.check("own")}},
             "other": {"path": "others.py", "stack": "python", "risk": "high",
-                      "validate": {"lint": "true", "test": "true",
+                      "validate": {**NO_TOOL, "test": "true",
                                    "other": world.check("other")}},
         },
     }
