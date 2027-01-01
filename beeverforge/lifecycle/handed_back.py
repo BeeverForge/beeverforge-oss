@@ -118,6 +118,12 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
     moved_all = []
     for index, back in enumerate(handed):
         event = OUTCOMES.get(back.state)
+        # A RUN THAT ENDED AS A START REFUSED (`RunResult.not_ready_missing`): the card leaves the
+        # job for the backlog, and the refusal's own words follow (`_refused_as_a_start`)
+        refused_at_the_start = (back.state is JobState.SKIPPED
+                                and bool(getattr(result, "not_ready_missing", None)))
+        if refused_at_the_start:
+            event = CardEvent.SKIPPED
         if event is None:
             log.warning("BEEVERFORGE_CARD_OUTCOME_UNKNOWN card=%s state=%s — the box handed back "
                         "a state that is no outcome; nothing applied", card, back.state)
@@ -144,6 +150,8 @@ def apply(project, card: str, result, *, event_id: str = "", tracker=None) -> li
             facts["job_state"] = JobState.ON_HOLD.value
         if back.needs_person is not None:
             facts["needs_person"] = back.needs_person
+        if refused_at_the_start:
+            facts["quiet"] = True
         own = f"{event_id}-{index}" if event_id else ""
         if event is CardEvent.PR_OPENED:
             facts.update(_at_the_gate(project, card, result, back, own))

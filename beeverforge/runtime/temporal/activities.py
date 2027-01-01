@@ -1098,8 +1098,10 @@ async def run_job(inp: RunJobInput) -> RunResult:
         # on a cancel that ends the work, and `_do_run_job` hands it to the runner and its box
         stop = Stop()
         result = await _heartbeat_while(
-            lambda: _its_plan_is_compared(inp.project, inp.issue, _the_worker_applies(
-                inp.project, inp.issue, applied, _do_run_job(inp, run_id, watch=watch, stop=stop))),
+            lambda: _refused_as_a_start(inp.project, inp.issue, _its_plan_is_compared(
+                inp.project, inp.issue, _the_worker_applies(
+                    inp.project, inp.issue, applied,
+                    _do_run_job(inp, run_id, watch=watch, stop=stop)))),
             f"{inp.project}#{inp.issue} via {inp.sandbox}",
             tick=watch.tick if watch else None,
             stop=stop, box=inp,
@@ -1151,6 +1153,37 @@ def _the_worker_applies(project_name: str, issue: str, event_id: str, result: Ru
         activity.logger.warning("BEEVERFORGE_CARD_OUTCOME_UNAPPLIED %s#%s — the outcomes its box "
                                 "handed back did not go through the card's door (%s)",
                                 project_name, issue, str(exc)[:200])
+    return result
+
+
+def _refused_as_a_start(project_name: str, issue: str, result: RunResult) -> RunResult:
+    """WHAT THE RUN FOUND BEFORE ANY PASS, THAT THE CHECK BEFORE THE LANE COULD NOT YET READ
+    (`RunResult.not_ready_missing`), recorded and routed as that check's own refusal
+    (`_not_ready_before_the_lane`): the card is not started again until its text, what was said on
+    it or the commits move, and its cause is told to whom it belongs. After the card's outcomes, so
+    the card has left the job when it is routed. INSIDE THE HEARTBEAT, for
+    `_the_worker_applies`' reason. Returns `result` untouched. NEVER RAISES."""
+    if not getattr(result, "not_ready_missing", None):
+        return result
+    try:
+        from types import SimpleNamespace
+
+        from beeverforge.product import contract
+        from beeverforge.runtime import endings, ready
+
+        project = ProjectRegistry().get(project_name)
+        tracker = _tracker_for(project)
+        ticket = tracker.get_ticket(str(issue).lstrip("#"))
+        missing = [m for m in map(contract.Missing.from_dict, result.not_ready_missing) if m]
+        commits = ready.commits_now(project, ticket) or {}
+        reach = SimpleNamespace(code_commit=str(commits.get("code") or ""),
+                                context_commit=str(commits.get("context") or ""), commits=commits)
+        _not_ready_before_the_lane(project, tracker, ticket, missing, reach,
+                                   endings.digest(ticket), kind=ready.REHEARSED,
+                                   lang=str(getattr(project, "language", "") or ""))
+    except Exception as exc:  # noqa: BLE001 — the job ended and the lane is free whatever happens
+        activity.logger.warning("BEEVERFORGE_NOT_READY_UNROUTED %s#%s — what its run found could "
+                                "not be recorded (%s)", project_name, issue, str(exc)[:160])
     return result
 
 
@@ -2964,7 +2997,11 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         # new judgement: in shadow it is recorded, and holds nothing
         from beeverforge.product import readiness as _start_check
 
-        as_before = [m for m in stops if m.kind in _start_check.START_BLOCKS]
+        # …AND A TEST THE CARD NAMES THAT NO GATE RUNS is a proof the card declares and the
+        # project cannot run
+        from beeverforge.product.contract import UNSEEN_TESTS
+
+        as_before = [m for m in stops if m.kind in (*_start_check.START_BLOCKS, *UNSEEN_TESTS)]
         if not shadow or as_before:
             return _not_ready_before_the_lane(project, tracker, ticket,
                                               stops if not shadow else as_before, reach, digest,

@@ -85,6 +85,7 @@ from beeverforge.contracts.handover import (
     look,
     looked,
     may_be_a_test,
+    the_cards_tests,
     without_proven_by,
 )
 from beeverforge.contracts.item_space import (
@@ -4093,6 +4094,11 @@ class JobRunner:
             # rehearsal's investigation, handed to the builder as its `## Plan` — the card's own
             # verdict, for the text it reads now. A planner stage below still writes its own.
             ctx.plan = self._rehearsed_plan(ticket)
+            # WHAT THE LIST AT THE BASE ALREADY ANSWERS OF THE END, before any pass is paid for
+            if names_tests and not from_the_branch:
+                stopped = self._no_end_would_count(ticket, owner, ws, branch)
+                if stopped is not None:
+                    return stopped
             # what the card delivers and how each criterion is proved, for the merge (K8)
             self._document = ctx.document
             self._criteria = list(ticket.acceptance_criteria)
@@ -5505,26 +5511,10 @@ class JobRunner:
         return res
 
     def _the_cards_tests(self) -> dict[int, str]:
-        """For each criterion (from 1) whose proof is `test`, the test the card itself names in it
-        (`new test: <path>`, with `::name` or `#name` after it for one test of the file), spelled
-        as a named test is looked for — "" where it names no test file."""
-        from beeverforge.contracts.criteria import TEST, fixed_at_the_start, is_a_test_path
-
+        """The test the card itself names for each criterion proven by a test
+        (`handover.the_cards_tests`), for the criteria a result keeps."""
         card = getattr(self, "_proof_card", None)
-        out: dict[int, str] = {}
-        for n, d in enumerate(fixed_at_the_start(card) if card is not None else (), start=1):
-            if n > CRITERIA_KEPT or d is None or d.proof is None or d.proof.kind != TEST:
-                continue
-            what = d.proof.what.strip()
-            # `file#test` IS ONE TEST OF THE FILE only where what precedes the mark is a file's
-            # whole name, extension and all: a `#` in a folder's name or in the file's own
-            # (`test_c#.py`) is part of the path
-            file, _, name = what.rpartition("#")
-            if ("::" not in what and name and "/" not in name and not name.startswith(".")
-                    and "." in file.rpartition("/")[2].strip(".")):
-                what = f"{file}::{name}"
-            out[n] = what if is_a_test_path(in_the_file(what)[0]) else ""
-        return out
+        return {n: t for n, t in the_cards_tests(card).items() if n <= CRITERIA_KEPT}
 
     def _tests_to_look_for(self) -> list[NamedTest]:
         """The tests named for this card's criteria, one row each: the builder's hand-over, or the
@@ -10033,6 +10023,68 @@ class JobRunner:
 
         discard_fetched_bundle(d)  # the temp layout is the pipeline's business, not ours
         self._bundle_dir = None
+
+    def _no_end_would_count(self, ticket: Ticket, owner: str | None, ws: Workspace,
+                            branch: str) -> RunResult | None:
+        """THE PART OF THE START CHECK THAT NEEDS THE PROJECT'S LIST OF ITS TESTS, which only a
+        prepared workspace can give (`rehearsal.unseen_by_the_end`): a test already in the tree
+        that the list at the base leaves out, and that nothing this run is to change could put in
+        it (`rehearsal.the_run_may_answer`), is one the end will call not run. None: nothing stops
+        the card — and so for a card an admin started as it is.
+
+        THE FACTORY'S OWN ENDS THE JOB AS A START REFUSED, never as a park: a park holds the lane
+        for a reason no card behind it shares. The worker records the refusal
+        (`RunResult.not_ready_missing`)."""
+        from beeverforge.product.contract import Reach, sentence
+        from beeverforge.product.readiness import docs_folders, gates_of
+        from beeverforge.runtime import product_material, ready, rehearsal
+
+        inventory = getattr(self, "_census_before", None)
+        if inventory is None:
+            return None
+        verdict, steps, requirement = None, [], None
+        if self.project is not None:
+            verdict = ready.latest(self.project, ticket.id)
+            steps = [rehearsal.Step(criterion=int(s.get("criterion") or 0),
+                                    check=str(s.get("check") or ""))
+                     for s in ready.steps_for(self.project, ticket)]
+            if product_material.docs_repo_of(self.project):
+                requirement = product_material.requirement_text(self.project, ticket)
+        if verdict is not None and verdict.kind == ready.FORCED:
+            return None
+        reach = Reach(gates=tuple(gates_of(self.manifest)), requirement=requirement,
+                      docs_folders=docs_folders(self.manifest))
+        # WHAT THE PLAN WRITES, of any verdict of this card, in shadow too: it only ever releases
+        written = [rehearsal.Step(criterion=0, changes=tuple(s.get("changes") or ()),
+                                  creates=tuple(s.get("creates") or ()))
+                   for s in (verdict.steps if verdict else ()) if isinstance(s, dict)]
+
+        def listed(test: str) -> bool | None:
+            path = in_the_file(test)[0]
+            if _listed_in(inventory, path) is not False or not may_be_a_test(test) \
+                    or rehearsal.the_run_may_answer(
+                        test, written, ticket, reach,
+                        declaration=str(getattr(self.project, "manifest_path", "") or ""),
+                        lists_by=str(self.manifest.test_inventory or "")):
+                return None
+            _rc, out = self.sandbox.run(workspace=ws, command=look([path]), timeout=_LOOK_TIMEOUT)
+            return False if looked(out, 1) == [True] else None
+
+        missing = rehearsal.unseen_by_the_end(ticket, steps, reach, listed)
+        if not missing:
+            return None
+        # ROUTED BY WHAT THE CARD NEEDS, when it needs anything, as at the door
+        theirs = [m for m in missing if not rehearsal.its_own(m)]
+        said = sentence(theirs or missing, getattr(self.project, "language", None))
+        if theirs:
+            return self._hold(ticket, owner, said, JobState.NEEDS_REFINEMENT, branch=branch,
+                              refinement_cause=refinement.CARD_CONTENT,
+                              stop=stops.of(stops.NOT_READY))
+        self._set_state(ticket, JobState.SKIPPED)
+        return self._charged(RunResult(
+            ticket_id=ticket.id, state=JobState.SKIPPED, note=f"not ready to start: {said}"[:400],
+            branch=branch, stop=stops.of(stops.NOT_READY),
+            not_ready_missing=[m.as_dict() for m in missing]))
 
     def _rehearsed_plan(self, ticket: Ticket) -> str:
         """The verified plan this card's door recorded (`runtime/ready.py::plan_for`), for the text

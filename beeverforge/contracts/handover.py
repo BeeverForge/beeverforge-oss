@@ -29,7 +29,7 @@ import re
 import shlex
 from collections.abc import Sequence
 
-from beeverforge.contracts.criteria import is_a_test_path
+from beeverforge.contracts.criteria import TEST, fixed_at_the_start, is_a_test_path
 from beeverforge.contracts.review_threads import REVIEW_THREADS
 
 #: The key the block is written under: the one word that tells it from any other json in a message.
@@ -84,6 +84,26 @@ def without_proven_by(text: str) -> str:
     on the thread itself (#1273)."""
     return _BLOCK.sub(lambda m: "" if _load(m.group(1)) is not None
                       or f'"{REVIEW_THREADS}"' in m.group(1) else m.group(0), text or "").rstrip()
+
+
+def the_cards_tests(card) -> dict[int, str]:
+    """For each criterion (from 1) whose proof is `test`, the test the card itself names in it
+    (`new test: <path>`, with `::name` or `#name` after it for one test of the file), spelled
+    as a named test is looked for — "" where it names no test file."""
+    out: dict[int, str] = {}
+    for n, d in enumerate(fixed_at_the_start(card) if card is not None else (), start=1):
+        if d is None or d.proof is None or d.proof.kind != TEST:
+            continue
+        what = d.proof.what.strip()
+        # `file#test` IS ONE TEST OF THE FILE only where what precedes the mark is a file's
+        # whole name, extension and all: a `#` in a folder's name or in the file's own
+        # (`test_c#.py`) is part of the path
+        file, _, name = what.rpartition("#")
+        if ("::" not in what and name and "/" not in name and not name.startswith(".")
+                and "." in file.rpartition("/")[2].strip(".")):
+            what = f"{file}::{name}"
+        out[n] = what if is_a_test_path(in_the_file(what)[0]) else ""
+    return out
 
 
 # ── is it there ─────────────────────────────────────────────────────────────────────────────────
