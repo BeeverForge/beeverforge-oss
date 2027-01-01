@@ -43,6 +43,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
+
 log = logging.getLogger("beeverforge.product.shared")
 
 #: What a shared conversation's key starts with. Not a private prefix, so every rule that reads a
@@ -171,11 +173,16 @@ def create(product: str, *, name: str, by: str, from_private: bool = False,
 
 
 #: What a needs-action conversation's registry entry keeps of its question, each cut (a registry is
-#: read whole on every list).
+#: read whole on every list), the proposed wording at a bound of its own.
 ABOUT_FIELDS = ("card", "cards", "requirement", "group", "kind", "question", "questions", "blocks",
                 "requester",
                 "asked_at", "marker", "trigger", "settled_at", "settled_by", "settled_where",
-                "answer", "text_changed_at")
+                "answer", "text_changed_at", "proposed")
+#: Kept past `MAX_ABOUT`: a plain yes writes the proposed wording on the card, so a copy cut short
+#: would be a text nobody agreed to. Whatever a card's next run takes is kept whole, and ONE
+#: character more of a longer one, which is what the yes is refused by
+#: (`action_sessions.give_answer`) and no more than that needs.
+LONG_FIELDS = {"proposed": ADJUST_INSTRUCTION_CHARS + 1}
 MAX_ABOUT = 600
 KIND_ACTION = "action"
 
@@ -206,7 +213,7 @@ def _about(raw: dict) -> dict:
         if value in (None, ""):
             continue
         out[name] = ([str(v)[:MAX_ABOUT] for v in value][:20] if isinstance(value, list)
-                     else str(value)[:MAX_ABOUT])
+                     else str(value)[:LONG_FIELDS.get(name, MAX_ABOUT)])
     return out
 
 

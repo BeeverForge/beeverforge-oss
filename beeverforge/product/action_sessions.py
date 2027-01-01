@@ -40,6 +40,7 @@ import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from beeverforge.contracts.project import ADJUST_INSTRUCTION_CHARS
 from beeverforge.product import shared
 
 log = logging.getLogger("beeverforge.product.action_sessions")
@@ -276,7 +277,7 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
              # …the check may have read the text before; the Tech Lead asks after what it writes
              "text_changed_at": ("" if not card or trigger in ("techlead", AT_THE_MERGE)
                                  else _corrected_lately(project, card)),
-             "proposed": " ".join(str(proposed or "").split())[:MAX_ANSWER * 2]}
+             "proposed": " ".join(str(proposed or "").split())}
     item, reopened = shared.ensure_action(product, key, name=title or subject,
                                           by=requester or "techlead", about=about, at=asked_at)
     bullets = "\n".join(f"- {q}" for q in questions)
@@ -289,7 +290,7 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
                                              who=requester or "you"), actor="po", offset=2)
     if about["proposed"]:
         _record(project, item.key, "agent", _say("action.seed.proposed", language,
-                                                 proposed=about["proposed"]),
+                                                 proposed=about["proposed"][:MAX_ANSWER * 2]),
                 actor="po", offset=3)
     return item.key
 
@@ -1131,7 +1132,12 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
     # A PLAIN YES TO THE PROPOSED CORRECTION GIVES THE PROPOSAL ITSELF (ready-before-the-lane): the
     # person agreed to the wording the conversation showed them, and that is what the card carries
     proposal = " ".join(str(item.about.get("proposed") or "").split())
-    if proposal and (not text or _a_plain_yes(text)):
+    if proposal and (not text or text == proposal or _a_plain_yes(text)):
+        if len(proposal) > ADJUST_INSTRUCTION_CHARS:
+            # refused, never cut: what the card carries is what the next run is handed. The
+            # registry keeps one character past the bound of a longer one, so only the bound is said
+            return Given(False, detail=tl_answer_said(
+                "proposal_too_long", language=language, limit=str(ADJUST_INSTRUCTION_CHARS)))
         text = proposal
     filed = _file_the_documents(module, project, entry, by=by)
     if filed:

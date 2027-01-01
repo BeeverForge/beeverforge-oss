@@ -959,6 +959,14 @@ _TL_ANSWER_SAID = {
         "en": "I could not record your answer just now, so nothing changed. Say yes again in a "
               "moment.",
     },
+    "proposal_too_long": {
+        "pt-BR": "A redação proposta tem mais de {limit} caracteres, o máximo que a próxima "
+                 "passada de um cartão recebe. Nada foi escrito no cartão. Diga com as suas "
+                 "palavras o que o cartão deve dizer.",
+        "en": "The proposed wording is longer than {limit} characters, the most a card's next run "
+              "is given. Nothing was written on the card. Say in your own words what the card "
+              "should say.",
+    },
     "no_session": {
         "pt-BR": "Esta conversa não está ligada a uma pergunta do Tech Lead, então não há a quem "
                  "entregar.",
