@@ -693,7 +693,7 @@ def test_a_review_of_the_usual_length_reaches_the_repair_whole():
 
 BVL_MARKER = "<!-- bvl:review -->"
 BVL_NAME = "BVL OSS Review"
-BVL_AUTHOR = "bvl-beeverforge"
+BVL_AUTHOR = "beeverforge-verification-lab"
 
 
 def _bvl_review(sha: str, text: str = "1. a test that starts pytest is still refused.") -> str:
