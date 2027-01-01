@@ -137,6 +137,7 @@ from beeverforge.runtime.temporal.io import (
     MergeCheckInput,
     MergedInput,
     OnboardInput,
+    OutsideCommit,
     OverheardInput,
     PassGrantedInput,
     PlaceInput,
@@ -6125,7 +6126,8 @@ async def update_pr_branch(inp: MergeCheckInput) -> str | bool:
 
     THE HEAD COMMIT THE UPDATE LEFT IS RETURNED when it can be read (`head_sha_of`), so the merge
     watch pins the commit the factory itself pushed rather than whatever the forge reads on its
-    next poll (#1303); `"updated"` when the head could not be read. A forge that is slow to show
+    next poll (#1303); `"updated"` when the head, or the one before the
+    update, could not be read. A forge that is slow to show
     a pushed commit declares its schedule (`push_shows_seconds`); otherwise it is read once. A
     history recorded before this activity returned a string holds `True`/`False`, which the `bool`
     side of its annotation lets Temporal decode; the workflow reads a truthy bool as "updated,
@@ -6136,6 +6138,8 @@ async def update_pr_branch(inp: MergeCheckInput) -> str | bool:
         before = head_sha_of(forge, inp.pr_url)
         if not forge.update_branch(pr=inp.pr_url):
             return ""
+        if not before:
+            return "updated"  # the head read now may still be the one the update replaces
         # A FORGE THAT ANSWERS WHEN ACCEPTED, NOT WHEN THE NEW COMMIT SHOWS, declares how long
         # to wait between reads (`push_shows_seconds`): ask again while it still reads the head
         # the update replaced, so a stale read never pins the commit the factory replaced (#1303).
@@ -6143,7 +6147,7 @@ async def update_pr_branch(inp: MergeCheckInput) -> str | bool:
             if wait:
                 time.sleep(wait)
             left = head_sha_of(forge, inp.pr_url)
-            if left and (left != before or not before):
+            if left and left != before:
                 return left
         return "updated"
 
@@ -6486,6 +6490,41 @@ async def only_the_factorys(inp: WhoseCommitsInput) -> str | bool | None:
     ours = await asyncio.to_thread(whoami_of, forge)
     told = all_the_factorys(commits, first_read=inp.first_read, known=inp.known, ours=ours or "")
     return head if told else told
+
+
+@activity.defn
+async def a_commit_from_outside(inp: WhoseCommitsInput) -> OutsideCommit | None:
+    """WHETHER SOMEBODY PUSHED ONTO A PULL REQUEST AFTER THE COMMIT THE REVIEW READ (`first_read`
+    here is that commit, `known` what the factory left on the branch since): the newest commit that
+    is not the factory's, and who made it. None for every other answer: the head is the one that
+    was read, every newer commit is the factory's (`newest_from_outside`), or it cannot be told,
+    which is logged and nothing is written on it. Read-only; asks the forge only for its head, its
+    commits and the identity it pushes as."""
+    from beeverforge.adapters.forge.base import change_refs_of, commits_of, whoami_of
+    from beeverforge.credentials import bot_identity
+    from beeverforge.orchestrator.only_the_factory_pushed import made_by, newest_from_outside
+
+    found, why, bot = None, "the newest commit does not say", bot_identity()
+    try:
+        forge = _forge_for(ProjectRegistry().get(inp.project))
+        refs = await asyncio.to_thread(change_refs_of, forge, pr=inp.pr_url)
+        if refs is not None and refs.head == inp.first_read:
+            return None
+        commits = refs and await asyncio.to_thread(commits_of, forge, pr=inp.pr_url)
+        if refs is not None and commits is None and refs.head in inp.known[-1:]:
+            return None     # no list to look beneath it in, and the head is the one we left
+        if not commits or refs.head not in {c.sha for c in commits}:
+            why = "the forge did not say its head, or its commits up to that head"
+        else:
+            ours = await asyncio.to_thread(whoami_of, forge) or ""
+            found = newest_from_outside(commits, head=refs.head, read=inp.first_read,
+                                        known=inp.known, bot=bot, ours=ours)
+    except Exception as exc:  # cannot tell is not a push: say why, go on
+        why = str(exc)[:200]
+    if found is None:
+        activity.logger.warning("who pushed onto %s since the review read %s cannot be told (%s)",
+                                inp.pr_url, inp.first_read[:10], why)
+    return OutsideCommit(commit=found.sha, author=made_by(found, bot)) if found else None
 
 
 @activity.defn

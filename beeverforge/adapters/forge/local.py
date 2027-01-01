@@ -59,6 +59,7 @@ from beeverforge.adapters.forge.base import (
     REMOVED,
     ChangedFile,
     Claimed,
+    CommitHand,
     HeldBy,
     Holder,
     claim_key,
@@ -554,6 +555,25 @@ class LocalForge:
         return ChangeRefs(branch=str(row["head"]), base=str(row["base"]),
                           head=self._out("rev-parse", str(row["head"]), cwd=self._where(row)))
 
+    def commits(self, *, pr: str) -> list[CommitHand] | None:
+        """Every commit of the pull request, oldest first, as git records who made it
+        (`base.commits_of`). There is no account here, so no login is ever named. None when git
+        could not list them."""
+        row = self._row(pr)
+        ends = self._ends(row) if row else None
+        if ends is None:
+            return None
+        where, base, head = ends
+        p = self._git("log", "--no-show-signature", "--topo-order", "--reverse",
+                      "--format=%H%x00%an%x00%ae%x00%cn%x00%ce", f"{base}..{head}", "--",
+                      cwd=where)
+        if p.returncode != 0:
+            return None
+        # NEVER `splitlines`: git keeps a newline out of a name, and no other line separator
+        rows = [line.split("\0") for line in (p.stdout or "").split("\n") if line]
+        return [CommitHand(sha=sha, author_name=an, author_email=ae, committer_name=cn,
+                           committer_email=ce) for sha, an, ae, cn, ce in rows]
+
     def merge_commit_sha(self, *, pr: str) -> str | None:
         row = self._row(pr)
         return (row["merge_sha"] or None) if row else None
@@ -584,20 +604,25 @@ class LocalForge:
         where the base stood before it (`_before_the_merge`). This row has no page for a file, so
         it has no `file_link`: the file is named, in the person's own repository."""
         row = self._row(pr)
-        if row is None:
+        ends = self._ends(row) if row else None
+        if ends is None:
             return None
-        where = self._where(row)
-        head = str(row.get("merge_sha") or "") or str(row["head"])
-        base = (self._before_the_merge(row, where) if row.get("merge_sha")
-                else self._out("merge-base", row["base"], row["head"], cwd=where))
-        if not base:
-            return None
+        where, base, head = ends
         p = self._git("diff", "--name-status", "--no-renames", "-z", base, head, cwd=where)
         if p.returncode != 0:
             return None
         parts = [x for x in (p.stdout or "").split("\0") if x]
         return [ChangedFile(path=path, how={"A": ADDED, "D": REMOVED}.get(status[:1], CHANGED))
                 for status, path in zip(parts[::2], parts[1::2], strict=False)]
+
+    def _ends(self, row: dict) -> tuple[str, str, str] | None:
+        """The repository of a pull request, the commit it starts after and its head, merged or
+        not. None when git does not say where it starts."""
+        where = self._where(row)
+        head = str(row.get("merge_sha") or "") or str(row["head"])
+        base = (self._before_the_merge(row, where) if row.get("merge_sha")
+                else self._out("merge-base", row["base"], row["head"], cwd=where))
+        return (where, base, head) if base else None
 
     def _before_the_merge(self, row: dict, where: str) -> str:
         """The commit the base stood at before this pull request was fast-forwarded into it, from

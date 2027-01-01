@@ -31,7 +31,8 @@ def test_the_table_decides_who_is_asked_and_the_hosted_forges_are_asked_everythi
         assert [r.name for r in FORGE_RULES if r.asked_of(FORGE, kind)] == [], kind
     local = {r.name for r in FORGE_RULES if not r.asked_of(FORGE, "local")}
     assert {"a_change_says_its_branch_its_base_and_its_head_together",
-            "every_file_of_a_change_is_listed_with_what_was_done_to_it"} <= local
+            "every_file_of_a_change_is_listed_with_what_was_done_to_it",
+            "every_commit_of_a_change_is_listed_oldest_first_with_who_made_it"} <= local
     assert "only_a_red_required_build_is_run_again" not in local
     assert Rule(("remove_ticket",), print).asked_of(TRACKER, "jira").startswith("remove_ticket: ")
 

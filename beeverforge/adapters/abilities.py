@@ -305,24 +305,29 @@ FORGE = Abilities(
         lacks={"local": "a folder on this machine has no page for a file"}),
     Ability(
         "commits",
-        lost={"en": "say who made each commit a restart-cut pass may have added",
+        lost={"en": "say who made each commit a restart-cut pass may have added, or that somebody "
+                    "pushed onto a card that waits for a person",
               "pt-BR": "dizer quem fez cada commit que um passo cortado por um reinício pode "
-                       "ter adicionado"},
+                       "ter adicionado, ou que alguém enviou um commit a um card que espera por "
+                       "uma pessoa"},
         instead={"en": "a pull request this job merely finds open stays a person's, as it always "
-                       "did",
+                       "did, and a push onto a waiting card is only noted in the worker's log",
                  "pt-BR": "um pull request que este trabalho apenas encontra aberto continua "
-                          "sendo de uma pessoa, como sempre foi"},
-        lacks={"local": "a folder on this machine has no account to match a commit to"}),
+                          "sendo de uma pessoa, como sempre foi, e um envio a um card que espera "
+                          "só aparece no log do worker"}),
     Ability(
         "whoami",
         lost={"en": "ask the forge directly which identity its own credential pushes as",
               "pt-BR": "perguntar diretamente ao forge qual identidade a sua própria credencial "
                        "usa para enviar"},
         instead={"en": "a restart-cut pass is answered for only when the one commit first read "
-                       "itself carries a matched account to compare the rest against",
+                       "itself carries a matched account to compare the rest against; where the "
+                       "forge names only who pushed a commit, a push onto a card that waits for a "
+                       "person is only noted in the worker's log",
                  "pt-BR": "um passo cortado por um reinício só é respondido quando o próprio "
                           "commit lido primeiro carrega uma conta correspondida para comparar o "
-                          "resto"},
+                          "resto; onde o forge só diz quem enviou um commit, um envio a um card "
+                          "que espera por uma pessoa só aparece no log do worker"},
         needless={"github": "it already compares against the one commit already known to be its "
                             "own, which costs no extra call"},
         lacks={"local": "a folder on this machine has no account system to ask"}),

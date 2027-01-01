@@ -137,6 +137,7 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.roles.wakes import NO_ANSWER
     from beeverforge.runtime import ci_park
     from beeverforge.runtime.temporal.activities import (
+        a_commit_from_outside,
         adjust_pr,
         answer_review_threads,
         back_up_product_state,
@@ -405,6 +406,14 @@ def _the_head_a_pass_pushed(passed: RunResult) -> str:
         if head:
             return head
     return ""
+
+
+def _the_commit_it_read(result: RunResult) -> str:
+    """The commit the review in `result` read, or "" when nothing names it. `read_at` and
+    `read_commit` are named only where a session or the policy merges; where a person does, it is
+    the head the run or the pass pushed with its review."""
+    return (result.read_at or result.read_commit or result.validated_head
+            or _the_head_a_pass_pushed(result))
 
 
 def _who_is_named(parked: RunResult, author: str) -> str:
@@ -945,6 +954,17 @@ class _ItEnded(BaseException):
 _THE_MAP_HAS_ITS_OWN_FLIGHT = "the-map-has-its-own-flight"
 #: The marker under which a refresh that failed is tried again and said to the operators.
 _A_FAILED_REFRESH_IS_TRIED_AGAIN = "a-failed-refresh-is-tried-again"
+#: THE WATCH OF A CARD THAT WAITS FOR A PERSON LOOKS FOR A COMMIT THAT IS NOT THE FACTORY'S
+#: (`_a_person_pushed`): an activity in a loop that has jobs sitting in it for days
+_A_PERSONS_PUSH_IS_SEEN = "a-persons-push-onto-a-waiting-card-is-seen"
+#: HOW LONG A JOB'S HISTORY IS WHEN IT IS LOOKED FOR ONCE AN HOUR AND NOT AT EVERY ROUND. A round of
+#: the watch is about 24 events without the look and 30 with it (measured 2027-01-01), so 14 days at
+#: a person's gate would be 42,000 of the 51,200 the engine allows: too little left for the passes
+#: and the fast windows a card may also have. Reached after some eight days of waiting.
+_A_LONG_HISTORY, _LOOKED_FOR_EVERY = 25_000, timedelta(hours=1)
+#: How many rounds of that watch try to write its line on the card. NOT FOR EVER: a tracker that
+#: takes the comment and answers too late reads as one that failed, and would be told each round.
+_TELLS_OF_A_PUSH = 5
 
 #: The marker under which the role's memory is read again while it is behind.
 _THE_MEMORY_CATCHES_UP = "the-memory-catches-up"
@@ -2535,6 +2555,16 @@ class JobWorkflow:
         #: list in place. Reset here, explicitly, like every other mutable field in this method.
         self._pushed_heads: list[str] = []
         self._awaiting_approval = False
+        #: OF THE VERDICT THAT STANDS (`_remember_verdict`): the commit it read, the heads the
+        #: factory left on the branch since ("" for one the forge could not name), and what the
+        #: card was told, once, of a person's push after it (`_a_person_pushed`)
+        self._verdict_of = ""
+        self._left_since: list[str] = []
+        self._outside = ""
+        #: that push while the card is not told of it (its tracker was down), and the tries left
+        self._untold: tuple[str, int] = ("", 0)
+        #: when such a push was last looked for (`_LOOKED_FOR_EVERY`)
+        self._looked_for_a_push: datetime | None = None
         # Single-line strict (ADR-0010): when the floor is HELD on a non-progressing job — an
         # impediment (spec/cost/validation/review/e2e/merge/CI/auth/crash) or a rate-limit pause —
         # `_paused` carries the reason for the panel, and `_action` is the operator's decision.
@@ -3794,6 +3824,8 @@ class JobWorkflow:
             return  # an earlier pass's push is still unread: only a reading of it lowers the marker
         if self._verdict and result.code_changed is False:
             self._verdict = {k: v for k, v in self._verdict.items() if k != "stale"}
+            if self._outside:   # …as a person left it, which is not as the review read it
+                self._the_reviewed_code_is_gone(self._outside)
 
     def _remember_verdict(self, result: RunResult) -> None:
         """Keep the reviewer's reading and the gate results where a query can reach them.
@@ -3810,6 +3842,13 @@ class JobWorkflow:
         if projected is None:
             return  # nothing was measured — say nothing rather than an empty verdict
         self._verdict = projected
+        self._verdict_of, self._outside = _the_commit_it_read(result), ""
+        self._untold = ("", 0)
+        left = result.validated_head or _the_head_a_pass_pushed(result)
+        self._left_since = [left] if left else []
+        if result.review is not None and result.pr_url and not self._verdict_of:
+            workflow.logger.warning("which commit this review read is not known, so a push onto %s "
+                                    "after it will not be noticed", result.pr_url)
 
     async def _flag_review_findings(self, params: JobParams, result: RunResult) -> None:
         """Something just merged. If the independent review REJECTED it or raised anything
@@ -4654,10 +4693,11 @@ class JobWorkflow:
                 "next_at": "", "until": "", "tries": tries["made"]}
 
     async def _say_who_acts(self, said: str, *, detail: str = "", why: str = "",
-                            minutes: int = TRY_AGAIN_SECONDS[0] // 60) -> None:
-        """`say_who_acts`, best-effort: what is said to happen happens whatever it manages."""
+                            minutes: int = TRY_AGAIN_SECONDS[0] // 60) -> bool:
+        """`say_who_acts`, best-effort: what is said to happen happens whatever it manages.
+        Returns whether the card was told."""
         try:
-            await workflow.execute_activity(
+            return await workflow.execute_activity(
                 say_who_acts,
                 WhoActsInput(project=self._params.project, issue=self._params.issue, said=said,
                              detail=detail, minutes=minutes, why=why,
@@ -4667,6 +4707,7 @@ class JobWorkflow:
         except ActivityError:
             workflow.logger.warning("#%s: who acts now (%s) was not said on the card",
                                     self._params.issue, said)
+            return False
 
     async def _say_it_passed(self, result: RunResult) -> None:
         """One line on the card when a job the factory released got past what stopped it."""
@@ -5618,6 +5659,7 @@ class JobWorkflow:
                     stop=_a_stop(params, stops.CLOSED_OUTSIDE, pull_request=pr_url),
                 )
             await self._answer_the_threads(params, pr_url)  # what an earlier try left undone
+            await self._a_person_pushed(params, result, pr_url)
             if self._turn_wanted or (
                     self._turn is not None and not result.auto_merge and not settling):
                 # others waited long, or the merge is a person's now: nobody waits behind either
@@ -6003,6 +6045,7 @@ class JobWorkflow:
                             self._the_factory_moved_the_head = False
                         else:
                             self._the_factory_moved_the_head = True
+                        self._left_since.append(moved)
                         self._it_moves_soon()
                     await self._rest(_CI_POLL, heard)  # let the update re-trigger CI
                 elif mstate == "dirty":
@@ -8670,6 +8713,65 @@ class JobWorkflow:
         if isinstance(told, str) and told:
             self._pushed_heads.append(told)     # the head it answered for, and no later one
         return bool(told)
+
+    async def _a_person_pushed(self, params: JobParams, result: RunResult, pr_url: str) -> None:
+        """A COMMIT THAT IS NOT THE FACTORY'S WAS PUSHED ONTO THE PULL REQUEST OF A CARD THAT WAITS
+        FOR A PERSON, after the commit the review read or in its place (ADR-0003: the verdict in
+        front of a person is of what is there). The verdict is marked out of date, on the card and
+        on the board, ONCE for each verdict (one already out of date is not told again), naming
+        the commit and who made it. A card whose tracker did not take the line is told at a later
+        round, `_TELLS_OF_A_PUSH` tries in all. NO PASS IS USED, nothing is armed or read, and
+        the branch is as the person left it: the factory does not review, repair or vouch for it.
+
+        ASKED ONLY OF A CARD WHOSE GATE IS A PERSON'S AND WHOSE VERDICT STANDS READ: not while a
+        pass is out, a hand is mending, or a head is unread, and never where the merge is the
+        factory's own, so its own pass and its own merge behave as they did. A LOOKUP THAT FAILED
+        OR COULD NOT READ IS "CANNOT TELL": logged, nothing is written, and the watch goes on.
+
+        ONCE AN HOUR, NOT AT EVERY ROUND, in a job whose history has grown long
+        (`_A_LONG_HISTORY`): its length is the engine's own, and the same on a replay.
+
+        PATCHED: an activity in a loop with jobs sitting in it; a job whose history predates it
+        replays unchanged. The mark is a field and the words an ordinary say, so it is replay-safe
+        beyond the one activity."""
+        if self._untold[1]:     # set below only, so behind the same patch
+            await self._tell_of_the_push(*self._untold)
+            return
+        if (result.auto_merge or not params.review or not self._verdict or not self._verdict_of
+                or self._verdict.get("stale") or self._unread or self._a_pass_is_out
+                or self._hand is not None or self._held_pass is not None
+                or not workflow.patched(_A_PERSONS_PUSH_IS_SEEN)):
+            return
+        now = workflow.now()
+        if (self._looked_for_a_push is not None
+                and now - self._looked_for_a_push < _LOOKED_FOR_EVERY
+                and workflow.info().get_current_history_length() > _A_LONG_HISTORY):
+            return
+        self._looked_for_a_push = now
+        try:
+            pushed = await workflow.execute_activity(
+                a_commit_from_outside,
+                WhoseCommitsInput(project=params.project, pr_url=pr_url,
+                                  first_read=self._verdict_of, known=list(self._left_since)),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=AGAIN)
+        except ActivityError as exc:
+            workflow.logger.warning("#%s: whether a person pushed onto %s could not be told (%s)",
+                                    params.issue, pr_url, describe(exc, limit=200))
+            return
+        if pushed is None:
+            return
+        who = f"{pushed.commit[:10]} · {pushed.author}"
+        self._outside = tl_voice.say(
+            tl_voice.NARRATION, "review.pushed.stale", params.language, why=who)
+        self._the_reviewed_code_is_gone(self._outside)
+        await self._tell_of_the_push(who, _TELLS_OF_A_PUSH)
+
+    async def _tell_of_the_push(self, who: str, tries: int) -> None:
+        """One try at the card's line about a person's push, and what is left where it failed. A
+        reading that came meanwhile (`_remember_verdict`) has nothing left to tell."""
+        self._untold = (who, tries - 1)
+        if await self._say_who_acts("review.pushed", why=who):
+            self._untold = ("", 0)
 
     async def _it_came_pushed_to_after_its_review(self, params: JobParams,
                                                   result: RunResult) -> RunResult | None:

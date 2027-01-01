@@ -469,12 +469,23 @@ class MergeCheckInput(BaseModel):
 class WhoseCommitsInput(BaseModel):
     """Whether a pass a restart cut may be taken for a correction (`activities.only_the_factorys`,
     #1303, F2): the pull request's commits the walk that found it open names, and what the factory
-    already knows it pushed itself."""
+    already knows it pushed itself. Also what `activities.a_commit_from_outside` is asked with:
+    the commit the standing review read, and what the factory left on the branch since ("" for a
+    commit the forge could not name)."""
 
     project: str
     pr_url: str
     first_read: str
     known: list[str] = Field(default_factory=list)
+
+
+class OutsideCommit(BaseModel):
+    """The newest commit on a pull request that is not the factory's, after the one the review read
+    (`activities.a_commit_from_outside`): that commit, and who made it
+    (`only_the_factory_pushed.made_by`)."""
+
+    commit: str
+    author: str
 
 
 class MergeAskedInput(BaseModel):
