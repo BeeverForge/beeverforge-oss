@@ -38,6 +38,7 @@ from beeverforge.onboarding.infer import (
     Evidence,
     ManifestProposal,
     Proposal,
+    infer,
 )
 from beeverforge.onboarding.live_ci import _norm, ask_the_forge, demote_disabled
 
@@ -267,6 +268,57 @@ def test_github_answers_NONE_when_the_api_will_not_talk(monkeypatch):
     assert forge.disabled_ci_paths() is None, (
         "an unreadable workflow list reads as 'nothing is disabled' — every gate is trusted again "
         "on the strength of a failed call")
+
+
+# ── a template says nothing of itself about whether anything still runs it ──────────────────────
+
+OLD, NEW = "azure-pipelines-old.yml", "azure-pipelines.yml"
+_INCLUDES = "pr: [main]\nsteps:\n  - template: ci/steps.yml\n"
+
+
+def _read(tmp_path, **files) -> ManifestProposal:
+    named = {"old": OLD, "new": NEW, "steps": "ci/steps.yml", "nested": "ci/more.yml",
+             "make": "Makefile"}
+    for key, text in files.items():
+        path = tmp_path / named[key]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    proposal = infer(tmp_path)
+    demote_disabled(proposal, [OLD])
+    return proposal
+
+
+def test_a_command_only_in_a_template_of_disabled_pipelines_is_not_proposed(tmp_path):
+    proposal = _read(tmp_path, old=_INCLUDES, steps="steps:\n  - template: more.yml\n",
+                     nested="steps:\n  - script: pytest -q\n")
+
+    field = proposal.fields["validate.test"]
+    assert field.value is None and field.confidence == UNKNOWN
+    assert "ci/more.yml" in field.note and OLD in field.note
+
+
+def test_a_template_a_running_pipeline_includes_too_stays_live(tmp_path):
+    proposal = _read(tmp_path, old=_INCLUDES, new=_INCLUDES,
+                     steps="steps:\n  - script: pytest -q\n")
+
+    assert proposal.fields["validate.test"].value == "pytest -q"
+
+
+@pytest.mark.parametrize("also", [
+    {"new": "trigger: [main]\nsteps:\n  - script: pytest -q\n"},
+    {"make": "test:\n\tpytest -q\n", "new": "steps:\n  - script: pytest -q\n"},
+])
+def test_a_retired_templates_command_that_a_running_file_has_too_stays(tmp_path, also):
+    proposal = _read(tmp_path, old=_INCLUDES, steps="steps:\n  - script: pytest -q\n", **also)
+
+    assert proposal.fields["validate.test"].value == "pytest -q"
+
+
+def test_a_living_install_that_takes_a_retired_ones_place_leaves_setup_a_list(tmp_path):
+    proposal = _read(tmp_path, old=_INCLUDES, steps="steps:\n  - script: npm ci\n",
+                     new="steps:\n  - script: pip install -r r.txt\n")
+
+    assert proposal.fields["setup"].value == ["pip install -r r.txt"]
 
 
 # ── 5. it is actually wired in ──────────────────────────────────────────────────────────────────

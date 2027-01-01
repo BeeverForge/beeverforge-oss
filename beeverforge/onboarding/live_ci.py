@@ -72,7 +72,25 @@ def _is_dead(candidate_or_proposal, dead: set[str]) -> bool:
     return bool(paths) and paths <= dead
 
 
-def _live_alternative(proposal: Proposal, dead: set[str]) -> Candidate | None:
+def _retired_templates(proposal: ManifestProposal, dead: set[str]) -> dict[str, list[str]]:
+    """`{template: its pipelines}` for each one that only switched-off pipelines include. The forge
+    reports pipelines, never the files they take their steps from."""
+    return {_norm(template): by for template, by in proposal.included_by.items()
+            if {_norm(p) for p in by} <= dead}
+
+
+def _dead_for(proposal: ManifestProposal, value, dead: set[str],
+              retired: dict[str, list[str]]) -> set[str]:
+    """The files that no longer speak for `value`: the disabled ones, and the retired templates
+    unless the same command is also read somewhere that still runs."""
+    gone = dead | set(retired)
+    for command in value if isinstance(value, list) else [value]:
+        if {_norm(p) for p in proposal.read_in.get(str(command), [])} - gone:
+            return dead
+    return gone
+
+
+def _live_alternative(proposal: Proposal, dead_for) -> Candidate | None:
     """The best candidate whose evidence is NOT entirely from disabled files.
 
     Candidates are already best-first, so the first survivor is the one the same ranking would
@@ -80,7 +98,7 @@ def _live_alternative(proposal: Proposal, dead: set[str]) -> Candidate | None:
     for candidate in proposal.candidates or []:
         if candidate.value is None:
             continue
-        if not _is_dead(candidate, dead):
+        if not _is_dead(candidate, dead_for(candidate.value)):
             return candidate
     return None
 
@@ -113,13 +131,21 @@ def demote_disabled(proposal: ManifestProposal, disabled: list[str] | None) -> M
     if not dead:
         return proposal
 
+    retired = _retired_templates(proposal, dead)
     for name, field in proposal.fields.items():
-        if not field.known or not _is_dead(field, dead):
+        if not field.known:
             continue
-        where = _evidence_paths(field.evidence) & dead
-        alternative = _live_alternative(field, dead)
+        gone = _dead_for(proposal, field.value, dead, retired)
+        if not _is_dead(field, gone):
+            continue
+        where = {f"{p} (included only by {', '.join(retired[p])})" if p in retired else p
+                 for p in _evidence_paths(field.evidence) & gone}
+        alternative = _live_alternative(
+            field, lambda value: _dead_for(proposal, value, dead, retired))
         if alternative is not None:
-            field.value = alternative.value
+            # `setup:` is a list, and stays one when a single candidate takes its place
+            field.value = ([alternative.value] if isinstance(field.value, list)
+                           else alternative.value)
             field.confidence = alternative.confidence
             field.evidence = list(alternative.evidence)
             field.candidates = [alternative] + [c for c in field.candidates if c is not alternative]

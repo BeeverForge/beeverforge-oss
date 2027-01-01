@@ -116,9 +116,11 @@ def _defaults(doc: Any) -> dict[str, Any]:
             if isinstance(p, dict) and "name" in p and "default" in p}
 
 
-def filled(doc: Any, passed: dict[str, Any], variables: dict[str, Any], like: Callable) -> Any:
+def filled(doc: Any, passed: dict[str, Any], variables: dict[str, Any], like: Callable, *,
+           conditions: bool = True) -> Any:
     """`doc` with every parameter and variable the files give a value written in. `like(new, old)`
-    makes a string that stands on the line `old` did."""
+    makes a string that stands on the line `old` did. With `conditions`, what a condition holds
+    stands in its list, where a reader of steps finds it."""
     known = {"parameters": {**_defaults(doc), **passed},
              "variables": {**variables, **variables_of(doc)}}
 
@@ -152,7 +154,8 @@ def filled(doc: Any, passed: dict[str, Any], variables: dict[str, Any], like: Ca
         if isinstance(node, list):
             # what a condition holds, and a list of steps passed as a parameter, stand where they
             # are written: a list in the list, which every reader of steps walks into
-            return [walk(next(iter(item.values())) if isinstance(item, dict) and len(item) == 1
+            return [walk(next(iter(item.values()))
+                         if conditions and isinstance(item, dict) and len(item) == 1
                          and _CONDITION.match(str(next(iter(item)))) else item) for item in node]
         if isinstance(node, dict):
             return {k: (v if k == "parameters" and node is doc else walk(v))

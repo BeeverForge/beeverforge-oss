@@ -504,7 +504,9 @@ context repository, or one in the `sources:` of its declaration. What the produc
 is never cloned. Each template that was not read is a question in the pull request, with the reason.
 Steps and templates under `${{ if … }}` or `${{ each … }}` are not read, and the pull request says
 so: what they run depends on a value only the pipeline has. The steps a pipeline hands to a template
-are read where the pipeline writes them.
+are read where the pipeline writes them. A command that still holds a `$(name)` or `${{ … }}` no file
+gives a value to is left out, whether the project's own files or another repository's hold it, and
+the pull request says how many were.
 
 **A command is proposed as the pipeline runs it, or not at all.** Where a script sets a variable on
 the lines above a command, onboarding follows those lines when they only put plain words in
@@ -519,7 +521,9 @@ byte-identical to a living one, so reading files alone cannot tell them apart �
 your forge and asks it which CI definitions are disabled (GitHub workflow `state`, Azure Pipelines
 `queueStatus`). A command found only in a disabled file is not written into the manifest; it
 becomes a question naming the file and its state, so re-adopting it stays your decision. If
-another, living pipeline offers the same command, that one is taken and the swap is stated.
+another, living pipeline offers the same command, that one is taken and the swap is stated. A
+template that only disabled pipelines include counts as disabled, unless the same command is also
+read in a file that still runs.
 
 If your forge cannot answer — a provider without the read, a credential without the scope —
 nothing is demoted and every command is taken at face value, which is exactly the behaviour that

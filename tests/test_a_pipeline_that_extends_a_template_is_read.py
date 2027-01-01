@@ -126,6 +126,28 @@ def test_the_shells_own_substitution_is_no_missing_value(tmp_path):
     assert proposal.fields["validate.test"].value == "pytest --rootdir $(pwd)"
 
 
+@pytest.mark.parametrize("where", ["azure-pipelines.yml", "ci/steps.yml"])
+def test_a_value_no_file_gives_keeps_a_command_of_the_projects_own_files_out(tmp_path, where):
+    steps = ("steps:\n  - script: dotnet test $(solution)\n"
+             "  - script: $(Build.ArtifactsPath)/run-tests.sh\n    displayName: Run tests\n"
+             "  - script: ruff check --cache-dir $(mine) .\n"
+             "  - script: semgrep --config=auto $(Build.SourcesDirectory)\n")
+    files = {where: steps}
+    if where != "azure-pipelines.yml":
+        files["azure-pipelines.yml"] = f"steps:\n  - template: {where}\n"
+    files[where] = "variables:\n  mine: /tmp/c\n" + files[where]
+
+    proposal = infer(_write(tmp_path / "r", files))
+
+    assert proposal.fields["validate.test"].value is None
+    assert "validate.run-tests" not in proposal.fields
+    assert proposal.fields["validate.security"].value == "semgrep --config=auto ."
+    if where == "azure-pipelines.yml":
+        assert proposal.fields["validate.lint"].value == "ruff check --cache-dir /tmp/c ."
+    said = [q for q in proposal.questions if "a value no file gives" in q]
+    assert len(said) == 1 and "2 of the commands" in said[0] and where in said[0]
+
+
 @pytest.mark.parametrize(("pipeline", "elsewhere", "why"), ids=range(4), argvalues=[
     (PIPELINE, None, "it lives in the repository `Ledger/ledger-templates`"),
     (PIPELINE, _opens(None, "the product declares no repository `Ledger/ledger-templates`"),
@@ -419,3 +441,10 @@ def test_the_convention_of_another_stack_is_proposed_though_a_template_is_not_re
     proposal = infer(root, elsewhere=None)
 
     assert proposal.fields["validate.test"].known, proposal.fields["validate.test"]
+
+
+def test_filling_the_pipelines_own_file_does_not_start_reading_its_conditional_steps(tmp_path):
+    pipeline = "steps:\n  - ${{ if eq(1, 1) }}:\n      - script: pytest -q\n"
+
+    assert infer(_write(tmp_path, {"azure-pipelines.yml": pipeline})).fields[
+        "validate.test"].value is None

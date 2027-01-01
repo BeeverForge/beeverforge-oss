@@ -230,6 +230,10 @@ class ManifestProposal(BaseModel):
     #: runs this project's ruff, mypy, bandit and pytest looked like a deploy pipeline. Measured —
     #: and it then reported the client's own declared validations as no longer run.
     ci_files_with_checks: list[str] = Field(default_factory=list)
+    #: The pipelines that reach each template a command was read from, and every file each command
+    #: was read in: a template says nothing of itself about whether anything still runs it.
+    included_by: dict[str, list[str]] = Field(default_factory=dict)
+    read_in: dict[str, list[str]] = Field(default_factory=dict)
     #: CI-shaped files found and PARSED, repo-relative
     ci_files_read: list[str] = Field(default_factory=list)
     #: CI-shaped files found and NOT parsed — declared, so "no CI" and "a CI we cannot read" stay
@@ -365,7 +369,7 @@ _ROLE_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"^(?:npm|pnpm)\s+(?:ci|install|i)\b", "setup"),
     (r"^yarn\s+(?:install|--frozen-lockfile)\b", "setup"),
     (r"^yarn$", "setup"),
-    (r"^dotnet\s+restore\b", "setup"),
+    (r"^dotnet\s+(?:tool\s+)?restore\b", "setup"),
     (r"^(?:nuget|msbuild)\s+.*restore\b", "setup"),
     (r"^go\s+mod\s+(?:download|tidy)\b", "setup"),
     (r"^(?:mvn|\./mvnw)\b[^\n]*\b(?:dependency:go-offline|-DskipTests)\b", "setup"),
@@ -538,6 +542,9 @@ class _Cmd(BaseModel):
     #: The file that job is written in, when it is not the one the command is: the steps of a
     #: template run in the job of the file that named it.
     job_in: str = ""
+    #: The pipeline that reached this command through a template, or "" for one read from the
+    #: pipeline's own file.
+    via: str = ""
     rank: int
     source: str
     #: WHAT THE ENTRY POINT ACTUALLY RUNS, when the entry point hides it. A `make` target is
@@ -879,7 +886,8 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
                 elsewhere: pipeline_templates.Elsewhere | None = None,
                 ) -> tuple[list[_Cmd], list[tuple[str, str, int]]]:
     """Commands, plus `(reference, why, 0)` for every file this pipeline takes steps from that we
-    could NOT read, and `(reference, "", how many)` for one with commands left out. A real Azure
+    could NOT read, and `(reference, "", how many)` for one with commands left out, the reference
+    being "" for the pipeline's own file. A real Azure
     repo puts its steps in templates; a reader that stops at the entry file finds an empty pipeline
     and reports it as an empty pipeline."""
     doc = _load_yaml(path)
@@ -889,11 +897,21 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
     # already lives with, which is exactly what rank 0 means.
     pr = doc.get("pr")
     rank = 0 if pr not in (None, "none", "None") else (1 if doc.get("trigger") else 2)
-    entry = pipeline_templates.Opened(doc, rel, repo,
-                                      aliases=pipeline_templates.aliases_of(doc))
-    out = _azure_file(entry, rank, target)
+    # its conditional steps stay unread, as the pipeline's own always were
+    entry = pipeline_templates.Opened(
+        pipeline_templates.filled(doc, {}, {}, _like, conditions=False), rel, repo,
+        aliases=pipeline_templates.aliases_of(doc))
     unread: list[tuple[str, str, int]] = []
     reached: set[tuple[str, str]] = set()
+
+    def runnable(found: list[_Cmd], ref: str) -> list[_Cmd]:
+        # WHEREVER IT IS WRITTEN, a value no file gives is one nothing in the box expands
+        whole = [c for c in found if pipeline_templates.is_filled(c.command)]
+        if left := len({c.command for c in found} - {c.command for c in whole}):
+            unread.append((ref, "", left))
+        return whole
+
+    out = runnable(_azure_file(entry, rank, target), "")
 
     def follow(inside: pipeline_templates.Opened, depth: int, runs_in: tuple[str, str]) -> None:
         for ref, passed, job in pipeline_templates.calls_in(inside.doc):
@@ -912,14 +930,10 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
             if (opened.repository, opened.rel) in reached:
                 continue
             reached.add((opened.repository, opened.rel))
-            found = _azure_file(opened, rank, target, here)
-            # ONE OF THIS REPOSITORY'S OWN IS QUOTED AS IT STANDS, as its pipelines are; what comes
-            # from another is only a proposal, and half a command is no proposal
-            whole = [c for c in found if not opened.repository
-                     or pipeline_templates.is_filled(c.command)]
-            if left := len({c.command for c in found} - {c.command for c in whole}):
-                unread.append((ref, "", left))
-            out.extend(whole)
+            found = runnable(_azure_file(opened, rank, target, here), ref)
+            for cmd in found:
+                cmd.via = rel
+            out.extend(found)
             follow(opened, depth + 1, here)
 
     follow(entry, 0, ("", ""))
@@ -2642,7 +2656,7 @@ def _builds_what_it_tests(command: str) -> tuple[str, str]:
 
 def _said_unread(unread: list[_Unread], fields: dict[str, Proposal]) -> list[str]:
     """One sentence for each template that was not read, or not whole, and what was proposed without
-    it."""
+    it; and one for each pipeline with commands of its own left out."""
     without = [f"`{f.field}`" for f in fields.values()
                if f.known and f.confidence == INFERRED and f.value]
     instead = (f" Without it, {', '.join(without)} come from what the stack implies and not from "
@@ -2657,10 +2671,11 @@ def _said_unread(unread: list[_Unread], fields: dict[str, Proposal]) -> list[str
                 field.note = (f"{field.note} " if field.note else "") + (
                     f"the template {names} of the pipeline was not read, so this may not be what "
                     f"it runs: check it.")
-    return [f"`{rel}` takes its steps from the template `{ref}`, and "
+    gone = "use a value no file gives: they are left out of this proposal. What do they run?"
+    return [f"{left} of the commands `{rel}` runs {gone}" if not ref else
+            f"`{rel}` takes its steps from the template `{ref}`, and "
             + (f"the commands defined there were NOT read: {why}.{instead}{todo}" if why else
-               f"{left} of the commands defined there use a value no file gives: they are left "
-               f"out of this proposal. What do they run?")
+               f"{left} of the commands defined there {gone}")
             for rel, ref, why, left in unread]
 
 
@@ -2873,9 +2888,20 @@ def infer(repo: str | Path, *, max_files: int = 20_000,
     with_checks = sorted({cmd.evidence.path for cmd in commands
                           if cmd.source in _CI_SOURCES and cmd.role in _CHECK_ROLES})
 
+    included_by: dict[str, set[str]] = {}
+    read_in: dict[str, set[str]] = {}
+    for cmd in commands:
+        if cmd.via:
+            included_by.setdefault(cmd.evidence.path, set()).add(cmd.via)
+        # by every spelling a field may hold it in
+        for said in {cmd.command, _builds_what_it_tests(cmd.command)[0]}:
+            read_in.setdefault(_in_env(said, cmd.env), set()).add(cmd.evidence.path)
+
     return ManifestProposal(
         repo=str(root.resolve()),
         fields=fields,
+        included_by={path: sorted(by) for path, by in included_by.items()},
+        read_in={command: sorted(paths) for command, paths in read_in.items()},
         ci_commands=ci_commands,
         ci_files_with_checks=with_checks,
         stacks=stacks,
