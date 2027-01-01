@@ -1096,7 +1096,7 @@
     },
     "HistoryData": {
       "additionalProperties": true,
-      "description": "The conversation's recent turns, handed on (re)subscribing. `staged` is what waits for the\nperson's answer, `null` when nothing does; `earlier` is the cursor of the page before them,\n`\"\"` when these are all of it.",
+      "description": "The conversation's recent turns, handed on (re)subscribing, and after them the messages\ntaken and not begun, marked `waiting`. `staged` is what waits for the person's answer, `null`\nwhen nothing does; `earlier` is the cursor of the page before them, `\"\"` when these are all of\nit.",
       "properties": {
         "conversation": {
           "title": "Conversation",
@@ -3065,7 +3065,7 @@
     },
     "Turn": {
       "additionalProperties": true,
-      "description": "One turn of a conversation, as the transcript keeps it. `id` and `in_reply_to` are `\"\"` for\na turn recorded without them; `attachments` is there only when the turn carried files.",
+      "description": "One turn of a conversation, as the transcript keeps it. `id` and `in_reply_to` are `\"\"` for\na turn recorded without them; `attachments` is there only when the turn carried files. An entry\nmarked `waiting` is not in the transcript yet: a message that was taken and whose turn has not\nbegun.",
       "properties": {
         "role": {
           "title": "Role",
@@ -3181,6 +3181,18 @@
             }
           ],
           "default": null
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waiting"
         }
       },
       "required": [
