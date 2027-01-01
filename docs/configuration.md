@@ -875,7 +875,8 @@ A card's predicted paths are the sizer's paths recorded for the card's digest (k
 verdict and still used after a move of the code or context commits, while the card's text is the
 same), else the paths its objective, acceptance criteria and contract name. A card whose contract
 is complete is admitted with no sizer call, so its contract's `code:` and bare path references and
-its text are what is compared. A running card is compared by what its branch has changed (the
+its text are what is compared; when those name no path and a place is free, the sizer is asked
+beside the scan, once for the card's text, and only the paths of its answer are used. A running card is compared by what its branch has changed (the
 forge's list of its pull request files) and by what it predicted. A declared `areas:` map widens
 each path to its area, so two paths in the same area still wait; a card with `areas:` in its front
 matter is compared by those areas and not by its text. A directory in a prediction is compared only

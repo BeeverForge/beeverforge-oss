@@ -292,15 +292,94 @@ def _uncounted(two) -> None:
     ready._SPENT.pop(key, None)
 
 
+def _asked_until_answered(two, born, scans: int = 3):
+    """The scans of a card born ready, each after the asking of the one before has ended. The first
+    asking may write on the card what it delivers, which is a new text."""
+    for _ in range(scans):
+        kept, held = _scan(two, waiting=[born])
+        _answered()
+    return kept, held
+
+
 def test_a_card_born_ready_still_starts_with_no_model_call_after_its_paths_were_asked_for(two):
     born = _born_ready(two.w)
-    _scan(two, waiting=[born])
-    _answered()
+    two.model.answer = _touching("docs/records/")
+    _asked_until_answered(two, born)
+    assert two.model.prompts
     two.model.prompts.clear()
 
     out = doors.door(two.w, born)
 
     assert out.ok and out.kind == ready.CONTRACT and two.model.prompts == []
+
+
+def test_a_card_born_ready_that_names_no_path_starts_beside_a_card_it_does_not_overlap(two):
+    born = _born_ready(two.w)
+    two.model.answer = _touching("src/invoices")
+
+    assert _scan(two, waiting=[born])[0] == []
+    _answered()
+    kept, held = _asked_until_answered(two, born)
+
+    assert kept == [born] and held == {}
+    assert len(two.model.prompts) == 1
+
+
+def test_a_card_born_ready_whose_predicted_paths_overlap_is_held_by_them(two):
+    born = _born_ready(two.w)
+    two.model.answer = _touching("api/routes.py")
+
+    kept, held = _asked_until_answered(two, born)
+
+    assert kept == [] and held[born] == overlap.Hold(behind=two.running, area="api")
+
+
+@pytest.mark.parametrize("said", [
+    {"verdict": "split", "children": [{"title": "A", "objective": "a", "criteria": ["a"]},
+                                      {"title": "B", "objective": "b", "criteria": ["b"]}]},
+    {"verdict": "unclear", "questions": ["Which rounding?"]},
+    {"missing": [{"criterion": 1, "needed": "the rounding rule", "kind": "material",
+                  "who": "requester", "looked": ["the card"]}]},
+], ids=["split", "unclear", "missing"])
+def test_only_the_paths_are_taken_from_what_the_model_says_of_a_card_born_ready(two, said):
+    born = _born_ready(two.w)
+    doors.door(two.w, born)   # what its door writes on it is written
+    before = two.tracker.get_ticket(born)
+    cards, comments = len(two.tracker.list_tickets()), doors.comments(two.w, born)
+    two.model.answer = {**_touching("src/invoices"), **said}
+
+    kept, _held = _asked_until_answered(two, born)
+
+    assert two.model.prompts and kept == [born]
+    assert two.tracker.get_ticket(born).raw == before.raw
+    assert len(two.tracker.list_tickets()) == cards and doors.comments(two.w, born) == comments
+    out = doors.door(two.w, born)
+    assert out.ok and out.kind == ready.CONTRACT
+
+
+def test_a_card_born_ready_whose_paths_could_not_be_asked_for_is_held_with_the_cause(two):
+    born = _born_ready(two.w)
+    two.model.down = "the harness is down"
+
+    kept, held = _asked_until_answered(two, born)
+
+    assert kept == [] and held[born].cause == "predict_failed"
+    assert "the harness is down" in held[born].detail
+    out = doors.door(two.w, born)
+    assert out.ok and out.kind == ready.CONTRACT
+
+
+def test_a_card_born_ready_starts_while_its_paths_are_still_being_asked_for(two, slow):
+    born = _born_ready(two.w)
+    doors.door(two.w, born)
+    _scan(two, waiting=[born])
+    started = []
+
+    start = threading.Thread(target=lambda: started.append(doors.door(two.w, born)), daemon=True)
+    start.start()
+    start.join(30)            # the model answers only once `slow` is set
+
+    assert started and started[0].ok and started[0].kind == ready.CONTRACT
 
 
 def test_a_proof_plan_that_cannot_be_written_when_only_the_paths_were_asked_for_is_not_said(
