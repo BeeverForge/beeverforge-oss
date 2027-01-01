@@ -39,9 +39,12 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.worker import Replayer
 
 from beeverforge.adapters.forge.base import ChangeRefs, CommitHand
+from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.contracts import AcceptanceCriterion, Manifest, RunResult, Ticket
+from beeverforge.contracts.bot import BotIdentity
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.run import PassAccount
+from beeverforge.orchestrator.only_the_factory_pushed import made_by
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import (
@@ -275,6 +278,64 @@ def test_a_forge_that_names_only_who_pushed_has_them_named(repo, monkeypatch):
     theirs = OutsideCommit(commit=_commit(repo, "d", JANE), author="Jane Human <jane@example.com>")
     assert _asked(monkeypatch, _AzureLikeForge(repo), read) == theirs
     assert _asked(monkeypatch, _AzureLikeForge(repo), "e" * 40) == theirs    # in its place
+
+
+#: what anybody can set with `git config user.name` before they push, and what the card then says
+HOSTILE = "@everyone **look**\u202e `x` [here](https://evil.example/a) #12 {code}" + "a" * 400
+
+
+@pytest.mark.parametrize("hand", ["name", "email", "login"])
+def test_the_words_of_who_pushed_mention_link_and_format_nothing_and_are_bounded(hand):
+    told = made_by(CommitHand(sha="1", **{f"author_{hand}": HOSTILE}),
+                   BotIdentity(name=BOT[0], email=BOT[1]))
+    assert told.startswith("everyone look x [here] https evil.example a 12 code")
+    assert len(told) <= 80 and told.isprintable() and not set(told) & set("@*`()#<>{}/:")
+
+
+def test_an_ordinary_hand_is_told_as_git_has_it():
+    bot = BotIdentity(name=BOT[0], email=BOT[1])
+    assert made_by(CommitHand(sha="1", author_name="Zoë O'Neil-Łu", author_email="z+a@x.example"),
+                   bot) == "Zoë O'Neil-Łu <z+a@x.example>"
+    assert made_by(CommitHand(sha="1", author_login="the-app[bot]"), bot) == "the-app[bot]"
+
+
+@pytest.fixture
+def local(repo, tmp_path):
+    """The real local forge, with the pull request of the branch `repo` stands on."""
+    read = _commit(repo, "a", BOT)
+    forge = LocalForge("p", str(repo), db_path=tmp_path / "board.db")
+    return forge, forge.open_pr(head="beeverforge/12", base="main", title="t", body=""), read
+
+
+def test_the_local_forge_names_a_person_who_committed_onto_the_branch(local, repo, monkeypatch):
+    forge, pr, read = local
+    _of(monkeypatch, forge)
+
+    def asked():
+        return asyncio.run(acts.a_commit_from_outside(WhoseCommitsInput(
+            project="p", pr_url=pr, first_read=read)))
+
+    _commit(repo, "b", BOT)
+    assert asked() is None      # the factory's own, on top of what was read
+    theirs = _commit(repo, "c", JANE)
+    assert asked() == OutsideCommit(commit=theirs, author="Jane Human <jane@example.com>")
+
+
+def test_the_local_forge_lists_a_pull_requests_own_commits_oldest_first_merged_or_not(
+        local, repo):
+    forge, pr, read = local
+    odd = ("Jane\u2028Human", "")      # a separator `str.splitlines` would cut the row at
+    theirs = _git(repo, "-c", "user.useConfigOnly=false", "commit-tree", "HEAD^{tree}", "-p",
+                  "HEAD", "-m", "x", who=odd, committed_by=BOT)
+    _git(repo, "reset", "-q", "--hard", theirs)
+    want = [CommitHand(sha=read, author_name=BOT[0], author_email=BOT[1], committer_name=BOT[0],
+                       committer_email=BOT[1]),
+            CommitHand(sha=theirs, author_name=odd[0], committer_name=BOT[0],
+                       committer_email=BOT[1])]
+    assert forge.commits(pr=pr) == want
+    forge.merge_pr(pr=pr)
+    assert forge.commits(pr=pr) == want
+    assert forge.commits(pr="999") is None
 
 
 @pytest.mark.parametrize("how", [

@@ -23,6 +23,8 @@ say why may, without this module composing any sentence a person reads.
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Sequence
 
 from beeverforge.adapters.forge.base import CommitHand
@@ -139,14 +141,33 @@ def newest_from_outside(commits: Sequence[CommitHand], *, head: str, read: str,
     return None if theirs or at < 0 else False
 
 
+#: The most of a name, an email or an account that is repeated on a card.
+_HAND_MAX_CHARS = 80
+#: What a tracker reads as markup, a mention, a reference or a link, whatever it stands beside.
+_MARKUP = re.compile(r"[`*<>|~#@!\\:/(){}]")
+_AN_EMAIL = re.compile(r"[\w.+%-]+@[\w-]+(\.[\w-]+)*")
+
+
+def _as_plain_words(said: str) -> str:
+    """What somebody set in their own git configuration, on one line, bounded, and with nothing a
+    tracker acts on: it is posted with the factory's account. Brackets stay (`the-app[bot]`): with
+    no `(` after them they link to nothing."""
+    visible = "".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in said)
+    words = " ".join(_MARKUP.sub(" ", visible).split())
+    return words if len(words) <= _HAND_MAX_CHARS else words[:_HAND_MAX_CHARS - 1].rstrip() + "…"
+
+
 def made_by(commit: CommitHand, bot: BotIdentity) -> str:
     """Who made `commit`, for a person to read: its author, or its committer where the author is
     not said (Azure Repos names who pushed) or is the factory, whose commit somebody amended or
-    rebased."""
+    rebased. ANYBODY WHO CAN PUSH CHOSE THESE WORDS: they are repeated plain (`_as_plain_words`),
+    and an email as one only when it is one."""
     hands = [(commit.author_name, commit.author_email, commit.author_login),
              (commit.committer_name, commit.committer_email, commit.committer_login)]
     said = [h for h in hands if any(h)]
     name, email, login = next(
         (h for h in said if not _matches(h[0], h[1], bot.name, bot.email)),
         said[0] if said else ("", "", ""))
-    return " ".join(x for x in (name, f"<{email}>" if email else "") if x) or login or "unknown"
+    whole = len(email) <= _HAND_MAX_CHARS and _AN_EMAIL.fullmatch(email)
+    told = (_as_plain_words(name), f"<{email}>" if whole else _as_plain_words(email))
+    return " ".join(x for x in told if x) or _as_plain_words(login) or "unknown"
