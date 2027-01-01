@@ -80,7 +80,9 @@ default; it moves with `BEEVERFORGE_AGENT_TIMEOUT` (`docs/configuration.md`).
    real diff.
 6b. **REPAIRING** (bounded) — if validation fails, the agent gets up to
    `repair_max_attempts` fix passes (5 unless the project says otherwise; each: repair →
-   commit → re-validate). Only if it still fails does the job fail. Gates that only reached their
+   commit → re-validate). Only if it still fails does the job fail. After a pass that finishes
+   and leaves the tree as it found it, the gates run once more; if they still fail no further pass
+   is made and the card is held with what the agent said. Gates that only reached their
    time (`timeouts.gate_minutes`) name nothing to fix, so the job stops without a pass.
    Where the red gate runs `pytest`, a repair is checked first on the tests that failed and the
    test files of what it changed, by the gate's own command. Green there, every gate runs in

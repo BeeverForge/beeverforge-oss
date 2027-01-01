@@ -139,10 +139,10 @@ def test_no_repair_pass_is_spent_on_a_gate_that_is_red_on_the_tree_nobody_touche
 
 def test_a_repair_that_changes_nothing_still_has_its_gates_run_again(repo: Path, tmp_path: Path):
     """Only the first pass ends early. A red gate after a repair that changed nothing may be the
-    environment's, and is run again as it always was."""
+    environment's, and is run again as it always was; red again, no other repair follows."""
     runner, box, _ = _job(repo, tmp_path, _writes("feature.py"), _nothing, _nothing, gate=RED)
 
     result = runner.run("#1")
 
     assert result.state is JobState.ON_HOLD
-    assert box.gates_run(after_pass=1) >= 1 and box.gates_run(after_pass=2) >= 1
+    assert box.gates_run(after_pass=1) >= 1 and box.commands.count(PASS) == 2  # no second repair
