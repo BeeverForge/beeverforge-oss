@@ -1982,12 +1982,51 @@ def _came_of_asking(project, ref: str, card) -> tuple[str, str]:
     return asked.cause, asked.detail
 
 
+def _ask_for_the_paths_of_a_contract(project, ref: str) -> str:
+    """THE PATHS OF A CARD ITS CONTRACT ADMITTED, kept with its verdict (ADR-0062, amended
+    2027-01-01); why they could not be asked for, or "". The pre-flight's question is asked and
+    ONLY `touches` is read from the answer: the contract said the card is ready, so what the model
+    makes of its size, its waits or its proofs holds, splits and writes nothing. OUTSIDE THE DOOR,
+    which takes one caller per card: a start of this card meanwhile asks no model and waits for
+    none."""
+    from dataclasses import replace
+
+    from beeverforge.runtime import endings, product_material, ready, rehearsal
+
+    had = ready.latest(project, ref)
+    if had is None or not had.ready or had.kind != ready.CONTRACT or had.touches:
+        return ""
+    issue, tracker = str(ref).lstrip("#"), _tracker_for(project)
+    ticket = tracker.get_ticket(issue)
+    if endings.digest(ticket) != had.digest:
+        return ""  # another text by now: the next scan asks for the paths of that one
+    checkout, manifest = _worker_checkout(project, _ref_repo(project, issue)[0])[:2]
+    material = product_material.lend(project, ticket, for_a_run=False)
+    try:
+        res = rehearsal.ask(project, ticket, checkout=checkout, manifest=manifest,
+                            material=material, explore=bool(manifest.preflight.code_check),
+                            said_since=_said_since(project, issue, tracker))
+    finally:
+        product_material.give_back(material)
+    if not res.ok:
+        return (f"agent paused: {res.pause_reason}" if res.pause_reason
+                else _harness_failure_line(res))
+    answer = _parse_verdict(_sizer_result_text(res))
+    if answer is None:
+        return "unparseable verdict"
+    now = ready.latest(project, ref) or had  # a start may have recorded a newer one meanwhile
+    if answer.touches and now.digest == had.digest:
+        ready.record(project, replace(now, touches=tuple(answer.touches), at=""))
+    return ""
+
+
 def _ask_for_the_paths(project, ref: str, card) -> None:
     """Have the paths of `card` predicted BESIDE THE SCAN, NEVER INSIDE IT: the scan ends within two
     minutes (`poller.PollWorkflow`) and a prediction is a model call, so one awaited here ended the
     pass and no card started. The pre-flight door runs (`ready.before_the_lane`, what the card
     meets at its start anyway: it routes or splits a card that is not ready) and records its
-    verdict with the paths; the next pass reads them there. One card of a project at a time. NEVER
+    verdict with the paths; the next pass reads them there. A card its contract admits has none in
+    that verdict, and they are asked for apart. One card of a project at a time. NEVER
     RAISES: a prediction that fails is a cause on the hold, and starts nothing."""
     from beeverforge.runtime import endings, ready
 
@@ -2003,6 +2042,8 @@ def _ask_for_the_paths(project, ref: str, card) -> None:
         try:
             got = door(project, ref, by=ready.THE_SCAN)
             why = str(getattr(got, "could_not_run", "") or "")
+            if not why and got.ok and got.kind == ready.CONTRACT:
+                why = _ask_for_the_paths_of_a_contract(project, ref)
         except Exception as exc:  # noqa: BLE001 — the cause is said on the hold
             why = str(exc) or type(exc).__name__
         if why:

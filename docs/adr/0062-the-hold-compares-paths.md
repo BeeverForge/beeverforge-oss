@@ -37,6 +37,9 @@ paths.
    commits, because only the digest is compared — then, when it has none, the paths its objective,
    acceptance criteria and contract name. A card admitted by its contract has the paths its
    contract (`code:` and bare path references, its `deliverable_path`) and its text name.
+   *(Amended 2027-01-01)* When those name no path and a place is free, a model is asked beside the
+   scan for that card's paths alone: nothing else of its answer is used, and the card's own start
+   still asks no model.
 2. **Keeping them for the digest.** The sizer's paths are the recorded verdict's `touches` for the
    card's digest, once the digest matches the card as it reads now. They outlive a move of the
    commits, so a held card does not need a rehearsal to say what it will touch. A changed digest
