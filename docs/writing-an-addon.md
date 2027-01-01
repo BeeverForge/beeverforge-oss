@@ -247,6 +247,26 @@ render `brief` as an order, and say nothing of your own about why the run stoppe
 an error, a caller's reason: only the caller knows (`RECOVER_INSTRUCTION` and
 `CONTINUE_INSTRUCTION` in `adapters/agent/base.py` are what a row may say when nobody sent one).
 
+**A harness that hands its prompt over with `hand_over` may carry a person's comment whole.** What
+people say on a card shares the prompt budget (160,000 bytes), and one argument of a command line
+carries about 127,000. `stage_prompt` refuses a prompt past that on a box that stages no input;
+`hand_over` says it again with the comments shorter. Declare it, and compose the prompt so that it
+can be said again:
+
+```python
+class MyHarness:
+    hands_over = True              # only a literal True declares
+
+    def execute(self, *, sandbox, workspace, context):
+        prompt = elastic(lambda most: f"{role}\n\n{ticket_brief(context, most=most)}")
+        prompt, path = hand_over(sandbox, workspace, prompt, phase="execute", project=name)
+```
+
+A harness that does neither keeps working as it is: `ticket_brief(context)` and the prompts its
+`ask` and `chat` are handed hold each comment at the ceiling it always had, with its mark.
+(`hand_over`, `ticket_brief`: `beeverforge/adapters/agent/base.py`; `elastic`:
+`beeverforge/util/room.py`.)
+
 **A remote launcher is handed values unless it declares otherwise, and declaring is a promise
 its `launch` must keep.** A `box_runner` that is only a `RemoteBox` is handed short-lived minted
 tokens in `extra_env`, and a secret the credential store holds is refused for it by name, before

@@ -53,6 +53,7 @@ from beeverforge.adapters.agent.base import (
     PromptTooLarge,
     SessionLost,
     SessionTurn,
+    hand_over,
     handed_to_a_live_session,
     private_home,
     prompt_too_large_result,
@@ -70,6 +71,7 @@ from beeverforge.contracts import AgentRunResult
 from beeverforge.memory import sealed
 from beeverforge.observability import limits, logs
 from beeverforge.observability.limits import left_out
+from beeverforge.util.room import elastic, joined
 
 log = logging.getLogger("beeverforge.agent.claude")
 
@@ -700,6 +702,9 @@ def _the_tokens_wall(phase: str, model: str | None, rc: int, out: str,
 
 
 class ClaudeCodeAdapter(CodingAgentAdapter):
+    #: its prompts reach the CLI through `hand_over` (`base.as_it_can_deliver`)
+    hands_over = True
+
     def __init__(
         self, *, model: str | None = None, planner_model: str | None = None,
         executor_model: str | None = None, max_turns: int | None = None,
@@ -746,8 +751,9 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         """The PLANNER: investigate (read-only) and produce an execution plan — no edits.
         Its final message is the plan, handed to the executor via context.plan."""
         role = role_prompt("planner")
-        prompt = (f"{role}\n\n{self._ticket_context(context)}" if role
-                  else self._build_prompt(context))
+        prompt = elastic(lambda most: (
+            f"{role}\n\n{self._ticket_context(context, most=most)}" if role
+            else self._build_prompt(context, most=most)))
         return self._invoke(sandbox, workspace, prompt, "plan",
                             tools=_READONLY_TOOLS, model=self.planner_model, context=context)
 
@@ -783,10 +789,10 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         blast-radius estimate over the checkout. Emits a structured verdict the preflight
         activity parses. Cheap model (planner tier), read-only tools, never edits."""
         role = role_prompt("sizer", size_rule=bool(context.size_rule))
-        prompt = (f"{role}\n\n{self._ticket_context(context)}" if role
-                  else f"Judge whether this ticket is one small, testable change; output a "
-                       f"fenced json verdict (fit|split|unclear).\n\n"
-                       f"{self._ticket_context(context)}")
+        lead = role or ("Judge whether this ticket is one small, testable change; output a "
+                        "fenced json verdict (fit|split|unclear).")
+        prompt = elastic(
+            lambda most: f"{lead}\n\n{self._ticket_context(context, most=most)}")
         return self._invoke(sandbox, workspace, prompt, "size", from_outside=True,
                             tools=_READONLY_TOOLS, model=self.planner_model, context=context)
 
@@ -844,7 +850,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         from beeverforge.adapters.agent.base import AgentContext
         from beeverforge.contracts import Ticket
 
-        prompt = (
+        prompt = joined(lambda question, context: (
             "You are the project's tech lead, answering a teammate's question in a chat. Be "
             "concise, concrete, plain-language — no preamble, no fenced JSON, no markdown headers "
             "(this renders as a chat message). The repository is checked out at the workspace "
@@ -853,7 +859,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             "what's available, say so plainly rather than guessing.\n\n"
             f"## Question\n{question}"
             + (f"\n\n## Current factory state\n{context}" if context else "")
-        )
+        ), question, context)
         ctx = AgentContext(ticket=Ticket(id="chat", title="question",
                                          objective="answer", repo=""))
         return self._invoke(sandbox, workspace, prompt, "chat", from_outside=True,
@@ -863,7 +869,8 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         self, *, sandbox: SandboxAdapter, workspace: Workspace, context: AgentContext
     ) -> AgentRunResult:
         """The EXECUTOR: implement the plan with TDD."""
-        return self._invoke(sandbox, workspace, self._executor_prompt(context), "execute",
+        prompt = elastic(lambda most: self._executor_prompt(context, most=most))
+        return self._invoke(sandbox, workspace, prompt, "execute",
                             tools=context.allowed_tools, model=self.executor_model, context=context)
 
     def repair(
@@ -887,10 +894,10 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         # and a person's review comment asking, possibly, for a test to change. Only the
         # orchestrator knows which of those it is holding, so it writes the close (`instruction`)
         # and this row renders it where its own used to stand.
-        prompt = (
-            f"{self._executor_prompt(context, failures=failure_log)}\n\n"
+        prompt = elastic(lambda most: (
+            f"{self._executor_prompt(context, failures=failure_log, most=most)}\n\n"
             f"{instruction or REPAIR_INSTRUCTION}"
-        )
+        ))
         return self._invoke(sandbox, workspace, prompt, "repair",
                             tools=context.allowed_tools, model=self.executor_model, context=context)
 
@@ -932,12 +939,16 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         # that string stood, and what somebody else said goes where every such text goes.
         order = instruction or RECOVER_INSTRUCTION
         role = role_prompt("recovery")
-        if role:
-            ticket = self._ticket_context(context, failures=brief, this_pass="recovery")
-            prompt = f"{role}\n\n{order}\n\n{ticket}"
-        else:
-            told = self._executor_prompt(context, failures=brief, this_pass="recovery")
-            prompt = f"{told}\n\n{order}"
+
+        def said(most: int | None) -> str:
+            if role:
+                ticket = self._ticket_context(context, failures=brief, this_pass="recovery",
+                                              most=most)
+                return f"{role}\n\n{order}\n\n{ticket}"
+            told = self._executor_prompt(context, failures=brief, this_pass="recovery", most=most)
+            return f"{told}\n\n{order}"
+
+        prompt = elastic(said)
         return self._invoke(sandbox, workspace, prompt, "execute",
                             tools=context.allowed_tools, model=self.executor_model,
                             context=context)
@@ -945,32 +956,32 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
     # -- internals --
 
     def _executor_prompt(self, context: AgentContext, *, failures: str = "",
-                         this_pass: str = "repair") -> str:
+                         this_pass: str = "repair", most: int | None = None) -> str:
         role = role_prompt(context.pass_role)
         if not role:
             # THE FALLBACK CARRIES THE FAILURES TOO. A deployment with no role files is the one
             # least likely to notice that a repair pass silently lost the gates' output.
-            return self._build_prompt(context, failures=failures, this_pass=this_pass)
+            return self._build_prompt(context, failures=failures, this_pass=this_pass, most=most)
         plan = f"\n\n## Plan\n{context.plan}" if context.plan else ""
-        ticket = self._ticket_context(context, failures=failures, this_pass=this_pass)
+        ticket = self._ticket_context(context, failures=failures, this_pass=this_pass, most=most)
         return f"{role}{plan}\n\n{ticket}"
 
     def _ticket_context(self, context: AgentContext, *, failures: str = "",
-                        this_pass: str = "repair") -> str:
+                        this_pass: str = "repair", most: int | None = None) -> str:
         """The ticket + its knowledge cascade — `base.ticket_brief`, the ONE builder every
         harness renders. This adapter kept a fourth copy of it (with the card's Context, without
         its In-scope list) beside three others that disagreed; the fields are decided once now.
         The 'who you are' comes from the role prompt, so this is role-neutral."""
-        return ticket_brief(context, failures=failures, this_pass=this_pass)
+        return ticket_brief(context, failures=failures, this_pass=this_pass, most=most)
 
     def _build_prompt(self, context: AgentContext, *, failures: str = "",
-                      this_pass: str = "repair") -> str:
+                      this_pass: str = "repair", most: int | None = None) -> str:
         """The generic single-agent prompt — fallback when the role files are absent."""
         return (
             "You are an autonomous coding agent implementing one ticket. Work only within "
             "the granted permissions. Implement the change and ensure it is complete against "
             "the acceptance criteria.\n\n"
-            + self._ticket_context(context, failures=failures, this_pass=this_pass)
+            + self._ticket_context(context, failures=failures, this_pass=this_pass, most=most)
         )
 
     def _cli(
@@ -1152,14 +1163,14 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             resume_session = self._resume_session_for(phase, context, sandbox, workspace)
         if from_outside:
             # a role that reads text a person, a card or a log wrote, and answers; never a builder
-            prompt, system = harmless_for_the_cli(prompt), harmless_for_the_cli(system)
-        prompt = self._localised(prompt, phase)
+            prompt, system = joined(harmless_for_the_cli, prompt), harmless_for_the_cli(system)
+        prompt = joined(lambda said: self._localised(said, phase), prompt)
         # OFF THE COMMAND LINE, ONCE, BEFORE THE LAP (#5). Every attempt runs the same prompt, so it
         # is staged here rather than per token: a prompt too large for an argv element cannot reach
         # the CLI as one, and a box with no channel refuses BY NAME instead of raising OSError.
         try:
-            prompt_path = stage_prompt(sandbox, workspace, prompt, phase=phase,
-                                       project=context.ticket.repo if context else "")
+            prompt, prompt_path = hand_over(sandbox, workspace, prompt, phase=phase,
+                                            project=context.ticket.repo if context else "")
         except PromptTooLarge as exc:
             return prompt_too_large_result(exc, model=model, harness="claude_code")
         system_path = None

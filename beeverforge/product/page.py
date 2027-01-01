@@ -31,6 +31,8 @@ from __future__ import annotations
 import logging
 import re
 
+from beeverforge.util.room import chars_within, each_of, past_bytes, room_left, size
+
 log = logging.getLogger("beeverforge.product.page")
 
 #: The pages of the panel a message can be written on. A name the page does not have is refused
@@ -54,9 +56,14 @@ _REF_MAX = 64
 #: where the factory says why a job stopped; the rest is room for a person's reply to it.
 #: A person's words are handed whole up to COMMENT_CHARS; past it the line says how many characters
 #: were left out and where to read them whole. The comments left out are counted the same way.
-#: 4 x 3,000 characters sits far inside ADR-0056's prompt budget (160,000 bytes).
+#: THE CEILING IS NOW THE FALLBACK: each comment is handed whole within its share of
+#: what the prompt's one budget leaves (ADR-0056), and cut at COMMENT_CHARS only when that is less
+#: or cannot be read.
 COMMENTS = 4
 COMMENT_CHARS = 3000
+#: What is said at the end of a comment that was cut.
+_LEFT_OUT = (" [… {n} more characters left out — read the whole comment on card #{ref} on the "
+             "board]")
 
 
 def _refusal(why: str) -> tuple[dict, str]:
@@ -128,8 +135,10 @@ def card_of(project, card: str) -> tuple[str, str]:
     return bare, ""
 
 
-def looking_at(project, context: dict | None) -> str:
+def looking_at(project, context: dict | None, *, around: int) -> str:
     """What the person was looking at, as the role's "current state" — or "" when nothing.
+    `around` is the bytes of everything else in the role's prompt, which the card's comments leave
+    free.
 
     NEVER RAISES: this is read inside a turn, and a card that cannot be read costs the card and
     never the answer. The sentence then says the card could not be read, so the role does not
@@ -148,14 +157,14 @@ def looking_at(project, context: dict | None) -> str:
         return ""
     head = f"The person is looking at card #{ref} on the board, and asks about it."
     try:
-        return f"{head}\n{_the_card(project, ref)}"
+        return f"{head}\n{_the_card(project, ref, around=around + size(head))}"
     except Exception:  # noqa: BLE001 — the card is context; the answer must still go out
         log.warning("[%s] could not read card %s for the page context",
                     getattr(project, "name", "?"), ref, exc_info=True)
         return f"{head}\nThe card could not be read just now — say so rather than guess."
 
 
-def _the_card(project, ref: str) -> str:
+def _the_card(project, ref: str, *, around: int = 0) -> str:
     """Card #ref as the project's own tracker has it: title, state, labels, the latest comments."""
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
@@ -177,13 +186,23 @@ def _the_card(project, ref: str) -> str:
         if older:
             lines.append(f"- ({older} older comment{'s' if older != 1 else ''} left out here — "
                          f"read {'them' if older != 1 else 'it'} on card #{ref} on the board.)")
-        for c in list(thread)[-COMMENTS:]:
-            whole = " ".join(str(getattr(c, "body", "") or "").split())
-            said = whole[:COMMENT_CHARS]
-            if len(whole) > COMMENT_CHARS:
-                said += (f" [… {len(whole) - COMMENT_CHARS} more characters left out — "
-                         f"read the whole comment on card #{ref} on the board]")
-            lines.append(f"- {getattr(c, 'author', '') or 'somebody'}: {said}")
+        shown = list(thread)[-COMMENTS:]
+        # THE COMMENTS SHARE WHAT THE PROMPT'S ONE BUDGET LEAVES past `COMMENT_CHARS` each, what a
+        # short one does not use going to the longer ones; cut there where it cannot be read
+        authors = [getattr(c, "author", "") or "somebody" for c in shown]
+        bodies = [" ".join(str(getattr(c, "body", "") or "").split()) for c in shown]
+        beside = sum(size(f"- {who}: {_LEFT_OUT.format(n=10**9, ref=ref)}\n{body[:COMMENT_CHARS]}")
+                     for who, body in zip(authors, bodies, strict=True))
+        room = room_left(size("\n".join(lines)) + beside + around,
+                         what=f"the comments of #{ref}")
+        more = 0 if room is None else each_of(
+            room, [past_bytes(body, COMMENT_CHARS) for body in bodies])
+        for who, whole in zip(authors, bodies, strict=True):
+            most = max(COMMENT_CHARS, chars_within(whole, size(whole[:COMMENT_CHARS]) + more))
+            said = whole[:most]
+            if len(whole) > most:
+                said += _LEFT_OUT.format(n=len(whole) - most, ref=ref)
+            lines.append(f"- {who}: {said}")
     else:
         lines.append("Nobody has commented on it.")
     return "\n".join(lines)

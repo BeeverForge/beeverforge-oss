@@ -942,6 +942,10 @@ class AskInput(BaseModel):
     #: BOUNDED at the door too — token-efficiency is one of the three promises, so this is a
     #: character budget, not a turn count.
     thread: str = ""
+    #: whether each comment of a parked card is handed up to what the prompt's budget leaves
+    #:: set by `AskWorkflow` behind its own marker, so a question begun before it is
+    #: answered with the comments cut as they were
+    whole: bool = False
 
 
 class ProductAskInput(BaseModel):
@@ -1939,6 +1943,9 @@ class CardComment(BaseModel):
     wait: int = 0
     #: for the note that its answer is delayed: how many answers come first
     ahead: int = 0
+    #: whether the Tech Lead is handed the comment whole while the prompt has room: set
+    #: by the workflow behind its own marker, so a comment begun before it is quoted as it was
+    whole: bool = False
 
 
 class CardCommentReply(CardComment):

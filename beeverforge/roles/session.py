@@ -22,6 +22,7 @@ from __future__ import annotations
 import functools
 import logging
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -38,6 +39,7 @@ from beeverforge.roles.desk import Desk, Said, _append, _rows, moment
 from beeverforge.roles.door_says import did as _did
 from beeverforge.roles.running import Kept, Role, ask, lay_the_ground, one_turn_at_a_time
 from beeverforge.roles.tool import Tool
+from beeverforge.util.room import size
 
 log = logging.getLogger("beeverforge.roles")
 
@@ -117,8 +119,8 @@ def _answered(ex, desk: Desk, agent, *, arrival_ts: str, again: bool):
         said = said_to_it(ex, kept, opens=opens, again=again,
                           arrival_ts=arrival_ts, sent=sent, home=home,
                           known=known.text,
-                          asked=_what_is_open(ex, desk, asked), looking=_looking_at(ex),
-                          bearing=known.bearing)
+                          asked=_what_is_open(ex, desk, asked), bearing=known.bearing,
+                          looking=functools.partial(_looking_at, ex))
         _append(home / "composed.jsonl", {"turn": desk.turn, "at": composed})
         return said
 
@@ -287,13 +289,16 @@ def _agent_of(module):
 
 def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sent: str = "",
                home: Path | None = None, known: str = "",
-               asked: str = "", looking: str = "",
+               asked: str = "", looking: Callable[[int], str] | None = None,
                bearing: str = "") -> str:
     """The person's message as the session reads it: what it has not heard, who writes and when,
     what their yes is worth now, and their words. A session that opens is told what was said here
     before it. `known` is what it is told of what the platform remembers (`recollection.told`),
-    `asked` what the platform asked them and is open (`open_questions.told`), `looking` the page
-    they write from, `bearing` what people said that bears on this message (`said_on_this`)."""
+    `asked` what the platform asked them and is open (`open_questions.told`), `bearing` what people
+    said that bears on this message (`said_on_this`). `looking` says the page they write from, in
+    the room all the rest leaves: it is given the bytes of this message without it. THE PROMPT
+    BUDGET IS ITS ONLY BOUND: a session's message is handed on standard input and is never an
+    argument of a command line (`claude_code.converse`), so nothing here is said again shorter."""
     parts = []
     if opens:
         parts.append(_who_you_are(ex))
@@ -315,10 +320,14 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
         parts.append("Your answer to the message below was cut by a restart, and the person has "
                      "not seen it. Go on from where you were: what your tools reported done is "
                      "done; look before doing anything twice. Then answer it.")
-    parts += [x for x in (asked, looking, bearing) if x]
+    parts += [asked] if asked else []
+    at = len(parts)
+    parts += [bearing] if bearing else []
     parts.append(f"[{_now(ex.project)}, {ex.user} writes.]\n{ex.text}")
     if sent:
         parts.append(sent)
+    if looking and (page := looking(size("\n\n".join([*parts, ""])))):
+        parts.insert(at, page)
     return "\n\n".join(parts)
 
 
@@ -334,12 +343,14 @@ def _what_is_open(ex, desk: Desk, asked: open_questions.Found) -> str:
                                    language) if x)
 
 
-def _looking_at(ex) -> str:
+def _looking_at(ex, beside: int) -> str:
     """The page the person writes from, as the classic role is told it (`product/page.py`): "why did
-    this stop?" typed on a card's page is a question about that card."""
+    this stop?" typed on a card's page is a question about that card. `beside` is the bytes of the
+    message it goes into: with the role's own page, all of its prompt that the card is not."""
     from beeverforge.product.page import looking_at
 
-    return looking_at(ex.project, getattr(ex.message, "context", None))
+    return looking_at(ex.project, getattr(ex.message, "context", None),
+                      around=beside + page_of(ex.project).stat().st_size)
 
 
 def _who_you_are(ex) -> str:

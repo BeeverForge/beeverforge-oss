@@ -22,6 +22,7 @@ from beeverforge.adapters.agent.base import (
     _brief_nonce,
     _notice,
     _unread,
+    as_it_can_deliver,
     delivery_section,
     effort_budget_section,
     fit_documents,
@@ -38,6 +39,7 @@ from beeverforge.adapters.agent.base import (
 from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import AgentRunResult
+from beeverforge.util.room import elastic, joined
 
 _SIZER_FALLBACK = (
     "Judge whether this ticket is one small, testable change; output a fenced json verdict "
@@ -69,12 +71,16 @@ class HarnessTechLead:
     SEPARATE from the executor axis (a project can write with one harness and judge with another),
     so this composes an adapter it does not own."""
 
+    #: it is handed a prompt whole, and asks what the harness it wraps delivers (`_ask`)
+    hands_over = True
+
     def __init__(self, agent) -> None:
         self.agent = agent
         self.name = getattr(agent, "name", type(agent).__name__)
 
     def _ask(self, sandbox, workspace, prompt: str, phase: str) -> AgentRunResult:
-        return self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
+        return self.agent.ask(sandbox=sandbox, workspace=workspace,
+                              prompt=as_it_can_deliver(self.agent, prompt), phase=phase)
 
     def size(
         self, *, sandbox: SandboxAdapter, workspace: Workspace, context: AgentContext
@@ -83,7 +89,8 @@ class HarnessTechLead:
         estimate over the checkout. Its verdict gates the whole pipeline, which is why the
         tech-lead axis exists separately from the executor's."""
         role = role_prompt("sizer", size_rule=bool(context.size_rule)) or _SIZER_FALLBACK
-        return self._ask(sandbox, workspace, f"{role}\n\n{_ticket_text(context)}", "size")
+        prompt = elastic(lambda most: f"{role}\n\n{_ticket_text(context, most=most)}")
+        return self._ask(sandbox, workspace, prompt, "size")
 
     def advise(
         self, *, sandbox: SandboxAdapter, workspace: Workspace, situation: str
@@ -104,14 +111,14 @@ class HarnessTechLead:
         self, *, sandbox: SandboxAdapter, workspace: Workspace, question: str, context: str = ""
     ) -> AgentRunResult:
         """A teammate's free-text question in Slack (ADR-0015 v2) — prose back, no forced JSON."""
-        prompt = (
+        prompt = joined(lambda question, context: (
             f"{_CHAT_PROMPT}\n\n## Question\n{question}"
             + (f"\n\n## Current factory state\n{context}" if context else "")
-        )
+        ), question, context)
         return self._ask(sandbox, workspace, prompt, "chat")
 
 
-def _ticket_text(context: AgentContext) -> str:
+def _ticket_text(context: AgentContext, *, most: int | None = None) -> str:
     """The ticket as the sizer needs to see it: the REQUEST, and the project's own guidelines it is
     judged and split under (#1008) — how large a card may be, what every story must state. It
     deliberately does not receive plans, knowledge maps, or the rest of the declared documents,
@@ -120,17 +127,20 @@ def _ticket_text(context: AgentContext) -> str:
     UNDER THE BRIEF'S OWN RULES (ADR-0056): `fit_documents` fills the operator's prompt budget in
     the brief's order, measured on this text whole; what does not fit, or is cut, is named by path
     in the brief's own notice, and the job's log says how many were left out. A project that
-    declares no guideline gets the text it always got."""
+    declares no guideline gets the text it always got. `most` is the brief's (`fit_documents`)."""
     own = context.model_copy(update={
         "documents": [d for d in context.documents if is_project_guideline(d.source)]})
-    fit = fit_documents(own, render=lambda kept, left_out: _rendered(own, kept, left_out))
-    say_what_was_left_out(fit)
-    return _rendered(own, fit.kept, fit.left_out)
+    fit = fit_documents(own, render=_rendered, most=most)
+    if most is None:
+        say_what_was_left_out(fit)
+    return _rendered(own, fit.kept, fit.left_out, room=fit.room, spare=fit.spare)
 
 
 def _rendered(context: AgentContext, kept: list[InlinedDocument],
-              left_out: list[InlinedDocument]) -> str:
-    """The sizer's text with `kept` inlined and `left_out` named — the one the fit measures."""
+              left_out: list[InlinedDocument], *, room: int | None = None,
+              spare: int = 0) -> str:
+    """The sizer's text with `kept` inlined and `left_out` named — the one the fit measures. `room`
+    and `spare` are what the budget leaves for what people said (`said_since_section`)."""
     t = context.ticket
     parts = []
     if context.size_rule:
@@ -163,7 +173,8 @@ def _rendered(context: AgentContext, kept: list[InlinedDocument],
     parts += product_section(context.product, _brief_nonce(context, ""))
     # …AND WHAT PEOPLE SAID ON THE CARD SINCE ITS LAST RUN ENDED — the instruction the builder's
     # brief carries: the rehearsal reads what the builder will, or it calls it missing
-    parts += said_since_section(context.said_since, _brief_nonce(context, ""))
+    parts += said_since_section(context.said_since, _brief_nonce(context, ""), room=room,
+                                spare=spare)
     # …AND WHICH VERSION IT IS TO USE of what another repository published for it
     parts += published_section(context.published, _brief_nonce(context, ""))
     parts += other_repositories_section(context.other_repositories, _brief_nonce(context, ""))

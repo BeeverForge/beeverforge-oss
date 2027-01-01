@@ -69,9 +69,9 @@ from beeverforge.adapters.agent.base import (
     AgentContext,
     PromptTooLarge,
     failures_shown,
+    hand_over,
     prompt_too_large_result,
     prose_only,
-    stage_prompt,
     ticket_brief,
     wall_result,
 )
@@ -79,6 +79,7 @@ from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, timed_out
 from beeverforge.contracts import AgentRunResult
+from beeverforge.util.room import elastic, joined
 
 _RATE_RE = re.compile(r"rate.?limit|quota|too many requests|429", re.IGNORECASE)
 _AUTH_RE = re.compile(r"unauthor|forbidden|invalid api key|invalid x-api-key|401|403",
@@ -179,6 +180,8 @@ class OpenCodeAdapter:
     """OpenCode, driven non-interactively through the sandbox (never on the host)."""
 
     name = "opencode"
+    #: its prompts reach the CLI through `hand_over` (`base.as_it_can_deliver`)
+    hands_over = True
 
     def __init__(self, *, model: str | None = None, log_dir=None,
                  language: str | None = None) -> None:
@@ -197,8 +200,8 @@ class OpenCodeAdapter:
         `org_defaults/roles/planner.md` reaches this harness too, rather than the fixed sentence
         below (kept only for an install that could not read its own role file)."""
         role = role_prompt("planner")
-        prompt = f"{role}\n\n{ticket_brief(context)}" if role else (
-            f"{PLANNER_FALLBACK}\n\n{ticket_brief(context)}")
+        prompt = elastic(
+            lambda most: f"{role or PLANNER_FALLBACK}\n\n{ticket_brief(context, most=most)}")
         return self._run(sandbox, workspace, prompt, model=self.planner_model,
                          read_only=True, phase="plan", project=context.ticket.repo)
 
@@ -218,9 +221,9 @@ class OpenCodeAdapter:
         """`role_prompt("executor")` prepended, same as `claude_code.py`'s `_executor_prompt` —
         so `org_defaults/roles/executor.md` reaches this harness too."""
         role = role_prompt("executor")
-        prompt = f"{role}\n\n{ticket_brief(context)}" if role else ticket_brief(context)
-        if context.plan:
-            prompt += f"\n\n## The plan to follow\n{context.plan}"
+        lead = f"{role}\n\n" if role else ""
+        plan = f"\n\n## The plan to follow\n{context.plan}" if context.plan else ""
+        prompt = elastic(lambda most: f"{lead}{ticket_brief(context, most=most)}{plan}")
         return self._run(sandbox, workspace, prompt, model=self.model,
                          resume_session=context.resume_handle, project=context.ticket.repo)
 
@@ -239,10 +242,10 @@ class OpenCodeAdapter:
         # nobody here wrote goes: inside the brief, under a DATA heading, below the rule. It used
         # to sit ABOVE `ticket_brief`, which put a stranger's text before the only sentence that
         # says how to read a stranger's text (review of #108).
-        prompt = (
+        prompt = elastic(lambda most: (
             lead + f"{instruction or REPAIR_INSTRUCTION}\n\n"
-            + ticket_brief(context, failures=failures_shown(failure_log))
-        )
+            + ticket_brief(context, failures=failures_shown(failure_log), most=most)
+        ))
         return self._run(sandbox, workspace, prompt, model=self.model,
                          project=context.ticket.repo)
 
@@ -328,12 +331,13 @@ class OpenCodeAdapter:
         model: str | None, read_only: bool = False, resume_session: str = "",
         phase: str = "execute", project: str = "",
     ) -> AgentRunResult:
-        prompt = self._localised(prompt, phase)
+        prompt = joined(lambda said: self._localised(said, phase), prompt)
         # OFF THE COMMAND LINE (#5): stage the prompt so a corpus past the argv ceiling reaches the
         # CLI over stdin rather than raising `OSError: Argument list too long`, and a box that
         # cannot stage refuses BY NAME instead of crashing.
         try:
-            prompt_path = stage_prompt(sandbox, workspace, prompt, phase=phase, project=project)
+            prompt, prompt_path = hand_over(sandbox, workspace, prompt, phase=phase,
+                                            project=project)
         except PromptTooLarge as exc:
             return prompt_too_large_result(exc, model=model, harness=self.name)
         command = self._cli(prompt, harness=sandbox.harness_path("opencode"), model=model,

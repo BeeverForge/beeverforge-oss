@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import math
 from datetime import timedelta
+from typing import Any
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
@@ -50,6 +51,9 @@ with workflow.unsafe.imports_passed_through():
 #: The answer is paid for and written down: posting it is tried for long.
 _REPLY = RetryPolicy(maximum_attempts=20, initial_interval=timedelta(seconds=5),
                      maximum_interval=timedelta(minutes=5))
+#: THE MARKER OF THE COMMENT QUOTED TO THE TECH LEAD WHOLE: `QUOTED` cut it at 1,500
+#: characters whatever room the prompt had. A comment begun before it replays as it was.
+A_COMMENT_IS_QUOTED_WHOLE = "a-comment-is-quoted-whole-1"
 #: A read or a write of the tracker that blinked is asked again within these.
 _TRACKER = RetryPolicy(maximum_attempts=6, initial_interval=timedelta(seconds=5))
 #: How long one answer may take, and how soon a worker that died during it is noticed.
@@ -75,7 +79,7 @@ LOOKED_FOR = timedelta(hours=48)
 
 # ── the steps ──────────────────────────────────────────────────────────────────────────────────
 
-def _of(inp: CardComment):
+def _of(inp: CardComment) -> tuple[Any, Any]:
     """`(the project, its tracker)`."""
     from beeverforge.registry import ProjectRegistry
     from beeverforge.techlead.conversation import tracker_for
@@ -320,7 +324,7 @@ async def work_out_card_comment(inp: CardComment) -> dict:
             return comments.not_answered_here(inp.project, inp.comment)
         return waiting
     return await _turning(
-        lambda _abandoned: comments.answer(*_of(inp), inp.card, inp.comment),
+        lambda _abandoned: comments.answer(*_of(inp), inp.card, inp.comment, whole=inp.whole),
         f"answering a comment on {inp.project}#{inp.card}")
 
 
@@ -386,6 +390,10 @@ class CardCommentWorkflow:
             # A COMMENT STARTED BEFORE THE TURN WAS TAKEN IN THE LINE was handed its minutes to
             # wait here, and sleeps them as its history says; none is started with any now
             await workflow.sleep(timedelta(minutes=inp.wait))
+        if workflow.patched(A_COMMENT_IS_QUOTED_WHOLE):
+            # the Tech Lead's reading of the comment is handed the room its prompt has: said in the
+            # input, which a history recorded before the marker never carries
+            inp = inp.model_copy(update={"whole": True})
         if workflow.patched("fair-comment-room-1"):
             worked = await self._worked_out_in_turn(inp)
         else:

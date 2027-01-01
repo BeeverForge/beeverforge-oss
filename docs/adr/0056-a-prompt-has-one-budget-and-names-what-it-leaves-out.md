@@ -364,3 +364,46 @@ project that declares no guideline keeps the text it had, byte for byte.
   or not openable by the worker), in the sizer's text and in the brief. A document that raised out
   of `build_context` — not UTF-8, or one the worker may not open in any tier — now costs itself, not
   the card.
+
+## Amended 2027-01-01 — what people say on a card shares the budget, in an order
+
+A comment had a small ceiling of its own in every prompt that carries one, whatever room the budget
+left. It is now handed whole while the prompt stays within the budget, and is cut, with the mark it
+always had, when the budget is reached. It is never cut shorter than it was before.
+
+Which comments a brief carries is decided as before, by the bound of each section and not by the
+budget: 8,000 characters of instructions and 4,000 of remarks (`SAID_SINCE_MAX_CHARS`,
+`SAID_CONTEXT_MAX_CHARS`), the newest first, each counted at its old ceiling at most. Past that
+bound the oldest are left out, and the brief says how many, however much room the budget has.
+
+In a brief, and in the sizer's text, the room goes in this order:
+
+1. what nothing may leave out: the card, the plan, the pinned and the cited documents, and the
+   comments the brief carries, each up to its old ceiling;
+2. the instructions on the card (its requester, a product admin, whoever answered its question),
+   the newest first;
+3. the documents that can be left out, in the fill order above, so a long instruction can leave a
+   guideline or a record named and not inlined;
+4. the remarks of people who may not instruct the card, with what is left. They displace no
+   document.
+
+The Tech Lead's prompts and the product role's page carry none of these documents: a comment there
+takes what the rest of the prompt leaves. For the page, the rest is measured where the message is
+put together: the role's instructions, what the session remembers and what was said before, in
+bytes. A budget that cannot be measured keeps the old ceilings, and the log says so. So does `off`:
+the documents it lets in are the operator's own, and a comment is as long as whoever writes it likes.
+
+**A comment never makes a prompt undeliverable.** The budget is not a delivery limit, and one
+argument of a command line carries less than the default budget: about 127,000 bytes, quoted. Where
+the prompt travels that way (a harness that reads no staged prompt, a box that stages none or whose
+staging failed), what is cut first is the comments past their old ceilings, by as much as the
+argument needs, in every pass that carries them. It is measured on the whole prompt as it travels,
+the role prompt, the plan and the quoting included (`base.hand_over`). The documents a long
+instruction left out stay out while it is cut, named like any other left out: one that came back
+would take the room the instruction gives up, against the order above. Only a prompt that is too
+large both so and with its comments at those ceilings is refused. A harness adapter gets this by
+composing its prompt with `util.room.elastic`, handing it over with `hand_over` and declaring
+`hands_over = True`; one that declares nothing is handed the comments at their old ceilings, as
+before (`base.as_it_can_deliver`, and `ticket_brief` with no `most`). The product
+role's message to its session never travels that way: a harness that holds a session reads it on
+standard input (`claude_code.converse`), so the budget is its only bound.

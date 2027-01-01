@@ -109,7 +109,7 @@ def _the_role_answers(ex, **_kw) -> str:
     person is looking at."""
     from beeverforge.roles import session
 
-    context = session._looking_at(ex)
+    context = session._looking_at(ex, 0)
     Role.handed.append(context)
     return f"resposta a: {ex.text}" + (f" || {context}" if context else "")
 

@@ -65,6 +65,7 @@ from beeverforge.runtime.temporal.vocabulary import MERGE_WAIT as _MERGE_WAIT
 from beeverforge.techlead import pack
 from beeverforge.util import scratch
 from beeverforge.util.cut import at_a_word
+from beeverforge.util.room import chars_within, each_of, elastic, past_bytes, room_left, size
 
 log = logging.getLogger("beeverforge.techlead")
 
@@ -238,7 +239,8 @@ def _record_chat_spend(project, spend: dict[str, object]) -> None:
 def answer(project, question: str, *, cap: int | None = None,
            can: tuple[str, ...] = (), thread: str = "",
            in_its_own_room: bool = False, about_card: str = "",
-           language: str | None = None) -> Answer:
+           language: str | None = None, whole: bool = False,
+           factory: Factory | None = None) -> Answer:
     """The tech-lead's read-only answer about THIS project.
 
     Gathers a live factory-state snapshot from Temporal plus a shallow checkout of the repository
@@ -268,29 +270,33 @@ def answer(project, question: str, *, cap: int | None = None,
     read as Portuguese on an English project): every line the platform says under the answer to
     that person follows it. What is written for the operators keeps its own. Without it, the
     project's.
+
+    `whole` is for a caller that began under the rule that a person's comment is read whole while
+    the prompt has room: each comment of a parked card is handed up to its share of what
+    the prompt's budget leaves, not cut at `_COMMENT_BODY_CHARS`.
+
+    `factory` is for a caller that had to know how much of the prompt the factory takes before it
+    wrote its question (`factory_read`, `bytes_around`): the same reading, not a second one.
     """
     if in_its_own_room:
         return _answer(project, question, cap=cap, can=tuple(can), thread=thread,
-                       about_card=about_card, language=language)
+                       about_card=about_card, language=language, whole=whole, factory=factory)
     with _ANSWER_SEM:
         return _answer(project, question, cap=cap, can=tuple(can), thread=thread,
-                       about_card=about_card, language=language)
+                       about_card=about_card, language=language, whole=whole, factory=factory)
 
 
 def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (),
-            thread: str = "", about_card: str = "", language: str | None = None) -> Answer:
+            thread: str = "", about_card: str = "", language: str | None = None,
+            whole: bool = False, factory: Factory | None = None) -> Answer:
 
     from beeverforge.adapters.agent import build_techlead
+    from beeverforge.adapters.agent.base import as_it_can_deliver
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
 
-    read = jobs_read(project)
-    jobs = read or []
-    if about_card:
-        jobs = jobs_about(project, jobs, about_card)
-    snapshot = state_snapshot(jobs)
-    if read is None:      # said out loud, or the snapshot reads as an idle factory
-        snapshot += "\n(The live jobs could not be read: this is NOT an idle factory.)"
+    factory = factory or _as_told(project, jobs_read(project), about_card)
+    read, jobs, snapshot = factory.read, factory.jobs, factory.snapshot
     # SILENCE IS NOT EVIDENCE OF SILENCE, and this is where that used to be an apology. The last
     # few comments on each parked ticket were read here — through `gh`, so on one provider only —
     # and reading them is how the tech-lead explained a re-scope, a hand-off, or a fix somebody
@@ -302,7 +308,7 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     # same reason: `answer()` never raises, so anything on this path must be a text function over
     # dicts. Every provider call it could have made was already made and already caught, inside
     # `gather_jobs`.
-    comments = comment_digest(jobs)
+    room = _comment_room(jobs, question, snapshot, thread, can) if whole else None
 
     tmp, cloned = clone_repo(project)
     # THE THREAD FIRST, AND AS EVIDENCE RATHER THAN INSTRUCTION (#168). Every question used
@@ -334,8 +340,8 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
                                 if cloned and not about_card else ({}, None, []))
     try:
         facts = pack.write_pack(tmp, floor=snapshot, board=_board_block(jobs), thread=thread,
-                                comments=_comment_files(jobs), verdicts=_verdict_files(jobs),
-                                diffs=_diff_files(jobs),
+                                comments=_comment_files(jobs, room=room),
+                                verdicts=_verdict_files(jobs), diffs=_diff_files(jobs),
                                 gaps=_gaps(jobs) + bundle_gaps + sight_gaps,
                                 bundle=bundle, extras=sees, record=record) if cloned else None
     finally:
@@ -354,19 +360,23 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
             "\n\n") + (facts / "README.md").read_text(encoding="utf-8") + (
             "\n\nThe repository is checked out at the workspace root — open files to verify.")
     else:
-        context = ((thread + "\n\n") if thread else "") + _guidance(can) + (
+        asked = _asked_past(jobs)
+        context = elastic(lambda most: (
+            (thread + "\n\n") if thread else "") + _guidance(can) + (
             "Current jobs (Temporal × what each is waiting on × the factory's own review and "
             "gates × the tracker's real ticket state × board column × title):\n") + snapshot + (
-            "\n\n") + comments + (
+            "\n\n") + comment_digest(jobs, room=(
+                room if room is None or most is None else min(room, each_of(most, asked)))) + (
             "\n\nThe repository is checked out at the workspace root — open files to verify."
             if cloned else "\n\n(The repo could not be checked out — reason from the state above.)"
-        )
+        ))
     try:
-        res = build_techlead(project).chat(
+        techlead = build_techlead(project)
+        res = techlead.chat(
             sandbox=judging_worktree(project, root=tmp),
             workspace=Workspace(path=tmp, branch="main", base_branch="main"),
-            question=question,
-            context=context,
+            question=as_it_can_deliver(techlead, question),
+            context=as_it_can_deliver(techlead, context),
         )
         text = answer_text(res).strip()
         spend = _spent(res)
@@ -618,7 +628,7 @@ def _board_block(jobs: list[dict]) -> str:
     return "# Board columns\n" + ("\n".join(rows) if rows else "- (no column was readable)")
 
 
-def _comment_files(jobs: list[dict]) -> dict[str, str]:
+def _comment_files(jobs: list[dict], *, room: int | None = None) -> dict[str, str]:
     """One file per PARKED ticket's thread, keyed by its ref. Per TICKET, not per job — several
     runs of one ticket are several jobs, and `comment_digest` learned that the expensive way."""
     out: dict[str, str] = {}
@@ -627,9 +637,9 @@ def _comment_files(jobs: list[dict]) -> dict[str, str]:
             continue
         ref = str(job.get("issue") or "")
         rows = job.get("comments")
-        if not ref or ref in out or rows is None or not rows:
+        if not ref or ref in out or not isinstance(rows, list) or not rows:
             continue
-        out[ref] = f"# What has been said on {ref}\n\n" + render_comments(rows)
+        out[ref] = f"# What has been said on {ref}\n\n" + render_comments(rows, room=room)
     return out
 
 
@@ -675,7 +685,7 @@ def _gaps(jobs: list[dict]) -> list[str]:
     gaps: list[str] = []
     for job in (jobs or []):
         ref = str(job.get("issue") or "?")
-        if parked(job) and job.get("comments") is None:
+        if parked(job) and not isinstance(job.get("comments"), list):
             gaps.append(f"the ticket thread for {ref} could not be read")
         if job.get("verdict_unread"):
             gaps.append(f"the review verdict for {ref} could not be read")
@@ -1291,7 +1301,74 @@ def author_as_read(comment) -> str:
     return who
 
 
-def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS) -> str:
+#: Bytes kept back for the rest of the prompt a question carries that is not measured here: the
+#: pack's index, the instructions around it.
+_PROMPT_AROUND = 6_000
+
+
+@dataclass(frozen=True)
+class Factory:
+    """The factory as one answer is told it."""
+
+    #: every job of the project, or None when the engine could not be asked
+    read: list[dict] | None
+    #: the ones this answer is about, and the text that says them
+    jobs: list[dict]
+    snapshot: str
+
+
+def _as_told(project, read: list[dict] | None, about_card: str) -> Factory:
+    jobs = read or []
+    if about_card:
+        jobs = jobs_about(project, jobs, about_card)
+    snapshot = state_snapshot(jobs)
+    if read is None:      # said out loud, or the snapshot reads as an idle factory
+        snapshot += "\n(The live jobs could not be read: this is NOT an idle factory.)"
+    return Factory(read, jobs, snapshot)
+
+
+def factory_read(project, *, about_card: str = "") -> Factory:
+    """The factory as `answer` tells it, read now: for a caller that measures it first."""
+    return _as_told(project, jobs_read(project), about_card)
+
+
+def bytes_around(factory: Factory, can: tuple[str, ...] = ()) -> int:
+    """The bytes `answer` puts beside its question and its thread: the snapshot, the guidance, the
+    comments of the parked cards at the length they have in any case, and what is not measured."""
+    return (size(factory.snapshot) + size(_guidance(can)) + size(comment_digest(factory.jobs))
+            + _PROMPT_AROUND)
+
+
+def _past(body: str, ceiling: int) -> int:
+    """The bytes `body` takes past `ceiling` characters as `render_comments` writes it: two more
+    for each line, which it indents."""
+    return past_bytes(body, ceiling) + 2 * body[ceiling:].count("\n")
+
+
+def _asked_past(jobs) -> list[int]:
+    """What each comment `comment_digest` renders asks past the length it has in any case."""
+    threads = {str(j.get("issue")): j["comments"] for j in jobs or []
+               if parked(j) and isinstance(j.get("comments"), list)}
+    return [_past(str(getattr(c, "body", "") or "").strip(), _COMMENT_BODY_CHARS)
+            for said in threads.values() for c in said]
+
+
+def _comment_room(jobs, question: str, snapshot: str, thread: str, can) -> int | None:
+    """How many bytes each comment of a parked card may take of the prompt's budget PAST the length
+    it has in any case: what the question, the thread and everything else around them
+    (`bytes_around`) leave of it, shared so that what a short comment does not use goes to the
+    longer ones (`util.room.each_of`). `None` — each is cut at `_COMMENT_BODY_CHARS` — when no
+    budget bounds the pass or it could not be read (`util.room`, logged).
+
+    TOTAL, like the rendering it serves (`comment_digest`): it runs outside the guard that catches
+    agent trouble, so a thread that is no list could not be read, and counts for none."""
+    fixed = size(question) + size(thread) + bytes_around(Factory(None, jobs or [], snapshot), can)
+    room = room_left(fixed, what="the comments of the parked cards")
+    return room if room is None else each_of(room, _asked_past(jobs))
+
+
+def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS,
+                    room: int | None = None) -> str:
     """One thread as a CONVERSATION — who said what, when, in the order it was said.
 
     THE SHAPE IS THE POINT, and it is why `TicketComment` has three fields instead of being a list
@@ -1313,14 +1390,18 @@ def render_comments(comments, *, body_chars: int = _COMMENT_BODY_CHARS) -> str:
         who = author_as_read(c)
         when = str(getattr(c, "created_at", "") or "").strip() or "(undated)"
         body = str(getattr(c, "body", "") or "").strip()
-        if len(body) > body_chars:
-            body = body[:body_chars].rstrip() + " …(comment truncated)"
+        shown = body_chars
+        if room is not None:    # bytes past `body_chars`, of the lines as they are indented below
+            rest = body[body_chars:].replace("\n", "\n  ")
+            shown += len(rest[:chars_within(rest, room)].replace("\n  ", "\n"))
+        if len(body) > shown:
+            body = body[:shown].rstrip() + " …(comment truncated)"
         lines = "\n".join(f"  {line}" for line in body.splitlines()) if body else "  (empty)"
         blocks.append(f"[{when}] {who}:\n{lines}")
     return "\n".join(blocks)
 
 
-def comment_digest(jobs) -> str:
+def comment_digest(jobs, *, room: int | None = None) -> str:
     """What has already been SAID on each parked ticket — the section of the prompt that replaced
     an apology.
 
@@ -1372,7 +1453,7 @@ def comment_digest(jobs) -> str:
     for ref, (name, thread) in tickets.items():
         head = f"--- #{ref} {name or '(untitled)'} ---"
         if isinstance(thread, list) and thread:
-            blocks.append(f"{head}\n{render_comments(thread)}")
+            blocks.append(f"{head}\n{render_comments(thread, room=room)}")
         elif isinstance(thread, list):
             blocks.append(f"{head}\n(The tracker answered: this ticket has NO comments — nobody "
                           "has commented on it.)")

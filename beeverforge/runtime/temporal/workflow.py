@@ -660,6 +660,9 @@ _A_CANCELLED_JOB_IS_NOT_RUN_AGAIN = "a-cancelled-job-is-not-run-once-more"
 #: A STOP GOES TO THE TECH LEAD'S SESSION BEFORE ANY PERSON, where the project has one. Asked only
 #: of a job of such a project, and once: it holds for the job's whole life.
 _THE_LEAD_HEARS_FIRST = "the-tech-lead-hears-first"
+#: THE MARKER OF A COMMENT HANDED WHOLE TO THE TECH LEAD'S ANSWER: each comment of a
+#: parked card was cut at 400 characters. A question begun before it is answered as it was.
+_A_COMMENT_IS_QUOTED_WHOLE = "a-comment-is-quoted-whole-1"
 #: What a park answers when the session did not settle it: a person is told now.
 _A_PERSONS = "a-persons"
 #: How long the job waits for the look that wakes the session; the round looks again by itself.
@@ -1225,6 +1228,9 @@ class AskWorkflow:
 
     @workflow.run
     async def run(self, inp: AskInput) -> dict:
+        if workflow.patched(_A_COMMENT_IS_QUOTED_WHOLE):
+            # the comments of a parked card are handed what the prompt has room for
+            inp = inp.model_copy(update={"whole": True})
         return await workflow.execute_activity(
             techlead_ask, inp,
             # clone + read-only agent pass; generous, and far under the merge-watch scale
