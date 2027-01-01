@@ -84,3 +84,19 @@ def test_the_container_box_is_frozen_while_the_host_reads_it(tmp_path, remote, f
     box.bring_the_base(workspace=ws, base="main", remote_url=str(remote))
 
     assert frozen == ["pause", "unpause"]
+
+
+def test_the_fetch_starts_no_gc_among_the_jobs_objects(job, tmp_path, monkeypatch):
+    """The host's repository names the branch and the base alone: a `gc` started from it would
+    throw away what only the job's own repository holds, before the job pushes."""
+    box, ws, where = job
+    orphan = _git(where, "commit-tree", "-m", "kept by no ref of the host's", "HEAD^{tree}")
+    _git(where, "repack", "-q")  # a pack already, so the fetch's own makes one too many
+    eager = tmp_path / "eager"
+    eager.write_text("[gc]\n\tauto = 1\n\tautoPackLimit = 1\n\tautoDetach = false\n"
+                     "\tpruneExpire = now\n[maintenance]\n\tauto = true\n\tautoDetach = false\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(eager))
+
+    box.bring_the_base(workspace=ws, base="main")  # no address: the door that reads this setting
+
+    assert _git(where, "cat-file", "-t", orphan) == "commit"

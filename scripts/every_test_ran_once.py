@@ -83,7 +83,7 @@ def newest_attempts(downloaded: Path, into: Path) -> list[str]:
     if refusals:
         return refusals
     into.mkdir(parents=True, exist_ok=True)
-    for job, (_n, artifact) in newest.items():
+    for _n, artifact in newest.values():
         for file in artifact.iterdir():
             shutil.copyfile(file, into / file.name)
     return []

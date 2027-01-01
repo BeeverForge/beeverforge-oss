@@ -173,6 +173,39 @@ def test_the_scoped_command_runs_the_tests_that_cover_a_file(session, named):
     assert "test_total" in out and "test_bill" in out and "test_stock" not in out
 
 
+#: a coverage plugin with a floor a few tests cannot reach, registered under pytest-cov's name and
+#: read as it reads its own: pytest-cov is no dependency of the platform
+COVERAGE_FLOOR = """\
+import argparse
+
+import pytest
+
+
+class Floor:
+    options = argparse.Namespace(cov_fail_under=80)
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtestloop(self, session):
+        yield
+        if self.options.cov_fail_under > 20:
+            session.testsfailed += 1
+
+
+def pytest_load_initial_conftests(early_config):
+    early_config.pluginmanager.register(Floor(), "_cov")
+"""
+
+
+@pytest.mark.parametrize("some", ["--tests-for shop/pricing.py", "tests/unit/test_total.py"])
+def test_a_coverage_floor_of_the_whole_suite_does_not_fail_a_run_of_some_tests(session, some):
+    files = {**SHOP, "floor.py": COVERAGE_FLOOR,
+             "pytest.ini": SHOP["pytest.ini"] + "addopts = -p floor\n"}
+
+    rc, out = session(f"{PYTEST} {some}", files)
+
+    assert rc == 0 and " passed" in out, out
+
+
 def test_it_is_run_from_a_folder_of_the_project_too(session):
     rc, out = session(f"cd shop && {PYTEST} --tests-for pricing.py", SHOP)
 
