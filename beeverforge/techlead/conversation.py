@@ -291,6 +291,7 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
             whole: bool = False, factory: Factory | None = None) -> Answer:
 
     from beeverforge.adapters.agent import build_techlead
+    from beeverforge.adapters.agent.base import as_it_can_deliver
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
 
@@ -370,11 +371,12 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
             if cloned else "\n\n(The repo could not be checked out — reason from the state above.)"
         ))
     try:
-        res = build_techlead(project).chat(
+        techlead = build_techlead(project)
+        res = techlead.chat(
             sandbox=judging_worktree(project, root=tmp),
             workspace=Workspace(path=tmp, branch="main", base_branch="main"),
-            question=question,
-            context=context,
+            question=as_it_can_deliver(techlead, question),
+            context=as_it_can_deliver(techlead, context),
         )
         text = answer_text(res).strip()
         spend = _spent(res)

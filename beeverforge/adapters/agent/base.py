@@ -597,6 +597,16 @@ def hand_over(
     return shorter, path
 
 
+def as_it_can_deliver(agent: object, prompt: str) -> str:
+    """`prompt` as `agent` is handed it: whole where the harness DECLARES that it delivers through
+    `hand_over` (`hands_over = True`, and only a literal True), which shortens a comment that does
+    not fit. One that declares nothing, as every harness written before the declaration, is handed
+    the comments at the ceilings they had: its `stage_prompt` would refuse the longer ones."""
+    if isinstance(prompt, Elastic) and getattr(agent, "hands_over", None) is not True:
+        return prompt.at(0)
+    return prompt
+
+
 def prompt_too_large_result(
     exc: PromptTooLarge, *, model: str | None = None, harness: str = ""
 ) -> AgentRunResult:
@@ -1337,7 +1347,7 @@ def budgeted_bytes(context: AgentContext, failures: str = "", this_pass: str = "
     """The bytes the prompt budget bounds: the brief a pass is handed plus the plan the harness
     renders beside it. The role prompt is the platform's own, fixed per role, and is not counted
     (ADR-0056)."""
-    brief = ticket_brief(context, failures=failures, this_pass=this_pass)
+    brief = ticket_brief(context, failures=failures, this_pass=this_pass, most=None)
     return _size(brief) + _size(context.plan)
 
 
@@ -1416,8 +1426,12 @@ def say_what_was_left_out(fit: DocumentFit) -> None:
         len(fit.kept) + len(fit.left_out), fixed)
 
 
+#: `ticket_brief(most=…)` of a caller that says nothing of what its prompt has room for.
+_AS_BEFORE = -1
+
+
 def ticket_brief(context: AgentContext, *, failures: str = "",
-                 this_pass: str = "repair", most: int | None = None) -> str:
+                 this_pass: str = "repair", most: int | None = _AS_BEFORE) -> str:
     """The ticket and its knowledge cascade, as EVERY harness hands it to its CLI — one builder.
 
     THE PROMPT BUDGET IS APPLIED HERE, and nowhere earlier (#364, ADR-0056). `build_context` reads
@@ -1447,10 +1461,18 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
 
     A card the sizer split from a parent also carries what that parent's author wrote beside its
     objective and criteria (`Ticket.from_parent`, #624) — the parent is closed, so this is the
-    only place the job reads its Scope — fenced like the rest of the card."""
+    only place the job reads its Scope — fenced like the rest of the card.
+
+    `most` IS THE ROOM COMMENTS MAY TAKE PAST THE CEILINGS THEY HAD: None for all the budget
+    leaves, asked by a harness that can say its prompt again with less (`room.elastic`,
+    `hand_over`). A CALLER THAT DOES NOT SAY GETS NONE OF IT, the text it always got: a harness
+    that only calls `stage_prompt` may have one argument of a command line to carry it, and would
+    be refused for the length of a comment."""
     nonce = _brief_nonce(context, failures)
-    fit = fit_documents(context, failures=failures, this_pass=this_pass, nonce=nonce, most=most)
-    if most is None:    # a try at a shorter prompt (`hand_over`) is the same pass, said once
+    fit = fit_documents(context, failures=failures, this_pass=this_pass, nonce=nonce,
+                        most=most if most is None else max(most, 0))
+    if most is None or most == _AS_BEFORE:
+        # a try at a shorter prompt (`hand_over`) is the same pass, said once
         say_what_was_left_out(fit)
     return _render(context, fit.kept, fit.left_out, failures=failures, this_pass=this_pass,
                    nonce=nonce, room=fit.room, spare=fit.spare)

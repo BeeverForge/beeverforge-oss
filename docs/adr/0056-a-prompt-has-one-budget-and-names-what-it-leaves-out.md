@@ -399,6 +399,8 @@ staging failed), what is cut first is the comments past their old ceilings, by a
 argument needs, in every pass that carries them. It is measured on the whole prompt as it travels,
 the role prompt, the plan and the quoting included (`base.hand_over`). Only a prompt that is too
 large with its comments at those ceilings is refused, as it was. A harness adapter gets this by
-composing its prompt with `util.room.elastic` and handing it over with `hand_over`. The product
+composing its prompt with `util.room.elastic`, handing it over with `hand_over` and declaring
+`hands_over = True`; one that declares nothing is handed the comments at their old ceilings, as
+before (`base.as_it_can_deliver`, and `ticket_brief` with no `most`). The product
 role's message to its session never travels that way: a harness that holds a session reads it on
 standard input (`claude_code.converse`), so the budget is its only bound.

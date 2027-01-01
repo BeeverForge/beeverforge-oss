@@ -11,12 +11,14 @@ WHAT IS HELD HERE, through each adapter's real command and a whole turn of the r
 - every pass that carries comments runs, whatever is in them, and they are still handed past their
   old ceiling where the argument has room;
 - a prompt nothing can deliver is refused by name as it was;
+- a harness that delivers as they did before, and declares nothing, is handed what it was before;
 - what the product role is told at one message stays in the budget, whatever stands around the page.
 """
 # ruff: noqa: F811 — `session` and `git_bed` are fixtures, imported by name
 from __future__ import annotations
 
 import json
+import shlex
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -185,6 +187,59 @@ def test_a_prompt_too_large_without_its_comments_is_refused_by_name_and_not_for_
     assert 130_000 < size < 155_000, size
 
 
+# ── a harness written before the declaration ────────────────────────────────────────────────────
+
+class _AnAddOn:
+    """A third party's harness as the built-in ones were: it delivers with `stage_prompt`, which
+    refuses what one argument cannot carry, and declares nothing."""
+
+    name = "theirs"
+
+    def execute(self, *, sandbox, workspace, context):
+        return self.ask(sandbox=sandbox, workspace=workspace, phase="execute",
+                        prompt=f"You build.\n\n{base.ticket_brief(context)}{context.plan}")
+
+    def ask(self, *, sandbox, workspace, prompt, phase="ask"):
+        path = base.stage_prompt(sandbox, workspace, prompt, phase=phase, project="acme")
+        sandbox.run(workspace=workspace, timeout=1,
+                    command=f"/opt/theirs {path or shlex.quote(prompt)}")
+        return base.AgentRunResult(ok=True, summary="It waits for you.")
+
+
+@pytest.mark.parametrize("box", [_Box, _FullDisk, _Staging])
+@pytest.mark.parametrize("agent, call", [
+    (_AnAddOn(), "execute"), (HarnessTechLead(_AnAddOn()), "size")])
+def test_a_harness_that_declares_nothing_is_handed_the_comment_it_always_was(agent, call, box):
+    box = box()
+
+    assert getattr(agent, call)(sandbox=box, workspace=WORKSPACE,
+                                context=_context(WORDS["plain"])).ok
+
+    handed = (getattr(box, "staged", None) or box.commands)[0]
+    assert "w" * 3_000 + " [… cut: kept 3,000 of 400,000 characters]" in handed
+
+
+@pytest.mark.parametrize("declares", ["yes", 1, None, False])
+def test_only_a_literal_true_declares(declares):
+    prompt = room.elastic(lambda most: "whole" if most is None else f"cut at {most}")
+    agent = SimpleNamespace(hands_over=declares)
+
+    assert base.as_it_can_deliver(agent, prompt) == "cut at 0"
+    agent.hands_over = True
+    assert base.as_it_can_deliver(agent, prompt) is prompt
+
+
+def test_the_documents_left_out_are_still_reported_for_a_harness_that_declares_nothing(caplog):
+    context = _context("short").model_copy(update={"documents": [
+        base.InlinedDocument(source="docs.guidelines", path=f"{n}.md", open_at=f"{n}.md",
+                             text="d" * 50_000, chars_on_disk=50_000) for n in range(6)]})
+
+    with caplog.at_level("WARNING"):
+        base.ticket_brief(context)
+
+    assert caplog.text.count("declared documents out of this pass") == 1
+
+
 # ── the Tech Lead ───────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -220,6 +275,21 @@ def test_the_tech_lead_answers_about_a_card_with_a_very_long_comment(lead, words
 
     command = _its_command(box, "kimi")
     assert "comment truncated" in command and len(command) > 30_000
+
+
+def test_the_tech_lead_answers_through_a_harness_that_declares_nothing(lead, monkeypatch):
+    from beeverforge.adapters.tracker.base import TicketComment
+
+    box = lead([{"issue": "7", "state": "failed", "title": "t", "comments": [
+        TicketComment(author="ana", body=WORDS["plain"], created_at="2027-01-01T10:00")]}])
+    monkeypatch.setattr(box, "stage_input", lambda *, workspace, text: None)
+    monkeypatch.setattr("beeverforge.adapters.agent.build_techlead",
+                        lambda project: HarnessTechLead(_AnAddOn()))
+
+    answer = conversation.answer(_PROJECT, "why?", whole=True)
+
+    assert answer.text == "It waits for you." and not answer.failed
+    assert "w" * 400 in box.commands[0] and "w" * 1_000 not in box.commands[0]
 
 
 @pytest.mark.parametrize("words", sorted(WORDS))

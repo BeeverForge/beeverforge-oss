@@ -702,6 +702,9 @@ def _the_tokens_wall(phase: str, model: str | None, rc: int, out: str,
 
 
 class ClaudeCodeAdapter(CodingAgentAdapter):
+    #: its prompts reach the CLI through `hand_over` (`base.as_it_can_deliver`)
+    hands_over = True
+
     def __init__(
         self, *, model: str | None = None, planner_model: str | None = None,
         executor_model: str | None = None, max_turns: int | None = None,

@@ -174,6 +174,8 @@ class KimiAdapter:
     reach the pull request (see the module docstring, difference 2)."""
 
     name = "kimi"
+    #: its prompts reach the CLI through `hand_over` (`base.as_it_can_deliver`)
+    hands_over = True
 
     def __init__(self, *, model: str | None = None, log_dir=None,
                  language: str | None = None, role: str = "executor") -> None:

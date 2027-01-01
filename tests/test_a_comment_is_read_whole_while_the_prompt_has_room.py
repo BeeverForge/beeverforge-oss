@@ -68,7 +68,7 @@ def _within(brief: str, context: AgentContext) -> bool:
 def test_a_comment_of_6000_characters_reaches_the_builder_whole_within_the_budget():
     context = _context()
 
-    brief = base.ticket_brief(context)
+    brief = base.ticket_brief(context, most=None)
 
     assert BODY in brief and "[… cut:" not in brief
     assert _within(brief, context)
@@ -79,7 +79,7 @@ def test_a_comment_of_6000_characters_reaches_a_remote_boxs_builder_whole():
     context = _context(body="").model_copy(
         update={"said_since": [CardComment.of(c) for c in _travels((BODY, REQUESTER))]})
 
-    brief = base.ticket_brief(context)
+    brief = base.ticket_brief(context, most=None)
 
     assert BODY in brief and "[… cut:" not in brief
     assert _within(brief, context)
@@ -112,7 +112,7 @@ def test_a_comment_cut_again_by_the_brief_still_says_how_long_it_was_written(sta
     context = _context().model_copy(
         update={"said_since": [CardComment.of(handed)], "prompt_budget": 1})
 
-    brief = base.ticket_brief(context)
+    brief = base.ticket_brief(context, most=None)
 
     assert "y" * 3_000 + " [… cut: kept 3,000 of 60,000 characters]" in brief
     assert brief.count("[… cut:") == 1
@@ -137,7 +137,7 @@ def test_two_very_long_instructions_both_reach_a_remote_boxs_builder(text):
     assert len(newer["body"]) > len(older["body"]) >= 8_000
     context = _context().model_copy(update={
         "said_since": [CardComment.of(c) for c in (older, newer)]})
-    brief = base.ticket_brief(context)
+    brief = base.ticket_brief(context, most=None)
     assert older["body"] in brief and newer["body"] in brief and "left out" not in brief
 
 
@@ -159,7 +159,7 @@ def test_with_the_prompt_at_its_budget_the_builders_comment_is_cut_with_its_mark
     fixed = base.budgeted_bytes(_context(body=""))
     context = _context(budget=fixed + base._SAID_MARKS + 4_500)
 
-    brief = base.ticket_brief(context)
+    brief = base.ticket_brief(context, most=None)
 
     assert "[… cut: kept 4," in brief and f"of {len(BODY):,} characters]" in brief
     assert "END-OF-THE-COMMENT" not in brief
@@ -185,7 +185,7 @@ def test_an_instruction_is_never_cut_below_what_it_was_handed_before_when_docume
         source="baseline", path="rules.md", text="r" * 4_000, chars_on_disk=4_000)]})
     assert base.fit_documents(context).room == 0
 
-    brief = base.ticket_brief(context)
+    brief = base.ticket_brief(context, most=None)
 
     assert f"[… cut: kept {base.SAID_ONE_MAX_CHARS:,} of {len(BODY):,} characters]" in brief
     assert BODY[:base.SAID_ONE_MAX_CHARS] in brief
@@ -198,7 +198,7 @@ def test_two_long_instructions_are_both_handed_whole_where_there_is_room():
     newer = CardComment(author="ana", text=BODY, standing=REQUESTER)
     context = _context().model_copy(update={"said_since": [older, newer]})
 
-    brief = base.ticket_brief(context)
+    brief = base.ticket_brief(context, most=None)
 
     assert older.text in brief and newer.text in brief
     assert "left out" not in brief and _within(brief, context)
@@ -229,7 +229,7 @@ def test_a_long_instruction_leaves_the_remarks_what_they_were_handed_before():
 
 
 def test_with_no_budget_the_builders_comment_keeps_the_ceiling_of_before():
-    brief = base.ticket_brief(_context(budget=None))
+    brief = base.ticket_brief(_context(budget=None), most=None)
 
     assert f"[… cut: kept {base.SAID_ONE_MAX_CHARS:,} of {len(BODY):,} characters]" in brief
 
@@ -242,12 +242,12 @@ def test_a_budget_that_cannot_be_measured_hands_the_comment_under_its_old_ceilin
     context = _context()
     with monkeypatch.context() as m, caplog.at_level(logging.WARNING):
         m.setattr(base, "_fixed_bytes", broken)
-        brief = base.ticket_brief(context)
+        brief = base.ticket_brief(context, most=None)
 
     assert f"[… cut: kept {base.SAID_ONE_MAX_CHARS:,} of {len(BODY):,} characters]" in brief
     assert room.UNREAD in caplog.text and "could not be rendered to measure it" in caplog.text
     # the next try reads it again, and the comment is whole
-    assert BODY in base.ticket_brief(context)
+    assert BODY in base.ticket_brief(context, most=None)
 
 
 def _guideline(chars: int) -> base.InlinedDocument:
@@ -265,12 +265,12 @@ def test_a_remark_displaces_no_document_and_an_instruction_does(words):
     context = context.model_copy(update={"documents": [guideline]})
     remark = context.model_copy(update={"said_since": [CardComment(author="bob", text="w" * words)]})
 
-    beside = base.ticket_brief(remark)
+    beside = base.ticket_brief(remark, most=None)
 
     assert guideline.text in beside and _within(beside, remark)
     assert ("w" * words in beside) is (words == 6_000), "what the documents leave is the remark's"
     assert "w" * 6_000 in beside
-    assert (guideline.text in base.ticket_brief(context)) is (words == 6_000)
+    assert (guideline.text in base.ticket_brief(context, most=None)) is (words == 6_000)
     assert base.fit_documents(remark).used == base.budgeted_bytes(remark)
 
 
@@ -434,6 +434,8 @@ def handed(monkeypatch, tmp_path):
     seen: dict = {}
 
     class _Model:
+        hands_over = True
+
         def chat(self, **kw):
             seen.update(kw)
             return SimpleNamespace(summary="It waits for you.", raw_output="")

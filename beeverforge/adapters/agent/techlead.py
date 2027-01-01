@@ -22,6 +22,7 @@ from beeverforge.adapters.agent.base import (
     _brief_nonce,
     _notice,
     _unread,
+    as_it_can_deliver,
     delivery_section,
     effort_budget_section,
     fit_documents,
@@ -70,12 +71,16 @@ class HarnessTechLead:
     SEPARATE from the executor axis (a project can write with one harness and judge with another),
     so this composes an adapter it does not own."""
 
+    #: it is handed a prompt whole, and asks what the harness it wraps delivers (`_ask`)
+    hands_over = True
+
     def __init__(self, agent) -> None:
         self.agent = agent
         self.name = getattr(agent, "name", type(agent).__name__)
 
     def _ask(self, sandbox, workspace, prompt: str, phase: str) -> AgentRunResult:
-        return self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
+        return self.agent.ask(sandbox=sandbox, workspace=workspace,
+                              prompt=as_it_can_deliver(self.agent, prompt), phase=phase)
 
     def size(
         self, *, sandbox: SandboxAdapter, workspace: Workspace, context: AgentContext

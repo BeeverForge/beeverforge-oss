@@ -180,6 +180,8 @@ class OpenCodeAdapter:
     """OpenCode, driven non-interactively through the sandbox (never on the host)."""
 
     name = "opencode"
+    #: its prompts reach the CLI through `hand_over` (`base.as_it_can_deliver`)
+    hands_over = True
 
     def __init__(self, *, model: str | None = None, log_dir=None,
                  language: str | None = None) -> None:
