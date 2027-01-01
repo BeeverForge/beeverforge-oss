@@ -320,3 +320,55 @@ def test_the_version_read_lists_may_card(board):
     client, _project, tokens, _own, _other = board
     said = client.get("/api/v1/version", headers=_as(tokens[PO]))
     assert said.status_code == 200 and "may_card" in said.json()["reads"]
+
+
+# ── a file of the project's room ────────────────────────────────────────────────────────────────
+
+DISCARD = "product_discard_attachment"
+
+
+def _discard_read(client, token: str, query: str) -> bool:
+    said = client.get(f"/api/v1/may?project=acme{query}", headers=_as(token))
+    assert said.status_code == 200, said.text
+    return said.json()["actions"][DISCARD]["allowed"]
+
+
+@pytest.mark.parametrize("query, room, expected", [
+    pytest.param("&room=1", "1", {ASKER: False, OTHER: False, PO: True, VOUCHED: False,
+                                  VIEW: False}, id="the project's room"),
+    pytest.param("&room=true", "true", {ASKER: False, OTHER: False, PO: True, VOUCHED: False,
+                                        VIEW: False}, id="the room, as the act also reads it"),
+    pytest.param("", "0", {ASKER: True, OTHER: True, PO: True, VOUCHED: False, VIEW: False},
+                 id="their own conversation"),
+    pytest.param("&room=0", "0", {ASKER: True, OTHER: True, PO: True, VOUCHED: False,
+                                  VIEW: False}, id="their own, said"),
+])
+def test_who_is_told_they_may_discard_a_file_is_who_the_act_lets_discard_it(
+        board, query, room, expected):
+    client, project, tokens, _own, _other = board
+    key = product_key(project)
+    for who, token in tokens.items():
+        conversation = project.name if room != "0" else f"person:{who}"
+        kept = files.store(key, conversation=conversation, name="notes.pdf",
+                           data=b"%PDF " + who.encode())
+
+        told = _discard_read(client, token, query)
+        said = client.post(f"/api/act/{DISCARD}", headers=_as(token), json={"params": {
+            "project": "acme", "attachment": kept.id, "room": room}})
+
+        assert said.status_code in (200, 403), said.text
+        left = files.find(key, conversation=conversation, ident=kept.id)
+        assert (told, said.status_code == 200, left is None) == (expected[who],) * 3, (who,
+                                                                                      said.text)
+
+
+def test_saying_the_room_changes_no_row_but_the_ones_that_answer_by_it(board):
+    client, _project, tokens, own, _other = board
+    for token in tokens.values():
+        plain = client.get(f"/api/v1/may?project=acme&card={own}", headers=_as(token)).json()
+        room = client.get(f"/api/v1/may?project=acme&card={own}&room=1",
+                          headers=_as(token)).json()
+
+        assert "question" not in plain
+        differs = {name for name, row in plain["actions"].items() if room["actions"][name] != row}
+        assert differs <= {name for name, row in plain["actions"].items() if row.get("per_param")}

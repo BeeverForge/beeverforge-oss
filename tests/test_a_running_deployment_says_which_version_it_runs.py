@@ -204,7 +204,7 @@ def test_a_credential_that_reaches_the_floor_is_told_all_of_it(credentialed, cre
                              "built_at": "2026-10-19T08:00:00Z"}
     assert said["engine"] == {"address_kind": "remote"}
     assert "acme-addons" in {row["distribution"] for row in said["addons"]}
-    assert (said["version"], said["reads"]) == (beeverforge.__version__, ["may", "may_card"])
+    assert (said["version"], said["reads"]) == (beeverforge.__version__, ["may", "may_card", "may_room", "may_question"])
 
 
 @pytest.mark.parametrize("asked", [
@@ -216,7 +216,7 @@ def test_a_product_credential_is_told_the_reads_and_nothing_installed(credential
     answer = credentialed.get(health.VERSION_PATH, **asked)
 
     assert answer.status_code == 200, answer.text
-    assert answer.json() == {"version": beeverforge.__version__, "reads": ["may", "may_card"]}
+    assert answer.json() == {"version": beeverforge.__version__, "reads": ["may", "may_card", "may_room", "may_question"]}
     # …and the read it learns of is one it is answered
     assert credentialed.get("/api/v1/may", **asked).status_code == 200
 
