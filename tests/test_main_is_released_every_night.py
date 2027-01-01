@@ -456,7 +456,7 @@ def test_the_list_names_every_pull_request_merged_and_the_issues_it_closes():
         {"number": 70801, "title": "Eight and one", "pulls": [70895]},
         {"number": 70894, "title": "A dropped connection stops a run", "pulls": [70895]},
         {"number": 70906, "title": "GitHub drops the night's only run", "pulls": [70907]},
-    ]}
+    ], "commits": {"a" * 40: 70895, "b" * 40: 70907}}
     log = pulls.asked[0]
     assert log[:3] == ["git", "log", "--first-parent"] and "--reverse" in log
     assert log[-1] == "v0.3.0..origin/main"
@@ -503,6 +503,8 @@ def test_a_commit_whose_last_number_is_an_issue_s_does_not_stop_the_release():
          "pulls": [70954]},
         {"number": 70906, "title": "One cron", "pulls": [70907]},
     ]
+    # every commit is its pull request's, whatever its subject says: the notes number a fragment by it
+    assert listed["commits"] == {**{sha: 70954 for sha, _, _ in REBASED}, MERGED[1][0]: 70907}
     assert not [asked for asked in pulls.asked if "/pulls/" in asked[-1]]
     for sha, _, _ in REBASED:                    # every commit is asked: none is read from its text
         assert ["gh", "api", f"repos/o/r/commits/{sha}/pulls?per_page=100"] in pulls.asked
@@ -522,7 +524,7 @@ def test_a_commit_no_pull_request_merged_is_listed_by_its_title_whatever_its_sub
         issues={70940: "The issue"}, belongs={push[0]: [], elsewhere[0]: [70955],
                                               unmerged[0]: [70956]})
     found = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
-    assert found == {"since": "v0.3.0", "issues": [], "pulls": [
+    assert found == {"since": "v0.3.0", "issues": [], "commits": {}, "pulls": [
         {"sha": "aaaaaaa", "title": push[2]},
         {"sha": "bbbbbbb", "title": elsewhere[2]},
         {"sha": "ccccccc", "title": unmerged[2]}]}
@@ -666,7 +668,7 @@ def test_every_workflow_rehearses_from_the_published_release(name):
 
 def test_a_hotfix_is_the_next_patch_when_main_carries_nothing_but_fixes():
     fragments = ["70876.fix.md", "GHSA-aaaa-bbbb-cccc.security.md", "70876.upgrade.md",
-                 "70876.limitation.md"]
+                 "70876.limitation.md", "ABC-12.fix.md", "ABC-12.upgrade.md"]
     found = NIGHT.plan("patch", "0.2.1.dev0", TAGS, fragments)
     assert (found.release, found.version, found.previous) == (True, "0.2.1", "v0.2.0")
 
@@ -675,6 +677,8 @@ def test_a_hotfix_is_the_next_patch_when_main_carries_nothing_but_fixes():
     "70845.behaviour.md",          # more than a fix
     "70900.upgrade.md",            # an upgrade note with no fix of its own issue
     "70900.limitation.md",
+    "ABC-12.behaviour.md",
+    "ABC-12.upgrade.md",
     "notes.txt",                 # not a fragment: what it is cannot be said
 ])
 def test_a_hotfix_stops_when_main_carries_more_than_fixes(beyond):
@@ -1483,7 +1487,8 @@ def test_the_version_pull_request_is_built_opened_and_merged(forge):
     assembled = next(c for c in forge.calls if c[:3] == [sys.executable, "scripts/release_notes.py",
                                                           "assemble"])
     assert assembled[3:7] == ["0.3.0", "--date", "2026-12-02", "--merged"]
-    assert forge.handed == {"since": "v0.2.0", "pulls": [], "issues": []}     # #909, #912
+    assert forge.handed == {"since": "v0.2.0", "pulls": [], "issues": [],
+                            "commits": {}}     # #909, #912
     assert ["git", "log", "--first-parent", "--reverse", "--format=%H%x09%an%x09%s",
             "v0.2.0..origin/main"] in forge.calls
     added = forge.said("git", "add")[0]

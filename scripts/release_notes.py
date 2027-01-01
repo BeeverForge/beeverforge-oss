@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A release's notes, assembled from the line each pull request carries (#517).
 
-    python3 scripts/release_notes.py check [--labels JSON] < <git diff --name-status>
+    python3 scripts/release_notes.py check [--labels JSON] [--event FILE] < <git diff --name-status>
     python3 scripts/release_notes.py preview <x.y.z>
     python3 scripts/release_notes.py assemble <x.y.z> [--date YYYY-MM-DD] [--merged FILE]
     python3 scripts/release_notes.py lists <x.y.z> --merged FILE
@@ -20,7 +20,12 @@ pull request, as a FRAGMENT, and reviewed with its code; the release only assemb
 A FRAGMENT is a file `changes/<ref>.<type>.md`:
 
   <ref>   the issue the pull request closes, or the pull request itself when it closes none; a
-          security fix uses its advisory's id (`GHSA-xxxx-xxxx-xxxx`)
+          security fix uses its advisory's id (`GHSA-xxxx-xxxx-xxxx`). A pull request that closes
+          no numbered issue, and whose number its builder cannot know before it exists, uses its
+          card's KEY (`ABC-12`): two cards never name a file alike, so their pull requests merge
+          without a conflict, and the assembly gives the line the number of the pull request that
+          added the file, read from the history of `main` (`added_by`); a release's notes never
+          print the key
   <type>  the group of the notes a reader looks in, one of `TYPES` below
   text    the line, in Markdown, as somebody installing the release should read it, WITHOUT its
           number: the assembly adds `(#<ref>)` from the file name, so it cannot be wrong, and
@@ -37,7 +42,10 @@ WHAT EACH COMMAND IS FOR (docs/RELEASING.md, "The release notes"):
             adds or edits a fragment, or carries the label `no-release-note`; every fragment in
             the tree is well formed; and a package that declares a FINAL version has that
             version's notes in CHANGELOG.md, with no fragment left over in the pull request
-            that declares it
+            that declares it. `--event FILE` is the pull request as GitHub described it to the
+            workflow: a fragment it adds, named by a number, is then named by its own number or
+            by an issue its description closes, never by a guess (`_foreign_numbers`). One that
+            the history shows put back as it was, as a revert does, keeps its name
   preview   before a release: the notes the fragments make now, as `assemble` would write them;
             nothing is written
   assemble  the final's version pull request: the version's section goes to the top of
@@ -49,7 +57,9 @@ WHAT EACH COMMAND IS FOR (docs/RELEASING.md, "The release notes"):
             merged into `main` since the release before, labelled `no-release-note` or not, and
             the issues each closes, so the maintainers follow everything that went in. The
             nightly release reads them from GitHub (`scripts/nightly_release.py`) and hands them
-            over in that file, so this script stays offline. With it, a version with no fragment
+            over in that file, so this script stays offline. The file also says which pull request
+            put each commit on `main`, which numbers a fragment named by a card's key without
+            reading the commit's subject. With it, a version with no fragment
             has notes too: a sentence that says so, and the list
   lists     CI, on a release's own pull request: the two lists its notes end with are the ones
             FILE holds, line by line. `scripts/nightly_release.py lists` reads FILE from git
@@ -75,10 +85,13 @@ import argparse
 import ast
 import datetime
 import difflib
+import functools
 import json
 import re
+import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -111,11 +124,16 @@ REGISTER = Path("beeverforge/deprecations.py")
 #: `Removal`'s fields, in the order its positional arguments fill them.
 _REMOVAL_FIELDS = ("key", "removed_in", "what", "said", "paths")
 
-_NAME = re.compile(r"^(?P<ref>[0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})"
+_NAME = re.compile(r"^(?P<ref>[0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}"
+                   r"|[A-Z][A-Z0-9]*-[0-9]+)"
                    r"\.(?P<type>[a-z]+)\.md$")
 _FINAL = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-_EXAMPLE = "changes/<issue>.<type>.md"
+_EXAMPLE = "`changes/<issue>.<type>.md` or, by its card's key, `changes/<key>.<type>.md`"
+_KEY = re.compile(r"^[A-Z][A-Z0-9]*-[0-9]+$")
+#: How GitHub names a pull request in the subject of its merge: a squash ends with the number, a
+#: merge commit begins with it.
+_MERGED_BY = re.compile(r"\(#([0-9]+)\)$|^Merge pull request #([0-9]+) from ")
 _TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
 _SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
@@ -134,15 +152,137 @@ class Fragment:
     ref: str
     type: str
     text: str
+    #: the pull request that added a fragment named by a card's key, when it is known
+    pull: int | None = None
+    #: why it is not known and what to do about it, one sentence; empty for any other fragment
+    unnumbered: str = ""
 
     @property
     def reference(self) -> str:
+        if _KEY.match(self.ref):
+            return f"#{self.pull}" if self.pull is not None else self.ref
         return f"#{self.ref}" if self.ref.isdigit() else self.ref
 
     @property
     def order(self) -> tuple[int, int, str]:
         # NUMERICALLY: as text, #10 would come before #9
+        if _KEY.match(self.ref):
+            return (0, self.pull or 0, self.ref)
         return (0, int(self.ref), "") if self.ref.isdigit() else (1, 0, self.ref)
+
+
+@dataclass(frozen=True)
+class _Move:
+    """One commit that put `path` on the first parents of HEAD, or took it off them."""
+    sha: str
+    subject: str
+    added: bool
+    #: the file's content, as git names it: what was added, or what was taken off
+    blob: str
+    #: whether the commit writes CHANGELOG.md too: a removal that does is a release's assembly
+    noted: bool
+
+
+def _git(*args: str) -> str:
+    # a subject that is not UTF-8 is somebody else's commit, and no reason to read none
+    return subprocess.run(["git", *args], capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=60, check=True).stdout.strip()
+
+
+def _moves(path: Path, until: str = "HEAD") -> list[_Move]:
+    """Each time `path` was added or removed up to `until`, newest first. Raises when git cannot
+    say."""
+    shown, moves = path.as_posix(), []
+    for commit in _git("-c", "log.showRoot=true", "log", "--first-parent", "-m", "--raw",
+                       "--no-abbrev", "--no-renames", "--format=%x00%H%x09%s", until, "--", shown,
+                       CHANGELOG.as_posix()).split("\0")[1:]:
+        head, *lines = commit.split("\n")
+        did = {name: about.split() for about, _, name in
+               (line.partition("\t") for line in lines if line.startswith(":"))}
+        if shown in did and did[shown][4] in ("A", "D"):
+            _, _, before, after, status = did[shown]
+            moves.append(_Move(*head.split("\t", 1), status == "A",
+                               after if status == "A" else before, CHANGELOG.as_posix() in did))
+    return moves
+
+
+def _was_named(path: Path, sha: str) -> Path | None:
+    """The fragment of the same card that the commit `sha`, which added `path`, took away: a later
+    pull request corrected its type by renaming it, and delivered nothing."""
+    # `show`, which looks at this one commit: `log` would walk back to one that removed a file
+    gone = _git("show", "--first-parent", "-m", "--name-only", "--diff-filter=D", "--no-renames",
+                "--format=", sha, "--", path.parent.as_posix()).splitlines()
+    before = [Path(name) for name in gone
+              if (was := _NAME.match(Path(name).name)) and was["ref"] == path.name.split(".")[0]]
+    return before[0] if len(before) == 1 else None
+
+
+def _is_shallow() -> bool:
+    return _git("rev-parse", "--is-shallow-repository") == "true"
+
+
+def _puts_back(moves: list[_Move]) -> bool:
+    """Whether the newest move adds the very file the one before it removed."""
+    return (len(moves) > 1 and moves[0].added and not moves[1].added
+            and moves[0].blob == moves[1].blob)
+
+
+def added_by(path: Path, commits: dict[str, int] | None = None) -> tuple[int | None, str]:
+    """The number of the pull request that added `path`, or None and one sentence: why it is not
+    known, and what to do about it.
+
+    `commits` is what GitHub links each commit to (`--merged`), and is believed first: a subject
+    is text its author writes, and a rebase merge may leave an issue's number in it (#1211).
+    Without it the number is the one GitHub's merge wrote in the subject.
+
+    THE NEWEST COMMIT THAT ADDED IT: a release removes the file, and a second pull request of the
+    same card adds it again. EXCEPT ONE THAT PUTS BACK WHAT A RELEASE REMOVED: reverting the
+    version pull request (docs/RELEASING.md, step 3) adds every fragment again, and delivered
+    none of them, so the commit that added it before is the answer. AND EXCEPT ONE THAT CORRECTED
+    ITS TYPE, which renames the file: the line is still of the pull request that added it under
+    the type it had. ON THE FIRST PARENTS, which
+    are the merges into `main`. A HISTORY THAT IS CUT OFF ANSWERS WRONG, NOT NOTHING: the oldest
+    commit of a shallow clone seems to add every file there is, and its subject names another pull
+    request; and a revert whose release lies before the cut seems to add its files for the first
+    time. So in a shallow clone the oldest commit that adds the file is no answer.
+    """
+    shown = path.as_posix()
+    rename = f"`{shown.replace(path.name.split('.')[0], '<number>', 1)}`"
+
+    def unknown(cause: str, remedy: str) -> tuple[None, str]:
+        return None, (f"{shown}: the number of the pull request that added it is not known, "
+                      f"because {cause}: {remedy}")
+
+    try:
+        named_so, until = path, "HEAD"
+        while True:
+            moves = _moves(named_so, until)
+            while _puts_back(moves) and moves[1].noted:
+                moves = moves[2:]
+            found = moves[0] if moves and moves[0].added else None
+            before = _was_named(named_so, found.sha) if found else None
+            if before is None:
+                break
+            named_so, until = before, f"{found.sha}^"
+        cut = found is not None and found is moves[-1] and _is_shallow()
+    except (OSError, subprocess.SubprocessError) as exc:
+        said = (getattr(exc, "stderr", "") or str(exc)).strip().splitlines()[0]
+        return unknown(f"git cannot read the history here ({said})",
+                       f"run this in a clone of the repository, or rename the file {rename}")
+    if found is None:
+        return unknown("no commit here adds the file",
+                       f"run this once its pull request is merged, or rename the file {rename}")
+    if cut:
+        return unknown("this checkout's history is cut off, and what it keeps does not show which "
+                       "commit added it first", "fetch the rest with `git fetch --unshallow`")
+    if commits and found.sha in commits:
+        return commits[found.sha], ""
+    named = _MERGED_BY.search(found.subject)
+    if not named:
+        return unknown(f"the subject of {found.sha[:7]}, which added it, names none "
+                       f"({found.subject!r})",
+                       f"rename the file {rename}, after that pull request")
+    return int(named[1] or named[2]), ""
 
 
 def _wrapped_line(text: str) -> int | None:
@@ -177,8 +317,13 @@ def _ends_with_its_reference(text: str, reference: str) -> bool:
     return any(closing.search(line) for line in (text.splitlines()[0].rstrip(), text.rstrip()))
 
 
-def read_fragments() -> tuple[list[Fragment], list[str]]:
-    """Every fragment in `changes/`, and a sentence for each file there that is not one."""
+def read_fragments(pull_of: Callable[[Path], tuple[int | None, str]] = added_by,
+                   ) -> tuple[list[Fragment], list[str]]:
+    """Every fragment in `changes/`, and a sentence for each file there that is not one.
+
+    `pull_of` gives a fragment named by a card's key its pull request. One it cannot give is no
+    fault of the file: the fragment says so (`unnumbered`) and its line shows the key. Only the
+    assembly refuses it, because its notes are published for good."""
     fragments: list[Fragment] = []
     problems: list[str] = []
     if not FRAGMENTS.is_dir():
@@ -189,8 +334,9 @@ def read_fragments() -> tuple[list[Fragment], list[str]]:
         shown = path.as_posix()
         named = _NAME.match(path.name)
         if not named or not path.is_file():
-            problems.append(f"{shown}: a fragment is named `{_EXAMPLE}`, such as "
-                            f"`changes/531.fix.md`, and this name is not one")
+            problems.append(f"{shown}: a fragment is named {_EXAMPLE}, such as "
+                            f"`changes/531.fix.md` and `changes/ABC-12.fix.md`, and this name is "
+                            f"not one")
             continue
         if named["type"] not in dict(TYPES):
             problems.append(f"{shown}: `{named['type']}` is not a type of release note; the "
@@ -207,7 +353,10 @@ def read_fragments() -> tuple[list[Fragment], list[str]]:
                             f"new line is a `- ` sub-item, a blank line or a code fence")
             continue
         fragment = Fragment(path, named["ref"], named["type"], text)
-        if _ends_with_its_reference(text, fragment.reference):
+        if _KEY.match(fragment.ref):
+            fragment = Fragment(path, named["ref"], named["type"], text, *pull_of(path))
+        if _ends_with_its_reference(text, fragment.reference) or (
+                _KEY.match(fragment.ref) and _ends_with_its_reference(text, fragment.ref)):
             problems.append(f"{shown}: the text ends with its own reference, "
                             f"`({fragment.reference})`; drop it, the assembly adds it from the "
                             f"file name")
@@ -322,6 +471,11 @@ def read_merged(path: Path) -> tuple[dict | None, str]:
                 or not isinstance(by, list) or not by or any(type(n) is not int for n in by):
             return wrong(f"issue {at} needs a number, a title of one line, and the pull "
                          f"requests that closed it")
+    # OPTIONAL: a list written by hand has none, and then the commits' subjects are read.
+    commits = listed.get("commits", {})
+    if not isinstance(commits, dict) or any(type(number) is not int
+                                            for number in commits.values()):
+        return wrong('"commits" gives each commit the number of its pull request')
     return listed, ""
 
 
@@ -381,8 +535,104 @@ def _declared_version() -> str | None:
     return tomllib.loads(PYPROJECT.read_text(encoding="utf-8")).get("project", {}).get("version")
 
 
-def check(labels: list[str], changed: str) -> int:
-    fragments, problems = read_fragments()
+@dataclass(frozen=True)
+class PullRequest:
+    """What `check` reads of the event GitHub started the workflow with."""
+    number: int
+    closes: tuple[int, ...]
+    #: the default branch, and whether the pull request merges into it
+    main: str
+    into_main: bool
+
+
+def read_event(path: Path) -> PullRequest:
+    """The pull request in a `pull_request` event's file (`GITHUB_EVENT_PATH`).
+
+    THE ISSUES ARE THE ONES ITS DESCRIPTION CLOSES, read as the release's own lists read them
+    (`scripts/nightly_release.py`, `closed_by`), so the check and the notes cannot differ. They
+    need no token, and an issue linked only in GitHub's sidebar is not among them."""
+    from nightly_release import closed_by  # beside this file; `check` alone needs it
+
+    event = json.loads(path.read_text(encoding="utf-8"))
+    pull, repository = event["pull_request"], event["repository"]
+    return PullRequest(int(pull["number"]),
+                       tuple(closed_by(pull["body"] or "", repository["full_name"])),
+                       repository["default_branch"],
+                       pull["base"]["ref"] == repository["default_branch"])
+
+
+def _put_back(path: Path) -> bool | None:
+    """Whether the change at HEAD puts back a fragment as `main` held it before, as the revert of
+    a version pull request does; None when the history here cannot say."""
+    try:
+        return _puts_back(_moves(path)) or (None if _is_shallow() else False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _held_by(branch: str, path: Path) -> bool | None:
+    """Whether the remote's `branch` ever had `path`, as the original of a backport does; None when
+    the history here cannot say."""
+    try:
+        if _git("log", "-1", "--full-history", "--format=%H", f"refs/remotes/origin/{branch}",
+                "--", path.as_posix()):
+            return True
+        return None if _is_shallow() else False
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _foreign_numbers(added: list[Path], removed: list[Path], pull: PullRequest) -> list[str]:
+    """A sentence for each fragment this pull request ADDS that is named by a number which is
+    neither an issue it closes nor its own: another pull request's, guessed.
+
+    A BACKPORT'S IS THE ORIGINAL'S: its cherry-pick carries the fragment `main` merged
+    (docs/RELEASING.md, "A fix on a release branch"), so into another branch one that `main` has,
+    or had, keeps its name; a fix made on the branch itself is asked as any other. NOR IS A
+    FRAGMENT PUT BACK as `main` held it asked: nobody guessed its number, and the revert of a
+    version pull request puts back every one the release removed (step 3 there). NOR IS A FRAGMENT
+    RENAMED: one of the same number (its type was wrong), or one named by a card's key, which the
+    assembly asks to be renamed after the pull request that merged it where the history does not
+    name one. Each removed fragment answers for one added."""
+    refs = [named["ref"] for named in map(_NAME.match, (path.name for path in removed)) if named]
+    problems = []
+    for path in added:
+        named = _NAME.match(path.name)
+        if not named or not named["ref"].isdigit() \
+                or int(named["ref"]) in (pull.number, *pull.closes):
+            continue
+        if (back := _put_back(path)) or (
+                held := False if pull.into_main else _held_by(pull.main, path)):
+            continue
+        if renamed := (named["ref"] if named["ref"] in refs else
+                       next(filter(_KEY.match, refs), None)):
+            refs.remove(renamed)
+            continue
+        ref, kind, folder = named["ref"], named["type"], FRAGMENTS.as_posix()
+        problems.append(f"{path.as_posix()}: #{ref} is neither this pull request (#{pull.number}) "
+                        f"nor an issue its description closes, so the notes would name another "
+                        f"change. Name the file `{folder}/{pull.number}.{kind}.md`, or by the key "
+                        f"of its card, `{folder}/<key>.{kind}.md`; if the pull request does close "
+                        f"#{ref}, write `Closes #{ref}` in its description"
+                        + (". Whether it puts back a fragment a release removed, or carries one "
+                           f"`{pull.main}` merged, which may keep its name, cannot be read from "
+                           "the history here" if None in (back, held) else ""))
+    return problems
+
+
+def check(labels: list[str], changed: str, pull: PullRequest | None = None) -> int:
+    added, removed = (
+        [Path(path) for status, _, path in (line.partition("\t") for line in changed.splitlines())
+         if status[:1] == letter and Path(path).parent == FRAGMENTS] for letter in "AD")
+
+    def pull_of(path: Path) -> tuple[int | None, str]:
+        # NOT FROM THE HISTORY: a fragment this pull request adds is merged by no other, so a text
+        # that ends with its number is refused here, before the assembly would refuse it at night
+        return (pull.number if pull and path in added else None), ""
+
+    fragments, problems = read_fragments(pull_of)
+    if pull:
+        problems += _foreign_numbers(added, removed, pull)
 
     # ADDED OR EDITED, as `git diff --name-status --no-renames` spells them. A pull request that
     # only removes a fragment carries no line of its own.
@@ -418,15 +668,16 @@ def check(labels: list[str], changed: str) -> int:
         print(f"This pull request carries the label `{LABEL}`: it changes nothing a reader of "
               f"the release notes would notice.")
         return 0
-    print(f"This pull request carries no release note. Add `{_EXAMPLE}` with the line somebody "
+    print(f"This pull request carries no release note. Add {_EXAMPLE}, with the line somebody "
           f"installing the release should read (types: {_types()}; CONTRIBUTING.md has an "
           f"example). A pull request that changes only documents or tests gets the label "
           f"`{LABEL}` instead.", file=sys.stderr)
     return 1
 
 
-def _usable_fragments() -> list[Fragment] | None:
-    fragments, problems = read_fragments()
+def _usable_fragments(pull_of: Callable[[Path], tuple[int | None, str]] = added_by,
+                      ) -> list[Fragment] | None:
+    fragments, problems = read_fragments(pull_of)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return None
@@ -446,6 +697,9 @@ def preview(version: str) -> int:
     still = _readable_register()
     if fragments is None or still is None:
         return 1
+    for fragment in fragments:
+        if fragment.unnumbered:                  # its line shows the key: not merged yet, mostly
+            print(fragment.unnumbered, file=sys.stderr)
     if not fragments:
         print(f"No release-note fragment in {FRAGMENTS.as_posix()}/: {version} has no notes yet.")
         return 0
@@ -477,9 +731,13 @@ def assemble(version: str, date: str, merged: Path | None = None) -> int:
         if listed is None:
             print(why, file=sys.stderr)
             return 1
-    fragments = _usable_fragments()
+    fragments = _usable_fragments(
+        functools.partial(added_by, commits=(listed or {}).get("commits")))
     still = _readable_register()
     if fragments is None or still is None:
+        return 1
+    if unnumbered := [fragment.unnumbered for fragment in fragments if fragment.unnumbered]:
+        print("\n".join(unnumbered), file=sys.stderr)
         return 1
     if not fragments and not (listed and listed["pulls"]):
         print(f"there is no fragment in {FRAGMENTS.as_posix()}/, and nothing merged since the "
@@ -567,7 +825,8 @@ def page(tag: str) -> int:
     # is malformed is left out and named in the run, never a reason to fail it (see `page` above).
     fragments, problems = read_fragments()
     still, unreadable = still_read()
-    for problem in [*problems, *([unreadable] if unreadable else [])]:
+    unnumbered = [fragment.unnumbered for fragment in fragments if fragment.unnumbered]
+    for problem in [*problems, *unnumbered, *([unreadable] if unreadable else [])]:
         print(f"::warning::{problem}", file=sys.stderr)
     if not fragments:
         print(f"No release-note fragment yet: the notes of {version} are assembled at its final "
@@ -584,6 +843,10 @@ def main(argv: list[str]) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     checking = commands.add_parser("check", help="a fragment, or the label that exempts")
     checking.add_argument("--labels", default="[]", help="the pull request's labels, a JSON list")
+    checking.add_argument("--event", type=Path, default=None,
+                          help="the file of the `pull_request` event: a fragment the pull request "
+                               "adds is named by its own number, an issue its description closes, "
+                               "or its card's key")
     commands.add_parser("preview", help="the notes the fragments make now; writes nothing") \
         .add_argument("version")
     assembling = commands.add_parser("assemble", help="write a final version's notes")
@@ -605,7 +868,13 @@ def main(argv: list[str]) -> int:
             print(f"--labels takes the pull request's labels as a JSON list, such as "
                   f"'[\"{LABEL}\"]', and was given {args.labels!r}", file=sys.stderr)
             return 2
-        return check([str(label) for label in labels or []], sys.stdin.read())
+        try:
+            pull = read_event(args.event) if args.event else None
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"--event takes the file of a `pull_request` event (`GITHUB_EVENT_PATH`), and "
+                  f"{args.event} is not one that can be read: {exc!r}", file=sys.stderr)
+            return 2
+        return check([str(label) for label in labels or []], sys.stdin.read(), pull)
     if args.command == "preview":
         return preview(args.version)
     if args.command == "assemble":
