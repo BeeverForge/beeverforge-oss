@@ -95,7 +95,7 @@ from beeverforge.contracts.item_space import (
 )
 from beeverforge.contracts.refinement import RefinementFinding, parse_missing_material
 from beeverforge.contracts.refs import canonical_ref
-from beeverforge.contracts.review import not_a_verdict, unread_words
+from beeverforge.contracts.review import finding_place, not_a_verdict, unread_words
 from beeverforge.contracts.review_threads import GivenThread
 from beeverforge.contracts.review_threads import answers as thread_answers
 from beeverforge.contracts.run import (
@@ -1375,7 +1375,8 @@ def _review_lines(review: ReviewResult) -> list[str]:
                        f"approval: check the change yourself before merging.")
             out += [f"> - {p}" for p in head["points"] if p.startswith("wire `")]
         for f in r.findings:
-            loc = f" ({f.file}:{f.line})" if f.file else ""
+            place = finding_place(f.file, f.line)
+            loc = f" ({place})" if place else ""
             words = _as_text(_without_reviewer_mentions(f.description))
             out.append(f"- **{f.severity}**{loc}: {words}")
             if f.severity_assumed:
@@ -2575,7 +2576,8 @@ def _review_repair_brief(review: ReviewResult) -> _Brief:
     if not shown and not _failed_criteria(review):
         shown = list(review.findings)
     for f in shown:
-        loc = f" ({f.file}:{f.line})" if f.file else (f" ({f.file})" if f.file else "")
+        place = finding_place(f.file, f.line)
+        loc = f" ({place})" if place else ""
         found.append(f"- [{f.severity}]{loc} {f.description}")
     return _Brief(
         instruction=("The independent code review REJECTED this change. Its findings are handed "
