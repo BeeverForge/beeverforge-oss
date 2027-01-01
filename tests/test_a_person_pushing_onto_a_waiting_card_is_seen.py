@@ -25,9 +25,10 @@ import asyncio
 import functools
 import logging
 import os
+import re
 import subprocess
 import unicodedata
-from itertools import groupby
+from itertools import groupby, product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -344,6 +345,23 @@ def test_no_printable_sign_outside_the_list_reaches_the_card():
     told = {c for at in range(0, len(signs), 40) for c in made_by(
         CommitHand(sha="1", author_name="".join(signs[at:at + 40])), bot)}
     assert told - set("unknown at ") <= set("'\u2019.,+_-[]")
+
+
+@pytest.mark.parametrize("name", ["_www.evil.example", "__www.evil.example", "+WWW.evil.example",
+                                  "_urgent_ -www.evil.example-", "xwww.evil.example"])
+def test_an_address_behind_another_sign_is_posted_as_none(name):
+    bot = BotIdentity(name=BOT[0], email=BOT[1])
+    for hand in ("author_name", "author_email"):
+        assert "www." not in made_by(CommitHand(sha="1", **{hand: name}), bot).lower()
+
+
+def test_no_mix_of_the_signs_kept_writes_an_address_a_key_or_emphasis():
+    """What one sign leaves when it goes is read as well: every mix of five of these."""
+    bot = BotIdentity(name=BOT[0], email=BOT[1])
+    refers = re.compile(r"www\.|[a-z0-9]-[0-9]|(?<![a-z0-9])[_+-]|[_+-](?![a-z0-9])")
+    for mix in product(("www", "a", "1", ".", "_", "-", "+", "[", "@", " "), repeat=5):
+        told = made_by(CommitHand(sha="1", author_name="".join(mix)), bot)
+        assert told == "unknown" or not refers.search(told), (mix, told)
 
 
 @pytest.mark.parametrize("email", ["-@some-account", "_@ana", "jane@example.com", "@ana"])
