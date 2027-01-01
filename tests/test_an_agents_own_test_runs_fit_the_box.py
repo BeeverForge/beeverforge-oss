@@ -412,31 +412,56 @@ def test_a_test_that_runs_pytest_itself_is_not_refused_when_the_conftest_clears_
     assert agent.rc == 0 and "1 passed" in agent.out, agent.out
 
 
-def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(project, tmp_path):
-    """A test starts a pytest that never ends, in a project whose conftest cleared the variables.
-    The run's cap (8 seconds here) ends the run, and the inner pytest ends with it."""
+#: Starts the command it is given, writes that one's number down, and waits for it.
+STARTS_ANOTHER = ("import subprocess, sys; run = subprocess.Popen(sys.argv[2:]); "
+                  "open(sys.argv[1], 'w').write(str(run.pid)); sys.exit(run.wait())")
+
+
+@pytest.mark.parametrize("between", [False, True], ids=["its-child", "its-childs-child"])
+def test_the_inner_run_of_such_a_project_is_still_inside_the_run_the_cap_ends(
+        project, tmp_path, between):
+    """A test starts a pytest that never ends, in a project whose conftest cleared the variables,
+    and has the cap fire by what its timer calls, so no test waits for the clock. It fires once the
+    inner pytest says it is in its own test: it was let in, not refused. The inner pytest is the
+    process the test started, or one that process started, as under a worker, and it must be gone
+    when the run is."""
+    pid_file = str(tmp_path / "inner-pid")
     (project / "conftest.py").write_text(CLEARS_THE_VARIABLES)
     (project / "test_hang.py").write_text(
         "import os, time\n"
         "def test_hang():\n"
         "    if not os.environ.get('HANG'):  # the gate's run, after the agent's: nothing to wait for\n"
         "        return\n"
-        f"    open({str(tmp_path / 'inner-pid')!r}, 'w').write(str(os.getpid()))\n"
+        "    print('in the inner test', flush=True)\n"
         "    time.sleep(60)\n")
     (project / "test_0.py").write_text(
-        "import subprocess, sys\n"
+        "import os, subprocess, sys, threading\n"
         "def test_it():\n"
-        "    inner = subprocess.Popen([sys.executable, '-m', 'pytest', '-q', 'test_hang.py'],\n"
-        "                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "    if not os.environ.get('HANG'):  # the gate's run, after the agent's: nothing to end\n"
+        "        return\n"
+        "    run = [sys.executable, '-m', 'pytest', '-q', '-s', 'test_hang.py']\n"
+        f"    if {between}:\n"
+        f"        run = [sys.executable, '-c', {STARTS_ANOTHER!r}, {pid_file!r}, *run]\n"
+        "    inner = subprocess.Popen(run, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
+        f"    if not {between}:\n"
+        f"        open({pid_file!r}, 'w').write(str(inner.pid))\n"
+        "    said = []\n"
+        "    for line in inner.stdout:  # ends at the line, or when the inner run does\n"
+        "        said.append(line)\n"
+        "        if 'in the inner test' in line:\n"
+        "            break\n"
+        "    else:\n"
+        "        raise AssertionError('the inner run was not let in: ' + ''.join(said))\n"
+        "    timer, = (t for t in threading.enumerate() if isinstance(t, threading.Timer))\n"
+        "    timer.function(*timer.args)\n"
         "    inner.wait(timeout=100)\n")
     _commit(project, "a test that runs a pytest that does not end")
 
-    agent = job_where_the_agent_types(
-        project, tmp_path, f"HANG=1 BEEVERFORGE_TEST_SECONDS=8 {FOCUSED} -n 1 test_0.py")
+    agent = job_where_the_agent_types(project, tmp_path, f"HANG=1 {FOCUSED} test_0.py")
 
-    assert "ended at its cap of 8 seconds" in agent.out, agent.out
+    assert "ended at its cap of" in agent.out, agent.out
     assert "has not ended" not in agent.out, agent.out
-    pid = int((tmp_path / "inner-pid").read_text())
+    pid = int(Path(pid_file).read_text())
     for _ in range(100):
         try:  # a process the kernel keeps only for its parent to collect (state Z) has ended
             state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
@@ -486,7 +511,7 @@ def test_a_worker_yields_without_taking_the_lock(tmp_path, monkeypatch):
             next(run)
 
 
-def test_a_worker_that_is_refused_says_it_is_a_worker_of_the_run_that_holds_the_lock(monkeypatch):
+def test_a_run_a_test_starts_without_the_mark_is_refused_as_a_separate_run_and_told_the_remedy(monkeypatch):
     from beeverforge.orchestrator import session_guard
 
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
@@ -495,5 +520,88 @@ def test_a_worker_that_is_refused_says_it_is_a_worker_of_the_run_that_holds_the_
         with pytest.raises(pytest.UsageError) as seen:
             session_guard._the_only_run()
 
-    assert "worker of the run that holds the lock" in str(seen.value)
+    assert "separate run started inside a run" in str(seen.value)
+    assert "BEEVERFORGE_TEST_RUN" in str(seen.value)
     assert "another test run" not in str(seen.value)
+
+
+def test_a_separate_pytest_started_in_a_worker_without_the_mark_is_told_what_it_is(
+        project, tmp_path):
+    """The refusal a worker's own child gets: it is not a worker, and `run the tests again` would
+    be refused the same way. It is told what it is, and the remedy it names is the one that works."""
+    (project / "test_0.py").write_text(
+        "import os, subprocess, sys\n"
+        "def _start(env):\n"
+        "    return subprocess.run([sys.executable, '-m', 'pytest', '-q', 'test_1.py'],\n"
+        "                          capture_output=True, text=True, env=env)\n"
+        "def test_it():\n"
+        "    inside = dict(os.environ)\n"
+        "    if 'BEEVERFORGE_TEST_RUN' not in inside:\n"
+        "        return  # the gate's run: no guard\n"
+        "    assert 'PYTEST_XDIST_WORKER' in inside\n"
+        "    stranger = {k: v for k, v in inside.items() if k != 'BEEVERFORGE_TEST_RUN'}\n"
+        "    refused = _start(stranger)\n"
+        "    assert refused.returncode == 4, refused\n"
+        "    assert 'separate run started inside a run' in refused.stderr, refused.stderr\n"
+        "    assert 'BEEVERFORGE_TEST_RUN' in refused.stderr\n"
+        "    assert 'worker of the run' not in refused.stderr\n"
+        "    assert _start(inside).returncode == 0  # the remedy it names\n"
+        "    open(os.path.join(os.environ['SEEN'], 'asked'), 'w').close()\n")
+    _commit(project, "a separate pytest in a worker")
+
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} -n 2 test_0.py")
+
+    assert agent.rc == 0, agent.out
+    assert "asked" in agent.workers, "the test that starts the separate pytest did not get to it"
+
+
+def test_a_child_that_closes_its_descriptors_and_opens_its_own_keeps_it_over_a_fork(
+        project, tmp_path):
+    """The hook that points the lock's descriptor at /dev/null runs at every fork. The child closes
+    what it inherited, opens a file on the same number, and forks again: the file is still its own."""
+    (project / "test_0.py").write_text(
+        "import os, sys\n"
+        "def test_it():\n"
+        "    if 'BEEVERFORGE_TEST_RUN' not in os.environ:\n"
+        "        return  # the gate's run: no guard\n"
+        "    pid = os.fork()\n"
+        "    if pid == 0:\n"
+        "        code = 1\n"
+        "        try:\n"
+        "            os.closerange(3, 1024)\n"
+        f"            fd = os.open({str(tmp_path / 'own')!r}, os.O_WRONLY | os.O_CREAT)\n"
+        "            own = os.fstat(fd).st_ino\n"
+        "            mine = [fd] + [os.dup(fd) for _ in range(200)]  # the lock's number is among them\n"
+        "            grand = os.fork()\n"
+        "            if grand == 0:  # forked again: its copy of the file is still the file\n"
+        "                os._exit(0 if all(os.fstat(m).st_ino == own for m in mine) else 1)\n"
+        "            code = 0 if os.waitpid(grand, 0)[1] == 0 else 2\n"
+        "            os.write(fd, b'mine')\n"
+        "        finally:\n"
+        "            os._exit(code)\n"
+        "    assert os.waitpid(pid, 0)[1] == 0\n")
+    _commit(project, "a child that opens its own descriptor")
+
+    agent = job_where_the_agent_types(project, tmp_path, f"{FOCUSED} test_0.py")
+
+    assert agent.rc == 0 and "1 passed" in agent.out, agent.out
+    assert (tmp_path / "own").read_text() == "mine"
+
+
+def test_a_lock_that_is_only_closed_is_still_held_by_a_copy_of_it(tmp_path):
+    """The lock is let go by name: a process that holds a copy of the descriptor does not keep it."""
+    from beeverforge.orchestrator import session_guard
+
+    # a file of its own: other tests here lock the guard's, and may run beside this one
+    lock = tmp_path / "lock"
+    lock.touch()
+    held = open(lock)
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    copy = os.dup(held.fileno())
+    try:
+        session_guard._let_go(held)
+        with open(lock) as other:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if the lock is still held
+            fcntl.flock(other, fcntl.LOCK_UN)
+    finally:
+        os.close(copy)
