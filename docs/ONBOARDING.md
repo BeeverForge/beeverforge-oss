@@ -1222,8 +1222,8 @@ You already tune agents — here is exactly where this factory's live:
 the deployment's engineering standards, injected into the coding agent's context ahead of the
 project's own. Edit them and every job inherits it.
 
-**Each role's prompt** is a file: `beeverforge/org_defaults/roles/{executor, planner, sizer,
-techlead, coordinator, recovery, product}.md`. (The independent REVIEWER deliberately has no
+**Each role's prompt** is a file in `beeverforge/org_defaults/roles/`; the product role and the tech
+lead's sessions read `beeverforge/roles/instructions/`. (The independent REVIEWER deliberately has no
 file here — its instructions live in the reviewer adapter, so a deployment cannot soften the
 one voice that judges the work.)
 

@@ -91,19 +91,23 @@ What people said to the product owner role is never lent: the conversation folde
 repository (`conversations/`, `.distilled/`) are left out of the export and of what the start check
 counts as material, because they are held in confidence.
 
-### 3. Plan — a short, testable plan (read-only)
+### 3. Plan — a short, testable plan (read-only, off by default)
+This station runs only where the project sets `planner_stage: true`. By default one agent
+investigates, plans and implements at station 4, and the card's size was already judged at the
+door, before the job (station 1).
+
 The **planner** (a coding agent restricted to `Read`/`Grep`/`Glob` — it *cannot* edit or run
 anything) investigates the codebase and writes a concise, test-first plan: the approach, the
 files to touch, and the steps as *behaviour → test → code*.
 
-It is also the **sizing estimator** (ADR-0002): if delivering the ticket well would touch too
-many files/steps or bundle unrelated concerns, it emits `SPLIT NEEDED` instead of a plan and
-the ticket goes back for refinement — *before* the expensive executor runs. Splitting here,
-cheaply, beats the executor discovering it the hard way mid-work.
+It can also send a card back (ADR-0002): if the work bundles unrelated concerns, it emits
+`SPLIT NEEDED` instead of a plan and the ticket goes back for refinement — *before* the expensive
+executor runs.
 
 ### 4. Code — implement the plan (TDD)
 The **executor** (a coding agent that *can* edit and run commands, but has **no git/GitHub
-credentials** on purpose) implements the plan test-first. It writes tests and code; it does
+credentials** on purpose) implements the ticket test-first, following the planner's plan where there
+is one. It writes tests and code; it does
 **not** commit, push, or open PRs — the platform owns all of that. Bounded by a turn cap
 (runaway breaker, not a task-size limit).
 
@@ -133,8 +137,9 @@ can have changed; every gate then runs in full, and only that run passes the sta
 
 ### 6. Review — does it actually solve the ticket, correctly? (ADR-0001 D-5)
 The gates prove *"it runs"*; the **review** is the *semantic* judgement: **an independent
-reviewer** — a **separate** agent that sees **only the ticket spec + the diff + the gate
-results, never the executor's conversation**. That context independence is the whole point: it
+reviewer** — a **separate** agent that is handed the ticket, the diff, the gate results, the
+project's decision records and guidelines, the documents the card cites and the rubric, **never the
+executor's conversation**. That context independence is the whole point: it
 judges the code on its own merits, not the author's narrative, and its job is to find
 **evidence the solution is wrong or incomplete**.
 
@@ -147,8 +152,9 @@ It checks what the gates cannot:
 
 It emits a structured **`ReviewResult`** — `decision` (approved / approved_with_findings /
 rejected), a **score** (0–100), the per-criterion **acceptance** list, **findings**
-(severity + file:line), and a human-readable **summary** — which is posted to the PR as a
-**real review** (approve / request-changes). You read the *report*, not the raw diff, and dig
+(severity + file:line), and a human-readable **summary** — which is posted to the PR. By default
+(`review_mode: advisory`) it is a comment; with `blocking` it is a **real review** (approve /
+request-changes); `off` runs no review. You read the *report*, not the raw diff, and dig
 in only when a flag is raised.
 
 The reviewer also grades the change against a **rubric** (ADR-0071), a level from 0 to 4 per
@@ -158,10 +164,15 @@ may keep its own rubric as `review/rubric.yaml` in its context repository
 used.
 
 **What it gates (ADR-0001 D-12):**
-- `rejected` → **not** auto-merged; handed to a human.
-- The diff **adds a gate-suppression** (`# noqa`, `pragma: no cover`, `type: ignore`,
-  `nosec`)? → **forced to human review** regardless of the reviewer's verdict — you cannot
-  pass a quality gate by silencing it (detected deterministically from the diff).
+- `rejected` → with `review_mode: blocking`, **not** auto-merged; handed to a human. Under
+  `advisory` the verdict alone holds nothing; a criterion found not met still holds (below), and a
+  review that reads a waiting or corrected change again and rejects it never lets it in.
+- A criterion read as not met earns a builder pass and a new review, in either mode
+  (`review_repair_max_attempts`, default 1); under `blocking` a rejection with findings does too.
+- The diff **adds a gate-suppression** (detected deterministically from the diff) and it survives
+  the repair pass (`suppression_repair_max_attempts`, default 1)? `# noqa`, `type: ignore` and
+  `nosec` → **a person's merge**, whatever the verdict. A coverage pragma (`pragma: no cover`) may
+  still merge by itself, once a review has read the change; with no review, it is a person's.
 - **The plan, verified** — every criterion's proof was fixed before the card started
   (`test`, `gate:<name>`, `reading`, `after-merge`, `manual-verify`; ADR-0054, amended
   2026-12-12), and the end checks it, never a model's opinion of whether something "was
@@ -256,10 +267,10 @@ of those lines, so the checks, the cost, the review and the newest pass remain.
 
 | Outcome | Meaning | Set by |
 |---|---|---|
-| `needs_refinement` | Under-specified spec, or the plan is too large (`SPLIT NEEDED` / over the sizing budget) | Spec, Plan (ADR-0002) |
+| `needs_refinement` | Under-specified spec, or the planner says `SPLIT NEEDED` (only with `planner_stage: true`) | Spec, Plan (ADR-0002) |
 | `on_hold` | Gates unfixable after the repair loop, a merge conflict one builder pass did not settle, or the merge/approval deadline elapsed | Test, Merge, Wait-for-merge |
 | `paused` → resumes | The agent hit a usage/rate limit — the workflow sleeps durably and retries | Code (any agent stage) |
-| forced human review | The diff silences a gate (suppression), or policy = human, or a high-risk component was touched | Review, PR |
+| forced human review | The diff silences a lint, type or security check, or policy = human, or a high-risk component was touched | Review, PR |
 
 None of these crash the run — a station either advances the ticket, fixes it autonomously, or
 hands it back to a human with the reason (the standing rule: **react and fix; escalate only

@@ -1381,8 +1381,8 @@ infra/deploy.sh
 
 ## 10. Coding agent roles (planner → executor)
 
-The coding agent runs as a **two-stage pipeline**: a **planner** (read-only — investigates
-and drafts a short, testable plan) then an **executor** (implements the plan with TDD).
+By default one agent, the **executor**, investigates, plans and implements with TDD. With
+`planner_stage: true` a read-only **planner** runs first and drafts a short, testable plan.
 Both are **harness-neutral role prompts** in `beeverforge/org_defaults/roles/planner.md` and
 `executor.md` — each adapter renders the *same* roles its own way (`claude -p`, `codex exec`,
 `kimi -p`). That's what keeps the pipeline portable: the roles are the source of truth, the
@@ -1814,10 +1814,10 @@ Queueing, reordering, closing, correcting and sending a stopped card back are a 
 without the setting. It never gives production approval or merge, settings, credentials or another
 project. Each act is audited under the person's name. It is the operator's, never the manifest's.
 
-**Whose yes it is.** What the role stages in a conversation — a draft, a card, a fact, a decision,
-a queue — waits for the person who asked for it, in that conversation; in a room two people each
-keep their own. There a bare yes is to what was just shown: once somebody else has written, or was
-told something, since it was shown, it is shown once more and the next yes does it. It is confirmed by that person, if they are on `admins`. Another admin's yes on it
+**Whose yes it is.** An order is carried out at once, for one who may give it. What waits for a
+yes — terms the role worded itself, or a question the platform asked — waits for the person it was
+put to, in that conversation; in a room two people each keep their own. It is confirmed by that
+person, if they are on `admins`. Another admin's yes on it
 is refused unless `accept_on_behalf: true`, which lets any admin confirm for the requester — both
 the draft and, later, the ticket (ADR-0047 §4, ADR-0051 D11). A requester who is not on `admins`
 confirms nothing either way: with `accept_on_behalf` off, what they ask for is written only once an
