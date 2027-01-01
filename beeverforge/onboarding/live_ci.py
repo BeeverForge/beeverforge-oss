@@ -79,20 +79,32 @@ def _retired_templates(proposal: ManifestProposal, dead: set[str]) -> dict[str, 
             if {_norm(p) for p in by} <= dead}
 
 
-def _still_run(proposal: ManifestProposal, value, gone: set[str]) -> list:
-    """The commands of `value` that are also read in a file that still runs: each of a list speaks
-    for itself, so one shared install step does not keep a retired template's others."""
-    return [command for command in (value if isinstance(value, list) else [value])
-            if {_norm(p) for p in proposal.read_in.get(str(command), [])} - gone]
+def _listed(value) -> list:
+    return value if isinstance(value, list) else [value]
+
+
+def _runners(proposal: ManifestProposal, command) -> set[str]:
+    return {_norm(p) for p in proposal.run_by.get(str(command), [])}
+
+
+def _still_run(proposal: ManifestProposal, value, dead: set[str]) -> list:
+    """The commands of `value` that a pipeline still runs, or another file holds: each of a list
+    speaks for itself, so one shared install step does not keep a retired template's others."""
+    return [command for command in _listed(value) if _runners(proposal, command) - dead]
 
 
 def _dead_for(proposal: ManifestProposal, value, dead: set[str],
               retired: dict[str, list[str]]) -> set[str]:
     """The files that no longer speak for `value`: the disabled ones, and the retired templates
-    unless every command of it is also read somewhere that still runs."""
+    unless every command of it still runs. A template a living pipeline includes too does not
+    speak for a command that only the disabled one's values make."""
+    commands = _listed(value)
+    if len(_still_run(proposal, value, dead)) == len(commands):
+        return dead
     gone = dead | set(retired)
-    commands = value if isinstance(value, list) else [value]
-    return dead if len(_still_run(proposal, value, gone)) == len(commands) else gone
+    if all(_runners(proposal, command) for command in commands):
+        gone |= {_norm(template) for template in proposal.included_by}
+    return gone
 
 
 def _live_alternative(proposal: Proposal, dead_for) -> Candidate | None:
@@ -143,16 +155,20 @@ def demote_disabled(proposal: ManifestProposal, disabled: list[str] | None) -> M
         gone = _dead_for(proposal, field.value, dead, retired)
         if not _is_dead(field, gone):
             continue
-        where = {f"{p} (included only by {', '.join(retired[p])})" if p in retired else p
+        by = ", ".join(sorted({p for c in _listed(field.value)
+                               for p in _runners(proposal, c) & dead}))
+        where = {f"{p} (included only by {', '.join(retired[p])})" if p in retired else
+                 f"{p} (as {by} runs it)" if p not in dead else p
                  for p in _evidence_paths(field.evidence) & gone}
-        kept = _still_run(proposal, field.value, gone) if isinstance(field.value, list) else []
+        kept = _still_run(proposal, field.value, dead) if isinstance(field.value, list) else []
         alternative = _live_alternative(
             field, lambda value: _dead_for(proposal, value, dead, retired))
         if kept:
             field.value = kept
             # of every command read: a field's own candidates keep one place for each value
             field.evidence = [e for c in proposal.ci_commands if c.value in kept
-                              for e in c.evidence if _norm(e.path) not in gone] or field.evidence
+                              for e in c.evidence
+                              if _norm(e.path) not in dead | set(retired)] or field.evidence
             question = _question(name, where, taken=", ".join(map(str, kept)))
             log.info("BEEVERFORGE_DISABLED_CI field=%s dropped=%s taken=%r",
                      name, sorted(where), kept)

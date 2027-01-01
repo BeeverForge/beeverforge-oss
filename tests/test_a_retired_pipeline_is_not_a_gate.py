@@ -357,3 +357,15 @@ def test_a_pipeline_that_a_disabled_one_also_includes_still_runs(tmp_path):
                      new="steps:\n  - script: pytest -q\n")
 
     assert proposal.fields["validate.test"].value == "pytest -q"
+
+
+def test_a_shared_templates_command_has_the_value_the_running_pipeline_gives_it(tmp_path):
+    """The disabled one is the stronger reading: it runs on pull requests."""
+    of = "variables:\n  mode: {}\nsteps:\n  - template: ci/steps.yml\n"
+    proposal = _read(tmp_path, old="pr: [main]\n" + of.format("old"),
+                     new="trigger: [main]\n" + of.format("new"),
+                     steps="steps:\n  - script: pytest -q -m $(mode)\n")
+
+    field = proposal.fields["validate.test"]
+    assert field.value == "pytest -q -m new"
+    assert "ci/steps.yml" in field.note and OLD in field.note

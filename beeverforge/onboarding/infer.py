@@ -230,10 +230,11 @@ class ManifestProposal(BaseModel):
     #: runs this project's ruff, mypy, bandit and pytest looked like a deploy pipeline. Measured —
     #: and it then reported the client's own declared validations as no longer run.
     ci_files_with_checks: list[str] = Field(default_factory=list)
-    #: The pipelines that reach each template a command was read from, and every file each command
-    #: was read in: a template says nothing of itself about whether anything still runs it.
+    #: The pipelines that reach each template a command was read from, and, for each command, the
+    #: pipelines that run it and the other files it was read in: a template says nothing of itself
+    #: about whether anything still runs it, and two pipelines may give it different values.
     included_by: dict[str, list[str]] = Field(default_factory=dict)
-    read_in: dict[str, list[str]] = Field(default_factory=dict)
+    run_by: dict[str, list[str]] = Field(default_factory=dict)
     #: CI-shaped files found and PARSED, repo-relative
     ci_files_read: list[str] = Field(default_factory=list)
     #: CI-shaped files found and NOT parsed — declared, so "no CI" and "a CI we cannot read" stay
@@ -900,7 +901,7 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
     # its conditional steps stay unread, as the pipeline's own always were
     entry = pipeline_templates.Opened(
         pipeline_templates.filled(doc, {}, {}, _like, conditions=False), rel, repo,
-        aliases=pipeline_templates.aliases_of(doc), variables=pipeline_templates.everywhere(doc))
+        aliases=pipeline_templates.aliases_of(doc))
     unread: list[tuple[str, str, int]] = []
     left_out: list[_Cmd] = []
     reached: set[tuple[str, str]] = set()
@@ -2898,20 +2899,22 @@ def infer(repo: str | Path, *, max_files: int = 20_000,
                           if cmd.source in _CI_SOURCES and cmd.role in _CHECK_ROLES})
 
     included_by: dict[str, set[str]] = {}
-    read_in: dict[str, set[str]] = {}
+    run_by: dict[str, set[str]] = {}
     for cmd in commands:
+        runs = cmd.evidence.path
         # one that is a pipeline itself runs whoever else includes it
         if cmd.via and cmd.evidence.path not in ci_read:
+            runs = cmd.via
             included_by.setdefault(cmd.evidence.path, set()).add(cmd.via)
         # by every spelling a field may hold it in
         for said in {cmd.command, _builds_what_it_tests(cmd.command)[0]}:
-            read_in.setdefault(_in_env(said, cmd.env), set()).add(cmd.evidence.path)
+            run_by.setdefault(_in_env(said, cmd.env), set()).add(runs)
 
     return ManifestProposal(
         repo=str(root.resolve()),
         fields=fields,
         included_by={path: sorted(by) for path, by in included_by.items()},
-        read_in={command: sorted(paths) for command, paths in read_in.items()},
+        run_by={command: sorted(paths) for command, paths in run_by.items()},
         ci_commands=ci_commands,
         ci_files_with_checks=with_checks,
         stacks=stacks,

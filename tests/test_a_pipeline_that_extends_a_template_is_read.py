@@ -488,8 +488,21 @@ _OWN = "    variables:\n      mode: Release\n"
     (f"jobs:\n  - job: a\n    variables:\n      mode: $[ variables.other ]\n{_RUNS}", None),
     (f"jobs:\n  - job: a\n    strategy:\n      matrix:\n        one: {{mode: Release}}\n"
      f"        two: {{mode: Fast}}\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    variables:\n      - group: release\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    variables:\n      - template: vars/release.yml\n{_RUNS}", None),
+    (f"stages:\n- stage: s\n  variables:\n  - ${{{{ if eq(1, 1) }}}}:\n    - group: release\n"
+     f"  jobs:\n  - job: a\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    variables:\n      - name: mode\n        value: Fast\n"
+     f"      - group: release\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    variables:\n      - group: release\n      - name: mode\n"
+     f"        value: Fast\n{_RUNS}", "dotnet test -c Fast"),
+    (f"jobs:\n  - job: a\n    variables: ${{{{ parameters.more }}}}\n{_RUNS}", None),
+    (f"jobs:\n  - job: a\n    variables:\n      - name: ${{{{ parameters.one }}}}\n"
+     f"        value: Fast\n{_RUNS}", None),
 ], ids=["the pipeline's", "the job's", "the job's, listed", "the stage's", "another job's",
-        "under a condition", "worked out as it runs", "of a matrix"])
+        "under a condition", "worked out as it runs", "of a matrix", "of a group",
+        "of a variables template", "of a group under a condition", "then a group",
+        "after a group", "an expression", "a name that is an expression"])
 def test_a_variable_has_the_value_of_the_place_that_sets_it(tmp_path, jobs, command):
     root = _write(tmp_path / "r", {"azure-pipelines.yml": f"variables:\n  mode: Debug\n{jobs}"})
 
@@ -499,27 +512,59 @@ def test_a_variable_has_the_value_of_the_place_that_sets_it(tmp_path, jobs, comm
     assert any("a value no file gives" in q for q in proposal.questions) is (command is None)
 
 
-_NAMES = "jobs:\n  - job: a\n{own}    steps:\n      - template: {ref}\n"
+def _names(ref: str, *own: str) -> str:
+    return "jobs:\n" + "".join(f"  - job: j{n}\n{mine}    steps:\n      - template: {ref}\n"
+                               for n, mine in enumerate(own))
 
 
-@pytest.mark.parametrize(("own", "command"), [("", "dotnet test -c Debug"), (_OWN, None)])
+_GROUP = "    variables:\n      - group: release\n"
+
+
+@pytest.mark.parametrize(("own", "mode"), [
+    ([""], "Debug"), ([_OWN], "Release"), ([_OWN, _OWN], "Release"), ([_OWN, ""], None),
+    ([_GROUP], None), (["", _GROUP], None)])
 @pytest.mark.parametrize("ref", ["ci/steps.yml", "steps.yml@templates"])
-def test_a_template_is_given_only_what_holds_wherever_it_is_named(tmp_path, ref, own, command):
-    """It is read once, and a job that names it may set the variable again."""
+def test_a_template_is_given_what_holds_at_every_place_that_names_it(tmp_path, ref, own, mode):
+    """It is read once, whoever names it."""
     steps = {ref.partition("@")[0]: "steps:\n  - script: dotnet test -c $(mode)\n"
                                     "  - script: ./tools/audit-licences.sh $(mode)\n"}
     head = ("resources:\n  repositories:\n    - repository: templates\n      type: git\n"
             "      name: Acme/ci\nvariables:\n  mode: Debug\n")
-    root = _write(tmp_path / "r", {"azure-pipelines.yml": head + _NAMES.format(own=own, ref=ref)})
+    root = _write(tmp_path / "r", {"azure-pipelines.yml": head + _names(ref, *own)})
     elsewhere = _opens(_write(tmp_path / "t", steps))
     if "@" not in ref:
         _write(root, steps)
 
-    assert infer(root, elsewhere=elsewhere).fields["validate.test"].value == command
+    assert infer(root, elsewhere=elsewhere).fields["validate.test"].value == (
+        mode and f"dotnet test -c {mode}")
     if "@" in ref:
         said = str(forge_steps.read(root, box=[], elsewhere=elsewhere,
                                     required=["azure-pipelines.yml"]).steps)
-        assert f"audit-licences.sh {'Debug' if command else '$(mode)'}" in said
+        assert f"audit-licences.sh {mode or '$(mode)'}" in said
+
+
+def test_a_job_that_names_no_template_takes_nothing_from_one_that_does(tmp_path):
+    root = _write(tmp_path / "r", {
+        "azure-pipelines.yml": "variables:\n  mode: Debug\n" + _names("ci/steps.yml", "")
+                               + f"  - job: deploy\n{_GROUP}    steps: []\n",
+        "ci/steps.yml": "steps:\n  - script: dotnet test -c $(mode)\n"})
+
+    assert infer(root).fields["validate.test"].value == "dotnet test -c Debug"
+
+
+def test_a_template_reached_through_one_of_the_projects_own_is_given_what_holds_there(tmp_path):
+    root = _write(tmp_path / "r", {
+        "azure-pipelines.yml": "resources:\n  repositories:\n    - repository: templates\n"
+                               "      type: git\n      name: Acme/ci\nvariables:\n  mode: Debug\n"
+                               + _names("ci/mine.yml", _OWN),
+        "ci/mine.yml": "steps:\n  - template: steps.yml@templates\n"})
+    templates = _write(tmp_path / "t", {
+        "steps.yml": "steps:\n  - script: ./tools/audit-licences.sh $(mode)\n"})
+
+    said = str(forge_steps.read(root, box=[], elsewhere=_opens(templates),
+                                required=["azure-pipelines.yml"]).steps)
+
+    assert "audit-licences.sh Release" in said
 
 
 def test_a_condition_in_a_template_gives_no_value_to_the_templates_it_names(tmp_path):

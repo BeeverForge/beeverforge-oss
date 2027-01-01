@@ -51,7 +51,7 @@ class Opened:
     #: The repository's name, or "" for the one being read.
     repository: str = ""
     aliases: dict[str, tuple[str, str]] = field(default_factory=dict)
-    #: The variables that hold in all of it (`everywhere`), for the templates it names.
+    #: The variables it was given by the file that names it.
     variables: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -103,23 +103,42 @@ def calls_in(node: Any) -> Iterator[tuple[str, dict[str, Any], str]]:
     yield from walk(node, "")
 
 
-def _block(block: Any) -> Iterator[tuple[str, Any]]:
+#: In the place of a name: any variable may be set here, and the file does not say which.
+_ANY = None
+
+
+def _named(name: Any) -> str | None:
+    return _ANY if "${{" in str(name) else str(name).lower()
+
+
+def _unsaid(block: Any) -> Iterator[tuple[str | None, Any]]:
+    return ((name, _UNKNOWN) for name, _ in _block(block))
+
+
+def _block(block: Any) -> Iterator[tuple[str | None, Any]]:
     """`(name, value)` for every variable a `variables:` block may set, in order: `_UNKNOWN` for one
-    that a condition sets, or whose value is not in the text."""
-    if isinstance(block, dict):
+    that a condition sets, and `_ANY` for what a group, a template or an expression brings."""
+    if isinstance(block, str):
+        yield _ANY, _UNKNOWN
+    elif isinstance(block, dict):
         for name, value in block.items():
             if str(name).startswith("${{"):
-                yield from ((inner, _UNKNOWN) for inner, _ in _block(value))
+                yield from _unsaid(value)
             else:
-                yield str(name).lower(), value
+                yield _named(name), value
     for item in block if isinstance(block, list) else ():
         if isinstance(item, dict) and "name" in item:
-            yield str(item["name"]).lower(), item.get("value", _UNKNOWN)
-        elif isinstance(item, dict):
-            yield from ((inner, _UNKNOWN) for value in item.values() for inner, _ in _block(value))
+            yield _named(item["name"]), item.get("value", _UNKNOWN)
+        elif isinstance(item, dict) and any(_CONDITION.match(str(key)) for key in item):
+            for held in item.values():
+                yield from _unsaid(held)
+        elif isinstance(item, list):        # what a condition held, in a document filled in
+            yield from _unsaid(item)
+        else:
+            yield _ANY, _UNKNOWN
 
 
-def _sets(node: Any) -> Iterator[tuple[str, Any]]:
+def _sets(node: Any) -> Iterator[tuple[str | None, Any]]:
     """`_block` of a pipeline's, a stage's or a job's own variables, and `_UNKNOWN` for each one
     the legs of a job's matrix give a value: the job runs once with every one of them."""
     if not isinstance(node, dict):
@@ -127,9 +146,10 @@ def _sets(node: Any) -> Iterator[tuple[str, Any]]:
     yield from _block(node.get("variables"))
     strategy = node.get("strategy")
     matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    if isinstance(matrix, str):
+        yield _ANY, _UNKNOWN
     for leg in matrix.values() if isinstance(matrix, dict) else ():
-        if isinstance(leg, dict):
-            yield from ((str(name).lower(), _UNKNOWN) for name in leg)
+        yield from _unsaid(leg)
 
 
 def _scoped(held: dict[str, Any], node: Any) -> dict[str, Any]:
@@ -138,6 +158,9 @@ def _scoped(held: dict[str, Any], node: Any) -> dict[str, Any]:
     secret: its value is copied into no proposal."""
     out = dict(held)
     for name, value in _sets(node):
+        if name is _ANY:
+            out.clear()
+            continue
         out.pop(name, None)
         if (isinstance(value, str | int | float) and not str(value).startswith("$[")
                 and not script_lines.SECRET_NAME.search(name)):
@@ -145,17 +168,21 @@ def _scoped(held: dict[str, Any], node: Any) -> dict[str, Any]:
     return out
 
 
-def everywhere(doc: Any, held: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The variables that hold in all of the file `doc`, given `held`, for the templates it names:
-    not one that a job or a stage of it sets again, for a template is not read once for each."""
-    def again(node: Any) -> Iterator[str]:
+def given_to(ref: str, inside: Opened) -> dict[str, Any]:
+    """The variables the file `inside` gives the template it names `ref`: those that hold, with one
+    value, at every place that names it, for a template is read once."""
+    def places(node: Any, held: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        if isinstance(node, dict):
+            held = _scoped(held, node)
+            if node.get("template") == ref:
+                yield held
         for inner in (node.values() if isinstance(node, dict) else
                       node if isinstance(node, list) else ()):
-            yield from (name for name, _ in _sets(inner))
-            yield from again(inner)
+            yield from places(inner, held)
 
-    theirs = set(again(doc))
-    return {name: value for name, value in _scoped(held or {}, doc).items() if name not in theirs}
+    first, *others = [*places(inside.doc, inside.variables)] or [{}]
+    return {name: value for name, value in first.items()
+            if all(name in held and held[name] == value for held in others)}
 
 
 def _defaults(doc: Any) -> dict[str, Any]:
@@ -258,8 +285,9 @@ def open_template(ref: str, passed: dict[str, Any], *, inside: Opened, entry: Op
         doc = load(target)
         if not isinstance(doc, dict):
             return None, "it is there, and is not a file this pass can parse"
-        return Opened(filled(doc, passed, inside.variables, like),
+        given = given_to(ref, inside)
+        return Opened(filled(doc, passed, given, like),
                       target.relative_to(root.resolve()).as_posix(), root, repository,
-                      aliases_of(doc), everywhere(doc, inside.variables)), ""
+                      aliases_of(doc), given), ""
     return None, (f"the repository `{repository}` holds no such file" if repository else
                   "it is not a readable file in this repository")

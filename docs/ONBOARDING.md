@@ -507,7 +507,8 @@ so: what they run depends on a value only the pipeline has. The steps a pipeline
 are read where the pipeline writes them. A command that still holds a `$(name)` or `${{ … }}` no file
 gives a value to is left out, whether the project's own files or another repository's hold it, and
 the pull request says how many were. A variable that a stage or a job sets again has that value
-inside it alone.
+inside it alone, and one that a group, a template of variables, a condition or a matrix may set is
+taken as given no value.
 
 **A command is proposed as the pipeline runs it, or not at all.** Where a script sets a variable on
 the lines above a command, onboarding follows those lines when they only put plain words in
@@ -524,7 +525,8 @@ your forge and asks it which CI definitions are disabled (GitHub workflow `state
 becomes a question naming the file and its state, so re-adopting it stays your decision. If
 another, living pipeline offers the same command, that one is taken and the swap is stated. A
 template that only disabled pipelines include counts as disabled, unless the same command is also
-read in a file that still runs.
+read in a file that still runs. Where two pipelines give one template different values, the command
+is the one that the living pipeline makes.
 
 If your forge cannot answer — a provider without the read, a credential without the scope —
 nothing is demoted and every command is taken at face value, which is exactly the behaviour that
