@@ -277,6 +277,7 @@ def test_a_leftover_that_will_not_go_parks_the_job_with_the_sentence(git_bed, tm
 # ── a removal the daemon is still doing ─────────────────────────────────────────────────────────
 
 _TIMES_OUT = None
+_ID = "3f2a" * 16
 
 
 class _Going(_Daemon):
@@ -290,8 +291,15 @@ class _Going(_Daemon):
         super().__init__(leftover=True, slow=slow)
         self.answer, self.looks, self.seen = answer, looks, 0
         self.busy, self.ends = busy, ends
+        self.ids: list[tuple[int, str] | None] = []  # what `inspect` answers first; then the id
 
     def __call__(self, args, timeout=120, env=None):
+        if args[:3] == ["docker", "container", "inspect"]:
+            self.calls.append(list(args))
+            said = self.ids.pop(0) if self.ids else (0, f"{_ID}\n")
+            if said is _TIMES_OUT:
+                raise subprocess.TimeoutExpired(args, timeout)
+            return said
         if args[:3] == ["docker", "rm", "-f"] and self.rm_tries >= self.slow:
             self.calls.append(list(args))
             self.rm_tries += 1
@@ -334,6 +342,49 @@ def test_a_removal_still_in_progress_is_waited_for_and_the_box_starts(monkeypatc
 
     assert daemon.ran() and box._container == NAME
     assert daemon.seen == 3, daemon.seen
+
+
+def _removed(daemon) -> list[str]:
+    return [c[-1] for c in daemon.calls if c[:3] == ["docker", "rm", "-f"]]
+
+
+@pytest.mark.parametrize("ids", [[], [_TIMES_OUT], [(1, "Cannot connect to the Docker daemon")]],
+                         ids=["the-id-is-read", "asked-again-after-a-timeout", "after-an-error"])
+def test_the_removals_that_are_repeated_name_the_box_by_its_id(monkeypatch, ids):
+    """The name is free once the box is gone, and the card may be started again under it while this
+    loop still runs: a repeat by name would remove that box."""
+    daemon = _Going(_IN_PROGRESS, looks=2, slow=0)
+    daemon.ids = list(ids)
+    waits: list[float] = []
+    monkeypatch.setattr(box_mod, "_host", daemon)
+
+    assert box_mod.remove_the_box(NAME, sleep=waits.append, at_start=False)[0] == 0
+
+    assert _removed(daemon) == [NAME, _ID, _ID, _ID], daemon.calls
+
+
+def test_a_box_gone_before_its_id_was_read_is_not_removed_by_name_again(monkeypatch):
+    daemon = _Going(_IN_PROGRESS, looks=None, slow=0)
+    daemon.ids = [_TIMES_OUT, (1, f"Error response from daemon: No such container: {NAME}")]
+    monkeypatch.setattr(box_mod, "_host", daemon)
+    now: list[float] = []
+
+    assert box_mod.remove_the_box(NAME, sleep=now.append, clock=lambda: sum(now),
+                                  at_start=True)[0] == 0
+
+    assert _removed(daemon) == [NAME], daemon.calls
+
+
+def test_a_daemon_that_never_says_the_id_is_refused_when_the_limit_passes(monkeypatch):
+    daemon = _Going(_IN_PROGRESS, looks=None)
+    daemon.ids = [_TIMES_OUT] * 200
+    box, waits = _box(daemon, monkeypatch)
+    _ticking(box, waits)
+
+    with pytest.raises(DaemonTimedOut, match="did not finish removing"):
+        _start(box)
+
+    assert not daemon.ran() and sum(waits) >= box_mod.REMOVE_PROGRESS_LIMIT
 
 
 def test_a_removal_the_daemon_gave_up_on_is_made_again_and_the_box_starts(monkeypatch):

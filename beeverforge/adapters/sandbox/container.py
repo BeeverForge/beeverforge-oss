@@ -253,6 +253,19 @@ def _removal_state(out: str) -> str:
     return ""
 
 
+def _id_of(cname: str) -> str | None:
+    """The id of the container that holds the name `cname`; None when the daemon says there is no
+    such container, "" when it could not say."""
+    try:
+        rc, out = _host(["docker", "container", "inspect", "-f", "{{.Id}}", cname])
+    except subprocess.TimeoutExpired:
+        return ""
+    if rc == 0:
+        found = re.search(r"\b[0-9a-f]{64}\b", out)
+        return found.group() if found else ""
+    return None if _removal_state(out) == "gone" else ""
+
+
 def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool,
                    clock: Callable[[], float] = time.monotonic) -> tuple[int, str]:
     """`docker rm -f <cname>`, tried again once after `REMOVE_RETRY_WAIT` when the daemon does not
@@ -262,7 +275,9 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
     A daemon that answers "removal ... is already in progress" is still removing the box: that is
     not a failure, so the removal is asked for again every `REMOVE_PROGRESS_LOOK` s, which also
     finishes one the daemon gave up on, until the box is gone, up to `REMOVE_PROGRESS_LIMIT` s, then
-    refused. "No such container" is a removal that succeeded.
+    refused. "No such container" is a removal that succeeded. Those repeats name the box BY ITS ID,
+    read when the daemon first says so: the name is free once the box is gone, and a repeat by name
+    could remove the box the card was started again in.
 
     `sleep` and `clock` are the clocks the waits are read from, so a test waits on none. `at_start`
     says which removal this is: the leftover of an interrupted attempt, which keeps this job from
@@ -293,19 +308,26 @@ def remove_the_box(cname: str, *, sleep: Callable[[float], None], at_start: bool
     if state != "going":
         return rc, out
     deadline = clock() + REMOVE_PROGRESS_LIMIT
-    while True:
+    box = _id_of(cname)
+    while box is not None:
         sleep(REMOVE_PROGRESS_LOOK)
-        try:
-            rc, out = _host(argv)
-        except subprocess.TimeoutExpired:
-            rc, out = 1, ""  # a daemon too busy to answer has not said that the box is gone
-        if rc == 0 or _removal_state(out) == "gone":
-            return 0, out
+        if box:
+            try:
+                rc, out = _host(["docker", "rm", "-f", box])
+            except subprocess.TimeoutExpired:
+                rc, out = 1, ""  # a daemon too busy to answer has not said that the box is gone
+            if rc == 0 or _removal_state(out) == "gone":
+                return 0, out
+        else:
+            box = _id_of(cname)
+            if box is None:
+                break
         if clock() >= deadline:
             raise DaemonTimedOut(
                 f"the Docker daemon did not finish removing the {'leftover ' * at_start}box "
                 f"{cname!r} within {REMOVE_PROGRESS_LIMIT:g} s, {then.format(name=cname)}.",
                 name=cname)
+    return 0, out
 
 
 #: The link-local address a cloud machine's instance metadata — and the tokens of the identity its
