@@ -520,7 +520,8 @@ class PullRequest:
     """What `check` reads of the event GitHub started the workflow with."""
     number: int
     closes: tuple[int, ...]
-    #: whether it merges into the default branch, and is not a backport
+    #: the default branch, and whether the pull request merges into it
+    main: str
     into_main: bool
 
 
@@ -536,6 +537,7 @@ def read_event(path: Path) -> PullRequest:
     pull, repository = event["pull_request"], event["repository"]
     return PullRequest(int(pull["number"]),
                        tuple(closed_by(pull["body"] or "", repository["full_name"])),
+                       repository["default_branch"],
                        pull["base"]["ref"] == repository["default_branch"])
 
 
@@ -548,25 +550,39 @@ def _put_back(path: Path) -> bool | None:
         return None
 
 
+def _held_by(branch: str, path: Path) -> bool | None:
+    """Whether the remote's `branch` ever had `path`, as the original of a backport does; None when
+    the history here cannot say."""
+    try:
+        if _git("log", "-1", "--full-history", "--format=%H", f"refs/remotes/origin/{branch}",
+                "--", path.as_posix()):
+            return True
+        return None if _is_shallow() else False
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def _foreign_numbers(added: list[Path], removed: list[Path], pull: PullRequest) -> list[str]:
     """A sentence for each fragment this pull request ADDS that is named by a number which is
     neither an issue it closes nor its own: another pull request's, guessed.
 
-    A BACKPORT IS NOT ASKED: its cherry-pick carries the fragment the original merged with
-    (docs/RELEASING.md, "A fix on a release branch"). NOR IS A FRAGMENT PUT BACK as `main` held
-    it: nobody guessed its number, and the revert of a version pull request puts back every one
-    the release removed (step 3 there). NOR IS A FRAGMENT RENAMED: one of the same number
-    (its type was wrong), or one named by a card's key, which the assembly asks to be renamed after
-    the pull request that merged it where the history does not name one. Each removed fragment
-    answers for one added."""
+    A BACKPORT'S IS THE ORIGINAL'S: its cherry-pick carries the fragment `main` merged
+    (docs/RELEASING.md, "A fix on a release branch"), so into another branch one that `main` has,
+    or had, keeps its name; a fix made on the branch itself is asked as any other. NOR IS A
+    FRAGMENT PUT BACK as `main` held it asked: nobody guessed its number, and the revert of a
+    version pull request puts back every one the release removed (step 3 there). NOR IS A FRAGMENT
+    RENAMED: one of the same number (its type was wrong), or one named by a card's key, which the
+    assembly asks to be renamed after the pull request that merged it where the history does not
+    name one. Each removed fragment answers for one added."""
     refs = [named["ref"] for named in map(_NAME.match, (path.name for path in removed)) if named]
     problems = []
-    for path in added if pull.into_main else []:
+    for path in added:
         named = _NAME.match(path.name)
         if not named or not named["ref"].isdigit() \
                 or int(named["ref"]) in (pull.number, *pull.closes):
             continue
-        if back := _put_back(path):
+        if (back := _put_back(path)) or (
+                held := False if pull.into_main else _held_by(pull.main, path)):
             continue
         if renamed := (named["ref"] if named["ref"] in refs else
                        next(filter(_KEY.match, refs), None)):
@@ -578,9 +594,9 @@ def _foreign_numbers(added: list[Path], removed: list[Path], pull: PullRequest) 
                         f"change. Name the file `{folder}/{pull.number}.{kind}.md`, or by the key "
                         f"of its card, `{folder}/<key>.{kind}.md`; if the pull request does close "
                         f"#{ref}, write `Closes #{ref}` in its description"
-                        + (". Whether it puts back a fragment a release removed, which may keep "
-                           "its name, cannot be read from the history here"
-                           if back is None else ""))
+                        + (". Whether it puts back a fragment a release removed, or carries one "
+                           f"`{pull.main}` merged, which may keep its name, cannot be read from "
+                           "the history here" if None in (back, held) else ""))
     return problems
 
 

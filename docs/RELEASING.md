@@ -191,10 +191,11 @@ the code it describes, and the release only assembles the lines, by a command.
 again when its labels or its description change. It fails when the pull request adds or edits no
 fragment and does not carry the label `no-release-note`, and it names every fragment that is
 malformed. It refuses a fragment the pull request adds under a number that is neither its own nor
-an issue its description closes, because that number is another change's. A backport is not asked
-this: it carries the fragment of the original. Nor is a fragment put back as `main` held it before:
-reverting a version pull request restores every fragment the release removed, under its own name.
-Nor is one the pull request renames: its type corrected, or its card's key replaced by a number.
+an issue its description closes, because that number is another change's. Three kinds of fragment
+keep their name all the same. A backport carries the fragment `main` merged with the original; a
+fix made on a release branch itself does not, and is asked. A revert of a version pull request puts
+back, as `main` held it before, every fragment the release removed. And a pull request may rename a
+merged one: its type corrected, or its card's key replaced by a number.
 
 **The label `no-release-note`** exempts a pull request that changes nothing a reader of the notes
 would notice: documents only, tests only, process changes, and the release's own pull requests (a

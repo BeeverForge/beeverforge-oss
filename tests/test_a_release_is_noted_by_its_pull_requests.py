@@ -1063,14 +1063,36 @@ def test_the_issues_a_pull_request_closes_are_read_from_its_description(tree, bo
         assert "`Closes #9531`" in done.stderr, "it does not say how an issue it closes is named"
 
 
-def test_a_backport_carries_the_fragment_of_the_original(tree):
+@pytest.mark.parametrize("name, passes", [
+    ("9531.fix.md", True),     # merged into `main`, and removed there by a release since
+    ("9640.fix.md", True),     # merged into `main`, and still there
+    ("9777.fix.md", False),    # never on `main`: a fix made on the branch itself, its number guessed
+])
+def test_a_release_branch_takes_a_fragment_main_held_and_no_guessed_number(
+        history, tmp_path, name, passes):
     """docs/RELEASING.md, "A fix on a release branch": the cherry-pick brings the fragment, named
     by the original's issue or pull request, into a pull request of another number."""
+    _git(history, "branch", "release/0.6")
+    _add(history, "9531.fix.md", "A line.", "The change (#9794)")
+    _release(history)
+    _add(history, "9640.fix.md", "Another line.", "Another change (#9795)")
+    clone = tmp_path / "clone"
+    _git(history, "clone", "-q", history.as_uri(), str(clone))
+    _git(clone, "switch", "-q", "release/0.6")
+    _fragment(clone, name, "A line.")
+
+    done = _check_event(clone, name, 9800, "Backport of #9532", base="release/0.6")
+
+    assert (done.returncode == 0) is passes, done.stderr
+    assert (f"changes/{name}" in done.stderr) is not passes, done.stderr
+
+
+def test_a_release_branch_s_fragment_that_main_cannot_be_asked_about_is_refused_with_why(tree):
     _fragment(tree, "9531.fix.md", "A line.")
 
-    done = _check_event(tree, "9531.fix.md", 9800, "Backport of #9532", base="release/0.6")
+    done = _check_event(tree, "9531.fix.md", 9800, "", base="release/0.6")
 
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == 1 and "cannot be read from the history here" in done.stderr
 
 
 def test_a_key_fragment_that_ends_with_its_pull_request_s_number_is_refused_before_it_merges(tree):
