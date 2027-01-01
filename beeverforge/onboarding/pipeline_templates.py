@@ -51,6 +51,8 @@ class Opened:
     #: The repository's name, or "" for the one being read.
     repository: str = ""
     aliases: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: The variables that hold in all of it (`everywhere`), for the templates it names.
+    variables: dict[str, Any] = field(default_factory=dict)
 
     @property
     def said(self) -> str:
@@ -101,16 +103,59 @@ def calls_in(node: Any) -> Iterator[tuple[str, dict[str, Any], str]]:
     yield from walk(node, "")
 
 
-def variables_of(doc: Any) -> dict[str, Any]:
-    """The variables a document gives a value in its own text, but for one whose name says it is a
+def _block(block: Any) -> Iterator[tuple[str, Any]]:
+    """`(name, value)` for every variable a `variables:` block may set, in order: `_UNKNOWN` for one
+    that a condition sets, or whose value is not in the text."""
+    if isinstance(block, dict):
+        for name, value in block.items():
+            if str(name).startswith("${{"):
+                yield from ((inner, _UNKNOWN) for inner, _ in _block(value))
+            else:
+                yield str(name).lower(), value
+    for item in block if isinstance(block, list) else ():
+        if isinstance(item, dict) and "name" in item:
+            yield str(item["name"]).lower(), item.get("value", _UNKNOWN)
+        elif isinstance(item, dict):
+            yield from ((inner, _UNKNOWN) for value in item.values() for inner, _ in _block(value))
+
+
+def _sets(node: Any) -> Iterator[tuple[str, Any]]:
+    """`_block` of a pipeline's, a stage's or a job's own variables, and `_UNKNOWN` for each one
+    the legs of a job's matrix give a value: the job runs once with every one of them."""
+    if not isinstance(node, dict):
+        return
+    yield from _block(node.get("variables"))
+    strategy = node.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    for leg in matrix.values() if isinstance(matrix, dict) else ():
+        if isinstance(leg, dict):
+            yield from ((str(name).lower(), _UNKNOWN) for name in leg)
+
+
+def _scoped(held: dict[str, Any], node: Any) -> dict[str, Any]:
+    """The variables that hold inside `node`: those of `held`, and its own in their place. One it
+    sets without a value of its own text is not given there, and nor is one whose name says it is a
     secret: its value is copied into no proposal."""
-    named = doc.get("variables") if isinstance(doc, dict) else None
-    if isinstance(named, dict):
-        given = {str(k): v for k, v in named.items() if isinstance(v, str | int | float)}
-    else:
-        given = {str(v["name"]): v["value"] for v in _listed(doc, "variables")
-                 if isinstance(v, dict) and "name" in v and "value" in v}
-    return {k.lower(): v for k, v in given.items() if not script_lines.SECRET_NAME.search(k)}
+    out = dict(held)
+    for name, value in _sets(node):
+        out.pop(name, None)
+        if (isinstance(value, str | int | float) and not str(value).startswith("$[")
+                and not script_lines.SECRET_NAME.search(name)):
+            out[name] = value
+    return out
+
+
+def everywhere(doc: Any, held: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The variables that hold in all of the file `doc`, given `held`, for the templates it names:
+    not one that a job or a stage of it sets again, for a template is not read once for each."""
+    def again(node: Any) -> Iterator[str]:
+        for inner in (node.values() if isinstance(node, dict) else
+                      node if isinstance(node, list) else ()):
+            yield from (name for name, _ in _sets(inner))
+            yield from again(inner)
+
+    theirs = set(again(doc))
+    return {name: value for name, value in _scoped(held or {}, doc).items() if name not in theirs}
 
 
 def _defaults(doc: Any) -> dict[str, Any]:
@@ -123,51 +168,54 @@ def _defaults(doc: Any) -> dict[str, Any]:
 
 def filled(doc: Any, passed: dict[str, Any], variables: dict[str, Any], like: Callable, *,
            conditions: bool = True) -> Any:
-    """`doc` with every parameter and variable the files give a value written in. `like(new, old)`
-    makes a string that stands on the line `old` did. With `conditions`, what a condition holds
-    stands in its list, where a reader of steps finds it."""
-    known = {"parameters": {**_defaults(doc), **passed},
-             "variables": {**variables, **variables_of(doc)}}
+    """`doc` with every parameter and variable the files give a value written in, a job's or a
+    stage's own variables inside it alone. `like(new, old)` makes a string that stands on the line
+    `old` did. With `conditions`, what a condition holds stands in its list, where a reader of steps
+    finds it."""
+    parameters = {**_defaults(doc), **passed}
 
-    def value(expression: str) -> Any:
+    def value(expression: str, held: dict[str, Any]) -> Any:
         named = _NAMED.fullmatch(expression)
         if named is None:
             return _UNKNOWN
         key = named[2] or named[3]
-        return known[named[1]].get(key if named[1] == "parameters" else key.lower(), _UNKNOWN)
+        return (parameters.get(key, _UNKNOWN) if named[1] == "parameters"
+                else held.get(key.lower(), _UNKNOWN))
 
-    def text(raw: str) -> Any:
+    def text(raw: str, held: dict[str, Any]) -> Any:
         whole = _EXPRESSION.fullmatch(raw.strip())
-        if whole is not None and (got := value(whole[1])) is not _UNKNOWN:
+        if whole is not None and (got := value(whole[1], held)) is not _UNKNOWN:
             return like(str(got), raw) if isinstance(got, str | int | float) else got
 
         def put(found: re.Match) -> str:
-            got = value(found[1])
+            got = value(found[1], held)
             return str(got) if isinstance(got, str | int | float) else found[0]
 
         def macro(found: re.Match) -> str:
             name = found[1].lower()
-            got = _PLACES.get(name, known["variables"].get(name, _UNKNOWN))
+            got = _PLACES.get(name, held.get(name, _UNKNOWN))
             return str(got) if isinstance(got, str | int | float) else found[0]
 
         new = _MACRO.sub(macro, _EXPRESSION.sub(put, raw))
         return raw if new == raw else like(new, raw)
 
-    def walk(node: Any) -> Any:
+    def walk(node: Any, held: dict[str, Any]) -> Any:
         if isinstance(node, str):
-            return text(node)
+            return text(node, held)
         if isinstance(node, list):
             # what a condition holds, and a list of steps passed as a parameter, stand where they
             # are written: a list in the list, which every reader of steps walks into
             return [walk(next(iter(item.values()))
                          if conditions and isinstance(item, dict) and len(item) == 1
-                         and _CONDITION.match(str(next(iter(item)))) else item) for item in node]
+                         and _CONDITION.match(str(next(iter(item)))) else item, held)
+                    for item in node]
         if isinstance(node, dict):
-            return {k: (v if k == "parameters" and node is doc else walk(v))
+            held = _scoped(held, node)
+            return {k: (v if k == "parameters" and node is doc else walk(v, held))
                     for k, v in node.items()}
         return node
 
-    return walk(doc)
+    return walk(doc, variables)
 
 
 #: `$(…)` of a program every shell has is the shell's own, not a variable nobody gave a value.
@@ -184,7 +232,7 @@ def open_template(ref: str, passed: dict[str, Any], *, inside: Opened, entry: Op
                   elsewhere: Elsewhere | None, load: Callable[[Path], Any],
                   like: Callable) -> tuple[Opened | None, str]:
     """The file `ref` names from `inside`, filled in, or `(None, why it could not be read)`. `entry`
-    is the pipeline itself: its aliases and its variables hold in every file it reaches."""
+    is the pipeline itself: its aliases hold in every file it reaches."""
     path, _, alias = ref.partition("@")
     root, repository, beside = inside.root, inside.repository, posixpath.dirname(inside.rel)
     if alias == SELF:
@@ -210,8 +258,8 @@ def open_template(ref: str, passed: dict[str, Any], *, inside: Opened, entry: Op
         doc = load(target)
         if not isinstance(doc, dict):
             return None, "it is there, and is not a file this pass can parse"
-        return Opened(filled(doc, passed, variables_of(entry.doc), like),
+        return Opened(filled(doc, passed, inside.variables, like),
                       target.relative_to(root.resolve()).as_posix(), root, repository,
-                      aliases_of(doc)), ""
+                      aliases_of(doc), everywhere(doc, inside.variables)), ""
     return None, (f"the repository `{repository}` holds no such file" if repository else
                   "it is not a readable file in this repository")

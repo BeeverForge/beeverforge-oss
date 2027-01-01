@@ -506,7 +506,8 @@ Steps and templates under `${{ if … }}` or `${{ each … }}` are not read, and
 so: what they run depends on a value only the pipeline has. The steps a pipeline hands to a template
 are read where the pipeline writes them. A command that still holds a `$(name)` or `${{ … }}` no file
 gives a value to is left out, whether the project's own files or another repository's hold it, and
-the pull request says how many were.
+the pull request says how many were. A variable that a stage or a job sets again has that value
+inside it alone.
 
 **A command is proposed as the pipeline runs it, or not at all.** Where a script sets a variable on
 the lines above a command, onboarding follows those lines when they only put plain words in

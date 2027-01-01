@@ -900,7 +900,7 @@ def _read_azure(path: Path, rel: str, repo: Path, *, target: str = "",
     # its conditional steps stay unread, as the pipeline's own always were
     entry = pipeline_templates.Opened(
         pipeline_templates.filled(doc, {}, {}, _like, conditions=False), rel, repo,
-        aliases=pipeline_templates.aliases_of(doc))
+        aliases=pipeline_templates.aliases_of(doc), variables=pipeline_templates.everywhere(doc))
     unread: list[tuple[str, str, int]] = []
     left_out: list[_Cmd] = []
     reached: set[tuple[str, str]] = set()

@@ -234,7 +234,9 @@ def _another_repository(ref: str, rel: str, repo: Path, depth: int, name: str,
     """The steps of a template that lives in another repository of the product
     (`pipeline_templates.open_template`, the reader `infer` uses), or one step said as unread with
     the reason it could not be opened."""
-    here = reach.inside or pipeline_templates.Opened(None, rel, repo)
+    here = reach.inside or pipeline_templates.Opened(
+        None, rel, repo,
+        variables=pipeline_templates.everywhere(_load_yaml(repo / rel), reach.entry.variables))
     opened, why = pipeline_templates.open_template(
         ref, {}, inside=here, entry=reach.entry, elsewhere=reach.elsewhere, load=_load_yaml,
         like=_like)
@@ -250,7 +252,7 @@ class _Reach:
     """What a read needs to follow a template into another repository of the product."""
 
     elsewhere: pipeline_templates.Elsewhere | None
-    #: The pipeline itself: its aliases and variables hold in every file it reaches.
+    #: The pipeline itself: its aliases hold in every file it reaches.
     entry: pipeline_templates.Opened
     #: The file being read, when it is not the pipeline's own repository's.
     inside: pipeline_templates.Opened | None = None
@@ -369,7 +371,8 @@ def read(repo: Path | str, *, box: Iterable[str | tuple[str, str]], forge_only: 
     for rel in files:
         doc = None if _ci_kind(rel) in _OTHER_PIPELINES else _load_yaml(root / rel)
         reach = _Reach(elsewhere, pipeline_templates.Opened(
-            doc, rel, root, aliases=pipeline_templates.aliases_of(doc))) if elsewhere else None
+            doc, rel, root, aliases=pipeline_templates.aliases_of(doc),
+            variables=pipeline_templates.everywhere(doc))) if elsewhere else None
         found += (_steps_of(doc, rel, root, 0, reach) if isinstance(doc, dict) else
                   [Step(rel, None, rel, UNREAD, "the file is not here, or is not one to read")])
     declared = [(" ".join(str(d.step).split()).lower(), str(d.reason)) for d in forge_only]
