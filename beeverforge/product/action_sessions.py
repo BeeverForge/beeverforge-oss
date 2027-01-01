@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from beeverforge.product import shared
+from beeverforge.util.cut import kept
 
 log = logging.getLogger("beeverforge.product.action_sessions")
 
@@ -55,16 +56,7 @@ KINDS = (DECISION, YES_NO, DOCUMENT, NOT_READY)
 #: How many lines a conversation shows as "the last line" (cut), and how much of an answer is kept
 #: in the registry.
 MAX_LAST = 160
-MAX_ANSWER = 4000
-#: What ends an answer that did not fit, so that nobody takes the part for the whole.
-CUT_MARK = " … [cut: the rest is in the conversation]"
-
-
-def _kept(text, limit: int = MAX_ANSWER) -> str:
-    """The words whole up to `limit`; past it, cut with a mark inside the limit (so keeping what
-    was kept already changes nothing). An entry the previous release cut at 600 loads as it is."""
-    folded = " ".join(str(text or "").split())
-    return folded if len(folded) <= limit else folded[:limit - len(CUT_MARK)] + CUT_MARK
+MAX_ANSWER = shared.MAX_ANSWER_ABOUT
 
 #: HOW A QUESTION IS RECOGNISED, per language the product speaks (a recogniser, with its English
 #: beside it): one a yes or a no settles, and one that asks for material the builder cannot open.
@@ -511,7 +503,7 @@ def _settle(project, item: shared.Shared, *, where: str, by: str, answer: str) -
 
     done = shared.settle_action(
         _product(project), item.key, settled_at=datetime.now(UTC).isoformat(timespec="seconds"),
-        settled_by=by, settled_where=where, answer=_kept(answer))
+        settled_by=by, settled_where=where, answer=kept(answer, MAX_ANSWER))
     return done is not None
 
 

@@ -70,3 +70,16 @@ def last_lines(text: str, most: int) -> str:
     shown = most - 1
     said = f"[... {len(lines) - shown:,} earlier lines were cut here: the last {shown} are shown.]"
     return "\n".join([said, *lines[-shown:]])
+
+
+#: What ends a person's words, or the Tech Lead's, that did not fit a record: the reader is told it
+#: was cut, and the whole one stays in the conversation it came from.
+CUT_MARK = " … [cut: the rest is in the conversation]"
+
+
+def kept(text, limit: int) -> str:
+    """A text with its spaces folded, whole up to `limit`; past it, cut WITH `CUT_MARK` inside the
+    limit, so keeping what was kept already changes nothing (and a text the previous release cut
+    with no mark loads as it is)."""
+    folded = " ".join(str(text or "").split())
+    return folded if len(folded) <= limit else folded[:limit - len(CUT_MARK)] + CUT_MARK

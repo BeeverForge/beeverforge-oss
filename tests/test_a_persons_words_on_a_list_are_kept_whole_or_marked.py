@@ -1,25 +1,108 @@
+"""A person's words on a list are kept whole, or cut WITH a mark (BOSS-116), through the real doors:
+`open_request` / `close_request` / `requests` for the Tech Lead's list, `_settle` for a Needs
+Action answer."""
+import pytest
+
 from beeverforge.product import action_sessions as sessions
+from beeverforge.product import shared
 from beeverforge.product import techlead_asks as asks
+from beeverforge.util.cut import CUT_MARK
+
+WHOLE = "word " * 300  # 1,500 characters
+PAST = "x" * 9000
 
 
-def test_an_answer_of_1500_characters_is_kept_whole():
-    text = "word " * 300
-    assert sessions._kept(text) == text.strip()
+class World:
+    language = "en"
+
+    def __init__(self):
+        self.rows = []
+        self.tick = 0
+
+    def now(self):
+        self.tick += 1
+        return f"2026-12-01T10:00:{self.tick:02d}+00:00"
+
+    def read_ledger(self):
+        return list(self.rows)
+
+    def write_ledger(self, rows):
+        self.rows.extend(rows)
 
 
-def test_a_tech_lead_question_of_1500_characters_is_kept_whole():
-    text = "word " * 300
-    assert asks._kept(text) == text.strip()
+def _asked(world, text, said):
+    ident = asks.open_request(world, kind=asks.QUEUE, card="7", by="ana", text=text)
+    asks.close_request(world, ident, {"ok": True, "outcome": "queued", "said": said}, card="7")
+    return asks.requests(world.read_ledger())[0]
 
 
-def test_a_text_past_the_bound_ends_with_a_mark_and_keeping_it_again_changes_nothing():
-    for mod, limit in ((sessions, sessions.MAX_ANSWER), (asks, asks.MAX_TEXT)):
-        once = mod._kept("x" * (limit * 2))
-        assert len(once) == limit and once.endswith(mod.CUT_MARK)
-        assert mod._kept(once) == once
+def test_a_tech_lead_question_and_answer_of_1500_characters_are_shown_whole():
+    shown = _asked(World(), WHOLE, WHOLE)
+    assert shown["text"] == WHOLE.strip() and shown["said"] == WHOLE.strip()
 
 
-def test_an_entry_the_previous_release_cut_is_shown_as_it_was():
+def test_a_tech_lead_question_and_answer_past_the_bound_end_with_a_mark():
+    shown = _asked(World(), PAST, PAST)
+    assert len(shown["text"]) == asks.MAX_TEXT and shown["text"].endswith(CUT_MARK)
+    assert len(shown["said"]) == asks.MAX_TEXT and shown["said"].endswith(CUT_MARK)
+
+
+def test_the_tech_lead_says_its_answer_in_1200_characters_and_marks_the_cut():
+    whole = asks._answer(True, "queued", "y" * asks.MAX_SAID)["said"]
+    assert whole == "y" * asks.MAX_SAID
+    cut = asks._answer(True, "queued", "y" * (asks.MAX_SAID + 1))["said"]
+    assert len(cut) == asks.MAX_SAID and cut.endswith(CUT_MARK)
+
+
+def test_an_entry_the_previous_release_cut_is_loaded_and_shown_as_it_was():
+    world = World()
+    ident = asks.open_request(world, kind=asks.QUEUE, card="7", by="ana", text="q")
+    opened = world.rows[0]
+    old = "y" * 400  # what the previous release stored: cut at 400, with no mark
+    world.rows[0] = opened.__class__(**{**opened.__dict__, "context": {**opened.context, "text": old}})
+    asks.close_request(world, ident, {"ok": True, "outcome": "queued", "said": "z" * 400}, card="7")
+    shown = asks.requests(world.read_ledger())[0]
+    assert shown["text"] == old and shown["said"] == "z" * 400
+
+
+def test_closing_a_request_twice_leaves_the_same_list():
+    world = World()
+    ident = asks.open_request(world, kind=asks.QUEUE, card="7", by="ana", text=WHOLE)
+    answer = {"ok": True, "outcome": "queued", "said": PAST}
+    asks.close_request(world, ident, answer, card="7")
+    once = asks.requests(world.read_ledger())
+    asks.close_request(world, ident, answer, card="7")
+    assert asks.requests(world.read_ledger()) == once
+
+
+@pytest.fixture
+def entry(monkeypatch):
+    monkeypatch.setattr(sessions, "_product", lambda project: "acme-boss116")
+    item, _ = shared.ensure_action("acme-boss116", "action:card-7", name="Card 7", by="ana",
+                                   about={"card": "7", "group": "now"})
+    return item
+
+
+def _answer_of(entry) -> str:
+    return shared.get("acme-boss116", entry.key).about.get("answer", "")
+
+
+def test_an_answer_of_1500_characters_on_a_needs_action_entry_is_kept_whole(entry):
+    assert sessions._settle(None, entry, where="chat", by="ana", answer=WHOLE)
+    assert _answer_of(entry) == WHOLE.strip()
+
+
+def test_an_answer_past_the_bound_is_marked_and_settling_again_changes_nothing(entry):
+    assert sessions._settle(None, entry, where="chat", by="ana", answer=PAST)
+    once = _answer_of(entry)
+    assert len(once) == sessions.MAX_ANSWER and once.endswith(CUT_MARK)
+    assert sessions._settle(None, entry, where="chat", by="ana", answer=once)
+    assert _answer_of(entry) == once
+
+
+def test_an_answer_the_previous_release_cut_at_600_is_loaded_and_shown_as_it_was(entry):
     old = "y" * 600
-    assert sessions._kept(old) == old
-    assert asks._kept(old[:400]) == old[:400]
+    shared.settle_action("acme-boss116", entry.key, answer=old)
+    assert _answer_of(entry) == old
+    assert sessions._settle(None, entry, where="chat", by="ana", answer=old)
+    assert _answer_of(entry) == old
