@@ -8,51 +8,68 @@ of a person is of what is there"). No pass is used, nothing is read or armed, th
 PINNED HERE:
 
   * the activity, with REAL git (a repository in a temporary folder, the commits as `git log` says
-    them) and a fake forge: a person's commit is found with its author; the factory's own are not;
-    a head that is the one read, or a forge that cannot say, is "cannot tell" and answers nothing;
+    them) and a fake forge: a person's commit is found with its author, pushed on top of what was
+    read or in its place; the factory's own are not; what cannot be told is logged;
   * the real `JobWorkflow` in a time-skipping engine: one event however many rounds the watch makes,
     the verdict stale on the board, no pass; nothing written where nobody pushed; a failed lookup
-    logged and the watch going on; a job whose history predates the step never asks.
+    logged and the watch going on; a history recorded before the step replays and never asks;
+  * BOTH TOGETHER, with the result the real `JobRunner` hands back on a project whose merge is a
+    person's: the first tests filled `read_commit` and `read_at` by hand, which that road leaves
+    empty, and so passed over a watch that never looked.
 """
 # ruff: noqa: F811 — fixtures, imported by name
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 import subprocess
+from itertools import groupby
 from pathlib import Path
 
 import pytest
 import test_a_new_head_at_the_gate_is_read_and_decided as head
 import test_after_a_pass_the_merge_is_a_persons_and_they_are_told_once as after
 import test_the_merge_gate_is_heard_on_every_path as gate
+import test_walking_skeleton as skeleton
 from temporalio import activity
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.worker import Replayer
 
 from beeverforge.adapters.forge.base import ChangeRefs, CommitHand
+from beeverforge.contracts import AcceptanceCriterion, Manifest, RunResult, Ticket
 from beeverforge.contracts.checks import CiDecision
+from beeverforge.contracts.run import PassAccount
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import (
     MergeCheckInput,
     OutsideCommit,
+    ReviewPassInput,
+    RunJobInput,
     WhoActsInput,
     WhoseCommitsInput,
 )
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 from beeverforge.techlead.voice import NARRATION
+from tests import the_git_bed
 
 pytestmark = pytest.mark.owns_its_engine
+git_bed = the_git_bed.git_bed
 
-BOT = ("BeeverForge Bot", "bot@example.com")
+#: the factory as it commits where a deployment names no other (`credentials.bot_identity`)
+BOT = ("BeeverForge Bot", "beeverforge-bot@localhost")
 JANE = ("Jane Human", "jane@example.com")
 
 
 # ═══ the activity, on real git ══════════════════════════════════════════════════════════════════
 
-def _git(where: Path, *args: str, who: tuple[str, str] = BOT) -> str:
-    env_ = {"GIT_AUTHOR_NAME": who[0], "GIT_AUTHOR_EMAIL": who[1], "GIT_COMMITTER_NAME": who[0],
-            "GIT_COMMITTER_EMAIL": who[1], "PATH": "/usr/bin:/bin:/usr/local/bin",
-            "HOME": str(where), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+def _git(where: Path, *args: str, who: tuple[str, str] = BOT,
+         committed_by: tuple[str, str] | None = None) -> str:
+    by = committed_by or who
+    env_ = {**os.environ, "GIT_AUTHOR_NAME": who[0], "GIT_AUTHOR_EMAIL": who[1],
+            "GIT_COMMITTER_NAME": by[0], "GIT_COMMITTER_EMAIL": by[1]}
     return subprocess.run(["git", *args], cwd=where, env=env_, check=True, capture_output=True,
                           text=True).stdout.strip()
 
@@ -61,38 +78,77 @@ def _commit(where: Path, name: str, who: tuple[str, str]) -> str:
     (where / name).write_text(name)
     _git(where, "add", name, who=who)
     _git(where, "commit", "-m", name, who=who)
-    return _git(where, "rev-parse", "HEAD", who=who)
+    return _git(where, "rev-parse", "HEAD")
 
 
 class _Forge:
-    """A fake forge that answers from what git itself recorded: the commits of the branch, oldest
-    first, with their author and committer fields as `git log` prints them."""
+    """A fake forge that answers from what git itself recorded: the commits of `branch` that are
+    not its base's, oldest first, with their author and committer as `git log` prints them."""
 
-    def __init__(self, where: Path, *, fails: bool = False, head: str = ""):
-        self.where, self.fails, self.pinned = where, fails, head
+    def __init__(self, where: Path, branch: str = "HEAD", *, fails: bool = False, head: str = ""):
+        self.where, self.branch, self.fails, self.pinned = where, branch, fails, head
+        self.says_its_head = True
 
     def change_refs(self, *, pr):
         if self.fails:
             raise RuntimeError("the forge did not answer")
-        return ChangeRefs(branch="b", base="main", head=self.pinned or _git(self.where, "rev-parse",
-                                                                              "HEAD"))
+        return ChangeRefs(branch="b", base="main",
+                          head=self.pinned or _git(self.where, "rev-parse", self.branch))
 
     def commits(self, *, pr):
-        rows = _git(self.where, "log", "--reverse", "--format=%H|%an|%ae|%cn|%ce").splitlines()
+        rows = _git(self.where, "log", "--reverse", "--topo-order",
+                    "--format=%H|%an|%ae|%cn|%ce", f"main..{self.branch}").splitlines()
         return [CommitHand(sha=s, author_name=an, author_email=ae, committer_name=cn,
                            committer_email=ce)
                 for s, an, ae, cn, ce in (r.split("|") for r in rows)]
 
+    def pr_head_sha(self, *, pr):
+        return _git(self.where, "rev-parse", self.branch) if self.says_its_head else ""
+
+    def update_branch(self, *, pr):
+        """The base merged in as a hosted forge does it: made for the account that asked, and
+        committed by the forge itself, which is not the identity the factory commits as."""
+        tree = _git(self.where, "merge-tree", "--write-tree", "main", self.branch)
+        made = _git(self.where, "commit-tree", tree, "-p", self.branch, "-p", "main", "-m", "up",
+                    who=("the-app[bot]", "1+the-app[bot]@users.noreply.example.com"),
+                    committed_by=("The Forge", "noreply@example.com"))
+        _git(self.where, "update-ref", f"refs/heads/{self.branch}", made)
+        return True
+
+
+class _AzureLikeForge(_Forge):
+    """One that names who PUSHED each commit, in the committer's fields, and nothing of its author
+    (`azure_devops.AzureDevOpsForge.commits`), and says which identity it pushes as. The commits of
+    one push, here those of one pusher in a row, come newest first."""
+
+    me: str | None = "id-of-the-factory"
+
+    def commits(self, *, pr):
+        made = [CommitHand(sha=c.sha, committer_name=c.committer_name,
+                           committer_email=c.committer_email, committer_login=(
+                               "id-of-the-factory" if c.committer_email == BOT[1] else "id-of-jane"))
+                for c in super().commits(pr=pr)]
+        return [c for _by, push in groupby(made, key=lambda c: c.committer_login)
+                for c in reversed(list(push))]
+
+    def whoami(self):
+        return self.me
+
 
 @pytest.fixture
-def repo(tmp_path):
-    _git(tmp_path, "init", "-q", "-b", "main")
-    return tmp_path
+def repo(git_bed, tmp_path):
+    where = the_git_bed.a_repository_with_an_origin(git_bed, tmp_path / "forge")
+    _git(where, "switch", "-q", "-c", "beeverforge/12")
+    return where
+
+
+def _of(monkeypatch, forge) -> None:
+    monkeypatch.setattr(acts, "_forge_for", lambda project: forge)
+    monkeypatch.setattr(acts, "ProjectRegistry", lambda: type("R", (), {"get": lambda s, n: n})())
 
 
 def _asked(monkeypatch, forge, read: str, known=()) -> OutsideCommit | None:
-    monkeypatch.setattr(acts, "_forge_for", lambda project: forge)
-    monkeypatch.setattr(acts, "ProjectRegistry", lambda: type("R", (), {"get": lambda s, n: n})())
+    _of(monkeypatch, forge)
     return asyncio.run(acts.a_commit_from_outside(WhoseCommitsInput(
         project="p", pr_url="https://x/pr/1", first_read=read, known=list(known))))
 
@@ -113,6 +169,15 @@ def test_the_newest_commit_that_is_not_the_factorys_is_the_one_named(repo, monke
     assert _asked(monkeypatch, _Forge(repo), read).commit == newest
 
 
+def test_a_second_push_of_the_person_whose_commit_was_read_is_theirs_too(repo, monkeypatch):
+    """A person pushed, asked for a new review, and pushed again: the commit read is theirs, so
+    it is no measure of who the factory is."""
+    _commit(repo, "a", BOT)
+    read = _commit(repo, "b", JANE)
+    again = _commit(repo, "c", JANE)
+    assert _asked(monkeypatch, _Forge(repo), read).commit == again
+
+
 def test_the_factorys_own_commits_after_the_one_read_name_nobody(repo, monkeypatch):
     read = _commit(repo, "a", BOT)
     _commit(repo, "b", BOT)
@@ -130,15 +195,70 @@ def test_a_commit_the_factory_recorded_pushing_is_not_a_persons(repo, monkeypatc
     assert _asked(monkeypatch, _Forge(repo), read, known=[mine]) is None
 
 
-@pytest.mark.parametrize("how", ["the forge fails", "the head is not among the commits",
-                                 "the commit read is not among them"])
-def test_what_cannot_be_read_is_cannot_tell_and_names_nobody(repo, monkeypatch, how):
+@pytest.mark.parametrize("how", ["amended", "rebased", "squashed"])
+def test_a_push_that_replaces_the_commit_that_was_read_is_named_with_who_made_it(
+        repo, monkeypatch, how):
+    """The factory stays the author of a commit somebody amends or rebases: who made it what it
+    is now is its committer."""
+    _commit(repo, "a", BOT)
+    read = _commit(repo, "b", BOT)
+    if how == "amended":
+        _git(repo, "commit", "--amend", "-m", "mine", "--no-edit", who=JANE)
+    elif how == "rebased":
+        _git(repo, "rebase", "-q", "--force-rebase", "main", who=JANE)
+    else:
+        _git(repo, "reset", "-q", "--soft", "main", who=JANE)
+        _git(repo, "commit", "-m", "both", who=JANE)
+    now = _git(repo, "rev-parse", "HEAD")
+    assert now != read
+    assert _asked(monkeypatch, _Forge(repo), read, known=[read]) == OutsideCommit(
+        commit=now, author="Jane Human <jane@example.com>")
+
+
+def test_a_branch_the_factory_itself_put_on_a_new_base_names_nobody_until_a_person_pushes(
+        repo, monkeypatch):
     read = _commit(repo, "a", BOT)
-    _commit(repo, "b", JANE)
+    _git(repo, "commit", "--amend", "-m", "on the new base")
+    left = _git(repo, "rev-parse", "HEAD")
+    assert _asked(monkeypatch, _Forge(repo), read, known=[read, left]) is None
+    theirs = _commit(repo, "b", JANE)
+    assert _asked(monkeypatch, _Forge(repo), read, known=[read, left]).commit == theirs
+
+
+def test_a_forge_that_names_only_who_pushed_has_them_named(repo, monkeypatch):
+    read = _commit(repo, "a", BOT)
+    _commit(repo, "b", BOT)
+    assert _asked(monkeypatch, _AzureLikeForge(repo), read) is None
+    _commit(repo, "c", JANE)
+    theirs = OutsideCommit(commit=_commit(repo, "d", JANE), author="Jane Human <jane@example.com>")
+    assert _asked(monkeypatch, _AzureLikeForge(repo), read) == theirs
+    assert _asked(monkeypatch, _AzureLikeForge(repo), "e" * 40) == theirs    # in its place
+
+
+@pytest.mark.parametrize("how", [
+    "the forge fails", "the head is not among the commits", "its commits cannot be listed",
+    "the commit read is gone and the newest is the factory's",
+    "only who pushed is named, and not who the factory is",
+    "an update of the branch that could not be named"])
+def test_what_cannot_be_read_is_cannot_tell_names_nobody_and_is_logged(
+        repo, monkeypatch, caplog, how):
+    read, known = _commit(repo, "a", BOT), []
     forge = _Forge(repo, fails=how == "the forge fails",
                    head="f" * 40 if how == "the head is not among the commits" else "")
-    asked = "e" * 40 if how == "the commit read is not among them" else read
-    assert _asked(monkeypatch, forge, asked) is None
+    if how == "the commit read is gone and the newest is the factory's":
+        read = "e" * 40
+    else:
+        _commit(repo, "b", JANE)
+    if how == "its commits cannot be listed":
+        forge.commits = lambda *, pr: None
+    if how == "only who pushed is named, and not who the factory is":
+        forge = _AzureLikeForge(repo)
+        forge.me = None
+    if how == "an update of the branch that could not be named":
+        known = [""]
+    with caplog.at_level(logging.WARNING):
+        assert _asked(monkeypatch, forge, read, known=known) is None
+    assert "https://x/pr/1" in caplog.text and "cannot be told" in caplog.text
 
 
 # ═══ the watch, in the engine ═══════════════════════════════════════════════════════════════════
@@ -187,7 +307,8 @@ def _a_card_a_person_decides():
     _ASKED.clear(), _SAYS.clear()
     _ANSWER[0] = None
     gate._CI[0], gate._MSTATE[0], head._AUTO[0] = GREEN, "blocked", False
-    after._FIRST.update(read_commit=READ_AT, read_at=READ_AT)
+    # AS THE REAL RUN LEAVES IT where a person merges: `read_commit` None and `read_at` ""
+    after._FIRST.update(validated_head=READ_AT)
 
 
 @pytest.fixture
@@ -209,7 +330,7 @@ async def test_a_person_pushing_is_told_once_on_the_card_and_the_board_and_no_pa
         await _rounds(env)             # many rounds of the watch: still the one event
 
         assert [(s.said, s.why) for s in _SAYS] == [
-            ("review.pushed", f"{THEIRS[:10]} by Jane Human <jane@example.com>")]
+            ("review.pushed", f"{THEIRS[:10]} · Jane Human <jane@example.com>")]
         stale = (await h.query(JobWorkflow.verdict))["stale"]
         assert THEIRS[:10] in stale and "Jane Human" in stale
         assert head._REPAIRS == [] and head._ADJUSTS == [] and head._READS == []
@@ -229,7 +350,7 @@ async def test_a_card_nobody_pushed_to_gets_no_event_while_it_waits(env):
 
 async def test_the_factorys_own_merge_asks_nothing_and_writes_nothing(env):
     head._AUTO[0], gate._MSTATE[0] = True, "clean"
-    after._FIRST.pop("read_at")
+    after._FIRST["read_commit"] = READ_AT
     _ANSWER[0] = PERSON
     async with after._worker(env, MOCKS):
         done = await head._merged(await after._start_with(env))
@@ -237,11 +358,15 @@ async def test_the_factorys_own_merge_asks_nothing_and_writes_nothing(env):
     assert _ASKED == [] and _SAYS == []
 
 
-async def test_a_lookup_that_failed_is_logged_writes_nothing_and_the_watch_goes_on(env):
+async def test_a_lookup_that_failed_is_logged_writes_nothing_and_the_watch_goes_on(env, caplog):
     _ANSWER[0] = RuntimeError("the forge did not answer")
     async with after._worker(env, MOCKS):
         h = await after._start_with(env)
-        await _rounds(env)
+        with caplog.at_level(logging.WARNING):
+            await _rounds(env)
+        said = [r.getMessage() for r in caplog.records
+                if "whether a person pushed onto" in r.getMessage()]
+        assert said and after.PR in said[0] and "the forge did not answer" in said[0]
         assert len(_ASKED) > 1                   # asked again at each round: the watch went on
         assert _SAYS == [] and not (await h.query(JobWorkflow.verdict)).get("stale")
         _ANSWER[0] = PERSON                      # and the next lookup that works is heard
@@ -250,17 +375,194 @@ async def test_a_lookup_that_failed_is_logged_writes_nothing_and_the_watch_goes_
         await h.terminate("done")
 
 
-async def test_a_job_whose_history_predates_the_step_never_asks(env, monkeypatch):
-    from temporalio import workflow as tw
+async def test_a_verdict_of_no_commit_anybody_can_name_is_logged_and_never_asked_of(env, caplog):
+    after._FIRST["validated_head"] = ""
+    with caplog.at_level(logging.WARNING):
+        async with after._worker(env, MOCKS):
+            h = await after._start_with(env)
+            await _rounds(env)
+            assert _ASKED == [] and _SAYS == []
+            await h.terminate("done")
+    assert "which commit this review read is not known" in caplog.text
 
-    real = tw.patched
-    monkeypatch.setattr(tw, "patched", lambda name: False
-                        if name == wf._A_PERSONS_PUSH_IS_SEEN else real(name))
-    _ANSWER[0] = PERSON
+
+async def test_a_session_tech_leads_reading_is_measured_from_the_commit_it_names(env):
+    after._FIRST.update(read_at="c" * 40)
     async with after._worker(env, MOCKS):
         h = await after._start_with(env)
         await _rounds(env)
-        assert _ASKED == [] and _SAYS == []
+        assert _ASKED[0].first_read == "c" * 40 and READ_AT in _ASKED[0].known
+        await h.terminate("done")
+
+
+async def test_a_pass_that_changed_nothing_leaves_the_verdict_out_of_date(env):
+    """A check goes red on the person's commit and the repair finds nothing to change: the branch
+    is as the person left it, which is not as the review read it."""
+    _ANSWER[0] = PERSON
+    after._REPAIRS_SAY.append({"code_changed": False, "ci": GREEN})
+    async with after._worker(env, MOCKS):
+        h = await after._start_with(env)
+        await after._the_clock_runs(env, lambda: _SAYS)
+        gate._CI[0] = gate.RED
+        await after._the_clock_runs(env, lambda: head._REPAIRS)
+        await _rounds(env)
+        assert THEIRS[:10] in ((await h.query(JobWorkflow.verdict)).get("stale") or "")
+        assert len(_SAYS) == 1
+        await h.terminate("done")
+
+
+async def test_after_a_pass_the_watch_measures_from_the_head_the_new_review_read(env):
+    """A repair pushed on a card a person merges, and the platform read what it left: that reading's
+    own commit is where the watch measures from, and the repair's push is nobody else's."""
+    @activity.defn(name="review_pr")
+    async def reads_the_repair(inp: ReviewPassInput) -> RunResult:
+        head._READS.append(inp)
+        return RunResult(ticket_id=inp.issue, state="pr_open", pr_url=inp.pr_url,
+                         code_changed=False, review=head.READ, read_commit="d" * 40)
+
+    gate._CI[0] = gate.RED
+    after._REPAIRS_SAY.append({"ci": GREEN, "agent_passes": [
+        PassAccount(kind="CI repair", words="fixed", head="d" * 40)]})
+    mocks = [*(m for m in MOCKS if m is not after.mock_review), reads_the_repair]
+    async with after._worker(env, mocks):
+        h = await after._start_with(env)
+        await after._the_clock_runs(env, lambda: head._READS)
+        _ASKED.clear()
+        await _rounds(env)
+        assert {a.first_read for a in _ASKED} == {"d" * 40} and _SAYS == []
+        await h.terminate("done")
+
+
+async def test_a_history_recorded_before_the_step_replays_and_never_asks(env, monkeypatch):
+    from temporalio import workflow as tw
+
+    real = tw.patched
+
+    def _answers(says: bool):
+        return lambda name: says if name == wf._A_PERSONS_PUSH_IS_SEEN else real(name)
+
+    _ANSWER[0] = PERSON
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", _answers(False))
+        async with after._worker(env, MOCKS):
+            h = await after._start_with(env)
+            await _rounds(env)
+            assert _ASKED == [] and _SAYS == []
+            await h.terminate("done")
+        before = await h.fetch_history()
+
+    replayer = Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter)
+    await replayer.replay_workflow(before)
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", _answers(True))    # the step without its marker
+        with pytest.raises(Exception) as caught:
+            await replayer.replay_workflow(before)
+    assert "determinis" in str(caught.value).lower() or "TMPRL1100" in str(caught.value), (
+        f"the ungated replay failed for another reason: {caught.value!r}")
+
+
+async def test_a_job_that_was_told_of_a_push_replays_its_own_history(env):
+    _ANSWER[0] = PERSON
+    async with after._worker(env, MOCKS):
+        h = await after._start_with(env)
+        await after._the_clock_runs(env, lambda: _SAYS)
+        await _rounds(env, 2)
+        await h.terminate("done")
+    await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
+                   ).replay_workflow(await h.fetch_history())
+
+
+# ═══ both together: the real run, the real watch, the real look, on one repository ═══════════════
+
+class _Card:
+    """A card of a project whose merge is a person's (`Manifest`'s own default) and whose Tech Lead
+    is no session, built by the real `JobRunner` in a real worktree and pushed to a real origin."""
+
+    def __init__(self, where: Path, monkeypatch) -> None:
+        self.where, self.origin, self.made = where, where / "origin.git", None
+        self.runner = skeleton._runner(
+            where / "repo",
+            skeleton.FakeTracker(Ticket(
+                id="12", title="add feature", objective="add a feature", repo="o/app",
+                acceptance_criteria=[AcceptanceCriterion(text="the feature exists")])),
+            Manifest(validate={"test": "true"}), where, reviewer=skeleton.FakeReviewer())
+        self.forge = _Forge(self.origin, "beeverforge/12")
+        _of(monkeypatch, self.forge)
+
+    def activities(self) -> list:
+        @activity.defn(name="run_job")
+        async def run_job(inp: RunJobInput) -> RunResult:
+            self.made = await asyncio.to_thread(self.runner.run, "12")
+            return self.made
+
+        ours = {"run_job", "a_commit_from_outside", "update_pr_branch"}
+        return [*(m for m in MOCKS
+                  if getattr(m, "__temporal_activity_definition").name not in ours),
+                run_job, acts.a_commit_from_outside, acts.update_pr_branch]
+
+    def tip(self) -> str:
+        return _git(self.origin, "rev-parse", "beeverforge/12")
+
+    def a_person_pushes(self, *, amend: bool = False) -> str:
+        theirs = self.where / "theirs"
+        _git(self.where, "clone", "-q", "-b", "beeverforge/12", str(self.origin), str(theirs))
+        (theirs / "mine.py").write_text("MINE = 1\n")
+        _git(theirs, "add", "mine.py")
+        _git(theirs, "commit", "-m", "mine", *(["--amend"] if amend else []), who=JANE)
+        _git(theirs, "push", "-q", "--force", "origin", "beeverforge/12")
+        return _git(theirs, "rev-parse", "HEAD")
+
+    def the_base_moves(self) -> None:
+        repo = self.where / "repo"
+        _commit(repo, "other.py", JANE)
+        _git(repo, "push", "-q", "origin", "main")
+
+
+@pytest.fixture
+def card(git_bed, tmp_path, monkeypatch):
+    the_git_bed.a_repository_with_an_origin(git_bed, tmp_path / "forge")
+    return _Card(tmp_path / "forge", monkeypatch)
+
+
+@pytest.mark.parametrize("amend", [False, True], ids=["on top", "in its place"])
+async def test_on_an_ordinary_card_whose_merge_is_a_persons_a_push_is_told_once(env, card, amend):
+    async with after._worker(env, card.activities()):
+        h = await after._start_with(env)
+        await _rounds(env)
+        assert card.made.read_commit is None and card.made.read_at == "" and not card.made.auto_merge
+        assert _SAYS == [] and not (await h.query(JobWorkflow.verdict)).get("stale")
+
+        theirs = card.a_person_pushes(amend=amend)
+        await after._the_clock_runs(env, lambda: _SAYS)
+        await _rounds(env)
+        assert [(s.said, s.why) for s in _SAYS] == [
+            ("review.pushed", f"{theirs[:10]} · Jane Human <jane@example.com>")]
+        assert theirs[:10] in (await h.query(JobWorkflow.verdict))["stale"]
+        assert card.tip() == theirs, "the branch is not as the person left it"
+        assert head._REPAIRS == [] and head._ADJUSTS == [] and head._READS == []
+        await h.terminate("done")
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "not named"])
+async def test_the_factorys_own_update_of_the_branch_is_nobodys_push(env, card, named):
+    """The watch brings a branch that fell behind up to date. The forge commits that merge as
+    itself, so nothing git records says it is the factory's: the job does, by the commit it left,
+    or by having made one the forge could not name."""
+    card.forge.says_its_head = named
+    async with after._worker(env, card.activities()):
+        h = await after._start_with(env)
+        await _rounds(env, 2)
+        was = card.tip()
+        card.the_base_moves()
+        gate._MSTATE[0] = "behind"
+        await after._the_clock_runs(env, lambda: card.tip() != was)
+        gate._MSTATE[0] = "blocked"
+        await _rounds(env)
+        assert _SAYS == [] and not (await h.query(JobWorkflow.verdict)).get("stale")
+
+        theirs = card.a_person_pushes()          # …and a push on top of it still is a person's
+        await after._the_clock_runs(env, lambda: _SAYS)
+        assert [s.why[:10] for s in _SAYS] == [theirs[:10]]
         await h.terminate("done")
 
 
