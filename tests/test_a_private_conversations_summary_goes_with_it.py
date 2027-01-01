@@ -9,6 +9,7 @@ writes a summary is stood in for."""
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,7 @@ from beeverforge.product import distil as distillation
 from beeverforge.product import sessions
 from beeverforge.product.documents.record import distillate_of, span_marker_path
 from beeverforge.product.index.items import conversation_digest
+from beeverforge.product.index.retrieval import said_of
 from beeverforge.product.module import ProductModule
 from tests.test_the_memory_writes import (
     BRUNO,
@@ -32,6 +34,7 @@ from tests.test_the_memory_writes import (
     _Distiller,
     _git,
     _project,
+    _recorded,
     _writer,
     base,  # noqa: F401
 )
@@ -53,6 +56,7 @@ def product(monkeypatch, tmp_path, base):
     project = _project()
     ProjectRegistry().add(project)
     monkeypatch.setattr(ProductModule, "_clone_url", lambda self, repo: str(base))
+    _recorded(project)
     distillation.distil(project, module=_writer(project, base, _checkout(base, tmp_path / "a")),
                         root=tmp_path / "a", said=_conversations(),
                         distiller=_Distiller(project), now=NOW)
@@ -169,13 +173,21 @@ def test_what_cannot_be_taken_out_stops_nothing_else_of_the_round(
 
 
 def test_one_written_by_a_round_that_was_running_goes_at_the_next(product, base, tmp_path, rounds):
-    """The model had read it when its person deleted it, and it was written after."""
+    """Its person deleted it after the record was last asked, and it was written all the same."""
     sessions.delete(product, conversation=BRUNO)
     rounds()
-    sessions.delete(product, conversation=BRUNO)
-    distillation.distil(product, module=_writer(product, base, _checkout(base, tmp_path / "b")),
-                        root=tmp_path / "b", said=_conversations(), distiller=_Distiller(product),
-                        now=NOW)
+    _recorded(product)
+    module = _writer(product, base, _checkout(base, tmp_path / "b"))
+    write = module.record_distillate
+
+    def deleted_just_before(*, path, **rest):
+        if distillate_of(path) == HIS:
+            sessions.delete(product, conversation=BRUNO)
+        return write(path=path, **rest)
+
+    module.record_distillate = deleted_just_before
+    distillation.distil(product, module=module, root=tmp_path / "b", said=_conversations(),
+                        distiller=_Distiller(product), now=NOW)
     assert HIS in _whose(base)
 
     rounds()
@@ -216,3 +228,31 @@ def test_a_note_that_cannot_be_written_does_not_keep_the_conversations_key(produ
         sessions.delete(product, conversation=BRUNO)
 
     assert gone == [BRUNO]
+
+
+@pytest.mark.parametrize("reading", [BRUNO, ROOM])
+def test_one_deleted_during_the_pass_is_not_written(product, base, tmp_path, reading):
+    """While the model read it, or one before it. Another project of the product may have taken the
+    note out by then: nothing would ever take this one out."""
+    later = datetime.now(UTC)
+    for where in (ROOM, BRUNO):
+        for role, text in (("person", "the job should run at six"), ("agent", "Understood.")):
+            later += timedelta(seconds=1)
+            transcript.record(product, thread=where, channel="panel", role=role, text=text,
+                              actor="bruno" if role == "person" else "", at=later.isoformat())
+    module = _writer(product, base, _checkout(base, tmp_path / "late"))
+
+    class _DeletedMeanwhile(_Distiller):
+        def distil(self, span):
+            if span.conversation == reading:
+                sessions.delete(product, conversation=BRUNO)
+                sessions.take_summaries_out(product, module=module)
+            return super().distil(span)
+
+    distiller = _DeletedMeanwhile(product)
+    distillation.distil(product, module=module, root=tmp_path / "late", said=said_of(product),
+                        distiller=distiller, now=later + timedelta(days=1))
+
+    read = [span.conversation for span in distiller.spans]
+    assert read == ([ROOM, BRUNO] if reading == BRUNO else [ROOM])
+    assert _whose(base) == {THE_ROOM}

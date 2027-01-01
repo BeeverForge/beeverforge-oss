@@ -4,6 +4,7 @@ and a page that shows buttons hears that its proposal was answered through `prod
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from types import SimpleNamespace
 
@@ -11,13 +12,13 @@ import pytest
 
 from beeverforge import actions
 from beeverforge.api.product_chat import ProductChat, Subscriber, _Watch, staged_for
-from beeverforge.memory import messages
+from beeverforge.memory import messages, sealed
 from beeverforge.product import door, staging
 from beeverforge.product.authoring import render_requirement
 from beeverforge.product.conversation import session_key
 from beeverforge.product.module import ProductModule
 from beeverforge.product.role import RequirementDraft
-from beeverforge.roles import waiting
+from beeverforge.roles import places, waiting
 from tests import a_product_session
 from tests.a_product_session import ADMIN, git_bed  # noqa: F401
 
@@ -219,3 +220,28 @@ def test_a_second_proposal_of_a_conversation_has_its_own_buttons(product):
     assert set(listed) == {anybodys, mine}
     for token, item in listed.items():
         assert item["approve"] and item["reject"] and "proposal" in item, (token, item)
+
+
+@pytest.mark.parametrize("damage", [{"conversation": ...}, {"conversation": None}, {"at": 1e20},
+                                    {"at": 1e12}])
+def test_a_kept_row_that_cannot_be_listed_is_said_as_unread_and_the_rest_is_listed(
+        product, monkeypatch, damage):
+    monkeypatch.setenv(sealed.SWITCH_ENV, "off")     # a readable row: sealed, it opens nowhere
+    _keep(product, MINE, ADMIN, "Mine")
+    other = places.shelf(product) / "waiting" / f"{_keep(product, MINE, ADMIN, 'Bad')}.json"
+    row = {**json.loads(other.read_text()), **damage}
+    other.write_text(json.dumps({k: v for k, v in row.items() if v is not ...}))
+
+    out = asyncio.run(actions.perform("product_pending", by=_actor(ADMIN, MINE), project="acme"))
+
+    assert out.ok, out.message
+    assert [r["text"] for r in out.data["pending"]] == ["Mine"] and out.data["unread"]
+
+
+def test_a_damaged_kept_file_does_not_keep_the_others_from_being_marked_shown(product):
+    kept = _keep(product, MINE, ADMIN, "Mine")
+    (places.shelf(product) / "waiting" / "Sdamaged.json").write_text("{not a row")
+
+    waiting.mark_shown(product, "m1")
+
+    assert waiting.get(product, kept)["shown"]

@@ -128,3 +128,22 @@ def test_the_row_of_a_cut_turn_nobody_ran_again_goes_in_a_day(
     _a_look_finds_nothing_stopped(project, later=timedelta(days=2))
 
     assert not session._read(session.home(project)).get("cut")
+
+
+@pytest.mark.parametrize("looks", [0, 1, 2])
+def test_a_cut_turn_writes_once_when_its_stop_was_given_up_before_it_was_run_again(
+        project, written, monkeypatch, looks):  # noqa: F811
+    """The stop stands again and a person is told of it, and more looks come before the retry."""
+    _a_turn_that_is_cut(project, monkeypatch)
+    _a_look_finds_nothing_stopped(project)
+    at_home = session.home(project)
+    session._row(at_home, STOPPED, lambda row: {**row, "given_up": datetime.now(UTC).isoformat()})
+    with monkeypatch.context() as patched:
+        patched.setattr(session, "stops", lambda *a, **k: ([STOPPED], {}))
+        for _ in range(looks):
+            session.next_stop(project, jobs=[], cards=[])
+
+    session.wake(project, STOPPED, again=True, module=project.module)
+
+    assert written == ["7"], "the turn run again made its write twice"
+    assert session._read(at_home)["told"][STOPPED.key]["given_up"], "what a person was told stays"

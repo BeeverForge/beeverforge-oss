@@ -17,6 +17,7 @@ import json
 import os
 import secrets
 import time
+from datetime import UTC, datetime
 
 from beeverforge.memory import sealed
 from beeverforge.roles import at_rest, places
@@ -154,8 +155,10 @@ def of_person(project, person: str) -> tuple[list[dict], bool]:
             row = json.loads(path.read_text(encoding="utf-8"))
             if row["state"] == WAITS and row["person"] == person:
                 row = _opened(project, row)
-                out.append({**row, "at": float(row["at"]), "draft": dict(row["draft"])})
-        except (OSError, ValueError, KeyError, TypeError,      # not a row of ours is unread too
+                at = datetime.fromtimestamp(float(row["at"]), UTC).timestamp()     # a real time
+                out.append({**row, "at": at, "draft": dict(row["draft"]),
+                            "conversation": "" + row["conversation"]})      # text, or unread
+        except (OSError, OverflowError, ValueError, KeyError, TypeError,  # not ours: unread too
                 sealed.Unopenable):
             whole = False
     return sorted(out, key=lambda r: r["at"]), whole
@@ -184,8 +187,8 @@ def mark_shown(project, message: str, at: float | None = None) -> None:
     heard."""
     with _locked(project):
         for path in _dir(project).glob("S*.json"):
-            row = json.loads(path.read_text(encoding="utf-8"))
-            if row.get("message") == message and not row.get("shown"):
+            row = _read(project, path.stem)    # a damaged file does not fail the turn's end
+            if row and row.get("message") == message and not row.get("shown"):
                 _write(project, {**row, "shown": True, "shown_at": at or time.time()})
 
 
@@ -228,11 +231,8 @@ def forget(project, conversation: str) -> int:
     gone = 0
     with _locked(project):
         for path in _dir(project).glob("S*.json"):
-            try:
-                row = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if row.get("conversation") == conversation:
+            row = _read(project, path.stem)
+            if row and row.get("conversation") == conversation:
                 path.unlink(missing_ok=True)
                 gone += 1
     return gone

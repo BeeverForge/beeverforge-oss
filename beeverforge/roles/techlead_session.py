@@ -350,7 +350,7 @@ def _cut_and_gone(kept: Mapping, told: Mapping, now: datetime) -> dict[str, dict
             **{key: row for key, row in (kept.get("told") or {}).items() if row.get("open")}}
     since = (now - _CUT_KEPT).isoformat()
     return {key: row for key, row in rows.items()
-            if key not in told and str(row.get("at") or "") > since}
+            if not (told.get(key) or {}).get("first") and str(row.get("at") or "") > since}
 
 
 def _the_others_while_busy(project, at_home: Path, found: list[Wake], kept: Mapping,
@@ -623,9 +623,9 @@ def _begin(at_home: Path, stop: Wake, *, again: bool) -> None:
 
     kept = _read(at_home)
     if stop.key in (cut := dict(kept.get("cut") or {})):
-        row = cut.pop(stop.key)
+        row = {**cut.pop(stop.key), **(kept.get("told") or {}).get(stop.key, {})}
         if again:       # it goes on as the turn it was; any other telling is a new one
-            kept["told"] = {stop.key: row, **(kept.get("told") or {})}
+            kept["told"] = {**(kept.get("told") or {}), stop.key: row}
         _write(at_home, {**kept, "cut": cut})
     _row(at_home, stop, change)
 

@@ -551,6 +551,24 @@ def render_marker(span: Span) -> str:
 
 # ── the pass ────────────────────────────────────────────────────────────────────────────────────
 
+def _still_said(project, span: Span) -> bool:
+    """Whether a span may be read and written now. A private conversation's, only while the record
+    holds lines of it: its person may have deleted it since the pass began, and a record that
+    cannot be read waits for the next one. A room's or a shared one's summary stays when it is
+    deleted, so neither is asked."""
+    from beeverforge.memory import transcript
+
+    if not span.private:
+        return True
+    try:
+        turns = transcript.of_conversation(project, span.conversation)
+    except Exception as exc:  # noqa: BLE001 — a pass never raises for one conversation
+        log.warning("BEEVERFORGE_PRODUCT_DISTIL_NOT_CHECKED project=%s (%s)",
+                    getattr(project, "name", "?"), str(exc)[:160])
+        return False
+    return any(span.since <= t.ts <= span.until for t in turns)
+
+
 @dataclass
 class Report:
     """What one pass did — the activity's line."""
@@ -613,6 +631,8 @@ def distil(project, *, module, root: Path, said, distiller: Distiller | None = N
         if n >= limit or (deadline is not None and clock() > deadline):
             report.left = len(ready) - n
             break
+        if not _still_said(project, span):
+            continue  # deleted while the model read an earlier one: it is handed to no model
         # A SPAN WITH NOTHING FOR A MODEL — its only role lines were the platform's own — is read
         # without a model call (#457): there is nothing to hand one.
         reading: Distilled | None = None
@@ -626,6 +646,8 @@ def distil(project, *, module, root: Path, said, distiller: Distiller | None = N
                             getattr(project, "name", "?"), path_for(span), reading.error)
                 report.unread.append(path_for(span))
                 continue
+        if not _still_said(project, span):
+            continue  # its person deleted it while the model read: nothing of it is written
         # KEPT SOMETHING → a distillate; kept nothing (no line for a model, an all-empty reading, or
         # the model's nothing-to-keep answer) → the span is MARKED read, no document. Either way the
         # cursor advances, through the SAME semaphore, once per span.
