@@ -7,6 +7,9 @@ project from proposed to delivered without asking the deployment, by the rules o
   · one row per requirement, keyed by its number: `number`, `title`, `status` (verbatim), `live`,
     `superseded_by` and `filed` (`cards` of `ref`, `stage` and `closed`, and `not_filed`); the
     publication's `meta` carries the `accepted` and `observed` counts;
+  · every row, a removal included, and the `meta` carry `source`, the context repository they were
+    read from (`forge.base.address_of`). The row's hash covers it, so after a change of repository
+    everything is published again, a requirement that reads the same in both included;
   · withheld: the requirement's text and its decisions, `evidence`, `asked_by`, `dropped_reason`
     and the fronts left out with their titles and causes. `title` is cut to 200 characters;
   · bounded: at most 200 card refs, with `more` beyond; a row over 16 KiB is published without
@@ -14,7 +17,7 @@ project from proposed to delivered without asking the deployment, by the rules o
   · only changed rows land, and a round with no change publishes nothing;
   · an unreadable corpus publishes the `unreadable` marker, never no requirements; an unreadable
     board publishes each requirement with `filed.cards: null`, as the live read answers it;
-  · a requirement that leaves the corpus is published once with `removed: true`;
+  · a requirement that leaves the corpus is published with `removed: true`, once per source;
   · a sink that does not take `requirements` is given nothing and the corpus is not read for it;
   · a publication the sink did not take is offered again next round, the state is saved only
     once it landed, a stopped round remembers nothing for the rows it did not reach, and a held
@@ -70,6 +73,19 @@ class Snapshot:
     observed: int
     filed: dict[int, dict] = field(default_factory=dict)
     nothing_filed: dict = field(default_factory=lambda: {"cards": [], "not_filed": 0})
+    source: str = ""
+
+
+@dataclass(frozen=True)
+class Unread:
+    """A corpus that could not be read, and the repository that was asked for it."""
+
+    source: str = ""
+
+
+def _said_of(source: str) -> dict:
+    """`source` as a field, absent where there is no context repository to name."""
+    return {"source": source} if source else {}
 
 
 def _slim_cards(cards: list) -> list[dict]:
@@ -86,7 +102,7 @@ def _slim_cards(cards: list) -> list[dict]:
     return out
 
 
-def _row(requirement: Any, entry: dict) -> PublishedRow:
+def _row(requirement: Any, entry: dict, source: str = "") -> PublishedRow:
     """One requirement's published row, bounded and with its text withheld."""
     number = int(requirement.number)
     not_filed = int(entry.get("not_filed") or 0)
@@ -108,6 +124,7 @@ def _row(requirement: Any, entry: dict) -> PublishedRow:
         "live": bool(getattr(requirement, "is_live", False)),
         "superseded_by": getattr(requirement, "superseded_by", None),
         "filed": filed,
+        **_said_of(source),
     }
     if len(json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")) > ROW_BYTES:
         # A ROW TOO BIG CARRIES NO CARDS: `more` says how many there are, and `cards` is absent
@@ -121,8 +138,9 @@ def _now(clock: Callable[[], datetime]) -> datetime:
     return now if now.tzinfo else now.replace(tzinfo=UTC)
 
 
-def _read_snapshot(project) -> Snapshot | None:
-    """The corpus and its filed cards, or `None` for a corpus that could not be read."""
+def _read_snapshot(project) -> Snapshot | Unread | None:
+    """The corpus and its filed cards; for a corpus that could not be read, `Unread` where the
+    repository asked is known and `None` where it is not."""
     from beeverforge.credentials import deployment_forge_token, forge_token_for
     from beeverforge.product.filed import filed_by_requirement
     from beeverforge.product.loader import load_product_context
@@ -142,12 +160,12 @@ def _read_snapshot(project) -> Snapshot | None:
     if not ctx.available:
         log.warning("BEEVERFORGE_REQUIREMENTS_UNREAD project=%s — %s",
                     getattr(project, "name", "?"), str(ctx.reason or "")[:200])
-        return None
+        return Unread(ctx.docs_source)
     corpus = ctx.corpus
     filed, nothing = filed_by_requirement(project)
     return Snapshot(requirements=list(corpus.requirements),
                     accepted=len(corpus.promises()), observed=len(corpus.observed()),
-                    filed=filed, nothing_filed=nothing)
+                    filed=filed, nothing_filed=nothing, source=ctx.docs_source)
 
 
 def publish_round(project: str, *, read: Callable[[], object], sink: object,
@@ -243,7 +261,8 @@ def _round(project: str, read: Callable[[], object], sink: object, state_path: P
                     type(exc).__name__, str(exc)[:160])
         view = None
     if not isinstance(view, Snapshot):
-        pub = Publication(project=project, model=MODEL, ts=now.isoformat(), unreadable=True)
+        pub = Publication(project=project, model=MODEL, ts=now.isoformat(), unreadable=True,
+                          meta=_said_of(view.source if isinstance(view, Unread) else ""))
         something = state.header_changed(pub)
         if something and not publication.publish(sink, pub, state):
             return RoundResult(project, said="the sink did not take the publication")
@@ -261,7 +280,7 @@ def _round(project: str, read: Callable[[], object], sink: object, state_path: P
             break
         entry = view.filed.get(int(requirement.number), view.nothing_filed)
         try:
-            rows.append(_row(requirement, entry))
+            rows.append(_row(requirement, entry, view.source))
         except Exception as exc:  # noqa: BLE001 — an unbuilt row is not published, said
             log.warning("a requirement row of %s could not be built (%s)", project,
                         str(exc)[:160])
@@ -272,11 +291,12 @@ def _round(project: str, read: Callable[[], object], sink: object, state_path: P
         for key in sorted(set(state.hashes) - present):
             if not str(key).isdigit():
                 continue
-            body = {"number": int(key), "removed": True}
+            body = {"number": int(key), "removed": True, **_said_of(view.source)}
             removed = PublishedRow(key=str(key), hash=publication.content_hash(body), body=body)
             if state.hashes.get(key) != removed.hash:
                 rows.append(removed)
-    meta = {"accepted": int(view.accepted), "observed": int(view.observed)}
+    meta = {"accepted": int(view.accepted), "observed": int(view.observed),
+            **_said_of(view.source)}
     pub = Publication(project=project, model=MODEL, ts=now.isoformat(),
                       rows=state.changed(rows), meta=meta)
     something = bool(pub.rows) or state.header_changed(pub)
