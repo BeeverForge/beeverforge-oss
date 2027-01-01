@@ -3595,16 +3595,21 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     asked of an operator on the one surface this product promises they will never need.
 
     IT REFUSES A JOB THAT IS MERELY WAITING, and that refusal is the whole safety of the row.
-    A park has `resume`/`skip`; a merge gate has `merge`/`adjust`/`discard`; a production gate has
-    an authenticated approval. Terminating any of those would destroy a job a person was about to
-    advance, and would do it under a verb that sounds like tidying up. Every one of them is named
-    in the refusal, with the verb that fits, so the answer teaches the right gesture rather than
-    just withholding the wrong one.
+    A park has `resume`/`skip`; a merge gate that can hear an answer has `merge`/`adjust`/
+    `discard`; a production gate has an authenticated approval. Terminating any of those would
+    destroy a job a person was about to advance, and would do it under a verb that sounds like
+    tidying up. Every one of them is named in the refusal, with the verb that fits, so the answer
+    teaches the right gesture rather than just withholding the wrong one.
 
     IT IS NOT REVERSIBLE AND SAYS SO. `discard` can afford a softer sentence because `gh pr close`
     leaves the branch; a terminated workflow does not resume — the ticket goes back to the board
     and a fresh job starts from the beginning, losing whatever the run had in flight. Admin-gated
     for that reason.
+
+    A MERGE GATE THAT CAN HEAR NO ANSWER WAITS ON NOBODY (`view.gate_cannot_hear`): while a pass
+    works on the pull request every one of its answers refuses, so `stop` is what ends the job.
+    The pull request is not closed, and an automatic merge the platform armed on it is withdrawn,
+    since no job is left to stand behind it.
 
     THE TICKET IS SETTLED, NOT LEFT. A workflow terminated with nobody told is the wedged job's
     own failure mode repeated by hand: the floor frees, and the card sits wherever it was, with no
@@ -3670,6 +3675,9 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
 
     why = str(reason or "").strip()[:280]
     claim = {"said": ""}
+    # READ BEFORE THE TERMINATE: the pull request the job leaves behind, when it stood at a merge
+    # wait that heard no answer
+    left_open = await _the_pull_request_at_the_merge_wait(handle)
 
     async def terminate() -> Outcome | None:
         try:
@@ -3703,9 +3711,10 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
         return done(
             f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
             + await _where_the_card_goes(found, issue, seen, by=by, tracker=tracker, board=board)
+            + await _what_a_stop_leaves_open(found, left_open)
             + (f" {claim['said']}" if claim["said"] else ""),
             project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=False,
-            worker=worker)
+            worker=worker, **({"pr_url": left_open} if left_open else {}))
     stood_at = why or await asyncio.to_thread(_what_it_stood_at, found, issue)
     ended = await asyncio.to_thread(_ended, found, issue, tracker, "stopped", by=by, why=stood_at)
     moved = await _through_the_door(found, issue, CardEvent.STOPPED, by=by, why=why,
@@ -3719,14 +3728,58 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     # next heartbeat, or not at all while it is gone — so the sentence says what the worker was
     # last heard doing, read from the description taken before the terminate, and claims no more.
     worker, told = _what_the_worker_hears(described, now=_now())
+    leaves = await _what_a_stop_leaves_open(found, left_open)
     return _after_the_door(moved, done(
         f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
         f"This does not resume: the ticket goes back to the board, and a fresh job starts from "
         f"the beginning once the card changes, a person says on it what the next run should do, "
         f"or a product admin starts it as it is — whatever that run had in flight is gone."
+        + leaves
         + (f" {claim['said']}" if claim["said"] else ""),
         project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=settled,
-        worker=worker))
+        worker=worker, **({"pr_url": left_open} if left_open else {})))
+
+
+async def _the_pull_request_at_the_merge_wait(handle) -> str:
+    """The pull request of the merge wait this job stands at, else "" (none, or a job that cannot
+    say)."""
+    try:
+        wait = await handle.query("awaiting_merge")
+    except Exception as exc:  # noqa: BLE001 — the stop goes on; only the sentence is lost
+        log.info("stop: %s did not answer awaiting_merge (%s)", handle.id, str(exc)[:120])
+        return ""
+    return str((wait or {}).get("pr_url") or "")
+
+
+async def _what_a_stop_leaves_open(found, pr: str) -> str:
+    """What `stop` says of the pull request it leaves (`""` for none), after withdrawing an
+    automatic merge the platform armed on it. One somebody else armed is theirs, and said."""
+    import asyncio
+
+    if not pr:
+        return ""
+    said = f" The stop does not close its pull request {pr}: it stays open, with what was pushed."
+
+    def withdraw() -> str:
+        from beeverforge.adapters.forge.base import arming_of, disable_auto_merge_unless_anothers
+
+        _, _, forge = _forge_and_manifest(found.name)
+        armed = arming_of(forge, pr)
+        if armed is None:
+            return (" Whether it is set to merge by itself could not be read: check that on the "
+                    "forge.")
+        if not armed.armed:
+            return ""
+        theirs = disable_auto_merge_unless_anothers(forge, pr)
+        return f"{theirs}." if theirs else " Its automatic merge was withdrawn."
+
+    try:
+        return said + await asyncio.to_thread(withdraw)
+    except Exception as exc:  # noqa: BLE001 — the job is already ended: say what is not known
+        log.warning("BEEVERFORGE_STOP_LEFT_A_MERGE_UNREAD %s %s (%s)", found.name, pr,
+                    str(exc)[:160])
+        return (said + " Whether it is set to merge by itself could not be read: check that on "
+                       "the forge.")
 
 
 def _now():
@@ -3803,7 +3856,7 @@ def _journal_the_stop(project, issue: str, *, by: Actor, why: str) -> None:
 #: defect the merge gate paid for (#68), reproduced inside the refusal that exists to prevent a
 #: worse mistake. The keys are still checked against `HUMAN_GATES` below, so a gate added later
 #: is refused rather than terminated; it simply gets its own name until somebody writes its
-#: sentence.
+#: sentence. A merge wait whose extra passes are spent names no `adjust`, which would refuse.
 _HOW_TO_ANSWER = {
     "awaiting_action": ("a person's decision", "resume` or `skip"),
     "awaiting_merge": ("a person's merge", "merge`, `adjust` or `discard"),
@@ -3828,9 +3881,35 @@ async def _what_it_is_waiting_on(handle) -> tuple[str, str] | None:
         except Exception as exc:  # noqa: BLE001 — a job that cannot answer is not a job at a gate
             log.info("stop: %s did not answer %s (%s)", handle.id, query, str(exc)[:120])
             continue
-        if answered:
-            return _HOW_TO_ANSWER.get(query, (f"whatever `{query}` reports", "the panel"))
+        if not answered or await _asks_nobody(handle, query, answered):
+            continue
+        what, how = _HOW_TO_ANSWER.get(query, (f"whatever `{query}` reports", "the panel"))
+        if query == "awaiting_merge" and isinstance(answered, dict) \
+                and answered.get("adjusts_left") == 0:
+            how = "merge` or `discard"
+        return what, how
     return None
+
+
+async def _asks_nobody(handle, query: str, answered) -> bool:
+    """Whether what `query` answered is something no person can answer: a merge wait that can hear
+    none (`view.gate_cannot_hear`), and the wait for a place in the lane of a pass on such a gate,
+    which reads as a park."""
+    from beeverforge.runtime.temporal import view as tv
+    from beeverforge.runtime.temporal.vocabulary import ITS_TURN
+
+    if not isinstance(answered, dict):
+        return False
+    if query == "awaiting_merge":
+        return bool(tv.gate_cannot_hear(answered))
+    if query != "awaiting_action" or answered.get("kind") != ITS_TURN:
+        return False
+    try:
+        wait = await handle.query("awaiting_merge")
+    except Exception as exc:  # noqa: BLE001 — read as a park, which `stop` refuses
+        log.info("stop: %s did not answer awaiting_merge (%s)", handle.id, str(exc)[:120])
+        return False
+    return bool(wait) and bool(tv.gate_cannot_hear(wait))
 
 
 # ── ask — the tech-lead answers a question, from any front end ──────────────────────────────────
@@ -10738,10 +10817,14 @@ async def _card_move(*, project: str, issue: str, column: str, by: Actor) -> Out
         if job.cannot_tell:
             return refused(CONFLICT, job.cannot_tell)
         if job.running:
-            how = f"`{job.answer_it}`" if job.answer_it else "`resume` or `skip`"
+            if not job.answer_it:  # it waits on nobody: `stop` is what ends it
+                return refused(CONFLICT, f"{issue} is in {stage.column!r} and its job is still "
+                                         f"running, waiting on nobody — end it with `stop`; "
+                                         f"queueing the card would not reach that job.")
             return refused(CONFLICT, f"{issue} is in {stage.column!r} and its job is still "
                                      f"waiting on {job.waiting_on or 'a person'} — answer it with "
-                                     f"{how}; queueing the card would not reach that job.")
+                                     f"`{job.answer_it}`; queueing the card would not reach that "
+                                     f"job.")
         # NO JOB IS NOT NO REASON (ADR-0055, T1): a question waiting on its answer holds the card
         # too — moved either way, the question is asked of nobody — and so does a state that could
         # not be read. A MERGED CHANGE'S CARD IS NOT HELD HERE: a person may move it back to the
@@ -17882,7 +17965,9 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "issue"),
             optional=("reason",),
             choose_when="for a job nothing else can reach — wedged, holding the floor with no "
-                        "gate and no park to answer. It does NOT resume: the ticket goes back to "
+                        "gate and no park to answer, or at a merge wait that can hear no answer "
+                        "(a pass is working on its pull request, which is left open). It does "
+                        "NOT resume: the ticket goes back to "
                         "the board, losing whatever that run had in flight, and a fresh job starts "
                         "from the beginning once the card changes or a person says on it what the "
                         "next run should do (a product admin may start it as it is with "
