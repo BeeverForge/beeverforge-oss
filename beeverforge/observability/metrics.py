@@ -133,6 +133,9 @@ class MetricRecord(BaseModel):
     cache_creation_1h_tokens: int | None = None
     served_model: str | None = None
     paid_by: str | None = None
+    #: what was sent again because the cache no longer had it, in tokens by why
+    #: (`AgentRunResult.read_again`)
+    read_again: dict[str, int] | None = None
     #: the characters of the prompt this run was handed — what a turn's prompt weighs, measured
     prompt_chars: int | None = None
     # What the pass DID, not only what it cost (`observability.trajectory`). Cost and turns say how

@@ -611,6 +611,8 @@ _SESSION_ENV = ("PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR"
 
 #: The command line's switch for the one-hour prompt cache of a conversation.
 _LONG_CACHE = "ENABLE_PROMPT_CACHING_1H"
+#: How long the provider keeps a cached prompt, without that switch and with it.
+_CACHE_LIFE_S, _LONG_CACHE_LIFE_S = 300.0, 3600.0
 
 #: How this CLI says it cannot go on with a session: it is not under this home, it is there under
 #: another directory, or what it holds no longer fits the model.
@@ -1186,6 +1188,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                 return prompt_too_large_result(exc, model=model, harness="claude_code")
         attempts = 0
         token_laps = 0
+        goes_on = "paused"   # why a session this pass continues may be read again (`read_again`)
         saw_rate, first_retry = False, None  # lap-wide: any rate-limited token → resumable
         cut: AgentRunResult | None = None  # the run that ended with no result event, if one did
         while True:
@@ -1193,6 +1196,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             res = self._invoke_once(sandbox, workspace, prompt, phase, tools=tools,
                                     model=model, context=context, resume_session=resume_session,
                                     prompt_path=prompt_path,
+                                    **({"goes_on": goes_on} if resume_session else {}),
                                     **({"system": system, "system_path": system_path}
                                        if system else {}))
             res.paid_by = self._paid_by(sandbox)
@@ -1201,7 +1205,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                 # the token the box is handed next. Not an attempt of the credential pool — those
                 # are for a credential that failed, and this one did exactly what it should.
                 token_laps += 1
-                resume_session = res.resume_handle or resume_session
+                resume_session, goes_on = res.resume_handle or resume_session, "credential"
                 logs.announce(
                     log,
                     f"BEEVERFORGE_FOUNDRY_TOKEN: the {phase} pass ended where its Entra ID token "
@@ -1213,7 +1217,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                     and not _stopped(sandbox)):
                 # THE HARNESS ENDED WITHOUT SAYING SO (#1125): killed, for memory or with its box,
                 # and no verdict on the work. Its session goes on from where it was, once.
-                cut, resume_session = res, res.resume_handle
+                cut, resume_session, goes_on = res, res.resume_handle, "changed"
                 logs.announce(
                     log,
                     f"BEEVERFORGE_NO_RESULT_EVENT: the {phase} pass ended with no result event — "
@@ -1322,6 +1326,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         prompt_path: str | None = None,
         system: str = "",
         system_path: str | None = None,
+        goes_on: str = "",
     ) -> AgentRunResult:
         listened = live_mod.current()
         streamed = listened is not None and listened.text is not None
@@ -1339,21 +1344,25 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         if streamed:
             out = live_mod.without_partials(out)
         self._write_transcript(context, phase, out)
+        again = read_again(out, goes_on=goes_on)
         if timed_out(rc, out) and foundry.ended_at_the_token(out):
-            return _the_tokens_wall(phase, model, rc, out, tools)
+            return _the_tokens_wall(phase, model, rc, out, tools).model_copy(
+                update={"read_again": again})
         if timed_out(rc, out):
             # `tools` is what this invocation actually granted, and it is the ONLY structural way
             # to see a harness spending its pass on a tool it will never be allowed to use — the
             # read-only planner probing `Edit` is denied silently, and four hours of that looks
             # identical to four hours of work from outside. The other three harnesses have no
             # per-tool allow-list to pass, so their readings say they cannot answer that question.
-            return wall_result(phase, model, "claude_code", out, granted=tools)
+            return wall_result(phase, model, "claude_code", out, granted=tools).model_copy(
+                update={"read_again": again})
         res = _parse_stream(rc, out, allowed_tools=tools)
         # stamp the cost-telemetry dimensions this layer knows: the model tier the CLI was told
         # to use, and the harness identity. Tokens/cost/turns are filled from the stream by
         # _parse_stream. (observability.metrics reads these off the RunResult.)
         res.model = model or "default"
         res.harness = "claude_code"
+        res.read_again = again
         if phase == "size" and _TURN_CAP in res.summary:
             # ANOTHER CAP THAN THE BUILDER'S, so another setting raises it
             res.summary = (f"it reached the {res.num_turns or ''}-turn limit of one check of a "
@@ -1388,8 +1397,14 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         laps = len(self._pool) or 1
         for lap in range(laps):
             self._apply_token()
-            res = self._converse_once(turn, sandbox, workspace)
+            using = str(self._pool[self._ti].get("id", "?")) if self._pool else ""
+            res = self._converse_once(turn, sandbox, workspace, _why_read_again(
+                turn, other_credential=lap > 0 or bool(
+                    turn.last_credential and using and turn.last_credential != using)))
             res.paid_by = self._paid_by(sandbox)
+            if using:
+                res.credential = {"index": self._ti + 1, "total": len(self._pool), "id": using,
+                                  "rotated": lap > 0}
             if res.pause_reason not in ("rate_limit", "auth") or lap == laps - 1:
                 break
             prev, self._ti = self._pool[self._ti]["id"], (self._ti + 1) % laps
@@ -1399,7 +1414,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         return res
 
     def _converse_once(self, turn: SessionTurn, sandbox: SandboxAdapter,
-                       workspace: Workspace) -> AgentRunResult:
+                       workspace: Workspace, goes_on: str = "") -> AgentRunResult:
         from beeverforge.adapters.sandbox.base import run_and_stream
         from beeverforge.adapters.sandbox.stopping import adopted, own_group
 
@@ -1445,11 +1460,13 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         finally:
             said.unlink(missing_ok=True)   # the person's words: not left behind the run (#16)
         out = live_mod.without_partials(out)
+        again = read_again(out, goes_on=goes_on if known else "")
         if timed_out(rc, out):
             return wall_result("session", self.planner_model, "claude_code", out,
-                               granted=_READONLY_TOOLS)
+                               granted=_READONLY_TOOLS).model_copy(update={"read_again": again})
         res = _parse_stream(rc, out, allowed_tools=_READONLY_TOOLS)
         res.model, res.harness = self.planner_model or "default", "claude_code"
+        res.read_again = again
         if not res.ok and _SESSION_GONE.search(f"{res.summary}\n{out[-4000:]}"):
             raise SessionLost(" ".join((res.summary or "the session is gone").split())[:300])
         return res
@@ -1738,6 +1755,9 @@ def _after_the_cut(cut: AgentRunResult, res: AgentRunResult) -> AgentRunResult:
     for one in ("served_model", "paid_by"):
         if getattr(res, one) != getattr(cut, one):
             setattr(res, one, None)  # the pass had two: neither is the whole pass's
+    res.read_again = (None if cut.read_again is None or res.read_again is None else {
+        why: cut.read_again.get(why, 0) + res.read_again.get(why, 0)
+        for why in {**cut.read_again, **res.read_again}})
     if res.missed_results:
         res.missed_results += cut.missed_results
         res.summary += " (its session had been continued once, after ending the same way)"
@@ -1761,6 +1781,7 @@ def _parse_stream(
     actions: list[str] = []
     session_id = ""  # C2: the Claude session to `--resume` if this invocation pauses
     answered: set[str] = set()  # the models that wrote the run's messages
+    helped: set[str] = set()    # and its subagents' messages
     for line in out.splitlines():
         line = line.strip()
         if not line:
@@ -1778,6 +1799,7 @@ def _parse_stream(
             results.append(evt)
         elif evt.get("type") == "assistant":
             answered |= _who_wrote(evt)
+            helped |= _who_wrote(evt, helpers=True)
             content = evt.get("message", {}).get("content", [])
             if isinstance(content, list):
                 for b in content:
@@ -1818,7 +1840,8 @@ def _parse_stream(
             input_tokens=spent.get("input_tokens"), output_tokens=spent.get("output_tokens"),
             cache_read_tokens=spent.get("cache_read_input_tokens"),
             cache_creation_tokens=spent.get("cache_creation_input_tokens"),
-            cache_creation_1h_tokens=spent.get(_FOR_AN_HOUR), served_model=_the_one(answered),
+            cache_creation_1h_tokens=spent.get(_FOR_AN_HOUR),
+            served_model=_the_one(answered | helped),   # the sum above has both in it
         )
     # Pause detection ONLY on error envelopes. The result text of a SUCCESSFUL run is the
     # agent's own summary/plan — a ticket about rate limiting legitimately says "429" or
@@ -1883,12 +1906,13 @@ def written_for_an_hour(usage: object) -> int | None:
     return by_lifetime.get(_FOR_AN_HOUR) if isinstance(by_lifetime, dict) else None
 
 
-def _who_wrote(evt: dict) -> set[str]:
-    """The model one event's message came from, by the id it answers with. Not a subagent's: the
-    run's usage counts its own messages. Nor the CLI's own sentence, which no model wrote."""
+def _who_wrote(evt: dict, *, helpers: bool = False) -> set[str]:
+    """The model one event's message came from, by the id it answers with. Not a subagent's unless
+    `helpers`: a run's own usage counts its own messages, and only a sum of every message has
+    theirs. Nor the CLI's own sentence, which no model wrote."""
     message = evt.get("message")
     model = message.get("model") if isinstance(message, dict) else None
-    if evt.get("type") != "assistant" or evt.get("parent_tool_use_id") \
+    if evt.get("type") != "assistant" or (evt.get("parent_tool_use_id") and not helpers) \
             or not isinstance(model, str) or model == "<synthetic>":
         return set()
     return {model}
@@ -1967,6 +1991,64 @@ def _usage_so_far(out: str) -> dict[str, int]:
     if by_lifetime and None not in by_lifetime:
         total[_FOR_AN_HOUR] = sum(n for n in by_lifetime if n is not None)
     return total
+
+
+def _why_read_again(turn: SessionTurn, *, other_credential: bool) -> str:
+    """Why the session `turn` goes on with may have to be read again from its beginning, as far as
+    the platform knows: another credential than last time (a cache is its account's), or more time
+    than the provider keeps it. Neither, and what is sent first is not what it was."""
+    if other_credential:
+        return "credential"
+    life = _CACHE_LIFE_S if _off(os.environ.get(_LONG_CACHE)) else _LONG_CACHE_LIFE_S
+    return "expired" if turn.idle_s is not None and turn.idle_s >= life else "changed"
+
+
+def _off(switch: str | None) -> bool:
+    return (switch or "").strip().lower() in ("0", "false", "no", "off")
+
+
+def read_again(out: str, *, goes_on: str = "") -> dict[str, int] | None:
+    """The tokens a run sent that its provider had kept once and did not any more, by why, `{}`
+    when there were none; None when the stream did not say what the cache served.
+
+    READ FROM THE REQUESTS THEMSELVES, one a message. A request that goes on with a conversation
+    finds nearly all of it in the cache, so one served LESS THAN HALF of what it sends was read from
+    its beginning again. The first request is one only where the run continues a session, and
+    `goes_on` is why (`expired`, `credential`, `changed`, `paused`); what it sends includes the new
+    message. Any later one means that something between the two outlasted the cache: `tool_call`. A
+    conversation the harness shortened sends far less than before, and is not one. What a sub-agent
+    asked is a conversation of its own, and is left out."""
+    asked: dict[str, tuple[int, int]] = {}
+    for n, line in enumerate((out or "").splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "assistant" \
+                or event.get("parent_tool_use_id"):
+            continue
+        message = event.get("message")
+        usage = message.get("usage") if isinstance(message, dict) else None
+        counts = [usage.get(k) for k in ("input_tokens", "cache_read_input_tokens",
+                                         "cache_creation_input_tokens")] \
+            if isinstance(usage, dict) else []
+        if not counts or any(not isinstance(c, int) or isinstance(c, bool) for c in counts):
+            return None
+        if sum(counts):       # the CLI's own words, with no request behind them, count nothing
+            asked[str(message.get("id") or f"#{n}")] = (sum(counts), counts[1])
+    if not asked:
+        return None
+    again: dict[str, int] = {}
+    before = 0
+    for whole, served in asked.values():
+        why = "tool_call" if before else goes_on
+        if why and served * 2 < whole and whole * 2 > before:
+            again[why] = again.get(why, 0) + whole - served
+        before = whole
+    return again
 
 
 def _summed(results: list[dict], read: Callable[[dict], Any]) -> int | None:

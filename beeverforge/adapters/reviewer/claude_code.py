@@ -29,6 +29,7 @@ from beeverforge.adapters.agent.claude_code import (
     _detect_pause,
     _ground_of,
     _pause_from,
+    read_again,
     served_model,
     who_pays,
     written_for_an_hour,
@@ -227,6 +228,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             "cache_creation_tokens": spent.get("cache_creation_input_tokens"),
             "cache_creation_1h_tokens": written_for_an_hour(spent),
             "served_model": served_model(out), "paid_by": who_pays(sandbox),
+            "read_again": read_again(out),
             "model": self.model, "harness": self.name,
         }
 
