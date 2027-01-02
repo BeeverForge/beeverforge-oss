@@ -1460,6 +1460,20 @@ NARRATION: dict[str, dict[str, str]] = {
     "merge.held.policy-unread": {
         "en": "the project's merge policy could not be read",
         "pt-BR": "a política de merge do projeto não pôde ser lida"},
+    "merge.by-hand.as-read": {
+        "en": "The commit that went in, {went}, is the one the review read, and the checks ran on "
+              "it too.",
+        "pt-BR": "O commit que entrou, {went}, é o que a revisão leu, e as verificações também "
+                 "rodaram nele."},
+    "merge.by-hand.not-as-read": {
+        "en": "The commit that went in is {went}, and it is not the one the review read: the "
+              "review read {read}, and the checks ran on {ran}. Nobody read what went in.",
+        "pt-BR": "O commit que entrou é {went}, e não é o que a revisão leu: a revisão leu "
+                 "{read}, e as verificações rodaram em {ran}. Ninguém leu o que entrou."},
+    "merge.by-hand.unread": {
+        "en": "The commit that went in is {went}; no review read it (the checks ran on {ran}).",
+        "pt-BR": "O commit que entrou é {went}; nenhuma revisão o leu (as verificações rodaram "
+                 "em {ran})."},
     "merge.another-commit": {
         "en": "#{issue}: {pr} was merged at {went}, and the commit that was to be merged is "
               "{named}. What went in was not what was read: read that difference now.",

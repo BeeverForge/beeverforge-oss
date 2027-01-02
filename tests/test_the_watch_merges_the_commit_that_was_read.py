@@ -646,14 +646,15 @@ async def test_a_merge_of_the_commit_named_or_one_nobody_can_read_alarms_nobody(
 
 
 async def test_a_merge_a_person_makes_on_the_forge_is_not_compared(env):
-    """Nothing was asked for by the job, so there is no commit it answers for."""
+    """Nothing was asked for by the job, so there is no commit it answers for: the commit that went
+    in is read back once, to be named on the card, and no alarm is raised for a difference."""
     head._AUTO[0] = False
     async with _worker(env):
         h = await gate._start(env.client)
         await head._at_the_gate(h)
         gate._MERGED.append(after.PR)
         await head._merged(h)
-    assert _LOOKED == []
+    assert len(_LOOKED) <= 1 and _notices() == []
 
 
 # ── replay ──────────────────────────────────────────────────────────────────────────────────────

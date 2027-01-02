@@ -1559,6 +1559,10 @@ class MergedInput(BaseModel):
     #: Who merged it when a person did, by hand, while the job waited ("" when the job's own merge
     #: or an account nobody can place): the row's `by`, never "the workflow" for such a merge.
     merged_by: str = ""
+    #: The merge was made by hand on the forge, outside the job, and `note` says so with the commits
+    #: that went in: the `merged` row of the card carries both.
+    merged_by_hand: bool = False
+    note: str = ""
 
 
 class FileDocumentsInput(BaseModel):

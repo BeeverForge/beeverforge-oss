@@ -11679,6 +11679,8 @@ class JobRunner:
             card.lead, *(["", card.closing] if card.closing else []),
             "", "## Objective", _as_text(card.text(ticket.objective)), "", "## Validations",
         ]
+        if result.validated_head:
+            lines.append(f"Checks ran on commit `{result.validated_head[:10]}`.")
         for v in result.validations:
             # An advisory FAILURE must not wear the same ❌ as a blocking one — the two ask
             # opposite things of the reader (fix this now / look at this when you can) — and it
