@@ -199,8 +199,9 @@ def test_a_decision_repairs_from_the_findings_and_cuts_them_like_a_log():
     d = decide(checks.read(f, PR))
     assert d.action == REPAIR and d.checks == [NAME]
     assert d.evidence.startswith(FINDINGS_HEADING)
-    assert "left out]" in d.evidence and len(d.evidence) < len(long), (
-        "the findings were not cut by `bounded_evidence`")
+    assert "characters of the review were left out" in d.evidence and len(d.evidence) < len(long), (
+        "the findings were not cut by `kept_review`")
+    assert "0. a finding" in d.evidence, "a review is kept from its first finding"
     assert d.failing[0].name == NAME
 
 

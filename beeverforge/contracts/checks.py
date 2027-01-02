@@ -326,6 +326,60 @@ def bounded_evidence(log: str, *, limit: int = MOST_EVIDENCE_CHARS) -> str:
     return text[:limit]
 
 
+#: The characters of room given up so a review ends at the end of a line.
+_MOST_LEFT_FOR_A_WHOLE_LINE = 1_000
+_NOT_READ = re.compile(r"^\W*not read\b", re.IGNORECASE)
+
+
+def _without_the_extras(text: str, *, footer: bool, not_read: bool) -> str:
+    """`text` without its footer (from the last `---` line) and/or its "Not read" block (its line
+    and what follows, up to the next heading). What neither names is kept as it is."""
+    lines = text.split("\n")
+    if footer:
+        rules = [i for i, line in enumerate(lines) if line.strip() == "---"]
+        if rules:
+            lines = lines[:rules[-1]]
+    if not_read:
+        out: list[str] = []
+        skipping = False
+        for line in lines:
+            if _NOT_READ.match(line):
+                skipping = True
+                continue
+            if skipping and line.startswith("#"):
+                skipping = False
+            if not skipping:
+                out.append(line)
+        lines = out
+    return "\n".join(lines).rstrip("\n") + ("\n" if text.endswith("\n") else "")
+
+
+def kept_review(text: str, *, limit: int, pr: str = "") -> str:
+    """A REVIEW'S FINDINGS WITHIN `limit`, by their own rule and not a build log's: `text` itself
+    when it fits; else kept from the top at a line boundary, the footer dropped first, then the
+    "Not read" block, and only then findings from the end, with a last line saying how many
+    characters were left out and where the whole review is (`pr`). Never the tail, never the
+    middle: the findings are read from the first one, and the repair pass and every harness use
+    this one bound, so nothing cuts the text again."""
+    if len(text) <= limit:
+        return text
+    where = f", the pull request {pr}" if pr else " of the pull request"
+
+    def said(body: str) -> str:
+        return (f"{body.rstrip()}\n\n[{len(text) - len(body.rstrip()):,} characters of the review "
+                f"were left out from the end; the whole of it is in its comment{where}]")
+
+    for footer, not_read in ((True, False), (True, True)):
+        body = _without_the_extras(text, footer=footer, not_read=not_read)
+        if len(said(body)) <= limit:
+            return said(body)
+    body = _without_the_extras(text, footer=True, not_read=True)
+    room = max(0, limit - len(said("")) - 12)   # 12: the digits of a count
+    cut = body.rfind("\n", 0, room + 1)
+    kept = body[:cut] if cut > 0 and room - cut <= _MOST_LEFT_FOR_A_WHOLE_LINE else body[:room]
+    return said(kept)[:limit]
+
+
 def for_the_history(decision: CiDecision) -> CiDecision:
     """THE DECISION AS THE WORKFLOW'S HISTORY KEEPS IT: `failing` is already an excerpt per check,
     and `evidence` - which the table fills with the WHOLE log of every fixable check, for a repair
@@ -636,7 +690,7 @@ def _findings_of(forge: object, pr: str, name: str) -> tuple[str, str]:
     except Exception as exc:  # any failed read is the same answer: no findings
         log.warning("could not read the findings of '%s' on %s (%s)", name, pr, str(exc)[:160])
         return "", f"the forge could not be read for its findings ({str(exc)[:120]})"
-    text = bounded_evidence(str(text or ""), limit=MOST_FINDINGS_CHARS)
+    text = kept_review(str(text or ""), limit=MOST_FINDINGS_CHARS, pr=pr)
     if not text.strip():
         return "", str(why or "")
     return f"{FINDINGS_HEADING} '{name}':\n\n{text}", ""
