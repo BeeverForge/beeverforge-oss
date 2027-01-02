@@ -1364,7 +1364,7 @@ def change_card(desk: Desk, number: str, title: str = "", objective: str = "",
     asks = []
     if waits_for is not None:
         asks.append(_its_waits(desk, module, card, waits_for, why))
-    text = _its_text(desk, module, card, _keeps_its_split(card.title or "", title), objective,
+    text = _its_text(desk, module, card, title, objective,
                      context, criteria, out_of_scope, repository)
     asks += [text] if text else []
     if requirement:
@@ -1432,7 +1432,10 @@ def _its_text(desk: Desk, module, card, title: str, objective: str, context: str
             or repository):
         return None
     _each_with_its_proof(criteria)
+    # Measure the same words the audit sees. Appending the old split mark first
+    # could supply the closing bracket missing from the person's own title.
     a_title_within_the_limit(title)
+    title = _keeps_its_split(card.title or "", title)
     # A FIELD IS TEXT UNDER ITS OWN HEADING, never a heading of its own: one that carried a
     # `## Acceptance criteria` of its own would put its words where the builder reads what is
     # promised
@@ -1484,10 +1487,14 @@ def _its_requirement(desk: Desk, module, card, number: int) -> dict:
 def title_as_written(title: object) -> str:
     """A title without the platform's own mark of a split (`[auto-split of #N]`): what its writer
     wrote, which is what the limit measures. The mark is not theirs to shorten."""
-    from beeverforge.contracts.refs import SPLIT_CHILD_MARK
+    from beeverforge.contracts.refs import REF_AS_WRITTEN, SPLIT_CHILD_MARK
 
-    written, _mark, tail = str(title or "").partition(SPLIT_CHILD_MARK)
-    return " ".join(x for x in (written.strip(), tail.partition("]")[2].strip()) if x)
+    text = str(title or "").strip()
+    written, _mark, tail = text.partition(SPLIT_CHILD_MARK)
+    parent, closed, rest = tail.partition("]")
+    if not closed or not re.fullmatch(REF_AS_WRITTEN, parent):
+        return text
+    return " ".join(x for x in (written.strip(), rest.strip()) if x)
 
 
 def a_title_within_the_limit(title: object) -> None:

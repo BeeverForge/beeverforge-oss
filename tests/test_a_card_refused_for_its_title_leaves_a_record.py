@@ -81,6 +81,28 @@ def _title(session, ref: str) -> str:
     return next(t.title for t in session.board() if str(t.number) == ref)
 
 
+@pytest.mark.parametrize("original", ["The first title", "The first part [auto-split of #7]"])
+@pytest.mark.parametrize("suffix", [
+    " [auto-split of #", " [auto-split of #7", " [auto-split of #]",
+    " [auto-split of # [auto-split of #7]", " [auto-split of #7 and more words [draft]"])
+def test_an_incomplete_split_mark_is_part_of_the_written_title(session, original, suffix):
+    ref = _a_card(session, original)
+    session.wrote(f"change the title of card #{ref}")
+    given = "t" * TITLE_LIMIT + suffix
+    text, refused = session.call(session.desk(turn="t2"), "change_card", number=ref, title=given)
+    assert refused and f"The title has {len(given)} characters" in text
+    assert _title(session, ref) == original
+    (kept,) = _refusals()
+    assert list(kept.params["title_lengths"]) == [len(given)]
+
+
+@pytest.mark.parametrize("parent", ["CONT-412", "REQ-12", "acme/web#3"])
+def test_a_complete_split_marker_keeps_the_trackers_own_reference(parent):
+    from beeverforge.roles.product_tools import title_as_written
+
+    assert title_as_written(f"first [auto-split of #{parent}] part") == "first part"
+
+
 @pytest.mark.parametrize("given, length", [
     ("t" * TITLE_LIMIT, TITLE_LIMIT),
     ("t" * TITLE_LIMIT + " [auto-split of #7]", TITLE_LIMIT),
