@@ -115,6 +115,16 @@ def test_a_behaviour_about_a_pull_request_is_still_a_criterion():
     "Write the failing tests first, then the change", "The tests are written before the code",
     "The refactor is in a separate commit", "One commit per step",
     "The pull request describes the changes it makes",
+    # CONTRIBUTING's own rule, as cards repeat it
+    "The pull request lists the platform actions or reads the change relies on and how each "
+    "failure is handled.",
+    "The PR lists the actions, reads and failures, and how each one is handled",
+    # a Portuguese card
+    "Testes que falham primeiro, no seu próprio commit", "Primeiro os testes, depois a correção",
+    "Os testes são escritos antes do código", "Um commit por passo",
+    "O PR lista as ações de que depende",
+    "O pull request lista as ações ou leituras da plataforma de que a mudança depende e como cada "
+    "falha é tratada",
     "**Failing tests first**, in a separate commit; the fix in its own commit"])
 def test_a_line_that_is_all_build_step_is_one(line):
     assert is_a_build_step(line)
@@ -123,6 +133,10 @@ def test_a_line_that_is_all_build_step_is_one(line):
 @pytest.mark.parametrize("line", [
     "The nightly release writes the version and the notes in a single commit",
     "The builder's brief asks for the failing tests first",
+    "The pull request lists the actions or reads it relies on, and the panel shows each failure",
+    "O pull request aberto para um cartão parado diz o motivo",
+    "Testes primeiro; um pedido desconhecido responde 404", "A correção",
+    "O produto lista as ações e como cada falha é tratada",
     "Failing tests first; a refund of an unknown order answers 404",
     "Tests first, and the old endpoint still answers",
     "A card whose title says TDD is filed like any other",
@@ -263,6 +277,31 @@ def test_the_sizer_is_told_the_build_steps_of_the_card_it_sizes(tmp_path):
                                       _card_with_build_steps(), knowledge_map=""))
     assert told.index("## Acceptance criteria") < told.index("## How to build it")
     assert f"- {BUILD_1}" in told and f"- {BUILD_2}" in told
+
+
+def test_a_correction_writes_replaces_and_removes_the_build_steps():
+    from beeverforge.product.module import card_with_parts, parts_told
+
+    was = f"## Objective\nRefunds.\n\n## Acceptance criteria\n- {REAL}\n"
+
+    def steps(body: str) -> tuple[list[str], list[str]]:
+        card = parse_ticket_body(id="#8", title="t", body=body, repo="r")
+        return card.how_to_build, [c.text for c in card.acceptance_criteria]
+
+    given = card_with_parts(None, was, {"how_to_build": [BUILD_1]})
+    assert steps(given) == ([BUILD_1], [REAL])
+    assert "Changed on it: how it is built" in parts_told(was, given)
+    other = card_with_parts(None, given, {"how_to_build": [BUILD_2]})
+    assert steps(other) == ([BUILD_2], [REAL])
+    assert "how it is built" in parts_told(other, card_with_parts(
+        None, other, {"objective": "All refunds."})).partition("Left as it was")[2]
+    none = card_with_parts(None, other, {"how_to_build": []})
+    assert steps(none) == ([], [REAL]) and "build" not in none
+    assert card_with_parts(None, was, {"how_to_build": []}) == was
+    # a Portuguese card keeps the name its section was written with
+    pt = card_with_parts(None, f"{was}\n## Como construir o cartão\n- velho\n",
+                         {"how_to_build": [BUILD_1]})
+    assert "## Como construir o cartão" in pt and "velho" not in pt and steps(pt)[0] == [BUILD_1]
 
 
 # ── 5. a verdict written before this change reads as it did ──────────────────────────────────────

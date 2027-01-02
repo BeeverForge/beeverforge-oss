@@ -8448,7 +8448,9 @@ _ALSO_CALLED: dict[str, tuple[str, ...]] = {
     "acceptance criteria": ("Critérios de aceite", "Criterios de aceite"),
     "out of scope": ("Fora de escopo",),
     "open questions": ("Em aberto",),
-    "how to build it": ("How to build", "Build steps", "How it is built", "Como construir"),
+    "how to build it": ("How to build", "Build steps", "How it is built", "Como construir",
+                        "Como construir isso", "Como construir o cartão",
+                        "Como construir o cartao"),
     # THE SECTION A CORRECTION REWRITES, IN EVERY LANGUAGE A CARD IS WRITTEN IN (#429): the card
     # templates ship per language, and a card written in Portuguese before or after is one card
     "what was asked": ("O que foi pedido",),
@@ -8603,7 +8605,8 @@ def _without_its_bar(text: str) -> tuple[str, list[str]]:
 
 
 #: The sections `parts` rewrites whole, by the part's name (criteria go through `_with_the_bar`).
-_PART_SECTIONS = {"objective": "Objective", "out_of_scope": "Out of scope"}
+_PART_SECTIONS = {"objective": "Objective", "how_to_build": "How to build it",
+                  "out_of_scope": "Out of scope"}
 
 #: What the writer of a card found by reading, inside its objective (`product_tools._file`).
 WHAT_EXISTS = "### What exists today, and where"
@@ -8720,7 +8723,7 @@ def _the_parts(module, parts: dict | None, home) -> dict:
                                                   for c in value], home)
             given[name] = [{"must": m, "proof": str(c["proof"]).strip()}
                            for m, c in zip(musts, value, strict=True)]
-        elif name == "out_of_scope" and value is not None:
+        elif name in ("out_of_scope", "how_to_build") and value is not None:
             given[name] = _in_repository_terms(module, [" ".join(str(o).split()) for o in value
                                                         if str(o).strip()], home)
         elif name in ("objective", "context") and str(value or "").strip():
@@ -8743,7 +8746,7 @@ def _with_the_parts(body: str, parts: dict, kind: str = "", title: str = "") -> 
             continue
         heading = _as_the_builder_reads(body, ours, kind)
         old = _section_of(body, heading)
-        if not old and name == "out_of_scope" and not parts[name]:
+        if not old and name != "objective" and not parts[name]:
             continue            # nothing is out of scope, and the card already says nothing of it
         named, _, said = old.partition("\n")
         said = said if old or name != "objective" else title
@@ -8757,6 +8760,10 @@ def _with_the_parts(body: str, parts: dict, kind: str = "", title: str = "") -> 
             kept = f"\n\n{WHAT_EXISTS}\n\n{exists}" if exists else ""
         else:
             new = "\n".join(f"- {o}" for o in parts[name]) or "- nothing said"
+        if name == "how_to_build" and not parts[name]:
+            # NO STEP IS NO SECTION: the builder follows what it finds there, "nothing said" too
+            were[name], body = said.strip(), _without_section(body, heading)
+            continue
         if _as_said(said) != _as_said(new):
             were[name] = said.strip()
         elif "context" not in were or name != "objective":
@@ -8825,6 +8832,7 @@ def parts_read(body: str, title: str = "") -> dict[str, str]:
     return {"the objective": said, "the criteria": "\n".join(c.text for c in bar),
             REPOSITORY: repository_named(body),
             HOW_PROVEN: "\n".join(str(p) for p in front_matter_of(body).get("proves_with") or ()),
+            "how it is built": part(body, "How to build it"),
             "what is out of scope": part(body, "Out of scope"),
             "what the builder is told exists today, and where (`context`)": exists}
 

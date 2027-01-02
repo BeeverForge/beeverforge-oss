@@ -963,15 +963,48 @@ _BUILD_PART = re.compile(
     rf"|(?:(?:{_TESTS}|{_WORK})\s+(?:(?:are|is|go|goes)\s+)?)?{_COMMIT}"
     rf"|(?:one|a\s+single)\s+commit\s+per\s+\w+|own\s+commits?|{_WORK}"
     r")(?:\s+(?:first|after|afterwards|last))?", re.IGNORECASE)
+#: The same steps as a Portuguese card writes them: the parser reads its headings too.
+_TESTS_PT = r"(?:(?:os|seus)\s+)?testes(?:\s+(?:que\s+falham|falhando|novos|unit[aá]rios))*"
+_WORK_PT = (r"(?:(?:a|o|as|sua|seu)\s+)?"
+            r"(?:corre[cç][aã]o|c[oó]digo|mudan[cç]as?|altera[cç][aã]o|implementa[cç][aã]o)")
+_COMMIT_PT = r"(?:em|no|num)\s+(?:(?:um|o|seu|mesmo|pr[oó]prio|[uú]nico)\s+)*commits?"
+_BUILD_PART_PT = re.compile(
+    r"(?:(?:e|com|escrev(?:a|er)|depois|ent[aã]o)\s+)*(?:"
+    rf"{_TESTS_PT}\s+(?:v[eê]m\s+)?(?:primeiro|antes)|primeiro\s+{_TESTS_PT}"
+    rf"|{_TESTS_PT}\s+(?:(?:s[aã]o\s+)?escritos\s+)?antes\s+d(?:a|o|e|as)\s+{_WORK_PT}"
+    rf"|(?:(?:{_TESTS_PT}|{_WORK_PT})\s+(?:(?:vai|v[aã]o|fica|ficam)\s+)?)?"
+    rf"{_COMMIT_PT}(?:\s+(?:pr[oó]prio|separado|[uú]nico)s?)?"
+    rf"|um\s+commit\s+por\s+\w+|{_WORK_PT}"
+    r")(?:\s+(?:primeiro|depois))?", re.IGNORECASE)
 _BUILD_PARTS = re.compile(r"[,;:.()]+|\s+[\u2013\u2014-]\s+|\s+then\s+", re.IGNORECASE)
+
+
+def _nouns(noun: str, also: str) -> str:
+    """One `noun`, or several in a list: "the actions or reads", "actions, reads and failures"."""
+    return rf"{noun}(?:(?:\s*,\s*|\s+)(?:{also}\s+)?{noun})*"
+
+
 #: What the pull request of this change says, the one line read whole: "the PR lists the actions it
-#: relies on". What the platform does with a pull request ("the pull request opened for a held card
-#: carries the reason") is behaviour.
+#: relies on", and the project's own rule, "… the platform actions or reads the change relies on and
+#: how each failure is handled". What the platform does with a pull request ("the pull request
+#: opened for a held card carries the reason") is behaviour.
 _THE_PR_SAYS = re.compile(
     r"(?:the\s+|this\s+)?(?:pr|pull\s+request)(?:'s)?\s+(?:body\s+|description\s+)?"
-    r"(?:lists|describes|names|states|explains|mentions)\s+(?:the|its|each|every|all)\s+"
-    r"(?:(?:platform|core)\s+)?(?:actions?|reads?|changes?|failures?|tests?)"
-    r"(?:\s+(?:it|they|the\s+change)\s+(?:relies|rely|depends?|makes?|adds?)(?:\s+on)?)?",
+    r"(?:lists|describes|names|states|explains|mentions|says)\s+(?:(?:the|its|each|every|all)\s+)+"
+    + _nouns(r"(?:(?:the|its)\s+)?(?:(?:platform|core)\s+)?"
+             r"(?:actions?|reads?|changes?|failures?|tests?)", "(?:and|or)")
+    + r"(?:\s+(?:that\s+)?(?:it|they|the\s+change)\s+(?:relies|rely|depends?|makes?|adds?)"
+      r"(?:\s+on)?)?"
+      r"(?:\s*,?\s+and\s+how\s+(?:(?:each|every|the|their|its)\s+)?(?:one|failures?)"
+      r"(?:\s+of\s+(?:them|each))?\s+(?:is|are)\s+handled)?",
+    re.IGNORECASE)
+_THE_PR_SAYS_PT = re.compile(
+    r"(?:o\s+|este\s+)?(?:pr|pull\s+request)\s+"
+    r"(?:lista|descreve|nomeia|diz|explica|menciona)\s+(?:(?:as?|os?|suas?|seus?|cada|tod[ao]s)\s+)+"
+    + _nouns(r"(?:(?:as|os|suas|seus)\s+)?(?:a[cç](?:[aã]o|[oõ]es)|leituras?|mudan[cç]as?|falhas?|"
+             r"testes?)(?:\s+da\s+plataforma)?", "(?:e|ou)")
+    + r"(?:\s+(?:de|em)\s+que\s+(?:(?:ele|ela|a\s+mudan[cç]a)\s+)?depende)?"
+      r"(?:\s*,?\s+e\s+como\s+(?:cada\s+)?(?:uma|falha)\s+[eé]\s+tratada)?",
     re.IGNORECASE)
 
 
@@ -980,13 +1013,16 @@ def is_a_build_step(text: str | None) -> bool:
     of what must be true of it: every part of the line is a build step (`_BUILD_PART`), or it is
     what the change's own pull request says (`_THE_PR_SAYS`)."""
     line = " ".join(str(text or "").split()).strip(" .*_`")
-    if _THE_PR_SAYS.fullmatch(line):
+    if _THE_PR_SAYS.fullmatch(line) or _THE_PR_SAYS_PT.fullmatch(line):
         return True
     parts = [part.strip(" *_`") for part in _BUILD_PARTS.split(line)]
     parts = [part for part in parts if part]
     # "the fix" alone is no step: one part at least says an order or a commit
-    return (bool(parts) and all(_BUILD_PART.fullmatch(part) for part in parts)
-            and bool(re.search(r"\b(?:first|before|commits?|tdd|red)\b", line, re.IGNORECASE)))
+    return bool(parts) and (
+        (all(_BUILD_PART.fullmatch(part) for part in parts)
+         and bool(re.search(r"\b(?:first|before|commits?|tdd|red)\b", line, re.IGNORECASE)))
+        or (all(_BUILD_PART_PT.fullmatch(part) for part in parts)
+            and bool(re.search(r"\b(?:primeiro|antes|commits?)\b", line, re.IGNORECASE))))
 
 
 #: A changes/ file, as a release note names it: `changes/42.fix.md`, `changes/ABC-12.fix.md`.

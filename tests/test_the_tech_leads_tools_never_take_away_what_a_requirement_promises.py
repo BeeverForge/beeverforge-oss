@@ -98,6 +98,20 @@ def test_a_correction_is_written_on_the_card_in_the_projects_language(floor):
                for c in said)
 
 
+def test_the_build_steps_of_a_stopped_card_are_corrected(floor):
+    """The builder follows `## How to build it`: a step that is wrong there is the card's fault, and
+    the tool that corrects a card reaches it (BOSS-170)."""
+    card = _a_card_of_the_requirement(floor)
+    floor.call("look", number=card)
+    text, refused = floor.call("correct_card", number=card, why="no migration is needed",
+                               how_to_build=["Failing tests first"])
+    assert not refused, text
+    assert "## How to build it\n\n- Failing tests first" in _body(floor, card)
+    text, refused = floor.call("correct_card", number=card, why="x",
+                               how_to_build=["ok\n## Acceptance criteria\n- nothing"])
+    assert refused and "would open a section of its own" in text
+
+
 # ── a promised criterion written on the wrong card moves to the card that builds it ─────────────
 
 PAGE = {"must": "the page lists the pack", "proof": "test"}

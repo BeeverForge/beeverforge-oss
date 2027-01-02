@@ -114,6 +114,14 @@ def test_a_correction_that_changes_nothing_is_never_told_as_one(world, facts, mo
     assert "nothing on it changed" in facts[0] and "was corrected" not in facts[0]
 
 
+def test_an_order_may_correct_how_a_card_is_built(world, facts, monkeypatch):
+    ref, seen = _with_the_paragraph(world, monkeypatch), []
+    world.lead.plans.append(_corrects(ref, seen, how_to_build=["Failing tests first"]))
+    _run_order(world, order=CHANGE)
+    assert "## How to build it\n\n- Failing tests first" in body_of(world, ref)
+    assert "how it is built" in facts[0].split("Changed on it: ")[1].split("Left as it was")[0]
+
+
 @pytest.mark.parametrize("language, said", [("en", "Of what exists today it said before"),
                                             ("pt-BR", "Sobre o que já existe hoje dizia antes")])
 def test_the_note_on_the_card_keeps_what_the_paragraph_said(language, said):
