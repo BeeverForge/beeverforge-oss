@@ -8191,8 +8191,7 @@ class ProductModule:
         # card refined AFTER the headings were canonicalised kept the retired text's open
         # questions under a Source line ordering the executor to meet the new requirement.
         body = _rewritten(card.body, canonical,
-                          ("Acceptance criteria", "How to build it", "Out of scope",
-                           "Open questions", "Source"))
+                          ALIGNED_SECTIONS)
         if earlier:
             objective = str(answer.get("objective") or "").strip()
             body = new_text.lifted(proofs_follow_their_criteria(card.body or "", _with_section(
@@ -9130,6 +9129,13 @@ _TITLE_PREFIX_RE = re.compile(r"^\s*(REQ-\d+)(?=\s*[:—–-])")
 #: WHAT MAKES A QUESTION ONE ABOUT THE TITLE (#996), in each language a question may come in: the
 #: old number alone is not enough, since the card's body cites it too.
 _TITLE_WORDS = re.compile(r"(?i)\b(?:titles?|titled|t[ií]tulos?)\b")
+
+
+#: The sections `align_card` re-derives from the new requirement, each taken from the canonical
+#: render or removed when that has none. "How to build it" is one: a build step the model put
+#: among the criteria is filed there, and the retired text's own must not stay for the builder.
+ALIGNED_SECTIONS = ("Acceptance criteria", "Out of scope", "Open questions", "Source",
+                    "How to build it")
 
 
 def _rewritten(body: str, canonical: str, headings: tuple[str, ...]) -> str:

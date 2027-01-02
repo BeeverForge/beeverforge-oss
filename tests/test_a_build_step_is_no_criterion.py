@@ -278,3 +278,31 @@ def test_a_verdict_written_before_reads_with_the_same_tally():
     assert (tally["total"], tally["verified"], tally["read"], tally["unverified"],
             tally["by_hand"], tally["failed"]) == (5, 1, 1, 1, 1, 1)
     assert tally["unverified_at"] == [3]
+
+
+# ── repair: what the review found ────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("given", ["Failing tests first", ["Failing tests first"]])
+def test_a_split_childs_how_to_build_given_as_a_string_is_one_line(given):
+    card = _split_child_card(how_to_build=given)
+    assert card.how_to_build == ["Failing tests first"]
+
+
+def test_a_split_childs_how_to_build_given_as_a_number_does_not_raise():
+    assert _split_child_card(how_to_build=7).how_to_build == ["7"]
+
+
+def test_aligning_a_card_replaces_its_build_steps_with_the_new_ones():
+    from beeverforge.product.authoring import IssueDraft, issue_body
+    from beeverforge.product.module import ALIGNED_SECTIONS, _rewritten
+
+    old = ("## Acceptance criteria\n- Old behaviour is shown\n\n"
+           "## How to build it\n- Old build step\n")
+    new = issue_body(IssueDraft(acceptance_criteria=["New behaviour is shown", BUILD_1]),
+                     requirement_path="r.md", docs_repo="o/r")
+    body = _rewritten(old, new, ALIGNED_SECTIONS)
+    assert "Old build step" not in body and BUILD_1 in body
+    gone = _rewritten(old, issue_body(IssueDraft(acceptance_criteria=["New behaviour"]),
+                                  requirement_path="r.md", docs_repo="o/r"),
+                      ALIGNED_SECTIONS)
+    assert "Old build step" not in gone
