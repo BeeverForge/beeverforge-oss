@@ -247,7 +247,10 @@ class Decided:
 
 # ── a named proof, read ─────────────────────────────────────────────────────────────────────────
 
-_SAID_GATE = re.compile(r"^gate\s*:\s*`?(?P<what>[A-Za-z0-9_.\-]+)`?", re.IGNORECASE)
+#: A COLON INSIDE THE NAME IS THE NAME'S (`gate:test:web`), and one before a path, a file or a test
+#: of one is not: `gate:test:tests/test_x.py` names the gate `test`.
+_SAID_GATE = re.compile(r"^gate\s*:\s*`?(?P<what>[A-Za-z0-9_.\-]+"
+                        r"(?::[A-Za-z0-9_\-]+(?![\w/:\-]|\.\w))*)`?", re.IGNORECASE)
 _TEST_PATH = (r"(?:[\w.\-]+/)*(?:tests?|specs?|__tests__|e2e)/[^\s;()`]+"
               r"|[^\s;()`/]*(?:/[^\s;()`/]+)*/?(?:test_[\w.\-]+|[\w.\-]+_test|[\w.\-]+\.(?:test|spec)"
               r"|[\w.\-]+Tests?)\.\w+")
@@ -864,13 +867,20 @@ def runs_tests(gates) -> bool:
     return bool(test_gates(gates))
 
 
+def name_and_command(gate) -> tuple[str, str]:
+    """A gate written `name: command`, or by its bare name. `: ` ends the name and a colon alone
+    does not: a project may call a gate `test:web`."""
+    name, _, command = str(gate).partition(": ")
+    return name.strip(), command
+
+
 def test_gates(gates) -> list[str]:
     """The names of the gates of `gates` that run tests, by their name or their runner."""
     out: list[str] = []
     for gate in gates or ():
-        name, _, command = str(gate).partition(":")
-        if _TEST_GATE.match(name.strip()) or _TEST_RUNNER.search(command):
-            out.append(name.strip())
+        name, command = name_and_command(gate)
+        if _TEST_GATE.match(name) or _TEST_RUNNER.search(command):
+            out.append(name)
     return out
 
 
@@ -888,8 +898,7 @@ def gates_named(name: str, gates) -> list[str]:
     its end looks for the result: a word of a gate's command (`check` of `ruff check`) is no name,
     and a card that started on one waited for a person with every gate green."""
     token = " ".join(str(name or "").split()).lower()
-    # `: ` ENDS A NAME, and a colon alone does not: a project may call a gate `test:web`
-    declared = [(str(g).partition(": ")[0].strip(), str(g)) for g in gates or ()]
+    declared = [(name_and_command(g)[0], str(g)) for g in gates or ()]
     found = [called for called, _ in declared if token and called.lower() == token]
     if not found and token in _A_BROWSER_GATE:
         found = [called for called, whole in declared if RUNS_A_BROWSER.search(whole)]
@@ -929,8 +938,7 @@ def gates_that_run(path: str, gates) -> list[str]:
     tests = set(test_gates(gates))
     out: list[str] = []
     for gate in gates or ():
-        name, _, command = str(gate).partition(":")
-        name = name.strip()
+        name, command = name_and_command(gate)
         runs = {ext for word, files in _RUNS_FILES
                 if re.search(rf"\b(?:{word})\b", command, re.IGNORECASE) for ext in files}
         if any(not _NOT_TESTS.match(m["script"]) and (m["run"] or m["script"].lower() != "ci")

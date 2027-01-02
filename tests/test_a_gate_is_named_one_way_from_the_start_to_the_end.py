@@ -9,7 +9,8 @@ import itertools
 import pytest
 
 from beeverforge.adapters.tracker.parse import parse_ticket_body
-from beeverforge.contracts.criteria import gates_named
+from beeverforge.contracts import criteria
+from beeverforge.contracts.criteria import gates_named, parse
 from beeverforge.contracts.manifest import Manifest
 from beeverforge.contracts.review import AcceptanceCheck, ReviewResult
 from beeverforge.contracts.run import RunResult, ValidationResult
@@ -117,14 +118,26 @@ def test_what_a_finished_job_hands_on_still_says_which_gates_the_project_has():
     assert plan_of(result).not_proven == plan_of(again).not_proven == ((0, GATE_NOT_RUN),)
 
 
-def test_a_gate_with_a_colon_in_its_name_is_found_by_the_whole_of_it():
-    gates = {"test:web": "npx vitest", "lint:web": "npx eslint ."}
-    assert gates_named("test:web", [f"{n}: {c}" for n, c in gates.items()]) == ["test:web"]
-    for half in ("test", "lint"):
-        assert not _starts(half, gates)
-        assert _ends(half, _ran(gates), gates).not_proven == ((0, GATE_NOT_RUN),)
-    by_a_test = verify(["test"], criteria=["It opens"], validations=_ran(gates), tests_changed=True)
-    assert by_a_test.proven, "the gate that runs the tests passed, whatever it is called"
+COLONS = {"test:web": "npx vitest", "lint:web": "npx eslint ."}
+
+
+@pytest.mark.parametrize(("name", "there"), [
+    ("test:web", True), ("LINT:web", True), ("test", False), ("lint", False), ("web", False),
+    ("test:api", False)])
+def test_a_gate_with_a_colon_in_its_name_is_named_by_the_whole_of_it(name, there):
+    for gates in (COLONS, {**COLONS, "web:test": "npm test"}):
+        plan = _ends(name, _ran(gates), gates)
+        assert _starts(name, gates) is bool(plan.proven) is there
+        assert contract.executable(f"gate:{name}", _card(""), contract.Reach(
+            gates=tuple(f"{n}: {c}" for n, c in gates.items()))) is there
+    assert criteria.test_gates([f"{n}: {c}" for n, c in COLONS.items()]) == ["test:web"]
+
+
+@pytest.mark.parametrize("said", [
+    "gate:test", "gate: `test`", "gate:test:tests/test_x.py", "gate:test:test_x.py",
+    "gate:test::test_x", "gate:test: it passes", "gate:test."])
+def test_what_follows_a_gates_name_is_not_read_into_it(said):
+    assert parse(said).what.rstrip(".") == "test"
 
 
 @pytest.mark.parametrize("stack", sorted(available_stacks()))

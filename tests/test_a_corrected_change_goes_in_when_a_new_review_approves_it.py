@@ -785,7 +785,9 @@ async def test_a_pass_that_died_is_handed_what_the_first_decision_named(env):
     doc = DeliveredDocument(path="docs/rates.md", text="how rates are rounded")
     named = [NamedTest(criterion=1, test="tests/test_rates.py::test_rounds", found=True,
                        collected=True)]
-    after._FIRST.update(documents=[doc], delivers="both", named_tests=named)
+    plan = {"proofs": ["gate:e2e"], "criteria": ["a rate is rounded"],
+            "gates": ["test: true", "e2e: npx playwright test"]}
+    after._FIRST.update(documents=[doc], delivers="both", named_tests=named, **plan)
     after._REPAIRS_SAY[:] = [{"dies": True}]
     async with _worker(env):
         h = await gate._start(env.client)
@@ -797,10 +799,12 @@ async def test_a_pass_that_died_is_handed_what_the_first_decision_named(env):
         gate._CI[0] = GREEN
         # THE SECOND WALK KNOWS NONE OF THIS ITSELF, as `_already_delivered` never does either
         after._FIRST.update(read_commit="", pushed_after_review=THE_PULL_REQUEST_WAS_ALREADY_OPEN,
-                            documents=[], delivers="", named_tests=None)
+                            documents=[], delivers="", named_tests=None, proofs=[], criteria=[],
+                            gates=None)
         head._AUTO[0] = False
         await h.signal(JobWorkflow.act_on_impediment, args=["resume"])
-        await head._merged(h)
+        done = await head._merged(h)
+    assert {f: getattr(done, f) for f in plan} == plan, "the plan, and the gates it is read over"
     [read] = head._READS
     assert read.decided_from["named_tests"] == [n.model_dump(mode="json") for n in named]
     assert read.decided_from["delivers"] == "both"

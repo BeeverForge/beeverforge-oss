@@ -728,7 +728,9 @@ def executable(check: str, card, reach: Reach, *, creates: Iterable[str] = (),
     if is_manual(text):
         return bool(getattr(card, "manual_verify_accepted_by", None))
     if low.startswith("gate:"):
-        return None if reach.gates is None else bool(criteria.gates_named(low[5:], reach.gates))
+        said = criteria.parse(text)
+        return None if reach.gates is None else bool(
+            said is not None and criteria.gates_named(said.what, reach.gates))
     # A PATH ALONE FIRST (`_PATH_ALONE`): read as "test, then a path" it loses its folder
     found = _PATH_ALONE.match(text) or _TEST_CHECK.match(text)
     if found:
@@ -747,7 +749,7 @@ def executable(check: str, card, reach: Reach, *, creates: Iterable[str] = (),
         return True         # a reading, declared: proven by the review reading it
     if reach.gates is None:
         return None
-    return any(low == g.split(":", 1)[0].strip().lower() for g in reach.gates)
+    return any(low == criteria.name_and_command(g)[0].lower() for g in reach.gates)
 
 
 _TEST_FOLDERS = frozenset({"tests", "test", "__tests__", "spec", "specs", "fixtures", "testdata"})
@@ -1135,7 +1137,7 @@ def unseen_test(test: str, gates: Sequence[str] | None, *, criterion: int,
     if not path or not criteria.test_gates(gates) or criteria.gates_that_prove(path, listed, gates):
         return None
     kind = NEED_TEST_NOT_LISTED if criteria.gates_that_run(path, gates) else NEED_TEST_NOT_RUN
-    names = ", ".join(g.split(":", 1)[0].strip() for g in gates or ())
+    names = ", ".join(criteria.name_and_command(g)[0] for g in gates or ())
     what = (("test", path), ("gates", names))
     item = Missing(needed="", looked=(f"the project's gates ({names})",), criterion=criterion,
                    who=TECH_LEAD if theirs else OPERATORS,
@@ -1195,7 +1197,7 @@ def _is_named_by_readiness(check: str) -> bool:
 
 
 def _looked_for_checks(reach: Reach) -> tuple[str, ...]:
-    gates = ", ".join(g.split(":", 1)[0].strip() for g in reach.gates or ()) or "none"
+    gates = ", ".join(criteria.name_and_command(g)[0] for g in reach.gates or ()) or "none"
     return (f"the project's gates ({gates})", f"the code repository at "
                                               f"{_short(reach.code_commit)}")
 

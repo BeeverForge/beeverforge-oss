@@ -39,8 +39,10 @@ from beeverforge.contracts import (
     ValidationResult,
 )
 from beeverforge.contracts.run import A_PASS_AT_THE_MERGE, NamedTest
+from beeverforge.orchestrator.merge_policy import plan_of
 from beeverforge.policy import presets, protected
 from beeverforge.review import left as what_is_left
+from beeverforge.review.plan import GATE_NOT_RUN
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import ReReviewSaidInput, ReviewPassInput
 from beeverforge.techlead.voice import NARRATION
@@ -269,25 +271,8 @@ def test_every_input_of_the_decision_is_this_readings_own(bed):
     assert carried == {}
 
 
-@pytest.mark.parametrize(("change", "more", "merges"), [
-    ({"rates.py": "R = 3\n"}, {}, True),
-    ({"rates.py": "R = 3\n"}, {"test_inventory": INVENTORY}, True),
-    ({"rates.py": "R = 3\n"}, {"review_mode": "blocking"}, True),
-    ({"rates.py": "R = 3  # noqa\n"}, {}, False),
-    ({".beeverforge/notes.md": "x\n"}, {}, False),
-    ({"pyproject.toml": "[tool.ruff.lint]\nignore = [\"E501\"]\n"}, {}, False),
-    ({"rates.py": "R = 3\n"}, {"components": {
-        "money": {"path": "rates.py", "risk": "high", "stack": "x"}}}, False),
-    ({"other.py": "X = 1\n"}, {"components": {
-        "app": {"path": "rates.py", "risk": "low", "stack": "x"},
-        "t": {"path": "tests/", "risk": "low", "stack": "x"}}}, False),
-    ({"rates.py": "R = 3\n"}, {"merge_policy": "human"}, False),
-], ids=["plain", "counted", "blocking", "a suppression", "a protected path", "a rule loosened",
-        "high risk", "a part nobody described", "a person merges"])
-def test_the_first_walk_and_this_reading_answer_the_same_of_the_same_change(
-        bed, monkeypatch, change, more, merges):
-    """The first walk decides with `should_auto_merge`; here the same change is put in front of both,
-    written whole by the first or in part by a correction."""
+def _walked(bed, change: dict, card: Ticket | None = None, **manifest) -> RunResult:
+    """The first walk of a whole change: the builder writes it, the gates run, a review reads it."""
     from beeverforge.contracts import AgentRunResult
 
     whole = {"rates.py": "R = 2\n", "tests/test_rates.py": TEST, **change}
@@ -307,7 +292,6 @@ def test_the_first_walk_and_this_reading_answer_the_same_of_the_same_change(
             return AgentRunResult(ok=True, summary="kept", cost_usd=0.0)
 
     _git("checkout", "-q", "main", cwd=bed.repo)
-    card = bed.tracker.ticket if hasattr(bed.tracker, "ticket") else None
     tracker = FakeTracker((card or Ticket(
         id="#9", title="Round the rate", objective="round it", repo="o/app",
         acceptance_criteria=[AcceptanceCriterion(text=CRITERION)])).model_copy(
@@ -317,14 +301,64 @@ def test_the_first_walk_and_this_reading_answer_the_same_of_the_same_change(
     forge.merge_gates = lambda base: [{"name": "build", "blocking": True, "kind": "code"}]
     walking = _runner(bed.repo, tracker, Manifest(**{
         "merge_policy": "auto", "validate": {"test": "true"},
-        **more}), bed.tmp / "walk", agent=Agent(), reviewer=Reviewer(), forge=forge)
+        **manifest}), bed.tmp / "walk", agent=Agent(), reviewer=Reviewer(), forge=forge)
     walking.a_watch_follows = True
     walked = walking.run("#10")
     _git("checkout", "-q", BRANCH, cwd=bed.repo)
+    return walked
+
+
+@pytest.mark.parametrize(("change", "more", "merges"), [
+    ({"rates.py": "R = 3\n"}, {}, True),
+    ({"rates.py": "R = 3\n"}, {"test_inventory": INVENTORY}, True),
+    ({"rates.py": "R = 3\n"}, {"review_mode": "blocking"}, True),
+    ({"rates.py": "R = 3  # noqa\n"}, {}, False),
+    ({".beeverforge/notes.md": "x\n"}, {}, False),
+    ({"pyproject.toml": "[tool.ruff.lint]\nignore = [\"E501\"]\n"}, {}, False),
+    ({"rates.py": "R = 3\n"}, {"components": {
+        "money": {"path": "rates.py", "risk": "high", "stack": "x"}}}, False),
+    ({"other.py": "X = 1\n"}, {"components": {
+        "app": {"path": "rates.py", "risk": "low", "stack": "x"},
+        "t": {"path": "tests/", "risk": "low", "stack": "x"}}}, False),
+    ({"rates.py": "R = 3\n"}, {"merge_policy": "human"}, False),
+], ids=["plain", "counted", "blocking", "a suppression", "a protected path", "a rule loosened",
+        "high risk", "a part nobody described", "a person merges"])
+def test_the_first_walk_and_this_reading_answer_the_same_of_the_same_change(
+        bed, change, more, merges):
+    """The first walk decides with `should_auto_merge`; here the same change is put in front of both,
+    written whole by the first or in part by a correction."""
+    walked = _walked(bed, change, **more)
     bed.write(change)
     got = bed.read(**more)
     assert walked.state is JobState.PR_OPEN, walked.note
     assert (walked.auto_merge, got.auto_merge) == (merges, merges), (walked.note, _left(got))
+
+
+@pytest.mark.parametrize("touched", [False, True])
+def test_a_gate_the_card_names_is_looked_for_among_the_projects_own_in_both(bed, touched):
+    """The project's `e2e` belongs to a component. A change that leaves it alone does not run it,
+    and the visual check that did run is not what the card named."""
+    parts = {"web": {"path": "web/**", "risk": "low", "stack": "x",
+                     "validate": {"e2e": "true # npx playwright test"}},
+             "app": {"path": "*.py", "risk": "low", "stack": "x"},
+             "t": {"path": "tests/**", "risk": "low", "stack": "x"}}
+    more = {"components": parts,
+            "validate": {"test": "true", "visual": "true # npx chromatic"}}
+    card = Ticket(id="#9", title="Round the rate", objective="round it", repo="o/app",
+                  acceptance_criteria=[AcceptanceCriterion(text=CRITERION,
+                                                           verified_by="gate:e2e")])
+    change = {"rates.py": "R = 3\n", **({"web/a.js": "1\n"} if touched else {})}
+    walked = _walked(bed, change, card, **more)
+    bed.write(change)
+    got = bed.read(card=card, **more)
+    for result in (walked, got):
+        assert result.state is JobState.PR_OPEN, result.note
+        assert "visual" in [v.name for v in result.validations]
+        assert ("e2e" in [v.name for v in result.validations]) is touched
+        plan = plan_of(result)
+        assert (plan.proven, plan.not_proven) == (
+            (((0, "gate:e2e"),), ()) if touched else ((), ((0, GATE_NOT_RUN),)))
+        assert [c.executed_by for c in result.review.acceptance] == ["e2e" if touched else None]
 
 
 # ── what a correction did itself ────────────────────────────────────────────────────────────────

@@ -91,6 +91,7 @@ from beeverforge.contracts.criteria import (  # noqa: F401
     gates_named,
     kind_of,
     limits_the_files,
+    name_and_command,
     proof_for_the_card,
     proof_is_reading,
     runs_tests,
@@ -289,7 +290,7 @@ _UI = re.compile(
 
 
 def _names(gates: Sequence[str]) -> str:
-    return ", ".join(g.split(":", 1)[0].strip() for g in gates) or "none"
+    return ", ".join(name_and_command(g)[0] for g in gates) or "none"
 
 
 def _clip(text: str, limit: int = 70) -> str:
@@ -369,7 +370,7 @@ def _unprovable(card, gates: Sequence[str] | None, *, watch: bool | None = None,
 def _a_gate_named(said: str, gates: Sequence[str]) -> bool:
     """Whether `said` is the bare name of one of the project's `gates` (`name: command`)."""
     name = " ".join(str(said or "").split()).lower()
-    return bool(name) and any(name == g.split(":", 1)[0].strip().lower() for g in gates)
+    return bool(name) and any(name == name_and_command(g)[0].lower() for g in gates)
 
 
 def manual_criteria(criteria: Sequence[str], proves_with: Sequence[str] = ()) -> list[str]:
