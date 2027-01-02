@@ -157,7 +157,7 @@ class Model:
     def _log(self, what, *brief) -> None:
         # …less `asked`, a field added since, while it holds nothing (the module's rule)
         said = _scrubbed("\n".join(
-            b.model_dump_json(exclude=None if getattr(b, "asked", None) else {"asked"})
+            b.model_dump_json(exclude=_empty_since(b))
             if hasattr(b, "model_dump_json") else repr(b) for b in brief), self.tmp)
         self.calls.append([what, _digest(said)])
 
@@ -182,6 +182,17 @@ class Model:
                             acceptance=[AcceptanceCheck(criterion="the feature exists",
                                                         status="passed",
                                                         evidence="gate:test — the suite ran it")])
+
+
+#: fields added to a review input since the calls were recorded: left out while they hold nothing
+_ADDED_SINCE = ("asked", "decision", "said_since", "another_pass")
+
+
+def _empty_since(brief) -> set | None:
+    if type(brief).__name__ != "ReviewInput":   # the builder's brief always had these fields
+        return {"asked"} if hasattr(brief, "asked") and not getattr(brief, "asked") else None
+    left = {f for f in _ADDED_SINCE if not getattr(brief, f)}
+    return left or None
 
 
 def _digest(text: str) -> str:
