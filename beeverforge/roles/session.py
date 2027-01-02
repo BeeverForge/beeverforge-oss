@@ -448,7 +448,7 @@ def _said_before(ex, arrival_ts: str, room: int | None = None) -> str:
         # conversation of the product), and what does not fit is counted below
         window = transcript.recent_window(
             ex.project, thread=ex.thread, channel=ex.channel, excluding=arrival_ts,
-            budget=PAST, keep_last_reply=False, whole=room is not None)
+            budget=PAST, keep_last_reply=False, whole=room is not None, unread_raises=True)
     except Exception as exc:  # noqa: BLE001 — a past that cannot be read costs the past
         log.warning("BEEVERFORGE_ROLE_RECORD_UNREAD project=%s: %s",
                     getattr(ex.project, "name", "?"), str(exc)[:200])

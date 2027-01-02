@@ -95,6 +95,28 @@ def test_with_no_budget_the_old_ceiling_stands_and_still_says_what_it_left_out(
     assert said.count("w" * 1_000) < 30 and "earlier turn(s)" in said
 
 
+@pytest.mark.parametrize("budget", ["160000", "off"])
+def test_a_conversation_that_cannot_be_read_is_said_to_the_session_that_opens(
+        project, monkeypatch, caplog, budget):
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, budget)
+    _a_conversation(project, turns=4, each=10)
+    ex, at = _ex(project)
+
+    def breaks(*_args, **_kwargs):
+        raise OSError("the store is locked")
+
+    monkeypatch.setattr(transcript, "_rows_of_conversation", breaks)
+    monkeypatch.setattr(transcript, "rows", breaks)
+
+    said = session._said_before(ex, at, None if budget == "off" else 100_000)
+
+    assert said == "(the record could not be read just now: if it matters, ask them)"
+    assert "BEEVERFORGE_ROLE_RECORD_UNREAD" in caplog.text
+    # every other reader still gets an empty window, and its reply goes out
+    assert transcript.recent_window(project, thread=THREAD, whole=True).turns == []
+    assert transcript.recent_window(project, thread=THREAD).turns == []
+
+
 def test_what_was_said_meanwhile_is_handed_whole_up_to_the_budget(project, monkeypatch):
     monkeypatch.delenv(ENV_VAR_PROMPT_BUDGET, raising=False)
     for n in range(40):
