@@ -208,11 +208,25 @@ def carried_sections(body: str) -> tuple[str, list[tuple[str, str]]]:
     BY MEANING, NOT BY SPELLING: `## Critérios de aceite` and `## AC` are the criteria and are left
     out; `## Escopo` is a scope and is carried. Everything else a person wrote — `## Context`,
     `## Housekeeping`, the factory template's `## What was asked` — is carried whether or not the
-    parser has a name for it, because the parent is closed and the child is all anybody reads."""
+    parser has a name for it, because the parent is closed and the child is all anybody reads.
+
+    A BUILD STEP WRITTEN AMONG THE CRITERIA IS CARRIED TOO (BOSS-170), under `## How to build it`:
+    it is no criterion, so the sizer rewrites it for no child."""
+    from beeverforge.contracts.criteria import is_a_build_step
+
     _fm, md = _split_front_matter(body or "")
     preamble = _lines_before_the_first_heading(md)
     kept = [(written, text) for written, norm, text in _sections(md)
             if _CANONICAL.get(norm, norm) not in _REWRITTEN_BY_THE_SIZER]
+    lifted = "\n".join(f"- {line}" for line in _criteria_items(
+        _split_sections(md).get("acceptance criteria", "")) if is_a_build_step(line))
+    if lifted:
+        at = next((i for i, (written, _text) in enumerate(kept)
+                   if _CANONICAL.get(_normalise(written)) == "how to build it"), None)
+        if at is None:
+            kept.append(("How to build it", lifted))
+        else:
+            kept[at] = (kept[at][0], f"{kept[at][1].rstrip()}\n{lifted}".lstrip())
     return "\n".join(preamble).strip(), kept
 
 

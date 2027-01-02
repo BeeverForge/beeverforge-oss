@@ -218,6 +218,53 @@ def test_a_draft_that_wrote_a_build_step_as_a_criterion_is_filed_without_it_amon
     assert _headings_of(body) == ([REAL], [BUILD_1])
 
 
+@pytest.mark.parametrize("said, lines", [
+    (BUILD_1, [BUILD_1]), (f"- {BUILD_1}\n- then the change", [BUILD_1, "then the change"]),
+    ([BUILD_1, None, " "], [BUILD_1]), (7, ["7"]), (None, [])],
+    ids=["a string", "lines", "a list with gaps", "a number", "nothing"])
+def test_a_childs_build_steps_are_read_however_the_sizer_answers(said, lines):
+    """A model's answer is not a schema: a string is its lines, never one bullet per letter."""
+    assert _split_child_card(how_to_build=said).how_to_build == lines
+
+
+def test_a_childs_criteria_given_as_a_string_are_its_lines():
+    from beeverforge.runtime.temporal.activities import _child_sections
+
+    body = _child_sections({**_child(), "criteria": REAL}, "#1", 1, 1, carried=("", []),
+                           limit=60000, parent_url="", title="Refunds")
+    assert _headings_of(body) == ([REAL], [])
+
+
+@pytest.mark.parametrize("section, kept", [
+    ("", f"- {BUILD_1}\n- {BUILD_2}"),
+    ("\n## How to build it\n- Use the ledger.\n", f"- Use the ledger.\n- {BUILD_1}\n- {BUILD_2}")],
+    ids=["among its criteria", "in its own section too"])
+def test_a_split_card_hands_its_build_steps_to_its_children(section, kept):
+    """The parent is closed, and the sizer rewrites only criteria: what is no criterion is carried
+    with the parent's other sections."""
+    from beeverforge.adapters.tracker.parse import carried_sections
+    from beeverforge.runtime.temporal.activities import _child_sections
+
+    parent = (f"## Objective\nRefunds.\n\n## Acceptance criteria\n- {BUILD_1}\n- {REAL}\n"
+              f"- {BUILD_2}\n{section}\n## Scope\n- refunds\n")
+    carried = carried_sections(parent)
+    assert dict(carried[1])["How to build it"].strip() == kept
+    body = _child_sections(_child(), "#1", 1, 2, carried=carried, limit=60000, parent_url="",
+                           title="Refunds")
+    child = parse_ticket_body(id="#8", title="Refunds", body=body, repo="r")
+    assert BUILD_1 in (child.from_parent or "") and BUILD_2 in child.from_parent
+    assert [c.text for c in child.acceptance_criteria] == [REAL]
+
+
+def test_the_sizer_is_told_the_build_steps_of_the_card_it_sizes(tmp_path):
+    from beeverforge.adapters.agent.techlead import _ticket_text
+
+    told = _ticket_text(build_context(Manifest(validate={"test": "true"}), tmp_path,
+                                      _card_with_build_steps(), knowledge_map=""))
+    assert told.index("## Acceptance criteria") < told.index("## How to build it")
+    assert f"- {BUILD_1}" in told and f"- {BUILD_2}" in told
+
+
 # ── 5. a verdict written before this change reads as it did ──────────────────────────────────────
 
 def test_a_verdict_written_before_reads_with_the_same_tally():

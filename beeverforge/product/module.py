@@ -8174,9 +8174,14 @@ class ProductModule:
         # being true the moment the criteria are re-derived. The questions THIS pass could not
         # answer go in the comment (`voice.align_note`), where nothing orders an executor to meet
         # them.
-        canonical = issue_body(IssueDraft(acceptance_criteria=criteria,
-                                          out_of_scope=answer.get("out_of_scope") or [],
-                                          cites=requirement),
+        draft = IssueDraft(acceptance_criteria=criteria,
+                           out_of_scope=answer.get("out_of_scope") or [], cites=requirement)
+        criteria = draft.acceptance_criteria
+        if not criteria:            # nothing but build steps (`criteria.is_a_build_step`)
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
+                               detail=card_said("no_criteria_from", requirement=requirement,
+                                                language=lang))
+        canonical = issue_body(draft,
                                requirement_path=self._requirement_path(req),
                                docs_repo=ctx.link.docs_repo, docs_url=self._docs_url(),
                                commit=ctx.docs_commit)
@@ -8186,7 +8191,8 @@ class ProductModule:
         # card refined AFTER the headings were canonicalised kept the retired text's open
         # questions under a Source line ordering the executor to meet the new requirement.
         body = _rewritten(card.body, canonical,
-                          ("Acceptance criteria", "Out of scope", "Open questions", "Source"))
+                          ("Acceptance criteria", "How to build it", "Out of scope",
+                           "Open questions", "Source"))
         if earlier:
             objective = str(answer.get("objective") or "").strip()
             body = new_text.lifted(proofs_follow_their_criteria(card.body or "", _with_section(
@@ -8443,6 +8449,7 @@ _ALSO_CALLED: dict[str, tuple[str, ...]] = {
     "acceptance criteria": ("Critérios de aceite", "Criterios de aceite"),
     "out of scope": ("Fora de escopo",),
     "open questions": ("Em aberto",),
+    "how to build it": ("How to build", "Build steps", "How it is built", "Como construir"),
     # THE SECTION A CORRECTION REWRITES, IN EVERY LANGUAGE A CARD IS WRITTEN IN (#429): the card
     # templates ship per language, and a card written in Portuguese before or after is one card
     "what was asked": ("O que foi pedido",),

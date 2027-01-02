@@ -50,7 +50,7 @@ def _said(value: object) -> str:
     return " ".join(" ".join(parts).split())
 
 
-def _items(value: object) -> list[str]:
+def items(value: object) -> list[str]:
     """What the sizer wrote where a list of sentences was asked for. A list gives its entries; a
     string gives its lines, each without its bullet (never its characters); anything else is one
     entry, as text. Empty entries are left out."""
@@ -102,7 +102,7 @@ def carried(children: list[dict]) -> list[dict]:
     left: list[str] = []
     for i, child in enumerate(children):
         written = dict(child)
-        criteria = _items(child.get("criteria"))
+        criteria = items(child.get("criteria"))
         for key, label in REQUIRED:
             text = _said(child.get(key))
             if text:
@@ -115,7 +115,7 @@ def carried(children: list[dict]) -> list[dict]:
         criteria += [f"Left over from part {i}: {text}" for text in left]
         written["criteria"] = criteria
         out.append(written)
-        left = _items(child.get("leftovers"))
+        left = items(child.get("leftovers"))
     if left and out:  # the last child has no next one: what it leaves stays on its own card
         out[-1]["criteria"] = [*out[-1]["criteria"],
                                *[f"Left over from the parent card: {text}" for text in left]]
