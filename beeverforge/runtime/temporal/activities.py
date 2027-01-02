@@ -4297,7 +4297,9 @@ def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
 
     # A BUILD STEP THE SIZER WROTE AMONG THE CRITERIA IS HANDED TO THE BUILDER, not held as one
     written = [c for c in (child.get("criteria") or [])]
-    build = [str(x) for x in (child.get("how_to_build") or []) if str(x).strip()]
+    from beeverforge.orchestrator.child_criteria import _items
+
+    build = _items(child.get("how_to_build"))
     build += [str(c) for c in written if is_a_build_step(str(c))]
     crits = ("\n".join(f"- {c}" for c in written if not is_a_build_step(str(c)))
              or "- (define before running)")
