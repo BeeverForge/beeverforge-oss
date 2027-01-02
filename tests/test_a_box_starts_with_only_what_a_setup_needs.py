@@ -3,6 +3,8 @@ operator's registry asks for Docker's own defaults (`box.privileges: docker`).""
 
 from __future__ import annotations
 
+import os
+
 import pytest
 import test_onboarding_firstrun as rehearsal
 import test_the_builder_mends_a_workspace_it_cannot_prepare as mending
@@ -28,6 +30,13 @@ def _a_deployment(monkeypatch, tmp_path):
     monkeypatch.delenv("BEEVERFORGE_BOX_CA_FILE", raising=False)
     monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
     monkeypatch.setenv("BEEVERFORGE_PROOFS", str(tmp_path / "proofs"))
+    # The proof runs a command in the box it started. A `docker` that answers stands in for the
+    # client, which the box a job's own tests run in does not have.
+    client = tmp_path / "client" / "docker"
+    client.parent.mkdir()
+    client.write_text("#!/bin/sh\nexit 0\n")
+    client.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{client.parent}{os.pathsep}{os.environ['PATH']}")
 
 
 @pytest.fixture
