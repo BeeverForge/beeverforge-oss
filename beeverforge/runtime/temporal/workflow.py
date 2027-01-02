@@ -5009,13 +5009,14 @@ class JobWorkflow:
         """A PERSON'S Merge AT THE JOB'S OWN GATE, WHERE NOTHING HOLDS IT TO A COMMIT: where the
         project's policy leaves every merge to a person, the forge is asked for the branch as it
         stands, and a commit pushed after the review goes in with it. The record says so, as it
-        does of a merge made by hand. A commit that cannot be read back leaves today's wording."""
+        does of a merge made by hand. A commit that cannot be read back leaves today's
+        wording, and who asked is said all the same."""
         note = tl_voice.say(tl_voice.NARRATION, "merge.asked-at-the-gate", params.language,
                             pr=result.pr_url or self._job_pr or "", who=self._asked_as_it_stands)
         named = await self._with_the_commits_that_went_in(params, result, result.pr_url or "", note)
+        self._merged_by = result.merged_by = self._asked_as_it_stands   # known whatever was read
         if named != note:
             self._merged_note = result.note = named
-            self._merged_by = result.merged_by = self._asked_as_it_stands
 
     async def _with_the_commits_that_went_in(self, params: JobParams, result: RunResult,
                                              pr_url: str, note: str) -> str:

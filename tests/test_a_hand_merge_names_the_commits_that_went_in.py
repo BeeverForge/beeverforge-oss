@@ -316,13 +316,16 @@ async def test_a_persons_merge_at_the_gate_of_a_project_people_merge_names_the_c
     assert at[:10] in result.note and says[language] in result.note, result.note
 
 
-async def test_a_merge_at_the_gate_whose_commit_cannot_be_read_back_keeps_its_wording(env):
+@pytest.mark.parametrize("fails", [True, False], ids=["read-fails", "forge-says-nothing"])
+async def test_a_merge_at_the_gate_whose_commit_cannot_be_read_back_still_says_who_asked(
+        env, fails):
     hand.FORGE.update(by="the factory", mine=True, watch="")
-    WENT.update(at="", read=None, ran=RAN)
+    WENT.update(at="", read=None, ran=RAN, fails=fails)
 
     result = await _merge_at_the_gate(env)
 
     assert result.state == JobState.MERGED and "commit that went in" not in (result.note or "")
+    assert result.merged_by == "ana" and {t.merged_by for t in hand.TOLD} == {"ana"}
 
 
 async def test_the_jobs_own_merge_keeps_its_wording_and_asks_nothing(env):
