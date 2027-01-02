@@ -202,6 +202,27 @@ def test_a_review_past_the_bound_is_kept_from_the_top_and_says_what_was_left_out
     assert "characters were left out" in seen["situation"]
 
 
+def test_a_review_that_is_one_line_past_the_bound_is_cut_inside_it(monkeypatch):
+    """Its short heading lines alone would say nothing of what the review found."""
+    forge, _ = _forge(comments=[_review(text="Findings\n\nFIRST " + "y" * (2 * MOST_FINDINGS_CHARS))])
+    seen = _a_park(monkeypatch, forge)
+    acts._do_diagnose(_park())
+    _token, inside = _fence_of(seen["situation"])
+    assert "FIRST yyy" in inside and len(inside) == MOST_FINDINGS_CHARS
+    assert "characters were left out" in seen["situation"]
+
+
+@pytest.mark.parametrize("sha, given", [(None, True), (OLD, False)], ids=["read", "not read"])
+def test_the_brief_points_at_the_findings_where_they_are(monkeypatch, sha, given):
+    """Given above, they are used and nobody is sent to the comment; not read, it says where."""
+    forge, _ = _forge(comments=[_review(**({"sha": sha} if sha else {}), text=FINDINGS)])
+    seen = _a_park(monkeypatch, forge)
+    acts._do_diagnose(_park())
+    brief = seen["situation"].split("PUBLISH THEIR FINDINGS")[1]
+    assert ("given above, each in its own fenced section" in brief) is given
+    assert ("Say where the findings are." in brief) is not given
+
+
 def test_a_park_with_no_declared_check_is_told_no_findings_section(monkeypatch):
     forge, gh = _forge(comments=[_review(text=FINDINGS)])
     seen = _a_park(monkeypatch, forge)
