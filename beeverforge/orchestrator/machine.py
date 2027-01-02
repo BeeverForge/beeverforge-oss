@@ -3375,7 +3375,7 @@ class JobRunner:
         bare = ReviewInput(ticket=ticket, diff=diff, validations=list(validations),
                            rubric=pinned.rubric if pinned else None,
                            asked=getattr(self, "_asked_since", None) or [],
-                           **self._documents_for_review())
+                           **self._said_for_review(), **self._documents_for_review())
         project = str(getattr(self.project, "name", "") or "")
         with base_rules.as_the_base_has_them(
                 getattr(self, "_job_tree", None), self.manifest, None,
@@ -3386,6 +3386,16 @@ class JobRunner:
                                       records=getattr(self, "_lent_records", None),
                                       project=project)
         return {"constraints": constraints, "guidelines": guidelines}
+
+    def _said_for_review(self) -> dict:
+        """`ReviewInput`'s `decision`, `said_since` and `another_pass`: what people told this run
+        on the card, as the builder reads it on every pass (`_context_under`) — the decision, the
+        words of those who may instruct the run, and what the last merged change still got wrong.
+        The remarks of people not known to be allowed to instruct it are not handed over."""
+        return {"decision": str(getattr(self, "_decision", "") or ""),
+                "said_since": [c.text for c in _said_since(getattr(self, "_said_since", []))
+                               if c.instructs and c.text.strip()],
+                "another_pass": str(getattr(self, "_another_pass", "") or "")}
 
     def _documents_for_review(self) -> dict:
         """`ReviewInput`'s `documents` and `documents_at`: the product documents the card cites, as
@@ -3428,7 +3438,8 @@ class JobRunner:
         if pinned.refused:
             return _review_withheld(rubric.refused_review(pinned))
         review_input = review_input.model_copy(update={
-            "rubric": pinned.rubric, "asked": getattr(self, "_asked_since", None) or []})
+            "rubric": pinned.rubric, "asked": getattr(self, "_asked_since", None) or [],
+            **self._said_for_review()})
         # THE PRODUCT DOCUMENTS THE CARD CITES, ON EVERY REVIEW (2026-12-13): the run's, a
         # repair's, one read again and one of documents alone all come through here
         if not review_input.documents:

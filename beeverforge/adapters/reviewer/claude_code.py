@@ -50,6 +50,7 @@ from beeverforge.adapters.reviewer.base import (
     found_sections,
     guideline_sections,
     rubric_sections,
+    said_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace, run_the_pass
 from beeverforge.adapters.sandbox.timeouts import AGENT_TIMEOUT, TIMEOUT_EXIT
@@ -268,6 +269,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
         if t.from_parent:
             parts.append(f"\n## From the parent card\n{t.from_parent}")
         parts.extend(asked_sections(ri.asked))
+        parts.extend(said_sections(ri.decision, ri.said_since, ri.another_pass))
         parts.append(f"\n## Platform validation results\n{vals}")
         parts.extend(constraint_sections(ri.constraints))
         parts.extend(document_sections(ri.documents, ri.documents_at))
