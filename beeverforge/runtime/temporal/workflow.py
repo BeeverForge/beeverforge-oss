@@ -2573,6 +2573,9 @@ class JobWorkflow:
         self._verdict_of = ""
         #: the last commit the factory's own checks ran on ("": not known), whichever pass ran them
         self._checks_ran_on = ""
+        #: the commit the last review THAT JUDGED SOMETHING read ("": it cannot be named), or None
+        #: while none has: one that paused or did not complete leaves it as it was
+        self._last_judged: str | None = None
         self._left_since: list[str] = []
         self._outside = ""
         #: that push while the card is not told of it (its tracker was down), and the tries left
@@ -3870,6 +3873,8 @@ class JobWorkflow:
             return  # nothing was measured — say nothing rather than an empty verdict
         self._verdict = projected
         self._verdict_of, self._outside = _the_commit_it_read(result), ""
+        if result.review is not None and not not_a_verdict(result.review):
+            self._last_judged = self._verdict_of
         self._untold = ("", 0)
         left = result.validated_head or _the_head_a_pass_pushed(result)
         self._left_since = [left] if left else []
@@ -5014,12 +5019,10 @@ class JobWorkflow:
                                     params.issue, pr_url, describe(exc))
         if not went:
             return note
-        # THE READING THAT STANDS NAMES WHAT IT READ, never the run's result: a newer review is kept
-        # apart from it, and a run with its review off still names the commit to merge
-        # …and one that paused or did not complete read nothing anybody can go by
-        review = self._latest_review or result.review
-        reviewed = review is not None and not not_a_verdict(review)
-        read = self._verdict_of if reviewed else ""
+        # THE REVIEW THAT JUDGED LAST NAMES WHAT IT READ, never the run's result: a newer review is
+        # kept apart from it, and a run with its review off still names the commit to merge. One
+        # that paused or did not complete read nothing, and takes nothing from the one before it
+        reviewed, read = self._last_judged is not None, self._last_judged or ""
         ran = self._checks_ran_on
         if not read:
             key = "merge.by-hand.read-unknown" if reviewed else "merge.by-hand.unread"

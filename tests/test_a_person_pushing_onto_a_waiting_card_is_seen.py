@@ -694,6 +694,45 @@ async def test_a_hand_merge_after_a_pass_names_what_the_newest_review_read_and_t
             in done.note, done.note
 
 
+@pytest.mark.parametrize("stopped", [{"did_not_complete": True}, {"pause_reason": "a usage limit"}])
+@pytest.mark.parametrize("went", [READ_AT, "d" * 40])
+async def test_a_second_review_that_stopped_does_not_hide_the_one_that_read_the_commit(
+        env, stopped, went):
+    """A review read the first commit, a repair pushed another and the review of it stopped: the
+    note of a hand merge still names the commit that was read, and never one only looked at."""
+    mended = "d" * 40
+
+    @activity.defn(name="review_pr")
+    async def stops(inp: ReviewPassInput) -> RunResult:
+        head._READS.append(inp)
+        return RunResult(
+            ticket_id=inp.issue, state="pr_open", pr_url=inp.pr_url, code_changed=False,
+            read_commit=mended, review=type(head.READ)(
+                decision="rejected", score=0, summary="the review stopped", **stopped))
+
+    @activity.defn(name="the_commit_it_is_at")
+    async def went_in(inp: MergeCheckInput) -> str:
+        return went
+
+    gate._CI[0] = gate.RED
+    after._REPAIRS_SAY.append({"ci": GREEN, "validated_head": mended, "agent_passes": [
+        PassAccount(kind="CI repair", words="fixed", head=mended)]})
+    mocks = [*(m for m in MOCKS if m not in (after.mock_review, mock_at)), stops, went_in]
+    async with after._worker(env, mocks):
+        h = await after._start_with(env)
+        await after._the_clock_runs(env, lambda: head._READS)
+        await _rounds(env)
+        gate._MERGED.append(after.PR)
+        done = await head._merged(h)
+    assert done.merged_by_hand, done
+    assert "no review read it" not in done.note, done.note
+    if went == READ_AT:
+        assert f"{READ_AT[:10]}, is the one the review read" in done.note, done.note
+    else:
+        assert f"the review read {READ_AT[:10]}, and the checks ran on {mended[:10]}" \
+            in done.note, done.note
+
+
 async def test_after_a_pass_the_watch_measures_from_the_head_the_new_review_read(env):
     """A repair pushed on a card a person merges, and the platform read what it left: that reading's
     own commit is where the watch measures from, and the repair's push is nobody else's."""
