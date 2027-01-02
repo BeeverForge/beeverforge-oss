@@ -9,19 +9,24 @@ Runs the REAL `JobWorkflow` on Temporal's time-skipping server, on the harness o
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 import test_a_merge_made_by_hand_at_the_gate_names_who as hand
 import test_the_requesters_loop_walks_through_the_door as loop
 import test_walking_skeleton as spine
+from gate_answers import SEAL_CHECK, answer_merge_gate
 from temporalio import activity
+from temporalio.worker import Worker
 
 from beeverforge.contracts import JobState, Manifest, RunResult, ValidationResult
 from beeverforge.contracts.review import ReviewResult
 from beeverforge.contracts.run import PassAccount
 from beeverforge.orchestrator.machine import JobRunner
-from beeverforge.runtime.temporal.io import MergeCheckInput, RunJobInput
+from beeverforge.runtime.temporal import view as tv
+from beeverforge.runtime.temporal.io import JobParams, MergeCheckInput, RunJobInput
+from beeverforge.runtime.temporal.workflow import JobWorkflow
 from beeverforge.techlead import voice as tl_voice
 
 pytestmark = pytest.mark.owns_its_engine
@@ -252,6 +257,55 @@ async def test_a_failed_read_back_writes_the_note_without_the_commit_and_the_job
 
     assert result.state == JobState.MERGED and result.merged_by_hand
     assert "Rui Costa" in result.note and "commit that went in" not in result.note, result.note
+
+
+@activity.defn(name="merge_pr_saying_why")
+async def lands_it(inp: MergeCheckInput) -> str:
+    WENT["asked_at"] = inp.head
+    return ""
+
+
+async def _merge_at_the_gate(env, language: str = "") -> RunResult:
+    """A person presses Merge at the job's own gate, and the forge lands it a moment later."""
+    hand.QUIET.extend([lands_it, SEAL_CHECK])
+    async with Worker(env.client, task_queue=hand.TQ, workflows=[JobWorkflow],
+                      activities=hand.QUIET):
+        h = await env.client.start_workflow(
+            JobWorkflow.run, JobParams(project="p", issue="10", promote=False, language=language),
+            id=tv.job_id("p", "10"), task_queue=hand.TQ)
+        await env.sleep(timedelta(minutes=5))
+        await answer_merge_gate(h, "merge", by="ana")
+        await env.sleep(timedelta(minutes=5))
+        assert WENT.get("asked_at") == ""       # nothing held the merge to a commit
+        hand.FORGE["status"] = "merged"
+        return await h.result()
+
+
+@pytest.mark.parametrize("watch", ["", "merged"])
+@pytest.mark.parametrize(("at", "says"), [
+    (PUSHED, {"en": "not the one the review read", "pt-BR": "não é o que a revisão leu"}),
+    (RAN, {"en": "is the one the review read", "pt-BR": "é o que a revisão leu"})])
+@pytest.mark.parametrize("language", ["en", "pt-BR"])
+async def test_a_persons_merge_at_the_gate_of_a_project_people_merge_names_the_commits_too(
+        env, watch, at, says, language):
+    """Where the policy leaves every merge to a person the run names no commit to merge, so the
+    branch goes in as it stands: a commit pushed after the review goes in, and the card says it."""
+    hand.FORGE.update(by="the factory", mine=True, watch=watch)
+    WENT.update(at=at, read=None, ran=RAN)
+
+    result = await _merge_at_the_gate(env, language)
+
+    assert result.state == JobState.MERGED and not result.merged_by_hand
+    assert at[:10] in result.note and says[language] in result.note, result.note
+
+
+async def test_a_merge_at_the_gate_whose_commit_cannot_be_read_back_keeps_its_wording(env):
+    hand.FORGE.update(by="the factory", mine=True)
+    WENT.update(at="", read=None, ran=RAN)
+
+    result = await _merge_at_the_gate(env)
+
+    assert result.state == JobState.MERGED and "commit that went in" not in (result.note or "")
 
 
 async def test_the_jobs_own_merge_keeps_its_wording_and_asks_nothing(env):

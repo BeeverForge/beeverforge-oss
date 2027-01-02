@@ -1475,6 +1475,9 @@ NARRATION: dict[str, dict[str, str]] = {
               "held it for a person, and nothing here merged it.",
         "pt-BR": "{pr} foi mesclado à mão no forge por {who}, fora deste job: a política de "
                  "merge o deixou para uma pessoa, e nada aqui o mesclou."},
+    "merge.asked-at-the-gate": {
+        "en": "{pr} was merged as {who} asked at this job's own gate.",
+        "pt-BR": "{pr} foi mesclado como {who} pediu na etapa de merge deste job."},
     "merge.by-hand.nobody-named": {
         "en": "somebody it could not name",
         "pt-BR": "alguém que não pôde ser identificado"},

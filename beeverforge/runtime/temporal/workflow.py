@@ -2807,6 +2807,8 @@ class JobWorkflow:
         self._merged_note = ""
         self._merged_by = ""
         self._merged_by_hand = False
+        #: who asked at the job's own gate for a merge that names NO commit (`read_commit` is None)
+        self._asked_as_it_stands = ""
         self._described: tuple = ()      # what the pull request's description was last made to say
         # THE REVIEW THAT STANDS, when it is newer than the run's (None: the result's is it), and
         # the tests as a reading last looked for them: what a refresh of the description says.
@@ -4987,6 +4989,8 @@ class JobWorkflow:
             return
         if result.auto_merge and result.read_commit:
             await self._what_went_in_is_what_was_named(params, result)
+        elif result.auto_merge and self._asked_as_it_stands:
+            await self._a_merge_asked_as_it_stands(params, result)
         if result.auto_merge or not workflow.patched(_THE_PERSON_WHO_MERGED_IS_NAMED):
             return
         pr_url = result.pr_url or self._job_pr or ""
@@ -5000,6 +5004,18 @@ class JobWorkflow:
         self._merged_note, self._merged_by = note, who or _UNNAMED
         self._merged_by_hand = True
         result.note, result.merged_by, result.merged_by_hand = note, who, True
+
+    async def _a_merge_asked_as_it_stands(self, params: JobParams, result: RunResult) -> None:
+        """A PERSON'S Merge AT THE JOB'S OWN GATE, WHERE NOTHING HOLDS IT TO A COMMIT: where the
+        project's policy leaves every merge to a person, the forge is asked for the branch as it
+        stands, and a commit pushed after the review goes in with it. The record says so, as it
+        does of a merge made by hand. A commit that cannot be read back leaves today's wording."""
+        note = tl_voice.say(tl_voice.NARRATION, "merge.asked-at-the-gate", params.language,
+                            pr=result.pr_url or self._job_pr or "", who=self._asked_as_it_stands)
+        named = await self._with_the_commits_that_went_in(params, result, result.pr_url or "", note)
+        if named != note:
+            self._merged_note = result.note = named
+            self._merged_by = result.merged_by = self._asked_as_it_stands
 
     async def _with_the_commits_that_went_in(self, params: JobParams, result: RunResult,
                                              pr_url: str, note: str) -> str:
@@ -5103,6 +5119,10 @@ class JobWorkflow:
                     else "merge.ended-the-job.while-it-waited", params.language, pr=pr_url,
                     who=who or tl_voice.say(tl_voice.NARRATION, "merge.ended-the-job.nobody-named",
                                             params.language))
+            if mine is True and self._asked_as_it_stands:   # asked at the gate, landed by the forge
+                note = await self._with_the_commits_that_went_in(
+                    params, self._carried or RunResult(
+                        ticket_id=params.issue, state=JobState.MERGED, pr_url=pr_url), pr_url, note)
             if leads:
                 before = self._merged_note
                 await self._what_went_in_is_what_was_named(
@@ -7126,6 +7146,8 @@ class JobWorkflow:
                 # forge holds as blocked, behind or dirty stays waiting on the forge.
                 if workflow.patched("a-merge-asked-for-is-not-a-merge"):
                     self._order_stands = who != _BY_THE_POLICY
+                    self._asked_as_it_stands = who if (
+                        self._order_stands and not answers_for_itself(who)) else ""
                     self._another_order()
                     self._it_moves_soon()
                     result.auto_merge = True
