@@ -420,3 +420,23 @@ hold on any harness and in any box. The room is therefore never more than one ar
 line carries, which is also what one environment variable of a remote box holds, and no harness cuts
 those words again (`base.Handed`). With `off`, or when the rest cannot be measured, the old ceilings
 stand.
+
+## Amended 2027-01-02 — what was said in a conversation shares it too
+
+A session was handed the conversation it opens on up to 24,000 characters, what was said while it
+was away up to 8,000, and what the person said in their other conversations up to 4,000, whatever
+room the budget left. Each now takes what the rest of the prompt leaves.
+
+This changes how the room of the page a person writes from is measured (the amendment of
+2027-01-01 measured it after all that was said before). The room now goes in this order:
+
+1. the role's instructions, what the session remembers, what is open and the person's message;
+2. what was said here and what the person said in their other conversations, each up to its old
+   ceiling;
+3. the page, with what is then left: it keeps the room it had;
+4. what was said elsewhere past its old ceiling, up to half of what the budget leaves beside the
+   role's instructions, and less where the page needs the room;
+5. the record of this conversation, or what was said meanwhile, with all that is left.
+
+What does not fit is left out from the oldest, and a line says so. With the budget `off`, or when
+it cannot be measured, the old ceilings stand, as they do for the comments.
