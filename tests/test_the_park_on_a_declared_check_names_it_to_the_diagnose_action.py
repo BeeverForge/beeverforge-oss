@@ -7,13 +7,14 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+import test_a_failing_check_is_read_for_what_it_is as watch
 import test_the_merge_gate_is_heard_on_every_path as gate
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from test_a_person_gated_pull_request_hears_an_adjust import MOCKS
 
-from beeverforge.contracts.checks import ASK, CiDecision
+from beeverforge.contracts.checks import ASK, FINDINGS_HEADING, Check, CiDecision, decide
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 
 pytestmark = pytest.mark.owns_its_engine
@@ -46,6 +47,23 @@ async def test_a_park_on_declared_checks_publishes_their_names(env):
         h = await gate._start(env.client)
         parked = await _parked(h, env)
         await h.terminate()
+    assert parked.get("declared_checks") == NAMES, parked
+
+
+async def test_a_park_with_its_repairs_spent_publishes_the_names_too(env):
+    """The main case: the review failed with findings, two repairs did not settle it, and the park
+    is made from the job's result, not from what the table asked."""
+    spent = decide([Check(name=name, bucket="fail", kind="code", declared=True,
+                          evidence=f"{FINDINGS_HEADING} '{name}':\n\n1. the sum is wrong")
+                    for name in NAMES])
+    assert spent.declared == NAMES
+    watch._reset(*[spent] * 20, open_for=99)
+    async with Worker(env.client, task_queue=watch.TQ, workflows=[JobWorkflow],
+                      activities=watch.MOCKS):
+        h = await watch._start(env.client)
+        parked = await _parked(h, env)
+        await h.terminate()
+    assert "after 2 repair attempt(s)" in parked["note"]
     assert parked.get("declared_checks") == NAMES, parked
 
 

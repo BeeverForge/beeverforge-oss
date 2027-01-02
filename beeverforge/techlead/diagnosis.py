@@ -190,9 +190,10 @@ def declared_findings_section(forge, pr: str, names: Sequence[str]) -> str:
             text, why = reader(pr=pr, name=name)
             text, why = str(text or ""), str(why or "")
         except Exception as exc:  # a failed read is said, and the diagnosis goes on
+            said = scrubbed(str(exc))[:200]
             log.warning("the findings of '%s' on %s could not be read for the diagnosis (%s)",
-                        name, pr, str(exc)[:160])
-            out.append(_said_unread(name, scrubbed(str(exc))[:200]))
+                        name, pr, said)
+            out.append(_said_unread(name, said))
             continue
         if why or not text.strip():
             out.append(_said_unread(name, scrubbed(why)[:300]))
