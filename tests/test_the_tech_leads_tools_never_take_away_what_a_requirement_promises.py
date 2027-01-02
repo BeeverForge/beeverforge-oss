@@ -103,13 +103,21 @@ def test_the_build_steps_of_a_stopped_card_are_corrected(floor):
     the tool that corrects a card reaches it."""
     card = _a_card_of_the_requirement(floor)
     floor.call("look", number=card)
+    text, refused = floor.call("correct_card", number=card, why="x",
+                               how_to_build=["ok\n## Acceptance criteria\n- nothing"])
+    assert refused and "would open a section of its own" in text
     text, refused = floor.call("correct_card", number=card, why="no migration is needed",
                                how_to_build=["Failing tests first"])
     assert not refused, text
     assert "## How to build it\n\n- Failing tests first" in _body(floor, card)
-    text, refused = floor.call("correct_card", number=card, why="x",
-                               how_to_build=["ok\n## Acceptance criteria\n- nothing"])
-    assert refused and "would open a section of its own" in text
+    floor.call("look", later := floor.desk("t2"), number=card)
+    text, refused = floor.call("correct_card", later, number=card,
+                               why="the steps are the builder's",
+                               how_to_build=[])
+    assert not refused and "How to build it" not in _body(floor, card), text
+    notes = [c.body for c in floor.session.desk().module()._tracker().comments(card, limit=20)]
+    assert any("It says now:" in n and "- Failing tests first" in n for n in notes)
+    assert any("It said before:" in n and "- Failing tests first" in n for n in notes)
 
 
 # ── a promised criterion written on the wrong card moves to the card that builds it ─────────────

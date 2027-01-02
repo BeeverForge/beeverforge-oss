@@ -6558,10 +6558,15 @@ class ProductModule:
                     "the PRODUCT.\n\n"
                     f"## Card #{ticket.number} — {ticket.title}\n\n{ticket.body}\n\n"
                     + self._REFINE_SCHEMA))
-        criteria = (answer or {}).get("criteria") or []
-        if not isinstance(answer, dict) or not criteria:
+        from beeverforge.contracts.criteria import is_a_build_step
+
+        given = (answer.get("criteria") or []) if isinstance(answer, dict) else []
+        criteria = [c for c in given if not is_a_build_step(str(c))]
+        if not criteria:            # build steps alone say nothing that must be true either
             return WriteResult(ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
                                detail=card_said("no_criteria", language=lang))
+        answer = {**answer, "criteria": criteria,
+                  "how_to_build": [c for c in given if c not in criteria]}
 
         # the role's words, with its paths as the card's repository reads them (journey 0, #640)
         answer = _in_repository_terms(self, answer, self._repository_of_card(number))
@@ -9411,6 +9416,11 @@ def _with_criteria(body: str, answer: dict, *, agent: str = "",
     """
     from beeverforge.product.voice import _pick, signature
 
+    if steps := "\n".join(f"- {c}" for c in answer.get("how_to_build") or []):
+        # beside the steps the card has, if any: nothing somebody wrote is replaced
+        had = _section_of(body, "How to build it")
+        body = _with_section(body, "How to build it",
+                             f"{had}\n{steps}" if had else f"## How to build it\n\n{steps}")
     parts = [(body or "").rstrip(), "", "## Acceptance criteria", ""]
     parts += [f"- [ ] {c}" for c in answer.get("criteria") or []]
     if answer.get("out_of_scope"):

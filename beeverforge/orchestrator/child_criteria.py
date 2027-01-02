@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 
-from beeverforge.contracts.criteria import release_note_mark
+from beeverforge.contracts.criteria import is_a_build_step, release_note_mark
 
 #: `(key in the child's dict, the label its criterion wears on the card)` — in the order they read.
 REQUIRED: tuple[tuple[str, str], ...] = (
@@ -112,11 +112,18 @@ def carried(children: list[dict]) -> list[dict]:
                     # counts it as proven, never as unverified
                     line = f"{line} {release_note_mark(text)}"
                 criteria.append(line)
-        criteria += [f"Left over from part {i}: {text}" for text in left]
-        written["criteria"] = criteria
+        _left_over(written, criteria, left, f"part {i}")
         out.append(written)
         left = items(child.get("leftovers"))
     if left and out:  # the last child has no next one: what it leaves stays on its own card
-        out[-1]["criteria"] = [*out[-1]["criteria"],
-                               *[f"Left over from the parent card: {text}" for text in left]]
+        _left_over(out[-1], out[-1]["criteria"], left, "the parent card")
     return out
+
+
+def _left_over(child: dict, criteria: list[str], left: list[str], of: str) -> None:
+    """Write `criteria` on `child` with what `of` left undone: each a criterion that says whose it
+    was, and a build step among them a step of this child, as it was written: it is no criterion."""
+    child["criteria"] = [*criteria, *[f"Left over from {of}: {text}" for text in left
+                                      if not is_a_build_step(text)]]
+    if steps := [text for text in left if is_a_build_step(text)]:
+        child["how_to_build"] = [*items(child.get("how_to_build")), *steps]

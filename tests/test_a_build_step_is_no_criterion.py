@@ -304,6 +304,29 @@ def test_a_correction_writes_replaces_and_removes_the_build_steps():
     assert "## Como construir o cartão" in pt and "velho" not in pt and steps(pt)[0] == [BUILD_1]
 
 
+@pytest.mark.parametrize("children, at, wanted", [
+    ([{"leftovers": [BUILD_1, "the export"]}, {"how_to_build": "Use the ledger."}], 1,
+     (["Left over from part 1: the export"], ["Use the ledger.", BUILD_1])),
+    ([{}, {"leftovers": BUILD_1}], 1, ([], [BUILD_1]))], ids=["the next part", "the last part"])
+def test_a_build_step_left_over_is_a_build_step_of_the_part_it_goes_to(children, at, wanted):
+    got = child_criteria.carried(children)[at]
+    assert ([c for c in got["criteria"] if "Left over" in c], got["how_to_build"]) == wanted
+    assert child_criteria.carried([{"leftovers": ["the export"]}, {}])[1].get("how_to_build") is None
+
+
+@pytest.mark.parametrize("had, steps", [
+    ("", [BUILD_1]), ("\n\n## How to build it\n- Use the ledger.", ["Use the ledger.", BUILD_1])],
+    ids=["a card with none", "beside the card's own"])
+def test_a_refined_card_lists_the_build_steps_under_their_own_heading(had, steps):
+    from beeverforge.product.module import _with_criteria
+
+    body = _with_criteria(f"Refunds.{had}", {"criteria": [REAL], "how_to_build": [BUILD_1]})
+    assert body.startswith("Refunds.") and body.count("## How to build it") == 1
+    assert f"- {BUILD_1}" not in body.split("## Acceptance criteria")[1]
+    card = parse_ticket_body(id="#9", title="t", body=body, repo="r")
+    assert (card.how_to_build, [c.text for c in card.acceptance_criteria]) == (steps, [REAL])
+
+
 # ── 5. a verdict written before this change reads as it did ──────────────────────────────────────
 
 def test_a_verdict_written_before_reads_with_the_same_tally():
