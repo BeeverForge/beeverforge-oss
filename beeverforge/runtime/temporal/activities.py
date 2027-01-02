@@ -10884,9 +10884,9 @@ def _the_declared_findings(project, pr_url: str, names) -> str:
     try:
         forge = _forge_reading_declared_checks(project, pr_url)
     except Exception as exc:  # said to the tech lead; the diagnosis goes on
-        activity.logger.warning("the findings of %s could not be read for the diagnosis (%s)",
-                                pr_url, str(exc)[:160])
         why = scrubbed(str(exc))[:200]
+        activity.logger.warning("the findings of %s could not be read for the diagnosis (%s)",
+                                pr_url, why[:160])
         return "".join(diagnosis._said_unread(n, why) for n in dict.fromkeys(names))
     return diagnosis.declared_findings_section(forge, pr_url, names)
 

@@ -144,7 +144,7 @@ def test_a_review_of_an_older_head_is_said_and_none_of_its_text_is_given(monkeyp
     assert MARKER_LINE not in situation and LONG_LINE not in situation
 
 
-def test_a_forge_building_that_raises_is_said_too(monkeypatch):
+def test_a_forge_building_that_raises_is_said_too(monkeypatch, caplog):
     seen = _a_park(monkeypatch, None)
 
     def _boom(_p, _pr):
@@ -154,6 +154,7 @@ def test_a_forge_building_that_raises_is_said_too(monkeypatch):
     acts._do_diagnose(_park())
     assert "could not be read" in seen["situation"] and "no token" in seen["situation"]
     assert "ghp_" not in seen["situation"]
+    assert "ghp_" not in caplog.text, "the worker's log keeps the credential"
 
 
 def test_a_diagnosis_run_twice_is_told_the_same_situation(monkeypatch):
@@ -188,3 +189,18 @@ def test_a_park_with_no_declared_check_is_told_no_findings_section(monkeypatch):
 @pytest.mark.parametrize("names", [[], [""]])
 def test_no_name_is_no_section(names):
     assert diagnosis.declared_findings_section(object(), PR, names) == ""
+
+
+def test_each_of_two_declared_checks_has_a_section_of_its_own_and_one_failed_read_keeps_the_other(
+        monkeypatch):
+    other = "Second Review"
+    forge, _ = _forge(comments=[_review(text=FINDINGS)])
+    forge.declared_checks = {**forge.declared_checks,
+                             other: forge.declared_checks[NAME].model_copy(
+                                 update={"marker": "<!-- other:review -->"})}
+    seen = _a_park(monkeypatch, forge)
+    acts._do_diagnose(HoldSyncInput(project="p", issue="12", note="CI still failing", pr_url=PR,
+                                    declared_checks=[NAME, other]))
+    situation = seen["situation"]
+    assert situation.count("<<<findings ") == 1, "one read, one section"
+    assert MARKER_LINE in situation and other in situation and "could not be read" in situation
