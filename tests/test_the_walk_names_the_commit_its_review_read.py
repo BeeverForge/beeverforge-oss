@@ -107,6 +107,23 @@ def test_with_no_review_it_is_the_commit_the_checks_passed_on(tmp_path, world): 
     assert result.read_commit == at_the_merge._branch_tip(origin)
 
 
+@pytest.mark.parametrize("mode", ["advisory", "off"])
+def test_the_pull_request_a_run_opens_says_which_commit_its_checks_ran_on(
+        tmp_path, world, mode):  # noqa: F811
+    """Read from what the forge was given, so the commit is known by the time the body is written."""
+    runner, _, forge, _, origin = _job(
+        tmp_path, world, reviewer=None if mode == "off" else Reviewer(), review_mode=mode)
+    opened, real = [], forge.open_pr
+    forge.open_pr = lambda **kw: opened.append(kw["body"]) or real(**kw)
+
+    runner.run("#41")
+
+    checked = at_the_merge._branch_tip(origin)
+    assert len(opened) == 1
+    assert opened[0].split("## Validations")[1].lstrip().startswith(
+        f"Checks ran on commit `{checked[:10]}`"), opened[0]
+
+
 def test_a_card_a_person_merges_is_as_it_always_was(tmp_path, world):  # noqa: F811
     reviewer = Reviewer()
     runner, _, forge, _, _ = _job(tmp_path, world, reviewer=reviewer)
