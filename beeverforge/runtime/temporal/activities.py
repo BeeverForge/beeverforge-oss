@@ -10875,6 +10875,7 @@ def _the_declared_findings(project, pr_url: str, names) -> str:
     is told it (`diagnosis.declared_findings_section`); "" when there is no check or no pull
     request. The forge is built here, and a forge that cannot be built is said as an unread
     finding: the diagnosis goes on either way."""
+    from beeverforge.runtime.failure_evidence import scrubbed
     from beeverforge.techlead import diagnosis
 
     names = [str(n) for n in (names or []) if n]
@@ -10885,7 +10886,8 @@ def _the_declared_findings(project, pr_url: str, names) -> str:
     except Exception as exc:  # said to the tech lead; the diagnosis goes on
         activity.logger.warning("the findings of %s could not be read for the diagnosis (%s)",
                                 pr_url, str(exc)[:160])
-        return "".join(diagnosis._said_unread(n, str(exc)[:200]) for n in dict.fromkeys(names))
+        why = scrubbed(str(exc))[:200]
+        return "".join(diagnosis._said_unread(n, why) for n in dict.fromkeys(names))
     return diagnosis.declared_findings_section(forge, pr_url, names)
 
 
@@ -10921,14 +10923,14 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     # locates a qualified or bare ref exactly as every other method does, so this no longer
     # unpacks a repo and a number just to concatenate a vendor's URL shape by hand.
     ref = str(inp.issue).strip()
+    findings = _the_declared_findings(project, inp.pr_url, inp.declared_checks)
 
     ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state,
                             note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch, stop=getattr(inp, "stop", None),
                             ci_log=_the_failing_log(project, inp),
                             declared_checks=list(inp.declared_checks),
-                            **({"findings": findings} if (findings := _the_declared_findings(
-                                project, inp.pr_url, inp.declared_checks)) else {}),
+                            **({"findings": findings} if findings else {}),
                             **({"asks": inp.asks} if inp.asks else {}))
     if ho is None:
         logs.announce(activity.logger, f"BEEVERFORGE_TECHLEAD: no parseable handoff for "

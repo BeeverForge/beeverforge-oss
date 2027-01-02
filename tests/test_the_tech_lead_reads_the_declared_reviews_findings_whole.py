@@ -148,11 +148,12 @@ def test_a_forge_building_that_raises_is_said_too(monkeypatch):
     seen = _a_park(monkeypatch, None)
 
     def _boom(_p, _pr):
-        raise RuntimeError("no token")
+        raise RuntimeError("no token for ghp_" + "a" * 36)
 
     monkeypatch.setattr(acts, "_forge_reading_declared_checks", _boom)
     acts._do_diagnose(_park())
     assert "could not be read" in seen["situation"] and "no token" in seen["situation"]
+    assert "ghp_" not in seen["situation"]
 
 
 def test_a_diagnosis_run_twice_is_told_the_same_situation(monkeypatch):
@@ -171,7 +172,8 @@ def test_a_review_past_the_bound_is_kept_from_the_top_and_says_what_was_left_out
     acts._do_diagnose(_park())
     _token, inside = _fence_of(seen["situation"])
     assert "1. finding 1 " in inside and "399. finding 399" not in inside
-    assert len(inside) <= MOST_FINDINGS_CHARS + 400
+    # whole lines, and no line that would still have fitted is left out
+    assert MOST_FINDINGS_CHARS - 100 < len(inside) <= MOST_FINDINGS_CHARS
     assert "characters were left out" in seen["situation"]
 
 
