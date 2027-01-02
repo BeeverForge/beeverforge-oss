@@ -111,7 +111,19 @@ def test_a_pass_that_returned_leaves_nothing_running(tmp_path, left, how):
 
     assert code == 3, "ending what the pass left changed what it answered"
     assert not _runs(int(left.read_text())), "a process the pass started outlived it"
-    assert not box.stop.requested and box.stop._groups == set()
+    assert not box.stop.requested
+    # A group is let go of once it is empty. A child that is dead stays in its group until process 1
+    # reaps it, which in a busy box is later than this line: what is still held runs nothing.
+    assert not any(stopping._group_running(group) for group in box.stop._groups)
+
+
+def test_a_group_that_was_ended_is_let_go_of():
+    """Its id may be somebody else's from then on."""
+    stop = Stop()
+    proc = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    stop.adopt(proc)
+
+    assert stop.end(proc, f"{COMMAND_VAR}={uuid.uuid4().hex}") and stop._groups == set()
 
 
 @pytest.mark.parametrize("how", LEAVES)
