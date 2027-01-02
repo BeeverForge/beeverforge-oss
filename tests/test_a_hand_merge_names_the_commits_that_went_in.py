@@ -15,10 +15,6 @@ import pytest
 import test_a_merge_made_by_hand_at_the_gate_names_who as hand
 import test_walking_skeleton as spine
 from temporalio import activity
-from test_a_merge_made_by_hand_at_the_gate_names_who import (  # noqa: F401
-    _fresh,
-    env,
-)
 
 from beeverforge.contracts import JobState, Manifest, RunResult, ValidationResult
 from beeverforge.orchestrator.machine import JobRunner
@@ -26,6 +22,10 @@ from beeverforge.runtime.temporal.io import MergeCheckInput, RunJobInput
 from beeverforge.techlead import voice as tl_voice
 
 pytestmark = pytest.mark.owns_its_engine
+
+# The fixtures of the neighbouring test, shared by name.
+_fresh = hand._fresh
+env = hand.env
 
 READ, RAN, PUSHED = "a" * 40, "b" * 40, "c" * 40
 WENT: dict = {}

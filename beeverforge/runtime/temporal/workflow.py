@@ -4994,7 +4994,7 @@ class JobWorkflow:
             went = await workflow.execute_activity(
                 the_commit_it_is_at, MergeCheckInput(project=params.project, pr_url=pr_url),
                 start_to_close_timeout=timedelta(minutes=2), retry_policy=_TWICE) or ""
-        except Exception as exc:  # noqa: BLE001 — the commit is a courtesy; the merge is in
+        except ActivityError as exc:
             workflow.logger.warning("#%s: which commit of %s went in could not be read back (%s)",
                                     params.issue, pr_url, describe(exc))
         if not went:
