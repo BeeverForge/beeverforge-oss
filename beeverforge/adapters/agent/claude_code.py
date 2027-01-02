@@ -1205,7 +1205,8 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                 # the token the box is handed next. Not an attempt of the credential pool — those
                 # are for a credential that failed, and this one did exactly what it should.
                 token_laps += 1
-                resume_session, goes_on = res.resume_handle or resume_session, "credential"
+                # A fresh token is of the same account, which is what a cache belongs to
+                resume_session, goes_on = res.resume_handle or resume_session, "changed"
                 logs.announce(
                     log,
                     f"BEEVERFORGE_FOUNDRY_TOKEN: the {phase} pass ended where its Entra ID token "
@@ -1272,7 +1273,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             # picks up where we stopped instead of replanning/redoing (which also re-burned the
             # fresh token). The transcript is on local disk in THIS container → no S3 for same-run
             # rotation; S3 only backs the cross-container DURABLE resume (C2).
-            resume_session = res.resume_handle or resume_session
+            resume_session, goes_on = res.resume_handle or resume_session, "credential"
             prev, self._ti = self._pool[self._ti]["id"], (self._ti + 1) % n
             logs.announce(
                 log,
@@ -1398,9 +1399,10 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         for lap in range(laps):
             self._apply_token()
             using = str(self._pool[self._ti].get("id", "?")) if self._pool else ""
-            res = self._converse_once(turn, sandbox, workspace, _why_read_again(
-                turn, other_credential=lap > 0 or bool(
-                    turn.last_credential and using and turn.last_credential != using)))
+            # the one it was last answered on may be the second of this turn: only the names say
+            other = using != turn.last_credential if using and turn.last_credential else lap > 0
+            res = self._converse_once(turn, sandbox, workspace,
+                                      _why_read_again(turn, other_credential=other))
             res.paid_by = self._paid_by(sandbox)
             if using:
                 res.credential = {"index": self._ti + 1, "total": len(self._pool), "id": using,

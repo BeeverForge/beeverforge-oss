@@ -10,17 +10,21 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from beeverforge.adapters.agent.base import SessionTurn
+from beeverforge.adapters.agent.base import AgentContext, SessionTurn
 from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter, read_again
 from beeverforge.adapters.sandbox.base import Workspace
 from beeverforge.api.metrics_view import dashboard
+from beeverforge.api.read_models import MetricsTotals
+from beeverforge.contracts import Ticket
 from beeverforge.observability.metrics import MetricRecord
 from tests.test_a_run_with_no_result_event_is_continued_once import (
+    _Scripted,
     job,  # noqa: F401 - the real runner and the real adapter, over a CLI that answers a script
 )
 from tests.test_walking_skeleton import repo  # noqa: F401 - what `job` builds on
 
 _ASKED = iter(range(10_000))
+_TICKET = Ticket(id="#7", title="add a feature", objective="add a feature", repo="o/app")
 
 
 def _asked(served: int, written: int, fresh: int = 0, **over) -> dict:
@@ -128,6 +132,29 @@ def test_a_session_says_why_it_was_read_again(turn, why, said_by_a_session):
     assert ran.credential["id"] == "first" and ran.paid_by == "subscription"
 
 
+_REFUSED = _ended(is_error=True, subtype="error", result="API Error: 429 rate limit reached")
+
+
+@pytest.mark.parametrize("idle_s, last, why", [
+    # back on the one it was last answered on: the same account, and only time passed
+    (3 * 3600.0, "second", "expired"),
+    (60.0, "second", "changed"),
+    (60.0, "first", "credential"),
+    (60.0, "", "credential"),           # not known: another than the one just refused
+])
+def test_a_turn_that_falls_over_to_the_next_credential_says_why(idle_s, last, why, tmp_path,
+                                                                said_by_a_session):
+    (tmp_path / "first.jsonl").write_text(_stream(_REFUSED))
+    program = tmp_path / "claude"
+    program.write_text(f"#!/bin/sh\ncat > /dev/null\ncd {tmp_path}\n"
+                       "if [ -f first.jsonl ]; then cat first.jsonl; rm first.jsonl; exit 1; fi\n"
+                       "cat answer.jsonl\n")
+
+    ran = said_by_a_session(idle_s=idle_s, last_credential=last)
+
+    assert ran.credential["id"] == "second" and ran.read_again == {why: 85_000}
+
+
 def test_a_session_that_opens_was_read_for_the_first_time(said_by_a_session):
     assert said_by_a_session(session="s-2", idle_s=3 * 3600.0).read_again == {}
 
@@ -200,6 +227,67 @@ def test_a_pass_continued_after_it_was_cut_says_what_was_sent_again(job):  # noq
     assert built.read_again == {"changed": 51_000}
 
 
+@pytest.fixture
+def passes(tmp_path, monkeypatch):
+    """`run(*answers, resume=handle)`: one pass of a card through the real adapter, over a CLI that
+    answers these, and the session each run was told to go on with."""
+    home = tmp_path / "home"
+    kept = home / ".claude" / "projects" / "here"
+    kept.mkdir(parents=True)
+    (kept / "s1.jsonl").write_text("{}\n")
+    (tmp_path / "wt").mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("BEEVERFORGE_RESUME_DIR", str(tmp_path / "store"))
+    for name in ("BEEVERFORGE_RESUME_BUCKET", "BEEVERFORGE_SESSION_STORE",
+                 "BEEVERFORGE_AGENT_TOKENS"):
+        monkeypatch.delenv(name, raising=False)
+
+    def run(*answers, resume=""):
+        box = _Scripted(tmp_path / "wt", *answers)
+        ran = ClaudeCodeAdapter().execute(
+            sandbox=box, context=AgentContext(ticket=_TICKET, resume_handle=resume),
+            workspace=Workspace(path=str(tmp_path / "wt"), branch="b", base_branch="main"))
+        return ran, box.sessions
+
+    return run
+
+
+def test_a_pass_that_paused_and_goes_on_later_says_what_was_sent_again(passes):
+    stopped, _ = passes((1, _stream(_asked(0, 50_000), _REFUSED)))
+    assert stopped.pause_reason == "rate_limit" and stopped.read_again == {}
+
+    went_on, sessions = passes((0, _stream(_asked(0, 51_000), _ended())),
+                               resume=stopped.resume_handle)
+
+    assert sessions == ["s1"]
+    assert went_on.read_again == {"paused": 51_000}
+
+
+def test_a_pass_that_falls_over_to_the_next_credential_says_so(passes, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_AGENT_TOKENS", json.dumps(
+        [{"id": "first", "type": "subscription", "token": "made-up-1"},
+         {"id": "second", "type": "subscription", "token": "made-up-2"}]))
+
+    ran, sessions = passes((1, _stream(_asked(0, 50_000), _REFUSED)),
+                           (0, _stream(_asked(0, 51_000), _ended())))
+
+    assert sessions == ["", "s1"] and ran.credential["id"] == "second"
+    assert ran.read_again == {"credential": 51_000}
+
+
+def test_a_pass_that_outlived_its_token_is_still_of_the_same_account(passes):
+    from beeverforge.adapters.credential.foundry import TOKEN_WALL
+    from beeverforge.adapters.sandbox.timeouts import TIMEOUT_EXIT
+
+    walled = (f"{TOKEN_WALL} this pass was given 840s\nBEEVERFORGE_TIMEOUT: killed after 840s\n"
+              + _stream(_asked(0, 50_000)))
+
+    ran, sessions = passes((TIMEOUT_EXIT, walled), (0, _stream(_asked(0, 51_000), _ended())))
+
+    assert sessions == ["", "s1"]
+    assert ran.read_again == {"changed": 51_000}
+
+
 # ── the read ────────────────────────────────────────────────────────────────────────────────────
 
 def _row(role: str, said: dict | None, n: int) -> dict:
@@ -210,11 +298,15 @@ def _row(role: str, said: dict | None, n: int) -> dict:
 def test_the_read_adds_it_up_by_role_and_by_why():
     rows = [_row("product_news", {"expired": 300_000}, 1), _row("product_news", {}, 2),
             _row("product_news", {"expired": 20_000, "changed": 5_000}, 3),
-            _row("executor", {}, 4), _row("review", None, 5)]
+            _row("executor", {"tool_call": 40_000}, 4), _row("review", None, 5)]
 
     read = dashboard(rows, project="acme")
 
     assert {role: of["read_again"] for role, of in read["cache_by_role"].items()} == {
-        "product_news": {"changed": 5_000, "expired": 320_000}, "executor": {}, "review": None}
+        "product_news": {"changed": 5_000, "expired": 320_000},
+        "executor": {"tool_call": 40_000}, "review": None}
+    # the totals are of the board's runs; and the API's own model of them has the field
+    assert read["totals"]["read_again"] == {"tool_call": 40_000}
+    assert "read_again" in MetricsTotals.model_json_schema()["properties"]
     assert {run["role"]: run["read_again"] for run in read["runs"]
-            if run["role"] != "product_news"} == {"executor": {}, "review": None}
+            if run["role"] != "product_news"} == {"executor": {"tool_call": 40_000}, "review": None}

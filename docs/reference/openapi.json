@@ -9753,6 +9753,20 @@
             ],
             "title": "Cache Saving"
           },
+          "read_again": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Again"
+          },
           "all_tokens": {
             "anyOf": [
               {
