@@ -44,6 +44,7 @@ from beeverforge.adapters.reviewer.base import (
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import ReviewResult
 from beeverforge.contracts.review import UNREADABLE_MAX_CHARS
+from beeverforge.contracts.run import cache_facts
 
 _SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences) with this shape:
@@ -127,8 +128,7 @@ def with_telemetry(review: ReviewResult, res) -> ReviewResult:
         "num_turns": getattr(res, "num_turns", None),
         "input_tokens": getattr(res, "input_tokens", None),
         "output_tokens": getattr(res, "output_tokens", None),
-        "cache_read_tokens": getattr(res, "cache_read_tokens", None),
-        "cache_creation_tokens": getattr(res, "cache_creation_tokens", None),
+        **cache_facts(res),
         "model": getattr(res, "model", None),
         "harness": getattr(res, "harness", None),
     })

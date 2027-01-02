@@ -768,6 +768,24 @@ not report it. Each of `tasks`, `totals`, `product`, each entry of `product.by_k
   Where some runs are not measured, the counts beside it do not work out to it.
 - `cache_unmeasured_runs`: the runs left out of the share. Not measured is not zero.
 - `all_tokens`: the four counts added. `null` unless every run is measured.
+- `cache_saving`: what the cache saved, worked out from the counts and never asked of a model.
+  `tokens` is the input it served. `usd` is what that input would have cost as ordinary input, less
+  what was paid to read it, less what writing the cache cost above ordinary input: below zero when
+  a cache was written and hardly read. It is money **at the API's list price**, never a bill, and
+  for the `subscription_runs`, which a subscription paid, no bill followed the tokens at all.
+  `unpriced_runs` counts the measured runs `usd` leaves out, so it is short of them: their model
+  has no row in the price list, several models answered, or how long their writes live was not
+  recorded, as in every run stored before this version. `tokens` and `usd` are `null` where no run
+  has them.
+
+The price list is `beeverforge/observability/model_prices.yaml`: one row a model, with the page each
+price was read on and the day. Every saving is worked out at the prices it holds now, whatever the
+day of the run. Beside the project's own numbers, the top level `cache_saving` has `basis`
+(`api_list_price`), `projects` (one entry for each project, its board's runs and its product role's
+together) and `deployment` (all of them; `null` to a caller confined to some projects). Each of
+`runs` has `cache_saved_usd` and what it was worked out with: `cache_creation_1h_tokens`, the part
+of its writes made to live an hour; `served_model`, the id of the model that answered; and
+`paid_by`, `subscription` or `api`, `null` when the factory cannot say.
 
 `tokens` is still input plus output, with no cache in it. `totals` is the board's runs, as
 `totals.tokens` is; the product role's are in `product`; the `cache_by_*` maps have both. Each arm

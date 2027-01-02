@@ -43,6 +43,7 @@ def record_one_pass(*, project: str, ticket: str, role: str, result: object) -> 
     to the work it measures."""
     from datetime import UTC, datetime
 
+    from beeverforge.contracts.run import cache_facts
     from beeverforge.observability.metrics import MetricRecord
     from beeverforge.observability.registry import deployment_metrics_sink
 
@@ -56,8 +57,7 @@ def record_one_pass(*, project: str, ticket: str, role: str, result: object) -> 
             num_turns=getattr(result, "num_turns", None),
             input_tokens=getattr(result, "input_tokens", None),
             output_tokens=getattr(result, "output_tokens", None),
-            cache_read_tokens=getattr(result, "cache_read_tokens", None),
-            cache_creation_tokens=getattr(result, "cache_creation_tokens", None)))
+            **cache_facts(result)))
     except Exception as exc:  # noqa: BLE001 — telemetry is additive; never fail the work
         log.info("the %s pass for %s was not recorded (%s)", role, project, str(exc)[:160])
 
@@ -160,6 +160,7 @@ def record_job(*, project: str, issue: str, ts: str, state: str = "", title: str
     (a job that never had a repair pass records 0); `queue_position` is the card's 1-based place
     among every card waiting in the pickup column when it was picked up, and None for a start by
     name — absent on a forwarded row, never a made-up 0."""
+    from beeverforge.contracts.run import cache_facts
     from beeverforge.observability.metrics import MetricRecord
     from beeverforge.observability.registry import deployment_metrics_sink
 
@@ -184,8 +185,7 @@ def record_job(*, project: str, issue: str, ts: str, state: str = "", title: str
                 harness=run.get("harness", ""),
                 cost_usd=run.get("cost_usd"), num_turns=run.get("num_turns"),
                 input_tokens=run.get("input_tokens"), output_tokens=run.get("output_tokens"),
-                cache_read_tokens=run.get("cache_read_tokens"),
-                cache_creation_tokens=run.get("cache_creation_tokens"),
+                **cache_facts(run),
                 # `.get` and not `.get(..., 0)`: an absent dimension stays absent all the way to
                 # the row, because a pass nobody could read must not average as a pass that did
                 # nothing.

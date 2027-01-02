@@ -10,6 +10,7 @@ from collections import defaultdict
 
 from beeverforge.knowledge.experiment import BASELINE, CONTROLS, TREATMENT
 from beeverforge.lifecycle.record import KIND as _CARD_TRANSITION
+from beeverforge.observability import cache_saving
 
 log = logging.getLogger("beeverforge.metrics")
 
@@ -171,7 +172,8 @@ def _tokens(runs: list[dict]) -> dict:
     did not say", never zero: such a run is left out of the share, top and bottom, and counted in
     `cache_unmeasured_runs`. A cache count nobody reported is None, and so is the share of no
     measured run. `all_tokens` is the four counts added, and None unless every run is measured: a
-    sum missing somebody's cache would read as the whole and be short of it."""
+    sum missing somebody's cache would read as the whole and be short of it. `cache_saving` is what
+    the cache spared them (`observability/cache_saving.py::saving`)."""
     read = [_opt_int(r.get("cache_read_tokens")) for r in runs]
     written = [_opt_int(r.get("cache_creation_tokens")) for r in runs]
     measured = [(i, c, w) for i, c, w in
@@ -185,6 +187,7 @@ def _tokens(runs: list[dict]) -> dict:
         "cache_creation_tokens": _reported(written),
         "cache_share": round(sum(c for _, c, _w in measured) / of, 4) if of else None,
         "cache_unmeasured_runs": len(runs) - len(measured),
+        "cache_saving": cache_saving.saving(runs),
     }
     whole = runs and len(measured) == len(runs)
     out["all_tokens"] = (out["input_tokens"] + out["output_tokens"] + out["cache_read_tokens"]
@@ -204,6 +207,23 @@ def _tokens_by(runs: list[dict], name) -> dict:
         if key := name(r):
             buckets[key].append(r)
     return {k: _tokens(buckets[k]) for k in sorted(buckets)}
+
+
+def _saved_by_project(records: list[dict], only) -> dict:
+    """What the cache saved on each project, its board's runs and its product role's, and on the
+    whole deployment. `only` cuts the projects to a confinement's; the deployment's figure is then
+    None, since a part of it under that name would be read as the whole."""
+    runs: dict[str, list[dict]] = defaultdict(list)
+    for r in records:
+        if r.get("kind") == "agent_run":
+            runs[str(r.get("pk") or r.get("project") or "")].append(r)
+    return {
+        "basis": cache_saving.BASIS,
+        "projects": {p: cache_saving.saving(runs[p]) for p in sorted(runs)
+                     if p and (only is None or p in only)},
+        "deployment": (cache_saving.saving([r for of in runs.values() for r in of])
+                       if only is None else None),
+    }
 
 
 def _knowledge_ab(tasks: list[dict]) -> dict:
@@ -455,6 +475,9 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         # None where the harness did not say: a reader re-adding these must not count it as zero
         "cache_read_tokens": _opt_int(r.get("cache_read_tokens")),
         "cache_creation_tokens": _opt_int(r.get("cache_creation_tokens")),
+        "cache_creation_1h_tokens": _opt_int(r.get("cache_creation_1h_tokens")),
+        "served_model": r.get("served_model"), "paid_by": r.get("paid_by"),
+        "cache_saved_usd": cache_saving.saved_usd(r),
         # Per invocation these stay None where they were not measured, for the same reason: the
         # client-side re-aggregation must be able to skip them rather than average in zeros.
         "tool_calls": _opt_int(r.get("tool_calls")),
@@ -476,6 +499,7 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         "cache_by_model": _tokens_by(runs, lambda r: str(r.get("model") or "unknown")),
         "cache_by_harness": _tokens_by(runs, lambda r: str(r.get("harness") or "unknown")),
         "cache_by_role": _tokens_by(runs, lambda r: str(r.get("role") or "unknown")),
+        "cache_saving": _saved_by_project(records, only),
         "tasks": tasks,
         "product": product,
         "totals": {

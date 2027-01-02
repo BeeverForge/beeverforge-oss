@@ -108,6 +108,8 @@ MUST_SHIP = [
     # THE THRESHOLDS `certify verify` HOLDS A PACK TO (#356). Absent from a wheel, verify could
     # not judge a pack by the numbers the submissions bot uses.
     "beeverforge/certify/thresholds.yaml",
+    # THE PRICES THE COST READ WORKS OUT WHAT THE CACHE SAVED WITH
+    "beeverforge/observability/model_prices.yaml",
     # THE FORMER IMPORT NAME, UNTIL 1.1. A 0.7 add-on writes `from openfactory.<module> import …`;
     # the package lives beside `beeverforge/`, outside the `beeverforge*` glob, so it ships only
     # because `[tool.setuptools.packages.find]` names it too.

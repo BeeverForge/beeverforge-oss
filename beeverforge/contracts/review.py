@@ -178,6 +178,10 @@ class ReviewResult(BaseModel):
     #: the input the prompt cache served and wrote; None where the reviewer does not say
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
+    #: as `AgentRunResult` says them
+    cache_creation_1h_tokens: int | None = None
+    served_model: str | None = None
+    paid_by: str | None = None
     model: str | None = None
     harness: str | None = None
 
