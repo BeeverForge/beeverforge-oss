@@ -189,8 +189,12 @@ def the_gate(name: str, validations, declared: Sequence[str] | None = None
     blocking gates of `validations` — one of the two empty. WHICH GATES THE NAME MEANS IS READ OVER
     THE PROJECT'S OWN (`declared`, `name: command`), as the start read it: another gate that runs a
     browser proves nothing of a card that names `e2e` where the project has one and it did not
-    run. None — a result from before they were carried — reads it over the ones that ran."""
+    run. None — a result from before they were carried — reads it over the ones that ran. AN
+    ADVISORY GATE CALLED SO is the one the card named, and proves nothing."""
     ran, _ = _gates(validations)
+    if any(getattr(v, "advisory", False) and str(v.name).lower() == name.lower()
+           and str(v.name).lower() not in ran for v in validations or ()):
+        return GATE_NOT_RUN, []
     called = {str(v.name).lower(): str(v.name) for v in validations or ()}
     means = gates_named(name, declared if declared is not None else [
         f"{v.name}: {v.command}" for v in validations or ()

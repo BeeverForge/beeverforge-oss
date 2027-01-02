@@ -107,6 +107,16 @@ def test_another_browser_gate_proves_nothing_of_the_one_the_project_calls_so():
     assert _ends("ui", ran, declared).proven == ((0, "gate:visual"),), "it is one of the two"
 
 
+def test_another_browser_gate_does_not_stand_in_for_an_advisory_one_called_so():
+    """The project's own `e2e` only reports, and it was red: the card named that one."""
+    declared = {"visual": "npx chromatic"}
+    e2e = _ran({"e2e": "npx playwright test"}, e2e=False)[0].model_copy(update={"advisory": True})
+    ran = [*_ran(declared), e2e]
+    assert _ends("e2e", ran, declared).not_proven == ((0, GATE_NOT_RUN),)
+    assert _settled("e2e", ran, declared) is None
+    assert _ends("ui", ran, declared).proven == ((0, "gate:visual"),)
+
+
 def test_what_a_finished_job_hands_on_still_says_which_gates_the_project_has():
     """The merge decided again, elsewhere, answers as the first one did."""
     from beeverforge.orchestrator.merge_policy import plan_of
@@ -138,7 +148,7 @@ def test_a_gate_with_a_colon_in_its_name_is_named_by_the_whole_of_it(name, there
 
 @pytest.mark.parametrize("said", [
     "gate:test", "gate: `test`", "gate:test:tests/test_x.py", "gate:test:test_x.py::test_a",
-    "gate:test:rates.py:12", "gate:test:src/rates", "gate:test::test_x", "gate:test: it passes",
+    "gate:test:test_rounds", "gate:test:rates.py:12", "gate:test:src/rates", "gate:test::test_x", "gate:test: it passes",
     "gate:test:412 passed", "gate:test.", "gate:test, gate:lint"])
 def test_what_follows_a_gates_name_is_not_read_into_it(said):
     assert parse(said).what == "test" == cited(f"Shown by {said}")[0]

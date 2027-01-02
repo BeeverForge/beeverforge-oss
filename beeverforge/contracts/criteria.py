@@ -251,10 +251,10 @@ _WORD = r"[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*"
 _A_FILE = (r"[\w.\-]*\.(?:py|[cm]?[jt]sx?|vue|svelte|go|rs|cs|fs|vb|java|kts?|groovy|scala|rb|php|"
            r"bats|sh|bash|swift|exs?|c|cc|cpp|cxx|hpp?|sql|ya?ml|json|toml|md)(?!\w)")
 #: A GATE'S NAME AS A SENTENCE SAYS IT after `gate:`, on a card and in what a review cites. A COLON
-#: INSIDE IT IS THE NAME'S, however many (`test:web:unit`); one before a path, a file, a test of
-#: one or a number is not (`gate:test:tests/test_x.py`, `gate:lint:app.py:12`), and the full stop
-#: of the sentence is not either.
-GATE_NAME = rf"{_WORD}(?::(?!{_A_FILE})(?=[\w.\-]*[A-Za-z]){_WORD}(?![\w/\-]|\.\w|::))*"
+#: INSIDE IT IS THE NAME'S, however many (`test:web:unit`); one before a path, a file, a test or a
+#: number is not (`gate:test:tests/test_x.py`, `gate:test:test_rounds`, `gate:lint:app.py:12`), and
+#: the full stop of the sentence is not either.
+GATE_NAME = rf"{_WORD}(?::(?!{_A_FILE}|test_)(?=[\w.\-]*[A-Za-z]){_WORD}(?![\w/\-]|\.\w|::))*"
 _SAID_GATE = re.compile(rf"^gate\s*:\s*`?(?P<what>{GATE_NAME})`?", re.IGNORECASE)
 _TEST_PATH = (r"(?:[\w.\-]+/)*(?:tests?|specs?|__tests__|e2e)/[^\s;()`]+"
               r"|[^\s;()`/]*(?:/[^\s;()`/]+)*/?(?:test_[\w.\-]+|[\w.\-]+_test|[\w.\-]+\.(?:test|spec)"
