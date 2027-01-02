@@ -370,7 +370,8 @@ def test_another_session_is_handed_it_again_and_so_is_one_that_never_answered(wo
 
 
 def test_what_is_among_the_newest_lines_of_this_conversation_is_not_handed_and_what_is_older_is(
-        world):
+        world, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "off")     # no budget: the 24,000 of before
     says(world, HERE, BREAK)
     asks(world, QUESTION, ident="m1")
     assert block(world) == "" and BREAK in told(world), "it opened with it"

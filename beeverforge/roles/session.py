@@ -452,7 +452,11 @@ def _said_before(ex, arrival_ts: str, room: int | None = None) -> str:
         mark = size(transcript.LEFT_OUT_LINE.format(kept=10**6, of=10**6, turns=10**6,
                                                     chars=10**9)) + 1
         if size("\n".join(lines)) > room:
-            kept = newest_within(lines, max(room - mark, 0))
+            avail = max(room - mark, 0)
+            kept = newest_within(lines, avail)
+            if kept == 0 and lines:     # the newest turn alone does not fit: it keeps its end
+                lines[-1] = lines[-1].encode("utf-8")[-avail:].decode("utf-8", errors="ignore")
+                kept = 1
             dropped = turns[:len(turns) - kept]
             left_turns += len(dropped)
             left_chars += sum(len(t.text) for t in dropped)

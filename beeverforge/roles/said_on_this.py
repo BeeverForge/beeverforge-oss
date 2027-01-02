@@ -236,16 +236,20 @@ def _once(lines: list) -> list:
 
 def _in_front(here: list[dict]) -> frozenset[str]:
     """The lines of this conversation the session has in front of it: the newest, as many as a
-    session that opens is handed (`session.PAST`, `transcript.recent`). One that goes on has read
-    them as they were said; what is older it may have lost, and is handed again."""
+    session that opens is handed: up to the prompt's budget (`util/room.py`), or `session.PAST`
+    characters where no budget bounds the pass. One that goes on has read them as they were said;
+    what is older it may have lost, and is handed again."""
     from beeverforge.roles.session import PAST
+    from beeverforge.util.room import room_left
 
+    ceiling = room_left(0, what="the lines in front of the session")
+    ceiling = PAST if ceiling is None else ceiling
     kept, spent = [], 0
     for row in reversed(here):
         if row.get("addressed") is False:
             continue
         spent += len(row["text"])
-        if kept and spent > PAST:
+        if kept and spent > ceiling:
             break
         kept.append(row["id"])
     return frozenset(kept)

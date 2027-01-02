@@ -180,3 +180,73 @@ def test_the_others_take_at_most_half_of_what_the_budget_leaves_beside_the_page(
     page = session.page_of(project).stat().st_size
     monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(page + 10_000))
     assert session._room_of_the_others(ex) == 5_000
+
+
+def test_a_real_turn_gives_the_other_conversations_their_room(tmp_path, monkeypatch):
+    """`_answered` hands `recollection.told` the room of the others: without it they would be cut
+    at their old 4,000 characters while the budget is set."""
+    from test_a_conversation_is_one_session_that_goes_on import World
+
+    world = World(tmp_path, monkeypatch)
+    asked: list = []
+    real = recollection.told
+
+    def watching(project, **kw):
+        asked.append(kw.get("room"))
+        return real(project, **kw)
+
+    monkeypatch.setattr(recollection, "told", watching)
+    page = session.page_of(world.project).stat().st_size
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(page + 10_000))
+    world.plans({"say": "Ok."})
+
+    world.asks("hello")
+
+    assert asked and asked[0] == 5_000
+
+
+def test_a_news_turn_is_handed_the_past_and_the_others_up_to_the_budget(
+        project, monkeypatch, tmp_path):
+    from beeverforge.roles import news
+
+    monkeypatch.delenv(ENV_VAR_PROMPT_BUDGET, raising=False)
+    _a_conversation(project, turns=100, each=1_000)
+    seen: list = []
+    real = recollection.told
+
+    def watching(project, **kw):
+        seen.append(kw.get("room"))
+        return real(project, **kw)
+
+    monkeypatch.setattr(recollection, "told", watching)
+    plan = SimpleNamespace(memory=SimpleNamespace(unread=False, block="", person_block="",
+                                                  product_block="", held_block="", bearing=None),
+                           told=None)
+    words = news._words(project, SimpleNamespace(context=lambda: SimpleNamespace(name="Shop")),
+                        THREAD, "ev1", news.Facts(asked="a card"), True, Kept(session="s1"),
+                        tmp_path, plan)
+
+    assert words.count("w" * 1_000) == 100 and "turn 000 " in words
+    assert seen and seen[0] is not None
+
+
+def test_an_opening_record_whose_newest_turn_alone_does_not_fit_keeps_its_end(
+        project, monkeypatch):
+    _say(project, 0, "old short turn", role="agent")
+    _say(project, 1, "start " + "m" * 30_000 + " the-end", role="agent")
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(session.page_of(project).stat().st_size + 6_000))
+
+    said = _opens(project)
+
+    assert "the-end" in said and "start " not in said
+
+
+def test_a_line_older_than_24000_characters_in_front_of_a_session_is_not_said_again(
+        project, monkeypatch):
+    from beeverforge.roles import said_on_this
+
+    monkeypatch.delenv(ENV_VAR_PROMPT_BUDGET, raising=False)
+    here = [{"id": f"r{n}", "text": "x" * 1_000} for n in range(60)]
+    assert "r0" in said_on_this._in_front(here)
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off")
+    assert "r0" not in said_on_this._in_front(here)
