@@ -12,6 +12,8 @@ THE RULE PINNED HERE (`JobWorkflow._an_expired_build_is_run_again`):
   * the job asks for it again at the SECOND look that reads the same, for every merge that is
     landing, the factory's or a person's, and while a person decides, so that they read a true
     result; there it arms and merges nothing, and the watch keeps the gate's own pace;
+  * while a person decides, on the first base that moved and on no other: when it moves again the
+    gate says that the order asks for that build, and the order does;
   * at most three times for one head on one base and six for one head, then a person is told, once,
     what they can do; another order asks afresh, and what was read before it is no first look;
   * the gate says what the card waits for, in the project's language;
@@ -46,6 +48,7 @@ from beeverforge.contracts.checks import CiDecision, decide
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import MergeCheckInput, WhoActsInput
 from beeverforge.runtime.temporal.workflow import (
+    _A_PERSONS_GATE_ASKS_ONCE,
     _A_PERSONS_GATE_ASKS_TOO,
     _AN_ORDER_FORGETS_THE_READING,
     JobWorkflow,
@@ -256,7 +259,7 @@ async def test_a_person_reads_a_true_result_before_they_decide(env, language):
     assert len(after._ASKED) == 1 and len(_ASKS) == 1
 
 
-async def test_at_a_persons_gate_the_bounds_are_the_same_and_they_are_told_once(env):
+async def test_at_a_persons_gate_three_requests_that_settle_nothing_are_told_once(env):
     _STARTS[0], head._AUTO[0] = False, False
     async with _worker(env):
         h = await gate._start(env.client)
@@ -266,9 +269,73 @@ async def test_at_a_persons_gate_the_bounds_are_the_same_and_they_are_told_once(
         for n in (2, 3):
             gate._CI[0] = _moved(n)
             await _looks(env, 12)
-            assert len(_ASKS) == 6, "one head's builds were asked for past the head's own bound"
+            assert len(_ASKS) == 3, "a base that moved again was asked about before the order"
         assert len(_CARD) == 1 and len(_notices()) == 1 and after._nothing_merged_by_itself()
         await h.terminate("done")
+
+
+@LANGUAGES
+async def test_while_a_person_decides_one_heads_build_runs_again_once_and_the_order_asks_for_it(
+        env, language):
+    """Every change that landed had the waiting card's build run again, and the next card stood in
+    line behind it for a machine."""
+    head._AUTO[0], after._LANDS[0] = False, False
+    async with _worker(env):
+        h = await after._start_with(env, language=language)
+        await after._the_clock_runs(env, lambda: _ASKS)
+        for n in range(2, 7):
+            gate._CI[0] = _moved(n)
+            await _looks(env, 12)
+            assert len(_ASKS) == 1, "a build nobody was about to merge on was asked for"
+            assert _words("build.expired.at_the_order", language) in await _note(h)
+        assert _CARD == [] and _notices() == [] and after._nothing_merged_by_itself()
+
+        await answer_merge_gate(h, "merge", "", "ana")
+        assert await _asked_after(env) < 300
+        for n in (7, 8):
+            gate._CI[0] = _moved(n)         # …and the order stands while it lands: each move asks
+            before = len(_ASKS)
+            await _looks(env, 12)
+            assert len(_ASKS) > before, "the order was given, and the expired build was left"
+        await h.terminate("done")
+
+
+async def test_another_head_at_a_persons_gate_has_its_own_build_run_again(env):
+    head._AUTO[0] = False
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await after._the_clock_runs(env, lambda: _ASKS)
+        gate._CI[0] = _moved(2)
+        await _looks(env, 12)
+        gate._CI[0] = _moved(1, "b" * 40)
+        await after._the_clock_runs(env, lambda: len(_ASKS) == 2)
+        await h.terminate("done")
+
+
+async def test_a_job_that_asked_for_more_at_its_gate_replays_them_and_asks_no_more(
+        env, monkeypatch):
+    from temporalio import workflow as tw
+
+    head._AUTO[0], real = False, tw.patched
+    first = f"{_A_PERSONS_GATE_ASKS_ONCE}-1"
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", lambda name: name != first and real(name))
+        async with _worker(env):
+            h = await gate._start(env.client)
+            for n in (1, 2):                                # the second as it was before the rule
+                gate._CI[0] = _moved(n)
+                await after._the_clock_runs(env, lambda n=n: len(_ASKS) == n)
+            gate._CI[0] = _moved(3)
+            await _looks(env, 12)
+            assert len(_ASKS) == 2
+            await h.terminate("done")
+        history = await h.fetch_history()
+    await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
+                   ).replay_workflow(history)
+    after._patched_as(monkeypatch, True, _A_PERSONS_GATE_ASKS_ONCE)
+    with pytest.raises(Exception, match="(?i)determinis|TMPRL1100"):
+        await Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter
+                       ).replay_workflow(history)
 
 
 async def test_a_base_that_moves_all_day_does_not_keep_a_persons_gate_quick(env):
