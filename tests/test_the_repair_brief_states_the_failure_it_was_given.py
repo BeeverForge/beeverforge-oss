@@ -102,7 +102,7 @@ def in_the_box(monkeypatch, tmp_path):
     return use
 
 
-CFG = SimpleNamespace(issue="12", review=False)
+CFG = SimpleNamespace(issue="12", review=False, said_since=[])
 
 
 @pytest.fixture
