@@ -157,8 +157,8 @@ def test_the_pass_reaches_the_box_as_the_one_it_is(monkeypatch, source, conflict
         monkeypatch.setenv(name, str(value))
     monkeypatch.setattr(boxed_job, "_register", lambda *_a, **_kw: project)
     monkeypatch.setattr("beeverforge.factory.build_runner", lambda *_a, **_kw: runner)
-    boxed_job.run_ci_repair(SimpleNamespace(issue="12", review=False, change=0), workdir=None,
-                            token=None, human=True)
+    boxed_job.run_ci_repair(SimpleNamespace(issue="12", review=False, change=0, said_since=[]),
+                            workdir=None, token=None, human=True)
     assert passed.get("conflict", False) is conflict
 
 

@@ -3375,7 +3375,7 @@ class JobRunner:
         bare = ReviewInput(ticket=ticket, diff=diff, validations=list(validations),
                            rubric=pinned.rubric if pinned else None,
                            asked=getattr(self, "_asked_since", None) or [],
-                           **self._documents_for_review())
+                           **self._said_for_review(), **self._documents_for_review())
         project = str(getattr(self.project, "name", "") or "")
         with base_rules.as_the_base_has_them(
                 getattr(self, "_job_tree", None), self.manifest, None,
@@ -3386,6 +3386,17 @@ class JobRunner:
                                       records=getattr(self, "_lent_records", None),
                                       project=project)
         return {"constraints": constraints, "guidelines": guidelines}
+
+    def _said_for_review(self) -> dict:
+        """`ReviewInput`'s `decision`, `said_since` and `another_pass`: what people told this run
+        on the card, as the builder reads it on every pass (`_context_under`) — the decision, the
+        words of those who may instruct the run, and what the last merged change still got wrong.
+        The remarks of people not known to be allowed to instruct it are not handed over."""
+        return {"decision": str(getattr(self, "_decision", "") or ""),
+                "said_since": [_as_the_reviewer_reads(c)
+                               for c in _said_since(getattr(self, "_said_since", []))
+                               if c.instructs and c.text.strip()],
+                "another_pass": str(getattr(self, "_another_pass", "") or "")}
 
     def _documents_for_review(self) -> dict:
         """`ReviewInput`'s `documents` and `documents_at`: the product documents the card cites, as
@@ -3428,7 +3439,8 @@ class JobRunner:
         if pinned.refused:
             return _review_withheld(rubric.refused_review(pinned))
         review_input = review_input.model_copy(update={
-            "rubric": pinned.rubric, "asked": getattr(self, "_asked_since", None) or []})
+            "rubric": pinned.rubric, "asked": getattr(self, "_asked_since", None) or [],
+            **self._said_for_review()})
         # THE PRODUCT DOCUMENTS THE CARD CITES, ON EVERY REVIEW (2026-12-13): the run's, a
         # repair's, one read again and one of documents alone all come through here
         if not review_input.documents:
@@ -5659,7 +5671,8 @@ class JobRunner:
     def repair_ci(self, ticket_ref: str, ci_log: str, pr_url: str = "", *,
                   human: bool = False, conflict: bool = False,
                   may_be_old: bool = False, main_in: bool = False,
-                  given: tuple[GivenThread, ...] = ()) -> RunResult:
+                  given: tuple[GivenThread, ...] = (),
+                  said_since: Sequence[dict] = ()) -> RunResult:
         """React to a red CI on the open PR (ADR-0004): check out the PR branch, let the
         executor fix it from the CI failure log, and re-push — the gate-repair loop's
         philosophy, sourced from GitHub CI instead of the sandbox gates. One pass; the
@@ -5697,6 +5710,7 @@ class JobRunner:
         # the rows this call counts, and the pull request's `Cost:` line goes up by them — never
         # by a previous call's, on a runner asked twice.
         self._around_it_is_a_job = True         # a pass is asked by a job alone
+        self._said_since = list(said_since or [])  # what people told the run: its review reads it
         self._agent_runs = []
         self._spent_before = None
         self._cost_on_the_pr = 0.0
@@ -6471,7 +6485,8 @@ class JobRunner:
 
     def review_pr(self, ticket_ref: str, pr_url: str = "", decided_from: dict | None = None,
                   first: str = "", asked: Sequence[str] = (),
-                  kept: ReviewResult | None = None, kept_commit: str = "") -> RunResult:
+                  kept: ReviewResult | None = None, kept_commit: str = "",
+                  said_since: Sequence[dict] = ()) -> RunResult:
         """Read the open pull request again, as it stands now, and publish a fresh verdict (#181).
 
         THE CLOSING HALF OF THE ADJUST LOOP. `review rejects → adjust fixes it → ??? → merge`: the
@@ -6516,6 +6531,7 @@ class JobRunner:
         """
         self._around_it_is_a_job = True         # so is a reading again
         self._asked_since = [one for one in asked if one.strip()]
+        self._said_since = list(said_since or [])  # what people told the run on the card
         self._agent_runs = []  # this reading's spend and nothing else (#310), as `repair_ci`
         self._spent_before = None
         self._cost_on_the_pr = 0.0
@@ -11915,6 +11931,17 @@ del _entry
 for _entry in ("run",):
     setattr(JobRunner, _entry, _draining_queued_effects(getattr(JobRunner, _entry)))
 del _entry
+
+
+def _as_the_reviewer_reads(comment) -> str:
+    """One comment's words for the reviewer: as written, and — when they were cut on their way to
+    a remote box (`CardComment.whole`) — saying so, as the builder's brief does, so that a
+    reviewer never takes the beginning of an instruction for all of it."""
+    from beeverforge.adapters.agent.base import CUT_MARK
+
+    if comment.whole > len(comment.text):
+        return comment.text + CUT_MARK.format(len(comment.text), comment.whole)
+    return comment.text
 
 
 def _said_since(said: list) -> list:

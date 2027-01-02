@@ -554,6 +554,7 @@ def run_ci_repair(cfg: BoxConfig, *, workdir: Path, token: str | None, human: bo
     runner.a_watch_follows = True
     return runner.repair_ci(
         cfg.issue, ci_log, pr_url=pr, human=human, **({"given": given} if given else {}),
+        **({"said_since": cfg.said_since} if cfg.said_since else {}),
         **({"may_be_old": True} if os.environ.get("BEEVERFORGE_MAY_BE_OLD") == "1" else {}),
         **({"conflict": True} if os.environ.get("BEEVERFORGE_CONFLICT") == "1" else {}),
         **({"main_in": True} if os.environ.get("BEEVERFORGE_MAIN_IN") == "1" else {}))
@@ -629,6 +630,7 @@ def run_review_pass(cfg: BoxConfig, *, workdir: Path, token: str | None):
         stop=Stop(), **_of_the_change(cfg),
     ).review_pr(cfg.issue, pr_url=pr,
                 decided_from=_decided_from(os.environ.get("BEEVERFORGE_DECIDED_FROM")),
+                **({"said_since": cfg.said_since} if cfg.said_since else {}),
                 **({"first": first} if first else {}),
                 **({"asked": asked} if asked else {}),
                 **({"kept": ReviewResult.model_validate(kept["review"]),

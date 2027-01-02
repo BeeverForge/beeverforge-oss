@@ -6753,13 +6753,18 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
         # `review=True`, ALWAYS. The repair path builds its runner with `review=False` because
         # its job is to write; here the reviewer IS the job, and a runner assembled without one
         # would answer "this deployment has no reviewer" about a deployment that has one.
-        return _hearing_the_stop(build_runner(
+        runner = _hearing_the_stop(build_runner(
             view, inp.issue, sandbox=inp.sandbox,
             image=_resolved_image(project, sandbox=inp.sandbox), review=True,
             repo_key=repo_key, change=inp.change,
             branch_prefix=inp.branch_prefix,
             **_its_branch(project, inp.issue),
-        )).review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from,
+        ))
+        # WHAT PEOPLE TOLD THE RUN ON THE CARD, read on the worker as the run reads it: a review
+        # read again is handed it, or it calls what they asked for unrequested scope
+        said = _said_since(project, inp.issue, getattr(runner, "tracker", None))
+        return runner.review_pr(inp.issue, pr_url=inp.pr_url, decided_from=inp.decided_from,
+                    **({"said_since": said} if said else {}),
                     **({"first": inp.first} if inp.first else {}),
                     **({"asked": inp.asked} if inp.asked else {}),
                     **({"kept": inp.kept, "kept_commit": inp.kept_commit} if inp.kept else {}))
@@ -6799,7 +6804,9 @@ def _run_review_pass(inp: ReviewPassInput, run_id: str | None = None) -> RunResu
                    **_the_change_env(inp.change), **_the_decided_env(inp.decided_from),
                    **({"BEEVERFORGE_FIRST_READ": inp.first} if inp.first else {}),
                    **({"BEEVERFORGE_ASKED_SINCE": json.dumps(inp.asked)} if inp.asked else {}),
-                   **({"BEEVERFORGE_KEPT_REVIEW": kept} if kept else {})},
+                   **({"BEEVERFORGE_KEPT_REVIEW": kept} if kept else {}),
+                   **_the_said_env(_said_since(project, inp.issue,
+                                               _tracker_for_the_card(project, inp.issue)))},
         # a reading that decides a corrected change runs the project's setup and gates too,
         # and any reading of a project that declares a list of its tests runs its setup
         journal=journal, run_id=run_id,
@@ -7730,7 +7737,9 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
             branch_prefix=inp.branch_prefix, **_its_branch(project, inp.issue),
         ))
         runner.a_watch_follows = True
+        said = _said_since(project, inp.issue, getattr(runner, "tracker", None))
         passed = runner.repair_ci(inp.issue, ci_log, pr_url=inp.pr_url, human=human,
+                                  **({"said_since": said} if said else {}),
                                   **({"may_be_old": True} if inp.may_be_old else {}),
                                   **({"given": given} if given else {}),
                                   **({"conflict": True} if conflict else {}),
@@ -7774,7 +7783,9 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
     passed = _remote_launch(
         project, inp.sandbox, box, variant="-adjust" if human else "-ci-repair",
         extra_env={**extra, **_the_correlation_env(inp.correlation_id),
-                   **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix)},
+                   **_the_change_env(inp.change), **_the_prefix_env(inp.branch_prefix),
+                   **_the_said_env(_said_since(project, inp.issue,
+                                               _tracker_for_the_card(project, inp.issue)))},
         journal=journal, timeout=LAUNCHER_TIMEOUT, run_id=run_id,
     )
     # The box hands `code_changed` back on its result line (`boxed_job._emit` dumps the whole

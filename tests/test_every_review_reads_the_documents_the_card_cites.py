@@ -612,3 +612,74 @@ def test_a_card_that_cites_nothing_is_reviewed_byte_for_byte_as_before():
 
     assert build_review_prompt(plain) == build_review_prompt(
         plain.model_copy(update={"documents": [], "documents_at": "abc"}))
+
+
+# ── what people told the run, on every review ──────────────────────────────────────────────────
+
+SAID = "Put the newest booking first."
+CHOICE = "DECISION A — one queue per tenant."
+STILL_WRONG = "The export still drops the last row."
+
+
+def _told(prompt: str) -> str:
+    return prompt.split("## Said on the card", 1)[1] if "## Said on the card" in prompt else ""
+
+
+def _what_was_said(reviewer: _Approves) -> None:
+    for prompt in reviewer.prompts:
+        told = _told(prompt)
+        assert told, "the review was told nothing of what people said on the card"
+        for words in (SAID,):
+            assert words in told
+
+
+def test_the_review_of_a_run_is_handed_the_decision_the_words_and_what_was_still_wrong(
+        git_bed, context, tmp_path):
+    repo = a_code_repository(git_bed, tmp_path / "repo")
+    reviewer = _Approves()
+
+    _runner(tmp_path, repo, reviewer).run(
+        "#31", decision=CHOICE, another_pass=STILL_WRONG,
+        said_since=[{"author": "ana", "body": SAID, "standing": "requester"}])
+
+    for prompt in reviewer.prompts:
+        told = _told(prompt)
+        assert CHOICE in told and STILL_WRONG in told and SAID in told
+
+
+def test_a_review_read_again_on_a_runner_of_its_own_is_handed_what_people_said(built, tmp_path):
+    repo, *_ = built
+    reviewer = _Approves()
+
+    _runner(tmp_path, repo, reviewer).review_pr(
+        "#31", pr_url="https://forge/pr/1",
+        said_since=[{"author": "ana", "body": SAID, "standing": "requester"},
+                    {"author": "bo", "body": "idle remark", "standing": ""}])
+
+    _what_was_said(reviewer)
+    assert "idle remark" not in reviewer.prompts[0]
+
+
+def test_the_review_of_a_repair_on_a_runner_of_its_own_is_handed_what_people_said(built, tmp_path):
+    repo, *_ = built
+    reviewer = _Approves()
+
+    _runner(tmp_path, repo, reviewer).repair_ci(
+        "#31", "FAILED test_x", pr_url="https://forge/pr/1",
+        said_since=[{"author": "ana", "body": SAID, "standing": "requester"}])
+
+    _what_was_said(reviewer)
+
+
+def test_a_comment_cut_on_its_way_to_a_box_is_said_to_the_reviewer_to_be_only_its_beginning(
+        built, tmp_path):
+    repo, *_ = built
+    reviewer = _Approves()
+
+    _runner(tmp_path, repo, reviewer).review_pr(
+        "#31", pr_url="https://forge/pr/1",
+        said_since=[{"author": "ana", "body": SAID, "standing": "requester", "whole": 9000}])
+
+    for prompt in reviewer.prompts:
+        told = _told(prompt)
+        assert SAID in told and "9,000" in told, "the review reads a cut instruction as whole"
