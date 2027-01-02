@@ -713,6 +713,25 @@ rather than counted as `off` — padding the control group with unknowns would b
 The readout computes **no verdict**. Comparing arms is only valid if the ticket mix is comparable,
 and nothing in the code can know that — the numbers plus n are for a human to judge.
 
+### Keeping it measured
+
+The comparison is fed while some tickets run without the map. A project chooses it in one of two
+ways, both in its registry entry and both off by default:
+
+- **`knowledge_control_one_in: N`, the standing control.** One ticket in every N runs without the
+  map, for as long as it is set. The ticket's own number says which, so it stays on its side through
+  its repairs, its resumed passes and a second attempt. Set it with
+  `beeverforge project set-knowledge-control <project> N`.
+- **`knowledge_experiment: true`, a window.** Half the tickets run without it, balanced by what has
+  ended so far where jobs run on a machine of their own, and by the ticket's number where the
+  deployment runs its jobs itself. For a question that wants an answer soon.
+
+`knowledge_ab.measuring` says whether either is on, and `control_one_in` how many. With fewer than
+eight tickets on either side `delta.too_few` is true and no percentage is given. `saving` is the
+difference of the two medians once for each ticket that had the map, in tokens (all four counts) and in
+US dollars; `map_cost` is every pass recorded under the role `backfill` from the first to the last day
+of a compared ticket; and `net` is the one less the other.
+
 ### What it measured (scan of 2026-09-01)
 
 A human's reading of that readout, on **one production codebase**, `n = 8` tickets per arm,

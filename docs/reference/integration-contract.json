@@ -3356,6 +3356,27 @@
       "needs_admin": true,
       "installation": true
     },
+    "project_set_knowledge_control": {
+      "required": [
+        "project",
+        "one_in"
+      ],
+      "optional": [],
+      "refusals": [
+        "bad_parameters",
+        "out_of_scope",
+        "not_the_installations",
+        "no_such_project",
+        "not_role",
+        "engine_unreachable",
+        "raised",
+        "reported_nothing",
+        "invalid",
+        "not_found"
+      ],
+      "needs_admin": true,
+      "installation": true
+    },
     "project_set_language": {
       "required": [
         "project",
@@ -4021,6 +4042,7 @@
     "BEEVERFORGE_BOX_REPROVE",
     "BEEVERFORGE_BRANCH_PREFIX",
     "BEEVERFORGE_BUDGET_DEADLINE",
+    "BEEVERFORGE_CACHE_SHARE_DROP",
     "BEEVERFORGE_CHANGE",
     "BEEVERFORGE_CHAT_MAX_TURNS",
     "BEEVERFORGE_CHAT_TIMEOUT",

@@ -339,6 +339,18 @@ def project_set_language(
     typer.echo("  A reply still follows whoever asked: someone who writes in English gets English.")
 
 
+@project_app.command("set-knowledge-control")
+def project_set_knowledge_control(
+    name: str,
+    one_in: int = typer.Argument(..., help="one ticket in how many runs without the map: 2 or "
+                                           "more, or 0 for none"),
+) -> None:
+    """Keep what the knowledge map saves measured: one of the project's tickets in every ONE_IN
+    runs without the map, always the same ones, and the cost read compares the two sides and takes
+    off what the map itself cost. Those tickets cost what they would have cost without the map."""
+    _says_the_row(_perform("project_set_knowledge_control", project=name, one_in=one_in), name)
+
+
 @project_app.command("set-box-image")
 def project_set_box_image(
     name: str,
@@ -4910,6 +4922,11 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
         log.warning("BEEVERFORGE_PLAN_NOT_COMPARED %s#%s — the plan recorded for the card was "
                     "not compared with what its run changed (%s)", getattr(view, "name", "?"),
                     issue, str(exc)[:200])
+    # THE SIDE OF THE KNOWLEDGE MAP'S COMPARISON IT RAN ON, as the worker stamps it
+    try:
+        result.knowledge = runner.knowledge_arm()
+    except Exception as exc:  # noqa: BLE001 — a figure of the cost read never fails a finished run
+        log.warning("could not record the knowledge arm for #%s (%s)", issue, str(exc)[:200])
     state = getattr(result.state, "value", str(result.state))
     record_job(project=view.name, issue=str(issue),
                ts=datetime.now(UTC).isoformat(), state=state,

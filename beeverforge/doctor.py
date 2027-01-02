@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING
 
 from beeverforge import namespace, presentation
 from beeverforge.adapters.abilities import BOARD, Ability
+from beeverforge.observability import cache_share
 from beeverforge.util.one_run import one_run
 
 if TYPE_CHECKING:
@@ -678,6 +679,9 @@ class Probes:
     #: `(what the panel is told of how this deployment presents itself, what is wrong with it)`,
     #: both "" when nothing is set (`presentation.doctor_line`). None = an older Probes.
     presentation: Callable[[], tuple[str, str]] | None = None
+    #: `(which roles the prompt cache serves less of since the last update, what to do)`, both ""
+    #: when none does or too few runs can say (`cache_share.doctor_line`). None = an older Probes.
+    prompt_cache: Callable[[], tuple[str, str]] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -866,6 +870,10 @@ def diagnose(probes: Probes) -> Report:
             else None)
     if face is not None and face.message:
         findings.append(face)
+    cache = (_guarded("prompt_cache", lambda: _prompt_cache(probes)) if probes.prompt_cache
+             else None)
+    if cache is not None and cache.message:
+        findings.append(cache)
     name, said = probes.before_its_code
     if said:
         # ONE LINE FOR THE STATE, NOT ONE RED LINE PER READER OF THE CODE (#992): a product that
@@ -882,6 +890,13 @@ def _presentation(p: Probes) -> Finding:
     value is said, here and in the closing verdict, and holds no ticket."""
     said, wrong = p.presentation() if p.presentation else ("", "")
     return Finding("presentation", True, said, note=wrong)
+
+
+def _prompt_cache(p: Probes) -> Finding:
+    """What the prompt cache serves less of since an update. ALWAYS A PASS: it costs money and holds
+    no ticket."""
+    said, what_to_do = p.prompt_cache() if p.prompt_cache else ("", "")
+    return Finding("prompt_cache", True, said, note=what_to_do)
 
 
 def _sealing(p: Probes) -> Finding:
@@ -4611,6 +4626,7 @@ def probes_for(project) -> Probes:
         forwarding=_forwarding_probe,
         sealing=_sealing_probe,
         presentation=presentation.doctor_line,
+        prompt_cache=lambda: cache_share.doctor_line(project.name),
     )
 
 

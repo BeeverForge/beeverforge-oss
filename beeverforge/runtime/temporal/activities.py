@@ -1746,10 +1746,12 @@ def _run_remote(inp: RunJobInput, run_id: str | None = None) -> RunResult:
     # THE A/B ARM (knowledge/experiment.py) is decided HERE, on the worker, and carried into the
     # box. The box is credential-less by design, so it cannot read the metrics that say how the
     # arms are balanced so far — deciding there would degrade to "always inject" every time and the
-    # experiment would never run while looking as though it did. No-op unless a window is open.
+    # experiment would never run while looking as though it did. No-op unless a window is open; a
+    # project's standing control needs no history and is `_remote_launch`'s, for every pass.
     from beeverforge.knowledge.experiment import arm_env, arm_for
 
     extra_env = ({} if not getattr(project, "knowledge_experiment", False)
+                 or getattr(project, "knowledge_control_one_in", 0)
                  else arm_env(arm_for(project)))
     return _remote_launch(
         project, inp.sandbox, lambda references: _box_for(inp, references=references),
@@ -1804,7 +1806,11 @@ def _remote_launch(project, kind: str, build_box: Callable[[dict[str, str]], Box
     if references:
         launch["references"] = references
     _unless_stopped("launch on the remote box")
-    result = runner.launch(build_box(references), extra_env={**extra_env, **env} or None, **launch)
+    from beeverforge.knowledge.experiment import env_for
+
+    box = build_box(references)
+    arm = env_for(project, box.issue)
+    result = runner.launch(box, extra_env={**arm, **extra_env, **env} or None, **launch)
     _unless_stopped("apply what the remote box handed back")  # its task was ended, or is void
     return result
 

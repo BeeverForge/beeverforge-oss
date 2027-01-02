@@ -61,6 +61,16 @@ class Kept:
     #: how many messages this session has answered: a role whose session starts over past some
     #: number (`Role.renew_after`) counts them here
     turns: int = 0
+    #: the deployment's credential it was last answered on, by the operator's own name for it: the
+    #: provider's cache of a session is its account's
+    credential: str = ""
+
+    def idle_s(self) -> float | None:
+        """Seconds since it last answered; None when it has not, or nobody can say."""
+        try:
+            return (datetime.now(UTC) - datetime.fromisoformat(self.at)).total_seconds()
+        except (ValueError, TypeError):
+            return None
 
     @staticmethod
     def read(home: Path) -> Kept:
@@ -69,7 +79,8 @@ class Kept:
             row = json.loads((home / "session.json").read_text(encoding="utf-8"))
             return Kept(session=str(row["session"]), cost=float(row.get("cost") or 0.0),
                         turn=str(row.get("turn") or ""), at=str(row.get("at") or ""),
-                        turns=int(row.get("turns") or 0))
+                        turns=int(row.get("turns") or 0),
+                        credential=str(row.get("credential") or ""))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -169,8 +180,7 @@ def ask(agent, role: Role, desk: Desk, *, sandbox, ground: Path,
         if left is not None:
             role = replace(role, seconds=max(10, min(role.seconds, int(left - MARGIN_S))))
         try:
-            res = _one_run(agent, role, desk, sandbox, workspace, message, kept.session,
-                           left=left)
+            res = _one_run(agent, role, desk, sandbox, workspace, message, kept, left=left)
         except (stop.TurnStopped, stop.TurnCancelled) as cut:
             # WHAT A TURN SPENT BEFORE IT WAS ENDED IS PAID FOR ALL THE SAME (the adapter keeps a
             # killed run's tokens for this): a cost nobody sees is a cost nobody counts
@@ -192,7 +202,8 @@ def ask(agent, role: Role, desk: Desk, *, sandbox, ground: Path,
     text = final_text(res).strip() if res.ok else ""
     if text:
         kept = replace(kept, turn=desk.turn, at=datetime.now(UTC).isoformat(),
-                       turns=kept.turns + 1)
+                       turns=kept.turns + 1,
+                       credential=str((res.credential or {}).get("id") or ""))
     else:
         log.error("BEEVERFORGE_ROLE_SESSION_FAILED project=%s thread=%s pause=%s: %s",
                   name or "?", desk.conversation, res.pause_reason or "",
@@ -217,7 +228,7 @@ def _paid(name: str, agent, role: Role, res, kept: Kept, opens: bool, began: flo
     return kept
 
 
-def _one_run(agent, role: Role, desk: Desk, sandbox, workspace, message: str, session: str,
+def _one_run(agent, role: Role, desk: Desk, sandbox, workspace, message: str, kept: Kept,
              left: float | None = None):
     """The harness on a thread of its own, its tools on this one (`hands.py` says why). Whatever
     ends this ends the harness: nothing of a turn runs on after it. `left` is what the activity has:
@@ -229,10 +240,11 @@ def _one_run(agent, role: Role, desk: Desk, sandbox, workspace, message: str, se
     outcome: list = []
     with (stop.holding(halt), streaming.lent(), streaming.listening(role.phase),
           Hands(role.tools, desk) as hands):
-        turn = SessionTurn(message=message, session=session, home=desk.home,
+        turn = SessionTurn(message=message, session=kept.session, home=desk.home,
                            instructions=role.instructions, tools=tuple(hands.command),
                            seconds=role.seconds, edits=role.edits, scratch=desk.scratch,
-                           shown=desk.shown)
+                           shown=desk.shown, idle_s=kept.idle_s(),
+                           last_credential=kept.credential)
 
         def run() -> None:
             try:

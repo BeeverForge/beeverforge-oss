@@ -10,7 +10,7 @@ import pytest
 
 from beeverforge.adapters.agent.registry import HARNESSES
 from beeverforge.api.metrics_view import cost_dashboard, dashboard
-from beeverforge.knowledge.experiment import CONTROLS, TREATMENT
+from beeverforge.knowledge.experiment import CONTROLS, ENOUGH, TREATMENT
 from beeverforge.observability.metrics import MetricRecord
 
 sys.path.insert(0, "tests")
@@ -103,20 +103,23 @@ def test_the_product_roles_calls_are_read_the_same_way():
 
 
 def test_the_maps_comparison_keeps_tokens_and_adds_the_cache_over_measured_tickets():
+    with_it = [f"with-{n}" for n in range(ENOUGH)]
+    without = [f"without-{n}" for n in range(ENOUGH)]
     jobs = [MetricRecord(project="acme", ticket=ticket, ts="2030-01-01T11:00:00", kind="job",
                          knowledge=arm).model_dump(exclude_none=True)
-            for ticket, arm in (("1", TREATMENT), ("2", CONTROLS[0]), ("3", CONTROLS[0]))]
+            for tickets, arm in ((with_it, TREATMENT), ([*without, "3"], CONTROLS[0]))
+            for ticket in tickets]
 
     ab = dashboard([
         *jobs,
-        _run(ticket="1", **_said(100, 10, 50, 40)),
-        _run(ticket="2", **_said(200, 20, 100, 80)),
+        *(_run(ticket=ticket, **_said(100, 10, 50, 40)) for ticket in with_it),
+        *(_run(ticket=ticket, **_said(200, 20, 100, 80)) for ticket in without),
         _run(ticket="3", input_tokens=200, output_tokens=20),
     ], project="acme")["knowledge_ab"]
 
     control = ab["arms"][CONTROLS[0]]
     assert control["tokens"]["median"] == 220
-    assert control["all_tokens"] == {"n": 1, "avg": 400, "median": 400}
+    assert control["all_tokens"] == {"n": ENOUGH, "avg": 400, "median": 400}
     assert control["cache_read_tokens"]["median"] == 100
     assert control["cache_unmeasured_tasks"] == 1
     measures = ab["delta"]["measures"]

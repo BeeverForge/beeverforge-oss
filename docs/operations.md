@@ -159,10 +159,10 @@ through the credential store (never logged). Over OTLP/HTTP JSON, `event.otel` P
 `JobEvent` to `/v1/logs` (message body; `ts`/`job_id`/`ticket_id`/`kind`/`data` attributes;
 `error`/`warning` as ERROR/WARN) and `metrics.otel` POSTs each `MetricRecord` to `/v1/metrics`
 (`beeverforge.records` gauge of 1 with `project`, `ticket`, `kind`, `role`, `model`, `harness`,
-`state`, `title`, `pr_url`, `knowledge`, JSON `extra` attributes, plus one `beeverforge.<field>`
-gauge per numeric measurement field). The endpoint must be `https` or loopback `http`; redirects
-are not followed. A failed export is a warning naming the collector and status, never a failed
-job.
+`state`, `pr_url`, `knowledge`, `served_model`, `paid_by`, JSON `read_again` and `extra`
+attributes, plus one `beeverforge.<field>` gauge per numeric measurement field; a card's title is
+never sent). The endpoint must be `https` or loopback `http`; redirects are not followed. A failed
+export is a warning naming the collector and status, never a failed job.
 
 Speed note: the first run is slow (cold caches — `pip install` / `npm ci` + the
 full suite). A **persistent dependency cache** is available and off unless you ask for it: set

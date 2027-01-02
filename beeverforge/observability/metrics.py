@@ -8,7 +8,8 @@ another backend later without touching callers (mirrors observability.events).
 
 Schema (DynamoDB, single table `beeverforge-job-metrics`, PAY_PER_REQUEST):
   pk = project                         (partition)
-  sk = "<iso-ts>#<ticket>#<role>"      (time-sortable within a project)
+  sk = "<iso-ts>#<ticket>#<role>"      (time-sortable within a project; `#2`, `#3`… after it for
+                                        the later passes of one role in one job)
   kind ∈ {"agent_run", "job"}          + the dimension attributes below
 A scan + in-process aggregation powers the dashboard (low volume: dozens of jobs/day)."""
 
@@ -133,6 +134,9 @@ class MetricRecord(BaseModel):
     cache_creation_1h_tokens: int | None = None
     served_model: str | None = None
     paid_by: str | None = None
+    #: what was sent again because the cache no longer had it, in tokens by why
+    #: (`AgentRunResult.read_again`)
+    read_again: dict[str, int] | None = None
     #: the characters of the prompt this run was handed — what a turn's prompt weighs, measured
     prompt_chars: int | None = None
     # What the pass DID, not only what it cost (`observability.trajectory`). Cost and turns say how
@@ -166,6 +170,9 @@ class MetricRecord(BaseModel):
     effort_budget_turns: int | None = None
     lanes: int | None = None
     queue_position: int | None = None
+    #: Which of its job's passes of this role a row is, from the second on: a job's passes are
+    #: written together, with one time, so without it each replaced the one before.
+    nth: int | None = None
     #: Unix epoch SECONDS after which DynamoDB deletes this row (ADR-0024: client conversation is
     #: retained, not kept forever). Set ONLY on `kind="message"` — an operational-memory row that
     #: carried this would make the tech-lead forget what it learned. Rows without it never expire,
@@ -179,9 +186,10 @@ class MetricRecord(BaseModel):
         `kind_ts` backs the `by_kind` GSI (ADR-0021). Without it, "what am I still waiting on?"
         can only be answered by scanning the whole table — every project, every agent run, every
         job, since the beginning — on the one read path all of the agents' memory depends on."""
+        later = f"#{self.nth}" if self.nth else ""
         return {
             "pk": self.project,
-            "sk": f"{self.ts}#{self.ticket}#{self.role or self.kind}",
+            "sk": f"{self.ts}#{self.ticket}#{self.role or self.kind}{later}",
             "kind_ts": f"{self.kind}#{self.ts}#{self.ticket}",
         }
 

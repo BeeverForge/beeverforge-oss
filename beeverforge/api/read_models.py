@@ -786,6 +786,8 @@ class MetricsTotals(ReadModel):
     cache_unmeasured_runs: int | None = None
     #: what the cache saved, in tokens and at the API's list price
     cache_saving: dict[str, Any] | None = None
+    #: the input sent and paid for again, in tokens by why; null when no run said
+    read_again: dict[str, int] | None = None
     #: the four counts added; null unless every run said what the cache did
     all_tokens: int | None = None
     tasks: int | None = None
@@ -808,6 +810,8 @@ class MetricsRead(ReadModel):
     by_role: dict[str, Number] | None = None
     #: tokens and the cache's share under each day, model, harness and role
     cache_by_day: dict[str, dict[str, Any]] | None = None
+    #: the share a day of this project usually has, which a day marked `low` is far below
+    cache_usual_share: Number | None = None
     cache_by_model: dict[str, dict[str, Any]] | None = None
     cache_by_harness: dict[str, dict[str, Any]] | None = None
     cache_by_role: dict[str, dict[str, Any]] | None = None

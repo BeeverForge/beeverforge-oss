@@ -8,9 +8,10 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 
-from beeverforge.knowledge.experiment import BASELINE, CONTROLS, TREATMENT
+from beeverforge.knowledge.experiment import BASELINE, CONTROLS, ENOUGH, TREATMENT
 from beeverforge.lifecycle.record import KIND as _CARD_TRANSITION
-from beeverforge.observability import cache_saving
+from beeverforge.observability import cache_saving, cache_share
+from beeverforge.onboarding.spend import BACKFILL_ROLE
 
 log = logging.getLogger("beeverforge.metrics")
 
@@ -188,11 +189,25 @@ def _tokens(runs: list[dict]) -> dict:
         "cache_share": round(sum(c for _, c, _w in measured) / of, 4) if of else None,
         "cache_unmeasured_runs": len(runs) - len(measured),
         "cache_saving": cache_saving.saving(runs),
+        "read_again": _read_again(runs),
     }
     whole = runs and len(measured) == len(runs)
     out["all_tokens"] = (out["input_tokens"] + out["output_tokens"] + out["cache_read_tokens"]
                          + out["cache_creation_tokens"]) if whole else None
     return out
+
+
+def _read_again(runs: list[dict]) -> dict[str, int] | None:
+    """What some runs sent again because the cache no longer had it, in tokens by why
+    (`AgentRunResult.read_again`). None when none of them said, `{}` when none had to."""
+    said = [r["read_again"] for r in runs if isinstance(r.get("read_again"), dict)]
+    if not said:
+        return None
+    total: dict[str, int] = defaultdict(int)
+    for one in said:
+        for why, tokens in one.items():
+            total[str(why)] += int(tokens or 0)
+    return dict(sorted(total.items()))
 
 
 def _reported(counts: list[int | None]) -> int | None:
@@ -226,7 +241,7 @@ def _saved_by_project(records: list[dict], only) -> dict:
     }
 
 
-def _knowledge_ab(tasks: list[dict]) -> dict:
+def _knowledge_ab(tasks: list[dict], map_passes: list[dict] = ()) -> dict:
     """The Knowledge Layer's A/B readout (ADR-0017's gate), grouped by which arm each ticket ran
     in. What each arm is, and its part in the comparison, is `knowledge/experiment.py`'s to say;
     a ticket whose job recorded none is the baseline's.
@@ -244,7 +259,10 @@ def _knowledge_ab(tasks: list[dict]) -> dict:
     The `delta` is a plain arithmetic difference between the treatment and its control, NOT a
     verdict. Comparing arms is only valid if the ticket mix is comparable, and nothing here can
     know that — which is why every bucket reports its own n and the delta names the control it
-    used. A human judges."""
+    used. A human judges.
+
+    `saving` sets against what the map spared its tickets what the map itself cost in the same days:
+    `map_passes`, the passes that build it and renew it (`_saved_by_the_map`)."""
     arms: dict[str, dict] = {}
     for t in tasks:
         arm = t.get("knowledge") or BASELINE
@@ -286,13 +304,21 @@ def _knowledge_ab(tasks: list[dict]) -> dict:
             "turns": _stats(a["turns"]),
         }
     experiment = {k: v for k, v in out.items() if k != BASELINE}
-    return {"arms": experiment, "baseline": out.get(BASELINE), "delta": _delta(experiment)}
+    delta = _delta(experiment)
+    compared = {delta["treatment"], delta["control"]} if delta else set()
+    days = [t["date"] for t in tasks if t.get("knowledge") in compared and t.get("date")]
+    return {"arms": experiment, "baseline": out.get(BASELINE), "delta": delta,
+            "saving": _saved_by_the_map(experiment, delta, days, map_passes)}
 
 
 def _delta(arms: dict) -> dict | None:
     """Treatment vs its control, per measure, as a signed percentage. `None` until both exist —
     a one-arm readout has nothing to compare, and inventing a baseline is how a number that means
-    nothing ends up in a slide."""
+    nothing ends up in a slide.
+
+    TOO FEW TO SAY (`too_few`) under `ENOUGH` tickets on either side: `tasks` says how many there
+    are, and no measure has a percentage. A measure some of whose tickets did not say it is held to
+    the same number by itself."""
     t = arms.get(TREATMENT)
     # The baseline is deliberately NOT a candidate control: it is history, measured under another
     # platform, and a delta against it would be a before/after wearing an experiment's clothes.
@@ -300,15 +326,48 @@ def _delta(arms: dict) -> dict | None:
     if not t or not control_name:
         return None
     c = arms[control_name]
-    out = {"control": control_name, "treatment": TREATMENT, "measures": {}}
+    counted = {"control": c["tasks"], "treatment": t["tasks"]}
+    out = {"control": control_name, "treatment": TREATMENT, "tasks": counted, "enough": ENOUGH,
+           "too_few": min(counted.values()) < ENOUGH, "measures": {}}
     for m in ("tokens", "input_tokens", "output_tokens", "cache_read_tokens",
               "cache_creation_tokens", "all_tokens", "cost_usd", "wall_s", "turns"):
         base, got = c[m].get("median"), t[m].get("median")
+        if min(c[m]["n"], t[m]["n"]) < ENOUGH:
+            continue
         if base:  # a zero or missing baseline yields no percentage, not a division by zero
             out["measures"][m] = {
                 "control_median": base, "treatment_median": got,
                 "pct": round((got - base) / base * 100, 1) if got is not None else None,
             }
+    return out
+
+
+def _saved_by_the_map(arms: dict, delta: dict | None, days: list[str],
+                      map_passes: list[dict]) -> dict | None:
+    """What the map spared the tickets that had it, what it cost in the same days, and the net: in
+    tokens (the four counts) and in US dollars. None where the comparison has too few tickets.
+
+    SPARED IS THE DIFFERENCE OF THE TWO MEDIANS, once for each ticket that had the map: an estimate,
+    below zero where its tickets cost more. WHAT IT COST is every pass that built or renewed it from
+    the first to the last day of a compared ticket; the part of the map the platform reads off the
+    code costs no token. A figure one of them did not report is None, and so is the net of it."""
+    if delta is None or delta["too_few"] or not days:
+        return None
+    first, last = min(days), max(days)
+    passes = [p for p in map_passes if first <= str(p.get("ts") or "")[:10] <= last]
+    priced = [p["cost_usd"] for p in passes if p.get("cost_usd") is not None]
+    spent = {"tokens": _tokens(passes)["all_tokens"] if passes else 0,
+             "usd": round(sum(priced), 4) if len(priced) == len(passes) else None}
+    c, t = arms[delta["control"]], arms[TREATMENT]
+    out: dict = {"from": first, "to": last, "map_passes": len(passes)}
+    for name, measure in (("tokens", "all_tokens"), ("usd", "cost_usd")):
+        was, got = c[measure]["median"], t[measure]["median"]
+        # both zero is a harness that reports no price, and not a map that spared nothing
+        unsaid = min(c[measure]["n"], t[measure]["n"]) < ENOUGH or not (was or got)
+        spared = None if unsaid else round((was - got) * t["tasks"], 4)
+        cost = spent[name]
+        out[name] = {"spared": spared, "map_cost": cost,
+                     "net": None if spared is None or cost is None else round(spared - cost, 4)}
     return out
 
 
@@ -476,6 +535,7 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         "cache_read_tokens": _opt_int(r.get("cache_read_tokens")),
         "cache_creation_tokens": _opt_int(r.get("cache_creation_tokens")),
         "cache_creation_1h_tokens": _opt_int(r.get("cache_creation_1h_tokens")),
+        "read_again": _read_again([r]),
         "served_model": r.get("served_model"), "paid_by": r.get("paid_by"),
         "cache_saved_usd": cache_saving.saved_usd(r),
         # Per invocation these stay None where they were not measured, for the same reason: the
@@ -485,17 +545,21 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         "refused_calls": _opt_int(r.get("refused_calls")),
         "turns_to_first_edit": _opt_int(r.get("turns_to_first_edit")),
     } for r, kind in zip(runs, kinds, strict=True)]
+    usual, low = cache_share.low_days(runs)
     return {
         "projects": projects,
         "project": project,
         "runs": runs_out,
-        "knowledge_ab": _knowledge_ab(tasks),
+        "knowledge_ab": _knowledge_ab(tasks, [r for r in runs if r.get("role") == BACKFILL_ROLE]),
         "by_day": {k: round(by_day[k], 4) for k in sorted(by_day)},
         "by_model": _sum_by("model"),
         "by_harness": _sum_by("harness"),
         "by_role": _sum_by("role"),
         # beside the spend maps above, which stay plain numbers: what the cache did, same names
-        "cache_by_day": _tokens_by(runs, lambda r: str(r.get("ts") or "")[:10]),
+        # a day far below the project's usual share is marked (`cache_share.low_days`)
+        "cache_by_day": {day: {**of, "low": day in low} for day, of in
+                         _tokens_by(runs, lambda r: str(r.get("ts") or "")[:10]).items()},
+        "cache_usual_share": usual,
         "cache_by_model": _tokens_by(runs, lambda r: str(r.get("model") or "unknown")),
         "cache_by_harness": _tokens_by(runs, lambda r: str(r.get("harness") or "unknown")),
         "cache_by_role": _tokens_by(runs, lambda r: str(r.get("role") or "unknown")),
@@ -528,13 +592,15 @@ def product_labels(language: str | None) -> dict:
 
 
 def cost_dashboard(project: str | None = None, table_name: str | None = None, *,
-                   language_of=None, only=None) -> dict:
+                   language_of=None, control_of=None, only=None) -> dict:
     """The full payload for GET /api/metrics — scan + per-project shape. Always returns a dict.
 
     AND THE AUTONOMY BLOCK (#85), from the same rows: how many of the project's cards reached
     their merge untouched, the passes they took, why cards parked (`observability/autonomy.py`).
     `language_of(project)` is the project's language, asked once the project is known — the
     dashboard picks the first one when none is named — so the block's sentences arrive in it.
+    `control_of(project)` is asked the same way: one ticket in how many runs without the knowledge
+    map, 0 when the map's saving is not being measured, None when nobody can say.
 
     THE SPEND DEGRADES AND THE AUTONOMY SAYS SO. An unreadable store still renders the cost view
     empty, as it always has; the autonomy block does not inherit that: "no card measured yet"
@@ -553,6 +619,9 @@ def cost_dashboard(project: str | None = None, table_name: str | None = None, *,
     chosen = payload["project"]
     language = language_of(chosen) if (language_of is not None and chosen) else None
     payload["product"]["said"] = {"labels": product_labels(language)}
+    one_in = control_of(chosen) if (control_of is not None and chosen) else None
+    payload["knowledge_ab"].update(control_one_in=one_in,
+                                   measuring=None if one_in is None else one_in > 0)
     history_reading = lane_history.reading(chosen or "", language=language)
     payload["autonomy"] = (unread(chosen, failed, language=language, lane_history=history_reading)
                            if failed is not None

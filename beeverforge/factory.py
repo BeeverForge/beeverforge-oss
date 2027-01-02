@@ -917,6 +917,10 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
         notifier=notifier_for_project(project),
         merge_watch=merge_watch,
     )
+    # EVERY PASS OF A CARD IS BUILT HERE, so a ticket that runs without the map does so throughout
+    from beeverforge.knowledge.experiment import standing_arm
+
+    runner.assigned_arm = standing_arm(project, issue)
     if stop is not None:
         runner.hears(stop)
     return runner

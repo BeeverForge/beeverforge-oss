@@ -1437,6 +1437,7 @@ ADMIN = actions.Actor(id="rob", via="panel", admin=True)
 @pytest.mark.parametrize("argv,row", [
     (["project", "set-model", "acme", "m"], "project_set_model"),
     (["project", "set-language", "acme", "en"], "project_set_language"),
+    (["project", "set-knowledge-control", "acme", "20"], "project_set_knowledge_control"),
     (["project", "pickup-priority", "acme", "urgent"], "pickup_priority"),
     (["project", "set-preview", "acme", "--hours", "3"], "project_set_preview"),
     (["project", "remove", "acme"], "project_remove"),

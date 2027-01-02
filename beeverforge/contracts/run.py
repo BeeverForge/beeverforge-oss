@@ -62,6 +62,11 @@ class AgentRunResult(BaseModel):
     cache_creation_1h_tokens: int | None = None
     served_model: str | None = None
     paid_by: str | None = None
+    #: what it sent that the provider had kept once and had to read again from the beginning, in
+    #: tokens by why: a session went on after its cache `expired`, on another `credential`, after a
+    #: pass was `paused`, or with what is sent first `changed`; or a `tool_call` inside the run
+    #: outlasted the cache. {} when nothing was; None where the harness does not say
+    read_again: dict[str, int] | None = None
     # Which credential of the pool produced this result — AGNOSTIC telemetry any adapter with
     # a credential pool can fill ({index, total, id, rotated}). The core just surfaces it (panel
     # token visibility + proof that failover happens); it never reads the actual token. None for
@@ -110,7 +115,7 @@ class ConflictRecord(BaseModel):
 #: What one invocation says of the prompt cache, and what working out its saving needs. Carried
 #: together, from the harness's result to the stored row.
 CACHE_FACTS = ("cache_read_tokens", "cache_creation_tokens", "cache_creation_1h_tokens",
-               "served_model", "paid_by")
+               "served_model", "paid_by", "read_again")
 
 
 def cache_facts(said: object) -> dict[str, Any]:
@@ -138,6 +143,7 @@ class AgentRunMetric(BaseModel):
     cache_creation_1h_tokens: int | None = None
     served_model: str | None = None
     paid_by: str | None = None
+    read_again: dict[str, int] | None = None
 
     # -- what the pass DID, not only what it cost (observability.trajectory) ---------------------
     # Cost and turns say how much was spent; these say on what. They are the instruments for the
