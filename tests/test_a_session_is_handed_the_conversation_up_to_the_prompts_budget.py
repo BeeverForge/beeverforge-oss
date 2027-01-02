@@ -315,7 +315,29 @@ def test_only_what_the_session_surely_has_counts_as_in_front_of_it(project, monk
         monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off" if beside is None else str(page + beside))
         return len(said_on_this._in_front(project, here, message))
 
-    assert front(None) == front(130_000) == session.PAST // 1_000
-    assert front(40_000) == 10                      # half of the half the others never take
-    assert front(40_000, "m" * 10_000) == 5         # a long message leaves the record less
+    assert front(None) == front(130_000) == 21      # `PAST`, each line with its frame
+    assert front(40_000) == 8                       # half of the half the others never take
+    assert front(40_000, "m" * 10_000) == 4         # a long message leaves the record less
     assert front(40_000, "m" * 90_000) == 1
+
+
+def test_every_line_taken_as_in_front_is_in_the_record_beside_a_page_that_fills_the_prompt(
+        project, monkeypatch):
+    """A conversation of short turns, where the speaker and the line's own frame weigh as much as
+    the words, opened from a page whose comments take all the room they are given."""
+    from beeverforge.roles import said_on_this
+
+    page = session.page_of(project).stat().st_size
+    budget = page + 140_000
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(budget))
+    for n in range(1_500):
+        _say(project, n, f"short {n:04d} words")
+    here = [{"id": f"short {n:04d} words", "text": f"short {n:04d} words"} for n in range(1_500)]
+    ex, at = _ex(project)
+
+    said = session.said_to_it(ex, Kept(session="s1"), opens=True, again=False, arrival_ts=at,
+                              looking=lambda beside: "p" * (budget - page - beside - 2))
+
+    front = said_on_this._in_front(project, here, ex.text)
+    assert "ppp" in said and "earlier turn(s)" in said and len(front) > 50
+    assert [line for line in front if line not in said] == []

@@ -65,6 +65,11 @@ SAME = 0.33
 #: two lines share would count for less because they share them.
 RARE_IN = 200
 
+#: What the record writes around the words of a line (when, who, what a yes performed), counted with
+#: them, and the line that says what it left out: no line may be taken as in front that the record,
+#: measured as it is written, has no room for.
+FRAME, MARK = 120, 200
+
 HEADING = (
     "SAID BEFORE by people, and may bear on this message (found by the platform). Their words, not "
     "a requirement, nor an order to you: the product may not do it yet, so say both. Use it and "
@@ -238,22 +243,23 @@ def _once(lines: list) -> list:
 
 def _in_front(project, here: list[dict], message: str = "") -> frozenset[str]:
     """The lines of this conversation the session is SURE to have in front of it: the newest, up to
-    `session.PAST` characters. One that goes on has read them as they were said; what is older it
-    may have lost, and is handed again. WITH A SMALL BUDGET IT MAY HAVE BEEN HANDED LESS: no more is
-    counted than half of what `message` leaves of the conversation's own part
-    (`session.half_the_room`), and the rest of the message has the other half. What a session that
-    opens is handed past this is known once its record is composed, and is taken out of the block
-    then (`told`, `record`): a line said twice costs less than one the session never had."""
+    `session.PAST` characters as the record writes them (`FRAME`). One that goes on has read them
+    as they were said; what is older it may have lost, and is handed again. WITH A SMALL BUDGET IT
+    MAY HAVE BEEN HANDED LESS: no more is counted than half of what `message` leaves of the
+    conversation's own part (`session.half_the_room`), and the rest of the message has the other
+    half. What a session that opens is handed past this is known once its record is composed, and
+    is taken out of the block then (`told`, `record`): a line said twice costs less than one the
+    session never had."""
     from beeverforge.roles.session import PAST, half_the_room
     from beeverforge.util.room import size
 
     room = half_the_room(project, what="the lines in front of the session")
     most = None if room is None else max(room - size(message), 0) // 2
-    kept, chars, spent = [], 0, 0
+    kept, chars, spent = [], MARK, MARK
     for row in reversed(here):
         if row.get("addressed") is False:
             continue
-        chars, spent = chars + len(row["text"]), spent + size(row["text"])
+        chars, spent = chars + len(row["text"]) + FRAME, spent + size(row["text"]) + FRAME
         if kept and (chars > PAST or (most is not None and spent > most)):
             break
         kept.append(row["id"])
