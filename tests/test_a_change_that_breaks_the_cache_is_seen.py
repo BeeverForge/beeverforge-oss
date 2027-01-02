@@ -103,11 +103,11 @@ START = datetime.fromisoformat("2030-01-01T08:00:00+00:00")
 
 
 def _run(minutes: float, share: float | None, *, role="product_answer", ticket="_answers_",
-         wall_s=30.0) -> dict:
+         wall_s=30.0, project="acme") -> dict:
     """A run of 1,000 tokens of input, `share` of them from the cache."""
     counts = {} if share is None else {"cache_read_tokens": round(1000 * share),
                                        "cache_creation_tokens": 1000 - round(1000 * share)}
-    return MetricRecord(project="acme", ticket=ticket, role=role, wall_s=wall_s, input_tokens=0,
+    return MetricRecord(project=project, ticket=ticket, role=role, wall_s=wall_s, input_tokens=0,
                         output_tokens=5, harness="claude_code",
                         ts=(START + timedelta(minutes=minutes)).isoformat(),
                         **counts).model_dump(exclude_none=True)
@@ -133,6 +133,35 @@ def test_a_role_the_cache_serves_less_of_since_the_update_is_named():
 
     # the first run of all has nothing before it, so twelve are compared on each side
     assert falls == [cache_share.Fall("product_answer", 0.9, 0.4, 12, 12)]
+
+
+def test_a_role_is_held_to_its_own_past_and_not_to_the_mix_of_roles():
+    """Before, mostly the role the cache serves well; since, mostly the other. Neither changed."""
+    runs = ([_run(n, 0.9) for n in range(41)]
+            + [_run(n, 0.2, role="product_news", ticket="_news_") for n in range(11)]
+            + [_run(50 + n, 0.9) for n in range(11)]
+            + [_run(50 + n, 0.2, role="product_news", ticket="_news_") for n in range(41)])
+
+    assert cache_share.falls_after_an_update(runs, [_job(45, "1.0.0"), _job(46, "1.1.0")],
+                                             "1.1.0") == []
+
+
+def test_only_the_last_runs_before_the_update_say_what_the_share_was():
+    """A share that had fallen long before the update did not fall with it."""
+    last = cache_share.BEFORE
+    runs = ([_run(n, 0.9) for n in range(100)]
+            + [_run(100 + n, 0.4) for n in range(last)]
+            + [_run(110 + last + n, 0.4) for n in range(12)])
+    jobs = [_job(101 + last, "1.0.0"), _job(102 + last, "1.1.0")]
+
+    assert cache_share.falls_after_an_update(runs, jobs, "1.1.0") == []
+
+
+def test_a_run_of_another_project_keeps_no_cache_warm():
+    read_whole_again = _run(180, 0.0)
+    runs = [_run(0, 0.9), _run(170, 0.9, project="other"), read_whole_again]
+
+    assert cache_share.could_be_served(runs) == []
 
 
 @pytest.mark.parametrize("was, now, before, after", [
@@ -247,6 +276,16 @@ def test_the_doctor_says_which_role_fell_and_holds_no_ticket(tmp_path, monkeypat
     for said in ("1.1.0", "product_answer", "90%", "40%"):
         assert said in line.message
     assert cache_share.ENV_DROP in line.note
+
+
+def test_the_line_stays_while_many_jobs_end_under_the_new_version(
+        tmp_path, monkeypatch, runs_1_1_0):
+    runs, jobs = _a_deployment(0.9, 0.4)
+    _store(runs + jobs + [_job(300 + n, "1.1.0") for n in range(600)], tmp_path, monkeypatch)
+
+    (line,) = _findings()
+
+    assert "product_answer" in line.message
 
 
 def test_the_doctor_is_silent_with_too_few_runs_to_say(tmp_path, monkeypatch, runs_1_1_0):

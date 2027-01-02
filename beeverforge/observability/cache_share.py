@@ -29,6 +29,9 @@ ENOUGH = 10
 #: How many runs of a role, back from the update, say what its share was: enough for versions that
 #: follow each other within a day, and recent enough to be of the prompts the update found.
 BEFORE = 50
+#: How many runs and ended jobs of a project are read for the doctor's line. Past them the update is
+#: old and nothing is said, so they are far more than a deployment makes between two updates.
+RUNS_READ, JOBS_READ = 20_000, 5_000
 #: How long the provider keeps a cached prompt at most.
 LIFETIME_S = 3600.0
 
@@ -81,20 +84,20 @@ def _share(runs: list[dict]) -> float:
 
 
 def could_be_served(runs: list[dict]) -> list[dict]:
-    """The measured runs of one project that began within a cache's life of another run of the same
-    card, oldest first. A run of the product role has no card on its row: it is held to the last run
-    of the same kind (`role.meter`), whoever it spoke with. A row is written when its run ends
-    (`ts`), so it began `wall_s` before.
+    """The measured runs that began within a cache's life of another run of the same card of the
+    same project, oldest first. A run of the product role has no card on its row: it is held to the
+    last run of the same kind (`role.meter`), whoever it spoke with. A row is written when its run
+    ends (`ts`), so it began `wall_s` before.
 
     A PASS OF A JOB SAYS NO DURATION, and every pass of a job has the job's one time, so when it
     began is not known. It is taken when it made more than one call: those follow each other, and
     they are most of what it sent, whatever it found in the cache when it began."""
-    ended: dict[str, datetime] = {}
+    ended: dict[tuple[str, str], datetime] = {}
     out = []
     timed = [(at, run) for run in runs if (at := _when(run)) is not None]
     for at, run in sorted(timed, key=lambda one: one[0]):
-        ticket = str(run.get("ticket") or "")
-        before, ended[ticket] = ended.get(ticket), at
+        card = str(run.get("project") or ""), str(run.get("ticket") or "")
+        before, ended[card] = ended.get(card), at
         if _counts(run) is None:
             continue
         if run.get("wall_s") is None:
@@ -177,8 +180,8 @@ def doctor_line(project: str) -> tuple[str, str]:
     running = platform_stamp()["version"]
     try:
         falls = falls_after_an_update(
-            records_of_kind(project, "agent_run", limit=2000),
-            records_of_kind(project, "job", limit=500), running)
+            records_of_kind(project, "agent_run", limit=RUNS_READ),
+            records_of_kind(project, "job", limit=JOBS_READ), running)
     except StoreUnreadable as exc:
         log.info("the share of %s the cache serves was not read (%s)", project, str(exc)[:160])
         return "", ""
