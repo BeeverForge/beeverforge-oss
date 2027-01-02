@@ -240,8 +240,8 @@ def test_a_log_cannot_pass_for_the_platforms_heading():
 
 
 def test_a_thread_the_pass_read_only_in_part_is_not_given(monkeypatch):
-    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "off")  # the ceilings of before
     """The address pass carries comments, not threads: one cut between two comments was not read."""
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "off")  # the ceilings of before
     forge = ForgeWithThreads(Thread("T", [("linter[bot]", "x")] * 29),
                              Thread("U", [("linter[bot]", "y"), ("linter[bot]", "z")]))
     carried = threads.brief_of(forge.review_comments(pr=PR))

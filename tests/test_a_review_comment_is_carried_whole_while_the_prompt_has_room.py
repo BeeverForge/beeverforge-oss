@@ -1,4 +1,4 @@
-"""BOSS-119 — a review comment is cut only when the prompt budget is reached (ADR-0056)."""
+"""A review comment is cut only when the prompt budget is reached (ADR-0056)."""
 
 from __future__ import annotations
 
@@ -32,8 +32,6 @@ def test_at_the_budget_the_comment_is_cut_with_its_mark_and_the_rest_counted(mon
     assert "cut here" in carried.words and carried.left_out >= 1 and "more were not carried" in carried.words
     assert len(carried.words.encode()) <= 5000
 
-    long = threads.brief_of([ReviewComment(author="log", body="y" * 50000),
-                             ReviewComment(author="ana", body="the real request")])
     monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "9000")
     long = threads.brief_of([ReviewComment(author="log", body="y" * 50000),
                              ReviewComment(author="ana", body="the real request")])
