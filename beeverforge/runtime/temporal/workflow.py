@@ -4371,6 +4371,9 @@ class JobWorkflow:
                         # and nothing else, and the reason is at the END of the text
                         # (`RunResult.failure`). "" for every park that has none.
                         "failure": result.failure or "",
+                        # …and THE DECLARED REVIEW CHECKS it is about, for the on-demand diagnosis
+                        # to read their findings: a query payload, so no command is added
+                        **({"declared_checks": list(declared)} if declared else {}),
                         **({} if first or kind != "impediment" else self._lead_left),
                         **({"acting": dict(acting)} if acting else {}),
                         # NO BUILDER RUNS WHEN THIS GOES ON: whoever answers with words is told

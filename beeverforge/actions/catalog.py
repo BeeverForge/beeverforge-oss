@@ -4268,6 +4268,13 @@ async def _the_whole_failure_of(client, project: str, ref: str) -> str | None:
     return str((park or {}).get("failure") or "") if isinstance(park, dict) else ""
 
 
+def _the_declared_findings_of(project, pr_url: str, names) -> str:
+    """`activities._the_declared_findings`, which builds a forge: off the event loop."""
+    from beeverforge.runtime.temporal import activities as pickup
+
+    return pickup._the_declared_findings(project, pr_url, names)
+
+
 async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
     """The tech-lead's analysis of a parked job, produced on demand.
 
@@ -4331,12 +4338,17 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
                     "the card's first change's branch", ref, found.name, act.get("change"))
         change = 0
     asks = conflict_question.asked_by(act.get("decision"))
+    # THE DECLARED REVIEW'S FINDINGS for the head, whole: the note keeps a few lines of them
+    findings = await asyncio.to_thread(
+        _the_declared_findings_of, found, str(job.get("pr_url") or act.get("pr_url") or ""),
+        act.get("declared_checks"))
     ho = await asyncio.to_thread(diagnosis.diagnose, found, issue=ref,
                                  state=str(job.get("state") or ""),
                                  note=diagnosis.with_the_whole_cause(
                                      str(act.get("note") or ""),
                                      await _the_whole_failure_of(client, found.name, ref)),
                                  **({"asks": asks} if asks else {}),
+                                 **({"findings": findings} if findings else {}),
                                  branch=namespace.job_branch(
                                      branch_id(found, ref), change=change,
                                      prefix=str(act.get("branch_prefix") or "")),
