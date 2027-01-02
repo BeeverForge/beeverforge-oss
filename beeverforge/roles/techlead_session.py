@@ -35,6 +35,7 @@ from beeverforge.roles.tool import Tool
 from beeverforge.roles.wakes import (
     ANSWER,
     ANSWERED,
+    CHECKS,
     DEPLOY,
     MAIN,
     NOTICE,
@@ -301,6 +302,8 @@ def next_stop(project, *, now: datetime | None = None, jobs=None, cards=None, st
                         shared=bool(getattr(project, "shared_board", False)),
                         waits=waits,
                         pickup=lambda: _pickup_held(project, cards, stages, waits))
+    found = stop_waiting.held_until_they_end(project, at_home, found, now)
+    kept = _the_checks_time_is_not_its_silence(at_home, found, kept, now)
     more, unread = _beside_the_floor(project, jobs, cards, board=board)
     found += more
     live = {stop.key for stop in found}
@@ -335,6 +338,27 @@ def next_stop(project, *, now: datetime | None = None, jobs=None, cards=None, st
     _write(at_home, {"seen": seen, "told": told, "first": first, **({"cut": cut} if cut else {})})
     stop_waiting.clear(at_home)
     return due(found, told, now=now)
+
+
+def _the_checks_time_is_not_its_silence(at_home: Path, found: list[Wake], kept: dict,
+                                        now: datetime) -> dict:
+    """What is kept of the stops, with the clocks of the ones on hold for checks that run
+    (`stop_waiting.held_until_they_end`) moved to now: they run for as long as they take, and it is
+    told nothing meanwhile. Counted as its silence, that time would hand the stop to a person at
+    the very look that finds them ended."""
+    held = [stop.key for stop in found if stop.hold and stop.key.startswith(CHECKS)]
+    if not held:
+        return kept
+    kept = _read(at_home)               # again: a turn that ended since wrote its own row
+    told, first, at = dict(kept.get("told") or {}), dict(kept.get("first") or {}), now.isoformat()
+    for key in held:
+        first[key] = at
+        row = told.get(key) or {}
+        if not row.get("open"):     # one never told of too: what the turn waited for comes first
+            told[key] = {**row, "at": at, **({"answered": at} if row.get("answered") else {})}
+    kept = {**kept, "told": told, "first": first}
+    _write(at_home, kept)
+    return kept
 
 
 #: How long the row of a cut turn is kept for its retry, which the engine starts within minutes.

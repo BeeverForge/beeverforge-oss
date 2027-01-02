@@ -11,8 +11,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from beeverforge.roles import stop_waiting, techlead_tools
-from beeverforge.roles.wakes import DEPLOY, NOT_READ, NOTICE, Wake, due, unheard
+from beeverforge.roles.wakes import DEPLOY, MOST, NOT_READ, NOTICE, Wake, due, unheard
 from tests.a_techlead_session import floor, git_bed  # noqa: F401
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -155,3 +157,106 @@ def test_a_notice_nobody_opened_for_ten_minutes_is_handed_over_while_a_turn_runs
 
     assert handed == [notice.key]
     lock.close()
+
+
+# ── checks that run for longer than the tech lead is told to wait ────────────────────────────────
+
+CHANGE = "https://forge.example/acme/shop/pull/71"
+
+
+def _a_look_at_checks_that_run(monkeypatch, tmp_path, ci):
+    """`look(minutes)`: the stop told at that moment, with card 7 at its merge and its checks in the
+    state `ci` holds; and who was handed a stop."""
+    session, project, handed, lock = _two_stops(monkeypatch, tmp_path)
+    lock.close()                                # no turn runs
+    (tmp_path / "turn.lock").unlink()
+    monkeypatch.setattr(session, "_hand_over",
+                        lambda p, h, stop, row: handed.append(stop.key) or True)
+
+    def read(pr):
+        assert pr == CHANGE
+        if ci[0] == "unreadable":
+            raise RuntimeError("the forge did not answer")
+        return ci[0]
+
+    monkeypatch.setattr("beeverforge.adapters.forge.registry.build_forge",
+                        lambda p: SimpleNamespace(pr_ci_status=read))
+    job = {"issue": "7", "title": "card 7", "status": "running", "state": "merging",
+           "action": {"kind": "merge_wait", "pr_url": CHANGE}}
+    card = SimpleNamespace(number="7", column="In progress", state="open", title="card 7")
+
+    def look(minutes):
+        now = NOW + timedelta(minutes=minutes)
+        told = session.next_stop(project, now=now, jobs=[job], cards=[card], stages={})
+        if told is not None:                    # the turn answers, and gives up waiting
+            session._row(tmp_path, told[0], lambda row: {
+                **row, "times": int(row.get("times") or 0) + 1, "at": now.isoformat(),
+                "answered": now.isoformat()})
+        return told and told[0].key
+
+    return look, handed
+
+
+def test_checks_a_turn_gave_up_waiting_for_are_not_a_stop_again_while_they_run(
+        monkeypatch, tmp_path):
+    """Seen in use: a project whose checks take forty minutes had every card told three times, and
+    then handed to the operators as one the tech lead could not settle."""
+    ci = ["pending"]
+    look, handed = _a_look_at_checks_that_run(monkeypatch, tmp_path, ci)
+    look(0)
+    assert look(9) == f"checks:7:{CHANGE}"      # told once: it may look at why they are slow
+    stop_waiting.awaiting(tmp_path, "7", CHANGE, NOW + timedelta(minutes=10))
+
+    assert [look(at) for at in range(12, 180, 3)] == [None] * 56
+    ci[0] = "unreadable"
+    assert look(183) is None
+    assert handed == []
+
+
+@pytest.mark.parametrize("told_before", [True, False], ids=["told-once", "never-told"])
+def test_checks_that_ended_while_the_job_does_not_move_are_a_stop_again(
+        monkeypatch, tmp_path, told_before):
+    """However long they ran: the session has the time it always has once they ended, and a person
+    is told only when that is over too."""
+    ci = ["pending"]
+    look, handed = _a_look_at_checks_that_run(monkeypatch, tmp_path, ci)
+    look(0)
+    if told_before:
+        look(9)
+    stop_waiting.awaiting(tmp_path, "7", CHANGE, NOW + timedelta(minutes=10))
+    assert [look(at) for at in range(12, 180, 3)] == [None] * 56
+    ci[0] = "success"
+
+    told = [at for at in range(180, 202, 3) if look(at)]
+
+    # not at once: what the turn waited for is told first (`ended`), and may move the job
+    assert told and 183 < told[0] <= 192 and handed == []
+
+
+@pytest.mark.parametrize("state", ["pending", "unreadable"])
+def test_checks_that_never_end_reach_a_person_in_the_end(monkeypatch, tmp_path, state):
+    look, handed = _a_look_at_checks_that_run(monkeypatch, tmp_path, [state])
+    look(0), look(9)
+    stop_waiting.awaiting(tmp_path, "7", CHANGE, NOW + timedelta(minutes=10))
+
+    told = [at for at in range(12, 300, 3) if look(at)]
+
+    assert told and 190 <= told[0] <= 205 and handed == [f"checks:7:{CHANGE}"]
+
+
+def test_a_line_of_what_is_awaited_that_cannot_be_read_costs_only_itself(monkeypatch, tmp_path):
+    look, handed = _a_look_at_checks_that_run(monkeypatch, tmp_path, ["pending"])
+    look(0)
+    (tmp_path / stop_waiting.AWAITED_FILE).write_text('{"card": "9", "pr": "x"}\n["7"]\n{"card": "7", "p\n')
+    stop_waiting.awaiting(tmp_path, "7", CHANGE, NOW + timedelta(minutes=2))
+
+    assert look(12) is None and handed == []
+
+
+def test_checks_nobody_waited_for_are_told_as_often_as_before(monkeypatch, tmp_path):
+    look, handed = _a_look_at_checks_that_run(monkeypatch, tmp_path, ["pending"])
+    look(0)
+
+    assert [look(at) for at in (9, 22, 35, 48)] == [f"checks:7:{CHANGE}"] * MOST
+    look(61)
+    assert handed == [f"checks:7:{CHANGE}"]
