@@ -73,6 +73,21 @@ def test_a_run_that_does_not_say_is_left_out_of_the_share_and_counted():
     assert read["tasks"][0]["tokens"] == 9111
 
 
+def test_a_partial_cache_report_adds_only_the_count_it_gives_and_leaves_the_share_alone():
+    read = dashboard([
+        _run(**_said(100, 10, 300, 100)),
+        _run(input_tokens=700, cache_read_tokens=40),
+        _run(input_tokens=800, cache_creation_tokens=20),
+    ], project="acme")
+
+    for bucket in (read["totals"], read["tasks"][0]):
+        assert bucket["cache_read_tokens"] == 340
+        assert bucket["cache_creation_tokens"] == 120
+        assert bucket["cache_share"] == 0.6
+        assert bucket["cache_unmeasured_runs"] == 2
+        assert bucket["all_tokens"] is None
+
+
 def test_rows_with_no_cache_counts_keep_their_totals_and_read_as_not_measured():
     read = dashboard([_run(input_tokens=40, output_tokens=2), _run(ticket="2")], project="acme")
 

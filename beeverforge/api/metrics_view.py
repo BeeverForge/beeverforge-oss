@@ -175,23 +175,38 @@ def _tokens(runs: list[dict]) -> dict:
     measured run. `all_tokens` is the four counts added, and None unless every run is measured: a
     sum missing somebody's cache would read as the whole and be short of it. `cache_saving` is what
     the cache spared them (`observability/cache_saving.py::saving`)."""
-    read = [_opt_int(r.get("cache_read_tokens")) for r in runs]
-    written = [_opt_int(r.get("cache_creation_tokens")) for r in runs]
-    measured = [(i, c, w) for i, c, w in
-                zip((_opt_int(r.get("input_tokens")) for r in runs), read, written, strict=True)
-                if i is not None and c is not None and w is not None]
-    of = sum(i + c + w for i, c, w in measured)
+    # Each run belongs to several rollups. Keep only totals, not a list per counter per
+    # bucket. A partial report contributes to its own counter but never to the share.
+    inputs = outputs = measured = served = total = 0
+    read_total: int | None = None
+    written_total: int | None = None
+    for run in runs:
+        raw_input = run.get("input_tokens")
+        inputs += int(raw_input or 0)
+        outputs += int(run.get("output_tokens") or 0)
+        read = _opt_int(run.get("cache_read_tokens"))
+        written = _opt_int(run.get("cache_creation_tokens"))
+        if read is not None:
+            read_total = (read_total or 0) + read
+        if written is not None:
+            written_total = (written_total or 0) + written
+        incoming = _opt_int(raw_input)
+        if incoming is not None and read is not None and written is not None:
+            measured += 1
+            served += read
+            total += incoming + read + written
+
     out = {
-        "input_tokens": sum(int(r.get("input_tokens") or 0) for r in runs),
-        "output_tokens": sum(int(r.get("output_tokens") or 0) for r in runs),
-        "cache_read_tokens": _reported(read),
-        "cache_creation_tokens": _reported(written),
-        "cache_share": round(sum(c for _, c, _w in measured) / of, 4) if of else None,
-        "cache_unmeasured_runs": len(runs) - len(measured),
+        "input_tokens": inputs,
+        "output_tokens": outputs,
+        "cache_read_tokens": read_total,
+        "cache_creation_tokens": written_total,
+        "cache_share": round(served / total, 4) if total else None,
+        "cache_unmeasured_runs": len(runs) - measured,
         "cache_saving": cache_saving.saving(runs),
         "read_again": _read_again(runs),
     }
-    whole = runs and len(measured) == len(runs)
+    whole = runs and measured == len(runs)
     out["all_tokens"] = (out["input_tokens"] + out["output_tokens"] + out["cache_read_tokens"]
                          + out["cache_creation_tokens"]) if whole else None
     return out
@@ -208,11 +223,6 @@ def _read_again(runs: list[dict]) -> dict[str, int] | None:
         for why, tokens in one.items():
             total[str(why)] += int(tokens or 0)
     return dict(sorted(total.items()))
-
-
-def _reported(counts: list[int | None]) -> int | None:
-    said = [n for n in counts if n is not None]
-    return sum(said) if said else None
 
 
 def _tokens_by(runs: list[dict], name) -> dict:
