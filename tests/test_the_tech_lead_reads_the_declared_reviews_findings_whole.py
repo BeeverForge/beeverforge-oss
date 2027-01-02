@@ -17,6 +17,7 @@ import pytest
 
 from beeverforge.contracts import AgentRunResult
 from beeverforge.contracts.checks import MOST_FINDINGS_CHARS, OLDER_HEAD
+from beeverforge.contracts.manifest import CheckDecl
 from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import HoldSyncInput
 from beeverforge.techlead import diagnosis
@@ -25,6 +26,7 @@ from tests.test_a_required_review_check_is_repaired_from_its_findings import (
     NAME,
     OLD,
     PR,
+    PUBLISHER,
     _forge,
     _review,
 )
@@ -166,6 +168,27 @@ def test_a_review_of_an_older_head_is_said_and_none_of_its_text_is_given(monkeyp
     situation = seen["situation"]
     assert "could not be read" in situation and OLDER_HEAD in situation
     assert MARKER_LINE not in situation and LONG_LINE not in situation
+
+
+def test_a_review_that_reached_no_verdict_is_said_and_its_comment_is_no_finding(monkeypatch):
+    """Its comment names the head and is whole, and the table never reads it: it asked for no
+    change. Handed over as findings, it would be read as work to do."""
+    declared = CheckDecl(findings="comment", marker=MARKER, author=PUBLISHER,
+                         inconclusive=["inconclusive"])
+    forge, gh = _forge(comments=[_review(text=FINDINGS)], declared={NAME: declared})
+    gh.checks[0]["description"] = "Inconclusive"
+    seen = _a_park(monkeypatch, forge)
+    acts._do_diagnose(_park())
+    assert f"The check '{NAME}' ended without a verdict" in seen["situation"]
+    assert MARKER_LINE not in seen["situation"] and "<<<findings" not in seen["situation"]
+
+
+def test_checks_that_cannot_be_read_never_lose_the_findings(monkeypatch):
+    forge, _ = _forge(comments=[_review(text=FINDINGS)])
+    monkeypatch.setattr(forge, "pr_checks", lambda **_k: (_ for _ in ()).throw(OSError("down")))
+    seen = _a_park(monkeypatch, forge)
+    acts._do_diagnose(_park())
+    _holds_the_whole_review(seen["situation"])
 
 
 def test_a_forge_building_that_raises_is_said_too(monkeypatch, caplog):

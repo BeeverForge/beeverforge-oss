@@ -188,17 +188,45 @@ def _said_unread(name: str, why: str) -> str:
             "place.\n\n")
 
 
+def _ended_without_a_verdict(forge, pr: str) -> set[str]:
+    """The declared checks whose status says the review reached no verdict, as the forge's rows
+    say it now (`Check.inconclusive`). The table never reads such a comment as findings
+    (`contracts/checks.py::read`), and neither does the diagnosis. Rows that cannot be read name
+    none: the comment is then given as it was, never lost for it."""
+    from beeverforge.contracts.checks import declares_typed_checks, from_row
+
+    if not declares_typed_checks(forge):
+        return set()
+    try:
+        rows = [from_row(row) for row in forge.pr_checks(pr=pr) or []]
+    except Exception as exc:  # noqa: BLE001 — said in the log; the findings are still read
+        from beeverforge.runtime.failure_evidence import scrubbed
+
+        log.warning("could not read how the checks of %s ended for the diagnosis (%s)", pr,
+                    scrubbed(str(exc))[:160])
+        return set()
+    return {c.name for c in rows if c is not None and c.failing and c.inconclusive}
+
+
 def declared_findings_section(forge, pr: str, names: Sequence[str]) -> str:
     """What each declared review check reported for the pull request's head (`check_findings_why`),
     each as a section of its own, whole up to `MOST_FINDINGS_CHARS` and fenced as DATA with a
     marker the text cannot produce ("" for no check). A read that fails, or finds only the comment
-    of an older head, says so and why, and gives no text. NEVER RAISES: a read that fails never
-    stops the diagnosis."""
+    of an older head, says so and why, and gives no text; so does a review that reached no verdict,
+    which asked for no change whatever its comment says. NEVER RAISES: a read that fails never stops
+    the diagnosis."""
     from beeverforge.contracts.checks import MOST_FINDINGS_CHARS
     from beeverforge.runtime.failure_evidence import scrubbed
 
     out: list[str] = []
-    for name in dict.fromkeys(n for n in names if n):
+    asked = list(dict.fromkeys(n for n in names if n))
+    undecided = _ended_without_a_verdict(forge, pr) if asked else set()
+    for name in asked:
+        if name in undecided:
+            out.append(f"The check '{name}' ended without a verdict, so it has no findings: "
+                       "whatever its comment says, it asked for no change. What it needs is to be "
+                       "run again.\n\n")
+            continue
         try:
             reader = getattr(forge, "check_findings_why", None)
             if not callable(reader):
