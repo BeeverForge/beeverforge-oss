@@ -715,6 +715,11 @@ NARRATION: dict[str, dict[str, str]] = {
               "look, the factory asks for it again",
         "pt-BR": "a base mudou e a verificação obrigatória expirou; se nenhuma estiver rodando na "
                  "próxima leitura, a fábrica pede-a de novo"},
+    "build.expired.at_the_order": {
+        "en": "the base moved again and the required build expired; the factory asks for it once "
+              "the merge is ordered",
+        "pt-BR": "a base mudou de novo e a verificação obrigatória expirou; a fábrica pede-a assim "
+                 "que o merge for pedido"},
     "build.expired.asked": {
         "en": "the build expired because the base moved; asked for again at {at} UTC",
         "pt-BR": "a verificação expirou porque a base mudou; pedida de novo às {at} UTC"},
