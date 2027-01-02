@@ -147,3 +147,36 @@ def test_the_left_out_line_and_the_could_not_be_read_line_still_appear_when_a_re
     monkeypatch.setattr(recollection, "_their_rows", fails)
     failed = recollection.told(project, home=tmp_path, room=3_000, **kept)
     assert recollection.UNREAD_ELSEWHERE in failed.text
+
+
+def test_the_opening_record_is_not_cut_by_a_busy_product_around_it(project, monkeypatch):
+    monkeypatch.delenv(ENV_VAR_PROMPT_BUDGET, raising=False)
+    _a_conversation(project, turns=10, each=200)
+    for n in range(400):                # 400 newer rows of other conversations: past SCAN_ROWS
+        _say(project, 500 + n, f"elsewhere {n}", thread=f"person:bo{n % 7}")
+
+    said = _opens(project)
+
+    assert "turn 000 " in said and "turn 009 " in said and "left out" not in said.split("and now?")[0]
+
+
+def test_a_long_message_said_meanwhile_keeps_its_end_when_it_alone_does_not_fit(
+        project, monkeypatch):
+    _say(project, 1, "start " + "m" * 20_000 + " the-end", role="agent")
+    ex, at = _ex(project)
+    kept = Kept(session="s1", turn="prev", at=(START - timedelta(days=1)).isoformat())
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(session.page_of(project).stat().st_size + 3_000))
+
+    said = session.said_to_it(ex, kept, opens=False, again=False, arrival_ts=at)
+
+    assert recollection.LEFT_OUT in said and "the-end" in said and "start " not in said
+
+
+def test_the_others_take_at_most_half_of_what_the_budget_leaves_beside_the_page(
+        project, monkeypatch):
+    ex, _ = _ex(project)
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off")
+    assert session._room_of_the_others(ex) is None
+    page = session.page_of(project).stat().st_size
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(page + 10_000))
+    assert session._room_of_the_others(ex) == 5_000

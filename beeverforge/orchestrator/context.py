@@ -34,7 +34,6 @@ from beeverforge.adapters.agent.base import (
     ProductInReach,
     _fill_order,
     _size,
-    with_the_requirement_that_fits,
 )
 from beeverforge.contracts import Manifest, Ticket
 from beeverforge.knowledge import load_agent_knowledge
@@ -1025,7 +1024,7 @@ def build_context(
         _dropped(trace, SIZE_RULE_LAYER, manifest.docs.size_rule or "", KEPT,
                  str(read.rule.max_lines or ""))
 
-    return with_the_requirement_that_fits(AgentContext(
+    return AgentContext(
         ticket=ticket,
         size_rule=rule_block(read.rule) if read.rule else "",
         documents=constraints + guidelines,
@@ -1040,7 +1039,7 @@ def build_context(
         records_index=records_index(records),
         delivery=delivery,
         how_to_test=how_to_test(manifest),
-    ))
+    )
 
 
 def _inlined_bytes(texts: list[str]) -> int:

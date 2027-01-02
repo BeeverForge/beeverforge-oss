@@ -1529,6 +1529,8 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
     `hand_over`). A CALLER THAT DOES NOT SAY GETS NONE OF IT, the text it always got: a harness
     that only calls `stage_prompt` may have one argument of a command line to carry it, and would
     be refused for the length of a comment."""
+    context, most = with_the_requirement_that_fits(context, failures=failures,
+                                                    this_pass=this_pass, most=most)
     nonce = _brief_nonce(context, failures)
     fit = fit_documents(context, failures=failures, this_pass=this_pass, nonce=nonce,
                         most=most if most is None else max(most, 0))
@@ -1835,29 +1837,43 @@ def found_section(found: ProductFound | None, nonce: str) -> list[str]:
     return lines
 
 
-def with_the_requirement_that_fits(context: AgentContext) -> AgentContext:
-    """The requirement the card executes, quoted whole while the prompt is within its budget.
+def with_the_requirement_that_fits(
+        context: AgentContext, *, failures: str = "", this_pass: str = "repair",
+        most: int | None = None) -> tuple[AgentContext, int | None]:
+    """`(the context, most)`: the requirement the card executes, quoted whole while the prompt is
+    within its budget, and what is left of `most` for the comments.
 
     A requirement past `REQUIREMENT_INLINE_MAX` was named by its path, a ceiling nobody measured
-    (ADR-0056 gives a prompt ONE budget). It is quoted here when the brief with it inline, and
-    with only the documents nothing may leave out, is within `context.prompt_budget`: the other
-    documents give way to it, as they do to the card's own words. Above the budget the brief
-    names the file, as it did. With no budget the text it always got stands."""
+    (ADR-0056 gives a prompt ONE budget). It is quoted here when the brief with it inline, with
+    THIS PASS'S failure log and plan counted and only the documents nothing may leave out, is
+    within `context.prompt_budget`: the other documents give way to it, as they do to the card's
+    own words. Above the budget the brief names the file, as it did. With no budget the text it
+    always got stands.
+
+    IT IS DECIDED HERE, in `ticket_brief`, because the plan and the failure log exist only there,
+    and `most` (the bytes a prompt said again may take past the ceilings of before, `hand_over`)
+    is paid FIRST by the requirement: a prompt that must travel as one argument of a command line
+    (`most` below the requirement's bytes, or not asked at all) names the file instead."""
     product = context.product
     if product is None or not product.requirement_long:
-        return context
+        return context, most
     whole = product.requirement_long
     named = context.model_copy(update={"product": product.model_copy(
         update={"requirement_long": ""})})
+    cost = _size(whole)
     if context.prompt_budget is None:
-        return named
+        return named, most
+    if most is not None and most < cost:
+        return named, most
     inline = context.model_copy(update={"product": product.model_copy(
         update={"requirement_text": whole, "requirement_long": ""})})
     fixed = [d for d in inline.documents if d.pinned or d.cited]
     rest = [d for d in inline.documents if not (d.pinned or d.cited)]
-    used = _size(_render(inline, fixed, rest, failures="", this_pass="repair",
-                         nonce=_brief_nonce(inline, ""))) + _size(inline.plan)
-    return inline if used <= context.prompt_budget else named
+    used = _size(_render(inline, fixed, rest, failures=failures, this_pass=this_pass,
+                         nonce=_brief_nonce(inline, failures))) + _size(inline.plan)
+    if used > context.prompt_budget:
+        return named, most
+    return inline, (None if most is None else most - cost)
 
 
 def product_section(product: ProductInReach | None, nonce: str) -> list[str]:

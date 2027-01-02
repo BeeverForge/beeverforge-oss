@@ -434,9 +434,11 @@ def _said_before(ex, arrival_ts: str, room: int | None = None) -> str:
     from beeverforge.memory import transcript
 
     try:
+        # with a budget the WHOLE conversation is read by its key (no 300-row window over every
+        # conversation of the product), and what does not fit is counted below
         window = transcript.recent_window(
             ex.project, thread=ex.thread, channel=ex.channel, excluding=arrival_ts,
-            budget=PAST if room is None else _EVERY_TURN, keep_last_reply=False)
+            budget=PAST, keep_last_reply=False, whole=room is not None)
     except Exception as exc:  # noqa: BLE001 — a past that cannot be read costs the past
         log.warning("BEEVERFORGE_ROLE_RECORD_UNREAD project=%s: %s",
                     getattr(ex.project, "name", "?"), str(exc)[:200])
@@ -456,10 +458,6 @@ def _said_before(ex, arrival_ts: str, room: int | None = None) -> str:
             left_chars += sum(len(t.text) for t in dropped)
             turns, lines = turns[len(turns) - kept:], lines[len(lines) - kept:]
     return "\n".join([*transcript._left_out_lines(len(lines), (left_turns, left_chars)), *lines])
-
-
-#: What a read of the whole record asks of `transcript.recent_window`: no turn is left out by it.
-_EVERY_TURN = 10**12
 
 
 def _done_so_far(desk: Desk) -> str:
@@ -535,7 +533,11 @@ def _said_meanwhile(ex, kept: Kept, arrival_ts: str, home: Path | None = None,
         return f"{LEFT_OUT_MEANWHILE}\n{text[-MEANWHILE:]}"
     if size(text) <= room:
         return text
-    kept_lines = newest_within(lines, max(room - size(LEFT_OUT_MEANWHILE) - 1, 0))
+    avail = max(room - size(LEFT_OUT_MEANWHILE) - 1, 0)
+    kept_lines = newest_within(lines, avail)
+    if kept_lines == 0 and lines:       # the newest line alone does not fit: it keeps its end
+        end = lines[-1].encode("utf-8")[-avail:].decode("utf-8", errors="ignore") if avail else ""
+        return "\n".join([LEFT_OUT_MEANWHILE, *([end] if end else [])])
     return "\n".join([LEFT_OUT_MEANWHILE, *lines[len(lines) - kept_lines:]])
 
 
