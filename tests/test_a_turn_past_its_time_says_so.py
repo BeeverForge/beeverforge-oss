@@ -232,7 +232,8 @@ def test_a_sessions_turn_at_its_end_is_answered_when_a_person_waits_for_it(tmp_p
     role = running.Role(phase="p", instructions=tmp_path / "i.md", tools=())
     with stop.holding(halt), pytest.raises(
             stop.TurnStopped if a_persons else stop.TurnCancelled):
-        running._one_run(Agent(), role, desk, SimpleNamespace(), SimpleNamespace(), "m", "s",
+        running._one_run(Agent(), role, desk, SimpleNamespace(), SimpleNamespace(), "m",
+                         running.Kept("s"),
                          left=2.0)
     assert halt.late is a_persons
 

@@ -787,6 +787,14 @@ not report it. Each of `tasks`, `totals`, `product`, each entry of `product.by_k
   has no row in the price list, several models answered, or how long their writes live was not
   recorded, as in every run stored before this version. `tokens` and `usd` are `null` where no run
   has them.
+- `read_again`: the input that had been in the cache and was sent and paid for again, in tokens by
+  why. `expired`: a session went on later than the provider keeps its cache. `credential`: it went on
+  with another of the deployment's credentials, whose account has no cache of it. `changed`: neither,
+  so what is sent first is not what it was. `paused`: a pass that had stopped was continued.
+  `tool_call`: inside one run, a tool worked longer than the cache lives. Read from the run's own
+  requests: one served less than half of what it sent, in a conversation that goes on. It includes
+  the new message. `{}` when nothing was; `null` where no run's harness says, as in every run stored
+  before this version. Each of `runs` has its own.
 
 The price list is `beeverforge/observability/model_prices.yaml`: one row a model, with the page each
 price was read on and the day. Every saving is worked out at the prices it holds now, whatever the

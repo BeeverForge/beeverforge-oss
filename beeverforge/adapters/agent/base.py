@@ -690,6 +690,10 @@ class SessionTurn:
     scratch: Path | None = None
     #: a directory outside the ground it may also read: the files people sent, kept in memory
     shown: Path | None = None
+    #: how long the session has waited since it last answered, and on which of the deployment's
+    #: credentials it did ("" when nobody kept it): why it may have to be read again
+    idle_s: float | None = None
+    last_credential: str = ""
 
 
 def private_home(path: Path) -> Path:

@@ -182,6 +182,7 @@ class ReviewResult(BaseModel):
     cache_creation_1h_tokens: int | None = None
     served_model: str | None = None
     paid_by: str | None = None
+    read_again: dict[str, int] | None = None
     model: str | None = None
     harness: str | None = None
 

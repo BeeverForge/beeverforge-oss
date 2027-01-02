@@ -177,10 +177,13 @@ def _metric_attributes(rec) -> list[dict]:
     out = []
     # never `title`: a ticket's text does not leave the deployment (#507)
     for field in ("project", "ticket", "kind", "role", "model", "harness", "state", "pr_url",
-                  "knowledge"):
+                  "knowledge", "served_model", "paid_by"):
         value = getattr(rec, field, "")
         if value:
             out.append({"key": f"beeverforge.{field}", "value": {"stringValue": str(value)}})
+    if rec.read_again:
+        out.append({"key": "beeverforge.read_again", "value": {
+            "stringValue": json.dumps(rec.read_again, sort_keys=True)}})
     # nor a card record's `why` and facts, which live in `extra`: what leaves is what is forwarded
     listed = {"job": JOB_FIELDS, CARD_TRANSITION: CARD_RECORD_FIELDS}.get(rec.kind)
     extra = {k: v for k, v in (rec.extra or {}).items() if listed is None or k in listed}

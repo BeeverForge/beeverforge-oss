@@ -189,11 +189,25 @@ def _tokens(runs: list[dict]) -> dict:
         "cache_share": round(sum(c for _, c, _w in measured) / of, 4) if of else None,
         "cache_unmeasured_runs": len(runs) - len(measured),
         "cache_saving": cache_saving.saving(runs),
+        "read_again": _read_again(runs),
     }
     whole = runs and len(measured) == len(runs)
     out["all_tokens"] = (out["input_tokens"] + out["output_tokens"] + out["cache_read_tokens"]
                          + out["cache_creation_tokens"]) if whole else None
     return out
+
+
+def _read_again(runs: list[dict]) -> dict[str, int] | None:
+    """What some runs sent again because the cache no longer had it, in tokens by why
+    (`AgentRunResult.read_again`). None when none of them said, `{}` when none had to."""
+    said = [r["read_again"] for r in runs if isinstance(r.get("read_again"), dict)]
+    if not said:
+        return None
+    total: dict[str, int] = defaultdict(int)
+    for one in said:
+        for why, tokens in one.items():
+            total[str(why)] += int(tokens or 0)
+    return dict(sorted(total.items()))
 
 
 def _reported(counts: list[int | None]) -> int | None:
@@ -521,6 +535,7 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         "cache_read_tokens": _opt_int(r.get("cache_read_tokens")),
         "cache_creation_tokens": _opt_int(r.get("cache_creation_tokens")),
         "cache_creation_1h_tokens": _opt_int(r.get("cache_creation_1h_tokens")),
+        "read_again": _read_again([r]),
         "served_model": r.get("served_model"), "paid_by": r.get("paid_by"),
         "cache_saved_usd": cache_saving.saved_usd(r),
         # Per invocation these stay None where they were not measured, for the same reason: the

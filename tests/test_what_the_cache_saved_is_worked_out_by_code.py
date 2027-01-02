@@ -200,6 +200,29 @@ def test_a_run_that_was_killed_says_them_from_its_messages():
     assert _parse_stream(137, _stopped_run(cache_creation=None)).cache_creation_1h_tokens is None
 
 
+@pytest.mark.parametrize("helper, answered", [("claude-opus-5-6", "claude-opus-5-6"),
+                                              ("claude-haiku-4-5", None)])
+def test_a_run_that_was_killed_has_its_helpers_tokens_in_the_sum_and_their_model_too(helper,
+                                                                                     answered):
+    helped = {"type": "assistant", "parent_tool_use_id": "toolu_1", "message": {
+        "id": "m2", "model": helper, "content": [], "usage": {**_ended(M, 300, 100)["usage"]}}}
+
+    res = _parse_stream(137, f"{_stopped_run()}\n{_stream(helped)}")
+
+    assert (res.cache_read_tokens, res.served_model) == (2 * M, answered)
+
+
+def test_a_collector_is_sent_what_the_saving_needs():
+    from beeverforge.observability import otel
+
+    said = MetricRecord(project="acme", ticket="1", ts="2030-01-01T10:00:00+00:00", **_SAID)
+
+    sent = {a["key"]: a["value"]["stringValue"] for a in otel._metric_attributes(said)}
+    assert sent["beeverforge.served_model"] == "claude-opus-5-6"
+    assert sent["beeverforge.paid_by"] == "api"
+    assert json.loads(sent["beeverforge.read_again"]) == {"tool_call": 40_000}
+
+
 def test_a_pass_of_two_runs_keeps_what_both_say_alike():
     def after(**over):
         cut, res = (_parse_stream(137, _stopped_run()) for _ in range(2))
@@ -273,7 +296,8 @@ def stored(tmp_path, monkeypatch):
 
 #: 1M read and 300k written, 100k of them for an hour: the 3.20 worked out above
 _SAID = {"cache_read_tokens": M, "cache_creation_tokens": 300_000,
-         "cache_creation_1h_tokens": 100_000, "served_model": "claude-opus-5-6", "paid_by": "api"}
+         "cache_creation_1h_tokens": 100_000, "served_model": "claude-opus-5-6", "paid_by": "api",
+         "read_again": {"tool_call": 40_000}}
 
 
 def _by_a_job(res):
@@ -333,5 +357,6 @@ def test_a_review_read_from_the_clis_stream_keeps_it_too(rc, over, stored, held)
     record_job(project="acme", issue="1", ts="2030-01-01T10:00:00", agent_runs=runner._agent_runs)
 
     run = stored()
-    assert {name: run[name] for name in _SAID} == _SAID
+    # the one request of this stream is of a review that opened with it: nothing to send again
+    assert {name: run[name] for name in _SAID} == {**_SAID, "read_again": None}
     assert run["cache_saved_usd"] == 3.2
