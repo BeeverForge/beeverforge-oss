@@ -96,6 +96,7 @@ from beeverforge.runtime.card_repo import (
     branch_id_of_a_job,
     branch_of,
 )
+from beeverforge.runtime.pass_room import around_a_pass
 from beeverforge.runtime.repairable import changed_paths, log_names_the_change, what_to_repair
 from beeverforge.runtime.temporal.io import (
     HELD_WHATEVER_A_CHECK_SAYS,
@@ -6653,10 +6654,11 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
     said = (inp.instruction or "").strip()
     if inp.source == THE_BASE_MOVED:    # a conflict is all this pass is for
         return _run_ci_repair(repair, run_id, ci_log=said, conflict=True)
-    # the words reach a remote box in one environment variable, so the threads take what is left:
-    # past the whole, a harness cuts the middle of what the person asked for
-    handed = threads.beside(said, lambda: _forge_for(ProjectRegistry().get(inp.project)),
-                            inp.pr_url, whole=threads.MAX_CHARS)
+    # the threads take what the person's words and the rest of the prompt leave (`threads._room`)
+    handed = threads.beside(
+        said, lambda: _forge_for(ProjectRegistry().get(inp.project)), inp.pr_url,
+        around=lambda: around_a_pass(ProjectRegistry().get(inp.project), inp.issue),
+        whole=threads.MAX_CHARS)
     return _run_ci_repair(repair, run_id, ci_log=handed.words, given=handed.given)
 
 
@@ -6688,7 +6690,8 @@ def _the_review_comments(inp: AdjustInput) -> tuple[threads.Carried | None, RunR
             ticket_id=inp.issue, state=JobState.ON_HOLD, pr_url=inp.pr_url, merge_refused=True,
             code_changed=False, note=f"no review comment was sent to an agent — {why}",
             stop=stops.of(stops.NO_COMMENT_TO_ACT_ON, pull_request=inp.pr_url))
-    carried = threads.brief_of(found)
+    carried = threads.brief_of(found, around=lambda: around_a_pass(
+        ProjectRegistry().get(inp.project), inp.issue))
     _say_on_the_pull_request(forge, inp.pr_url, threads.what_was_carried(
         carried, by=inp.by, pass_number=inp.attempt))
     return carried, None
@@ -7700,7 +7703,8 @@ def _run_ci_repair(inp: CiRepairInput, run_id: str | None = None, ci_log: str | 
         # or empty — after the decision to launch was already taken.
         view, repo_key = _runner_view(project, inp.issue)  # C-18: the card's own repository
         if ci_log is None:
-            handed = threads.beside(evidence, lambda: _forge_for(project), inp.pr_url)
+            handed = threads.beside(evidence, lambda: _forge_for(project), inp.pr_url,
+                                    around=lambda: around_a_pass(project, inp.issue))
             ci_log, given = handed.words, handed.given
         # RESOLVED, not hard-coded. This built the runner with the framework's image while holding
         # the project — so a client who configured their own box got it everywhere EXCEPT the CI

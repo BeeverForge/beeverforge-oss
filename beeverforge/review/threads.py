@@ -29,9 +29,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from bisect import bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 
+from beeverforge.adapters.agent.base import ARGV_PROMPT_CEILING, Around, Handed, _argv_bytes
 from beeverforge.adapters.forge.base import (
     CommentsNotListed,
     ReviewComment,
@@ -41,14 +43,13 @@ from beeverforge.adapters.forge.base import (
 )
 from beeverforge.contracts.forge_capabilities import can
 from beeverforge.contracts.review_threads import GivenThread, ThreadAnswer
-from beeverforge.util.room import chars_within, each_of, room_left, size
+from beeverforge.util.room import each_of, room_left
 
 log = logging.getLogger("beeverforge.review.threads")
 
 #: THE CEILINGS OF BEFORE. The prompt has ONE budget (ADR-0056, `BEEVERFORGE_PROMPT_BUDGET`), and
 #: the comments are handed whole while it has room, and cut with the mark only when it is reached.
-#: These stand where no budget bounds the pass (`off`) or it could not be read, and `MAX_CHARS` is
-#: still what the adjust pass's words may be beside a person's request (`beside(whole=...)`).
+#: These stand where no budget bounds the pass (`off`) or the room could not be measured.
 MAX_CHARS = 12000
 MAX_COMMENTS = 30
 #: One comment's own ceiling, so a pasted log in a thread cannot crowd out every other comment.
@@ -63,6 +64,8 @@ class Carried:
     carried: tuple[ReviewComment, ...]
     left_out: int
     given: tuple[GivenThread, ...] = ()
+    #: whether the prompt's room decided what was left out; the ceilings of before did otherwise
+    full: bool = False
 
 
 def where(comment: ReviewComment) -> str:
@@ -72,28 +75,39 @@ def where(comment: ReviewComment) -> str:
     return f"on {comment.path}" + (f" line {comment.line}" if comment.line else "")
 
 
-def brief_of(comments: list[ReviewComment]) -> Carried:
+def _whole_prompt() -> Around | None:
+    """What stands around words that are the whole prompt: nothing."""
+    return Around()
+
+
+def brief_of(comments: list[ReviewComment],
+             around: Callable[[], Around | None] = _whole_prompt) -> Carried:
     """The comments, in the order the forge listed them, up to what the prompt has room for.
 
-    WHOLE WHILE THE BUDGET HAS ROOM: a comment is cut (with the mark) and the rest left out (and
-    counted) only when the prompt budget is reached. Where no budget bounds the pass, the ceilings
-    of before stand (`MAX_ONE`, `MAX_CHARS`, `MAX_COMMENTS`)."""
+    WHOLE WHILE THERE IS ROOM once the rest of the prompt (`around`) is counted: a comment is cut,
+    with the mark, and the rest left out, and counted, only when the prompt is full. The first is
+    always handed, up to `MAX_ONE` at least: a pass that is about them is never handed none. Where
+    no budget bounds the pass, or `around` answers None because the rest could not be measured,
+    the ceilings of before stand (`MAX_ONE`, `MAX_CHARS`, `MAX_COMMENTS`)."""
+    bodies = [c.body.strip() for c in comments]
+    heads = [f"Comment {n}, by {c.author} {where(c)}"
+             + (f", in thread {c.thread}" if c.thread else "") + ":\n"
+             for n, c in enumerate(comments, start=1)]
+    room = _room(around, _HEAD_ROOM, bodies, what="the review comments of a pass")
+    one = _one_ceiling(bodies, room, sum(_argv_bytes(h + _CUT) + 2 for h in heads))
     blocks: list[str] = []
-    carried: list[ReviewComment] = []
     used = 0
-    room = room_left(size(_HEAD_ROOM), what="the review comments of a pass")
-    one = _one_ceiling([c.body.strip() for c in comments], room)
-    for c in comments:
-        block = (f"Comment {len(carried) + 1}, by {c.author} {where(c)}"
-                 + (f", in thread {c.thread}" if c.thread else "")
-                 + f":\n{_cut(c.body.strip(), one)}\n")
-        over = (len(carried) >= MAX_COMMENTS or used + len(block) > MAX_CHARS if room is None
-                else used + size(block) + 1 > room)
-        if over:
+    for c, head, body in zip(comments, heads, bodies, strict=True):
+        block = f"{head}{_cut(body, one)}\n"
+        takes = len(block) if room is None else _takes(block, c.thread)
+        if room is None:
+            if len(blocks) >= MAX_COMMENTS or used + takes > MAX_CHARS:
+                break
+        elif blocks and used + takes > room:
             break
         blocks.append(block)
-        carried.append(c)
-        used += len(block) if room is None else size(block) + 1
+        used += takes
+    carried = comments[:len(blocks)]
     left_out = len(comments) - len(carried)
     head = (f"{len(carried)} review comment{'s' if len(carried) != 1 else ''} that people left "
             f"on this pull request and that still stand"
@@ -101,26 +115,71 @@ def brief_of(comments: list[ReviewComment]) -> Carried:
     # a thread cut in the middle is not given: the pass did not read all it says
     cut = {c.thread for c in comments[len(carried):]}
     return Carried(words=head + "\n".join(blocks), carried=tuple(carried), left_out=left_out,
-                   given=tuple(t for t in given_of(carried) if t.id not in cut))
+                   given=tuple(t for t in given_of(carried) if t.id not in cut),
+                   full=room is not None)
 
 
-#: What the head line of a brief takes, counted out of the budget before the comments.
+#: What the head line of a brief takes, counted out of the room before the comments.
 _HEAD_ROOM = ("9999 review comments that people left on this pull request and that still stand "
               "(9999 more were not carried by this pass):\n\n")
+#: What one thread takes, beside its id, in the list of threads that travels with the words: short
+#: comments take more there than in the words, and a remote box is handed both the same way.
+_GIVEN = 80
 
 
-#: What a comment takes around its words (who, where, the mark), counted out of its share.
-_AROUND = 240
+def _room(around: Callable[[], Around | None], beside: str, bodies: list[str], *,
+          what: str) -> int | None:
+    """The bytes the comments may take of a prompt that holds `around` and `beside` too; None where
+    the ceilings of before stand.
+
+    NEVER PAST ONE ARGUMENT OF A COMMAND LINE, quoted, whatever the budget: a harness may read its
+    prompt only there, a staging may fail, and a remote box is handed the words in one environment
+    variable, which Linux bounds alike (`MAX_ARG_STRLEN`). What the pull request is told was
+    carried is said before any of that is known, so it must hold on all of them.
+
+    THE PROJECT'S DOCUMENTS GIVE WAY AS FAR AS THEY DID, and no further: to `MAX_CHARS` characters
+    of comments. What fixed parts leave bounds that too."""
+    if room_left(0, what=what) is None or (stands := around()) is None:
+        return None
+    spent = _argv_bytes(beside)
+
+    def left(fixed: int) -> int:
+        budget = room_left(fixed + spent, what=what) or 0
+        return max(min(budget, ARGV_PROMPT_CEILING - fixed - spent), 0)
+
+    before = _argv_bytes("\n".join(bodies)[:MAX_CHARS])
+    return max(left(stands.rest), min(left(stands.fixed), before))
 
 
-def _one_ceiling(bodies: list[str], room: int | None) -> Callable[[str], int]:
+def _takes(block: str, thread: str) -> int:
+    """The bytes `block` takes of the room, the gap after it counted."""
+    return max(_argv_bytes(block) + len("\n\n"), len(thread) + _GIVEN if thread else 0)
+
+
+def _one_ceiling(bodies: list[str], room: int | None, heads: int) -> Callable[[str], int]:
     """How many characters of one comment may be handed. `MAX_ONE` where no budget bounds the pass;
-    otherwise the comment's fair share of the room, never below `MAX_ONE`: a long one is cut
-    only when the room is short, and it never pushes out the others."""
+    otherwise the comment's fair share of the room less what the `heads` take, never below
+    `MAX_ONE`: a long one is cut only when the room is short, and pushes out no other."""
     if room is None:
         return lambda body: MAX_ONE
-    share = each_of(max(room - _AROUND * len(bodies), 0), [size(b) for b in bodies])
-    return lambda body: max(MAX_ONE, chars_within(body, share))
+    share = each_of(max(room - heads, 0), [_argv_bytes(b) for b in bodies])
+
+    def ceiling(body: str) -> int:
+        if _argv_bytes(body) <= share:
+            return len(body)
+        return max(MAX_ONE, bisect_right(range(1, len(body) + 1), share,
+                                         key=lambda n: _argv_bytes(body[:n])))
+    return ceiling
+
+
+def as_handed(words: str, *, human: bool) -> str:
+    """`words` as a harness is handed them: what this module measured is marked, so no harness cuts
+    it again (`base.Handed`). That is all a person's pass is about, and, beside a build's log, the
+    open threads. Where no budget bounds the pass the words are what they were."""
+    if room_left(0, what="the words of a pass") is None:
+        return words
+    at = words.find(f"\n{OPEN_THREADS}\n")
+    return Handed.after(0 if human else len(words) if at < 0 else at, words)
 
 
 #: The line the platform writes above the open threads. `carried_in` finds them by it, so each line
@@ -193,12 +252,15 @@ def carried_in(words: str) -> bool:
 
 
 def beside(words: str, forge_of: Callable[[], object], pr: str, *,
-           room: int | None = None, whole: int | None = None) -> Carried:
+           around: Callable[[], Around | None] = _whole_prompt,
+           room: int = MAX_CHARS, whole: int | None = None) -> Carried:
     """`words`, and after them every review thread still open on `pr`, with its id, path, line and
-    text (#1271). `forge_of` builds the forge; `room` is how many characters the threads may take.
-    `room` is, unless given, what the prompt budget leaves (`MAX_CHARS` where no budget bounds the
-    pass). `whole` is the most the result may be, with everything written around `words`: what
-    does not fit is left out and logged, so `words` are never pushed past what a harness shows.
+    text (#1271). `forge_of` builds the forge. The threads take what the prompt has room for once
+    `words` and the rest of it (`around`, asked only when a thread is open) are counted, in bytes.
+
+    `room` and `whole` are the ceilings of before, in characters, and stand where `brief_of`'s do:
+    what the threads may take, and the most the result may be with everything written around
+    `words`, so that `words` were never pushed past what a harness shows.
 
     A READ THAT FAILED IS NOT "NO THREADS": the pass runs on the words it has, the log says why
     the threads are missing, and the agent is told they were not read.
@@ -228,28 +290,32 @@ def beside(words: str, forge_of: Callable[[], object], pr: str, *,
     for c in found:
         if c.thread:
             threads.setdefault(c.thread, []).append(c)
-    budget = room_left(size(words), what="the open review threads") if room is None else None
-    bounded = room is None and budget is not None
-    if room is None:
-        room = MAX_CHARS if budget is None else budget
-    one = _one_ceiling([c.body.strip() for cs in threads.values() for c in cs],
-                       room if bounded else None)
+    if not threads:
+        return alone
+    written = "\n\n".join([words, OPEN_THREADS, _left_note(len(threads)), ""])
+    said_in = [c for cs in threads.values() for c in cs]
+    bodies = [c.body.strip() for c in said_in]
+    measured = _room(around, written, bodies, what="the open review threads")
+    # each comment's author and mark, each line's indent, and each thread's own line
+    one = _one_ceiling(bodies, measured, sum(
+        [_argv_bytes(f"  {c.author}: {_CUT}\n") + 2 * c.body.count("\n") for c in said_in]
+        + [_takes(f"Thread {t}, {where(cs[0])}:\n", t) for t, cs in threads.items()]))
     blocks: dict[str, str] = {}
     between = 0
-    if whole is not None:       # the heading, the closing note and the gaps count too
+    if measured is not None:
+        room, whole = measured, None
+    elif whole is not None:       # the heading, the closing note and the gaps count too
         between = len("\n\n")
-        around = [words, OPEN_THREADS, _left_note(len(threads))]
-        room = min(room, whole - len("\n\n".join(around)))
+        room = min(room, whole - len(written.removesuffix("\n\n")))
     for thread, comments in threads.items():
         said = [f"{c.author}: {_cut(c.body.strip(), one)}" for c in comments]
         block = (f"Thread {thread}, {where(comments[0])}:\n"
                  + "\n".join(f"  {line}" for one in said for line in one.splitlines()))
+        takes = len(block) + between if measured is None else _takes(block, thread)
         # a long one hides no other
-        if (bounded or len(blocks) < MAX_COMMENTS) and len(block) + between <= room:
+        if (measured is not None or len(blocks) < MAX_COMMENTS) and takes <= room:
             blocks[thread] = block
-            room -= len(block) + between
-    if not threads:
-        return alone
+            room -= takes
     left = len(threads) - len(blocks)
     said_beside = "\n\n".join([words, OPEN_THREADS, *blocks.values(),
                                 *([_left_note(left)] if left else [])])
@@ -260,18 +326,22 @@ def beside(words: str, forge_of: Callable[[], object], pr: str, *,
     return Carried(
         words=said_beside,
         carried=tuple(c for thread in blocks for c in threads[thread]),
-        left_out=left, given=tuple(t for t in given_of(found) if t.id in blocks))
+        left_out=left, given=tuple(t for t in given_of(found) if t.id in blocks),
+        full=measured is not None)
 
 
 def _left_note(left: int) -> str:
     return f"{left} more are open and did not fit here."
 
 
+_CUT = " … (cut here: the rest of this comment is on the pull request)"
+
+
 def _cut(body: str, ceiling: Callable[[str], int]) -> str:
     at = ceiling(body)
     if len(body) <= at:
         return body
-    return body[:at] + " … (cut here: the rest of this comment is on the pull request)"
+    return body[:at] + _CUT
 
 
 def what_was_carried(carried: Carried, *, by: str, pass_number: int) -> str:
@@ -284,7 +354,11 @@ def what_was_carried(carried: Carried, *, by: str, pass_number: int) -> str:
     lines += [f"- {c.author} {where(c)}" + (f" ({c.url})" if c.url else "")
               for c in carried.carried]
     if carried.left_out:
-        lines += ["", f"{carried.left_out} more were not carried: one pass takes at most "
-                      f"{MAX_COMMENTS} comments and {MAX_CHARS} characters. Ask again after it."]
+        why = (f"one pass takes at most {MAX_COMMENTS} comments and {MAX_CHARS} characters"
+               if not carried.full else
+               "these fill the room that the card and the project's documents leave in the pass's "
+               "prompt (`BEEVERFORGE_PROMPT_BUDGET`, and never more than one argument of a command "
+               "line carries)")
+        lines += ["", f"{carried.left_out} more were not carried: {why}. Ask again after it."]
     lines += ["", "A comment written after this note is not in this pass."]
     return "\n".join(lines)

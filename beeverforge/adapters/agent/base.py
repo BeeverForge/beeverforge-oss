@@ -1054,8 +1054,56 @@ def _one_line(value: object, limit: int = 120) -> str:
     return text[:limit]
 
 
-#: The most of what a repair pass must fix that codex, kimi and opencode hand on.
+#: The most of a log, or of any words nobody measured, that codex, kimi and opencode hand on.
 FAILURES_MAX_CHARS = 12_000
+
+
+class Handed(str):
+    """What a repair pass must fix, whose end was measured against the room of the whole prompt
+    (`review/threads.py`): from character `measured` on, no harness cuts it again. The pull request
+    was already told it is carried, and the pass is asked to answer each thread in it."""
+
+    measured: int
+
+    @classmethod
+    def after(cls, measured: int, words: str) -> Handed:
+        made = cls(words)
+        made.measured = measured
+        return made
+
+
+@dataclass(frozen=True)
+class Around:
+    """The bytes of a repair pass's prompt beside the words it is handed, quoted as one argument of
+    a command line carries them: `rest` with the documents it inlines when it is handed none, and
+    `fixed` with only those nothing may leave out."""
+
+    rest: int = 0
+    fixed: int = 0
+
+
+#: Kept back for what is written around the words: the pass's instruction, the two markers, the
+#: heading, and the sentence that names the language.
+_WRITTEN_AROUND = 4_000
+
+
+def around_the_words(context: AgentContext) -> Around:
+    """What `context`'s repair pass says beside the words it is handed, the role prompt included:
+    rendered by the code that renders the pass (`_render`, under `fit_documents`)."""
+    from beeverforge.adapters.agent.roles import role_prompt
+
+    nonce = _brief_nonce(context, "")
+    beside = (_argv_bytes(role_prompt(context.pass_role) or "") + _argv_bytes(context.plan)
+              + _WRITTEN_AROUND)
+
+    def said(kept: list[InlinedDocument], left_out: list[InlinedDocument]) -> int:
+        return beside + _argv_bytes(_render(context, kept, left_out, failures="",
+                                            this_pass="repair", nonce=nonce))
+
+    fit = fit_documents(context, nonce=nonce)
+    return Around(rest=said(fit.kept, fit.left_out),
+                  fixed=said([d for d in context.documents if d.pinned or d.cited],
+                             [d for d in context.documents if not (d.pinned or d.cited)]))
 
 
 def failures_shown(failure_log: str) -> str:
@@ -1065,7 +1113,10 @@ def failures_shown(failure_log: str) -> str:
     A log with `##[error]` lines is cut around them (`error_anchored_excerpt`). Anything else keeps
     its first and its last half, the mark counted in the bound: the text can be several gates'
     output, whose last one fails at the end, or a review's findings, whose first is usually the
-    worst."""
+    worst. What was measured already (`Handed`) is handed on as it is, after what was not."""
+    if isinstance(failure_log, Handed):
+        at = failure_log.measured
+        return failures_shown(failure_log[:at]) + failure_log[at:]
     total = len(failure_log)
     if total <= FAILURES_MAX_CHARS:
         return failure_log
