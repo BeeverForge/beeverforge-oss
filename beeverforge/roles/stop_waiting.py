@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -59,6 +60,10 @@ AWAITED = "awaited:"
 AWAITED_FILE = "awaited.jsonl"
 #: A wait nobody came back to is forgotten after this long.
 FORGOTTEN = timedelta(days=2)
+#: Checks are left to run in silence for this long after a turn stopped waiting for them. Past it
+#: nobody knows that they end (a runner that was lost, a forge that does not answer), so the stop is
+#: told again, and a person hears of it once its tellings are over.
+HELD_AT_MOST = timedelta(hours=3)
 
 
 def awaiting(at_home: Path, card: str, pr: str, now: datetime) -> None:
@@ -70,6 +75,53 @@ def awaiting(at_home: Path, card: str, pr: str, now: datetime) -> None:
         log.warning("BEEVERFORGE_TECHLEAD_WAIT_NOT_KEPT %s (%s)", at_home.name, str(exc)[:120])
 
 
+def _awaited(at_home: Path, now: datetime) -> list[dict]:
+    """What turns stopped waiting for and nobody has forgotten yet: ONE FOR EACH CHANGE, the last,
+    for a turn that waited twice for the same checks sees them end once."""
+    try:
+        lines = (at_home / AWAITED_FILE).read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return []
+    rows = {}
+    for line in filter(str.strip, lines):
+        try:
+            row = json.loads(line)
+            if now - datetime.fromisoformat(row["at"]) < FORGOTTEN:
+                rows[(row["card"], row["pr"])] = row
+        except (ValueError, KeyError, TypeError):   # a line cut short costs itself, never the look
+            log.warning("BEEVERFORGE_TECHLEAD_AWAITED_LINE_UNREAD %s", at_home.name)
+    return list(rows.values())
+
+
+def held_until_they_end(project, at_home: Path, found: list, now: datetime) -> list:
+    """`found`, with the stop of a change whose checks still run put on hold where a turn already
+    looked at it and gave up waiting: the platform tells it when they end (`ended`), so it is not
+    told again meanwhile, and no person reads that a card is stopped while its checks run.
+
+    Seen in use: on a project whose checks take forty minutes every card was told three times and
+    then handed to the operators as one the Tech Lead "could not settle". A state that could not be
+    read is asked again at the next look, and the stop waits for it."""
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.roles.wakes import CHECKS
+
+    awaited = {f"{CHECKS}{row['card']}:{row['pr']}": row["pr"] for row in _awaited(at_home, now)
+               if now - datetime.fromisoformat(row["at"]) < HELD_AT_MOST}
+    if not any(stop.key in awaited for stop in found):
+        return found
+    out = []
+    for stop in found:
+        if stop.key in awaited:
+            try:
+                forge = build_forge(project)
+                runs = str(forge.pr_ci_status(pr=awaited[stop.key])) == "pending"
+            except Exception as exc:  # noqa: BLE001 — said; asked again at the next look
+                log.info("could not read the checks of %s (%s)", awaited[stop.key], str(exc)[:120])
+                runs = True
+            stop = replace(stop, hold=runs)
+        out.append(stop)
+    return out
+
+
 def ended(project, at_home: Path, now: datetime) -> list:
     """The wakes of the waits whose checks have ended since, read from the disk, so that a worker
     that went away loses none. A wake is told once: `quiet`, so no person is told if the session
@@ -77,14 +129,7 @@ def ended(project, at_home: Path, now: datetime) -> list:
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.roles.wakes import Wake
 
-    try:
-        rows = [json.loads(x) for x in (at_home / AWAITED_FILE).read_text(
-            encoding="utf-8").splitlines() if x.strip()]
-    except (OSError, ValueError):
-        return []
-    # ONE FOR EACH CHANGE, the last: it waited twice for the same checks, and they end once
-    rows = list({(r["card"], r["pr"]): r for r in rows
-                 if now - datetime.fromisoformat(r["at"]) < FORGOTTEN}.values())
+    rows = _awaited(at_home, now)
     if not rows:
         return []
     forge = build_forge(project)

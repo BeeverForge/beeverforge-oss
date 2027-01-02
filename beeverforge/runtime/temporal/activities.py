@@ -6650,6 +6650,13 @@ def _run_adjust(inp: AdjustInput, run_id: str | None = None) -> RunResult:
                 f"Adjust pass {inp.attempt} did not run, so no agent saw these comments: the "
                 f"card's branch is checked out in another working tree. The card says which one "
                 f"and how to free it; the pass runs on resume.")
+        if (result.state == JobState.ON_HOLD and result.stop is not None
+                and result.stop.code == stops.CONFLICT_WHILE_IT_WAITED):
+            # the base came in first and its conflict was not resolved (`JobRunner.repair_ci`)
+            _say_on_the_pull_request(
+                _forge_for(ProjectRegistry().get(inp.project)), inp.pr_url,
+                f"Adjust pass {inp.attempt} did not reach these comments: this change conflicts "
+                f"with its base, and the conflict was not resolved. Ask for them again once it is.")
         return result
     said = (inp.instruction or "").strip()
     if inp.source == THE_BASE_MOVED:    # a conflict is all this pass is for

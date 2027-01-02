@@ -129,6 +129,8 @@ ANSWER = "answer:"
 ANSWERED = "+answered"
 #: …and the project's setup failing on its main line
 SETUP = "setup:"
+#: …and the checks of a change, which run for longer than `CHECKS_LAST`
+CHECKS = "checks:"
 
 
 def about_of(key: str) -> str:
@@ -253,12 +255,12 @@ def _waiting(job: Mapping, lasted) -> Wake | None:
                  or its_own)
     if kind == "merge_wait" and not asked:
         change = action.get("pr_url") or action.get("pr") or ""
-        if not lasted(f"checks:{card}:{change}", CHECKS_LAST):
+        if not lasted(f"{CHECKS}{card}:{change}", CHECKS_LAST):
             return None
         what = (f"The checks of card #{card} “{job.get('title') or ''}” have not ended after "
                 f"{int(CHECKS_LAST.total_seconds() // 60)} minutes. The card keeps its "
                 f"place in the lane until they do, for an hour at most.")
-        return Wake(key=f"checks:{card}:{change}", card=card, text=what)
+        return Wake(key=f"{CHECKS}{card}:{change}", card=card, text=what)
     # THE ENTRY OF THE STOP FIRST, WHOLE, beside what was written about it: its code with who acts
     # and how the job goes on, its cause as data, and what was tried (`contracts/stop.py`)
     entry = action.get("stop")

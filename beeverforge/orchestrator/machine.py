@@ -736,6 +736,12 @@ _THE_PULL_REQUEST_IS_AS_IT_WAS = (
     "Nothing was pushed: the pass did not finish, and no gate and no review has read what it left. "
     "The pull request is as it was.")
 
+#: What a hold over a conflict adds when the pass was asked for by a person: their words come after
+#: the conflict, so no builder was given them.
+_WHAT_WAS_ASKED_WAS_NOT_DONE = (
+    ". What was asked of this pass was not done: the conflict comes first. Ask for it again once "
+    "the conflict is resolved")
+
 
 #: What the card says of a repair pass over a finished change not opened yet that did not finish
 #: (#952): nothing may go over the change the review read and the next resume opens.
@@ -5671,8 +5677,9 @@ class JobRunner:
         again, where no agent is paid (`_the_line_broke_it`).
         `main_in`: the card waited for a red main line and nothing was pushed since, so today's
         main is taken into the branch first and pushed with the pass: one new head. Where it does
-        not merge clean it is the conflict road; where there is nothing to bring in, an ordinary
-        pass.
+        not merge clean it is the conflict road, and a person's words or review comments are
+        handed to the builder in a second turn, once the merge is whole; where there is nothing to
+        bring in, an ordinary pass.
 
         IT STATES THE FAILURE IT WAS GIVEN, OR IT DOES NOT RUN (#184). The brief read "The GitHub
         CI for this PR is FAILING. Make it pass." followed by whatever `ci_log` held — on a live
@@ -5852,6 +5859,7 @@ class JobRunner:
             if given:  # the review threads in those words, to be answered each (#1273)
                 brief = replace(brief, instruction=brief.instruction + threads.ANSWER_EACH)
             started, must_keep, early = None, None, ""
+            asked: _Brief | None = None     # what a person asked for, when a conflict comes first
             if conflict or main_in:
                 started, must_keep, stood = self._the_base_is_merged_in(
                     ws, base, repair_census_before)
@@ -5863,6 +5871,10 @@ class JobRunner:
                         JobState.ON_HOLD, branch=branch, pr_url=pr_url, merge_refused=True,
                         stop=stops.of(stops.CONFLICT_WHILE_IT_WAITED, base=base)))
                 if started is not None and (conflict or started.files):
+                    if human and not conflict:
+                        asked = brief
+                    else:           # threads no builder is handed are neither answered nor closed
+                        given = ()
                     brief = _conflict_brief(
                         started.files, base, started.unmarked, integration.the_other_side(
                             self, ws, integration.what_was_merged(
@@ -5872,19 +5884,48 @@ class JobRunner:
                     # that stashes its work would drop it, and the card would stop with a conflict
                     early = merge_conflict.commit_a_clean_merge(
                         self.sandbox, ws, started, as_the_bot=_as_the_bot(self.bot))
-            rep = (AgentRunResult(ok=True, summary=f"the latest {base} came in with no conflict")
-                   if conflict and started is not None and not started.files else
-                   self._repair(ws, self._build_context(ticket, ws), brief))
-            for action in rep.actions:
-                self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
-            self._emit(
-                ticket, "note", f"ci-repair: {_without_credentials(rep.summary)[:150]}",
-                cost_usd=rep.cost_usd, role="executor",
-            )
-            # count it like every other invocation. This one was invisible to the per-model/harness
-            # telemetry and to the D4 effort budget — the THIRD place today where an agent ran, cost
-            # money, and appeared nowhere. A ticket whose CI needed fixing under-reported both.
-            self._count(rep, "ci_repair")
+
+            def a_turn(handed: _Brief | None) -> AgentRunResult:
+                """One turn of the builder, said in the journal and counted; none for no brief."""
+                rep = (self._repair(ws, self._build_context(ticket, ws), handed)
+                       if handed is not None else AgentRunResult(
+                           ok=True, summary=f"the latest {base} came in with no conflict"))
+                for action in rep.actions:
+                    self._emit(ticket, "agent_action", _without_credentials(action),
+                               role="executor")
+                self._emit(
+                    ticket, "note", f"ci-repair: {_without_credentials(rep.summary)[:150]}",
+                    cost_usd=rep.cost_usd, role="executor",
+                )
+                # count it like every other invocation. This one was invisible to the per-model/
+                # harness telemetry and to the D4 effort budget — the THIRD place today where an
+                # agent ran, cost money, and appeared nowhere. A ticket whose CI needed fixing
+                # under-reported both.
+                self._count(rep, "ci_repair")
+                return rep
+
+            def ended_early(rep: AgentRunResult) -> RunResult | None:
+                # A PASS THAT STOPPED OR WAS REFUSED ITS CREDENTIAL PUSHES NOTHING HERE, unlike the
+                # holds of a run (#449): the branch is an open pull request's, and the next read
+                # starts from the checks of the commit it was (#1205). The card says so.
+                if rep.pause_reason:
+                    return as_left(self._paused(
+                        ticket, rep.pause_reason, rep.retry_at, branch=branch, ws=ws,
+                        resume_handle=rep.resume_handle,
+                        kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS)))
+                if not rep.ok:
+                    return as_left(self._hold(
+                        ticket, owner, f"ci-repair agent stopped: "
+                                       f"{_without_credentials(rep.summary)}"
+                                       f"\n\n{_THE_PULL_REQUEST_IS_AS_IT_WAS}",
+                        JobState.ON_HOLD, branch=branch,
+                        stop=stops.of(stops.AGENT_STOPPED,
+                                      step="adjust" if human else "CI repair"),
+                    ))
+                return None
+
+            undone = _WHAT_WAS_ASKED_WAS_NOT_DONE if asked else ""
+            rep = a_turn(None if conflict and started is not None and not started.files else brief)
             if started is not None:
                 left = self._what_stayed_in_conflict(
                     ticket, ws, started, head_before, gave_up=not rep.ok or rep.pause_reason)
@@ -5894,25 +5935,14 @@ class JobRunner:
                 if left:
                     return as_left(self._hold(
                         ticket, owner, f"PR {pr_url} conflicts with {base}: a builder pass was "
-                        f"made and did not resolve it ({left})", JobState.ON_HOLD, branch=branch,
-                        pr_url=pr_url, merge_refused=True,
+                        f"made and did not resolve it ({left}){undone}", JobState.ON_HOLD,
+                        branch=branch, pr_url=pr_url, merge_refused=True,
                         stop=stops.of(stops.CONFLICT_WHILE_IT_WAITED, base=base,
                                       file=started.files, tried={"pass": 1})))
-            # A PASS THAT STOPPED OR WAS REFUSED ITS CREDENTIAL PUSHES NOTHING HERE, unlike the
-            # holds of a run (#449): the branch is an open pull request's, and the next read starts
-            # from the checks of the commit it was (#1205). The card says so.
-            if rep.pause_reason:
-                return as_left(self._paused(ticket, rep.pause_reason, rep.retry_at, branch=branch,
-                                            ws=ws, resume_handle=rep.resume_handle,
-                                            kept=(None, _THE_PULL_REQUEST_IS_AS_IT_WAS)))
-            if not rep.ok:
-                return as_left(self._hold(
-                    ticket, owner, f"ci-repair agent stopped: {_without_credentials(rep.summary)}"
-                                   f"\n\n{_THE_PULL_REQUEST_IS_AS_IT_WAS}",
-                    JobState.ON_HOLD, branch=branch,
-                    stop=stops.of(stops.AGENT_STOPPED, step="adjust" if human else "CI repair"),
-                ))
+            if (ended := ended_early(rep)) is not None:
+                return ended
             self._commit(ws, ticket, merging=None if early else started)
+            mended = list(self._mended)
             if started is not None:
                 if early:
                     merge_conflict.fold_into_the_merge(self.sandbox, ws, early,
@@ -5921,7 +5951,7 @@ class JobRunner:
                     merge_conflict.put_back(self.sandbox, ws, head_before)
                     return as_left(self._hold(
                         ticket, owner, f"PR {pr_url} conflicts with {base}: after the pass the "
-                        f"branch did not end in the merge of the latest `{base}`",
+                        f"branch did not end in the merge of the latest `{base}`{undone}",
                         JobState.ON_HOLD, branch=branch, pr_url=pr_url, merge_refused=True,
                         stop=stops.of(stops.CONFLICT_WHILE_IT_WAITED, base=base,
                                       tried={"pass": 1})))
@@ -5929,9 +5959,19 @@ class JobRunner:
                 # landed would be read as this one's; and the tests are those the merge must keep
                 ws.base_commit, repair_census_before = started.base_sha, must_keep
                 self._todays_base = started.base_sha
+                if asked is not None:
+                    # THE CONFLICT TOOK THE PLACE OF WHAT A PERSON ASKED FOR, and nobody was told:
+                    # their words get a turn of their own, over the merge that is whole
+                    mended.append(PassAccount(kind="conflict repair", words=_pass_words(rep),
+                                              head=self._head(ws)))
+                    rep = a_turn(asked)
+                    if (ended := ended_early(rep)) is not None:
+                        # the merge is in this workspace alone: nothing was pushed
+                        return ended.model_copy(update={"code_changed": False})
+                    self._commit(ws, ticket)
             #: this pass's line under what the agent says it did (#627), with the commit it made —
             #: published only if the pass pushes, and then with the gate repairs that followed it
-            passes = [*self._mended, PassAccount(
+            passes = [*mended, PassAccount(
                 kind="adjust" if human else "CI repair", words=_pass_words(rep),
                 head=self._head(ws))]
             # A PERSON'S PASS IS GATED THE WAY THE FIRST ONE WAS (#448). An adjust pass rewrote
