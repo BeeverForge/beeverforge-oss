@@ -651,6 +651,43 @@ async def test_a_pass_that_changed_nothing_leaves_the_verdict_out_of_date(env):
         await h.terminate("done")
 
 
+@pytest.mark.parametrize("reviewed", [True, False])
+async def test_a_hand_merge_after_a_pass_names_what_the_newest_review_read_and_the_newest_checks(
+        env, reviewed):
+    """A repair pushed and ran the gates on what it left, and where a review runs it read that: the
+    commit that went in is measured against those two, never against the first run's."""
+    mended = "d" * 40
+
+    @activity.defn(name="review_pr")
+    async def reads_the_repair(inp: ReviewPassInput) -> RunResult:
+        head._READS.append(inp)
+        return RunResult(ticket_id=inp.issue, state="pr_open", pr_url=inp.pr_url,
+                         code_changed=False, review=head.READ, read_commit=mended)
+
+    @activity.defn(name="the_commit_it_is_at")
+    async def went_in(inp: MergeCheckInput) -> str:
+        return mended
+
+    gate._CI[0] = gate.RED
+    after._REPAIRS_SAY.append({"ci": GREEN, "validated_head": mended, "agent_passes": [
+        PassAccount(kind="CI repair", words="fixed", head=mended)]})
+    mocks = [*(m for m in MOCKS if m not in (after.mock_review, mock_at)), reads_the_repair,
+             went_in]
+    async with after._worker(env, mocks):
+        h = await after._start_with(env, review=reviewed)
+        await after._the_clock_runs(env, lambda: head._READS if reviewed else head._REPAIRS)
+        await _rounds(env)
+        gate._MERGED.append(after.PR)
+        done = await head._merged(h)
+    assert done.merged_by_hand, done
+    if reviewed:
+        assert f"{mended[:10]}, is the one the review read, and the checks ran on it too" \
+            in done.note, done.note
+    else:
+        assert f"the review read {READ_AT[:10]}, and the checks ran on {mended[:10]}" \
+            in done.note, done.note
+
+
 async def test_after_a_pass_the_watch_measures_from_the_head_the_new_review_read(env):
     """A repair pushed on a card a person merges, and the platform read what it left: that reading's
     own commit is where the watch measures from, and the repair's push is nobody else's."""

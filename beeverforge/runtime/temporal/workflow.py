@@ -2571,6 +2571,8 @@ class JobWorkflow:
         #: factory left on the branch since ("" for one the forge could not name), and what the
         #: card was told, once, of a person's push after it (`_a_person_pushed`)
         self._verdict_of = ""
+        #: the last commit the factory's own checks ran on ("": not known), whichever pass ran them
+        self._checks_ran_on = ""
         self._left_since: list[str] = []
         self._outside = ""
         #: that push while the card is not told of it (its tracker was down), and the tries left
@@ -3449,6 +3451,8 @@ class JobWorkflow:
         stale instead. A pass that could not review (`review_mode: off`, a deployment with no
         reviewer) falls back to the honest marker rather than to silence.
         """
+        # …the gates it ran, whether or not it read anything: every pass comes back through here
+        self._checks_ran_on = result.validated_head or self._checks_ran_on
         if getattr(result, "review", None) is None:
             return False
         self._latest_review = result.review
@@ -3853,6 +3857,7 @@ class JobWorkflow:
         THE PROJECTION IS `verdict.of_result` since #414: the worker that applies the pull request
         the box handed back tells its requester the review's word from the same result, and two
         hand-listed copies of it would come to disagree. Pure — no command, replay-safe."""
+        self._checks_ran_on = result.validated_head or self._checks_ran_on
         projected = of_result(result)
         if projected is None:
             return  # nothing was measured — say nothing rather than an empty verdict
@@ -5002,13 +5007,13 @@ class JobWorkflow:
                                     params.issue, pr_url, describe(exc))
         if not went:
             return note
-        read = result.read_at or result.read_commit or ""
-        if not read and result.review is not None:    # only a review reads: no review, no fallback
-            read = _the_head_a_pass_pushed(result) or result.validated_head or ""
-        ran = result.validated_head or ""
+        # THE READING THAT STANDS NAMES WHAT IT READ, never the run's result: a newer review is kept
+        # apart from it, and a run with its review off still names the commit to merge
+        reviewed = (self._latest_review or result.review) is not None
+        read = self._verdict_of if reviewed else ""
+        ran = self._checks_ran_on
         if not read:
-            key = "merge.by-hand.read-unknown" if result.review is not None else \
-                "merge.by-hand.unread"
+            key = "merge.by-hand.read-unknown" if reviewed else "merge.by-hand.unread"
         elif went != read:
             key = "merge.by-hand.not-as-read"
         elif not ran:
@@ -5080,6 +5085,12 @@ class JobWorkflow:
             note = (f"{pr_url} was merged{by}{when} so the job ended here: nothing is rebased, "
                     f"repaired or reviewed again on a pull request already merged, and its lane "
                     f"is free.")
+            if mine is not True:    # the same, in the project's language
+                note = tl_voice.say(
+                    tl_voice.NARRATION, "merge.ended-the-job.outside" if mine is False
+                    else "merge.ended-the-job.while-it-waited", params.language, pr=pr_url,
+                    who=who or tl_voice.say(tl_voice.NARRATION, "merge.ended-the-job.nobody-named",
+                                            params.language))
             if leads:
                 before = self._merged_note
                 await self._what_went_in_is_what_was_named(

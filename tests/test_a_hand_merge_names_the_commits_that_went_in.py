@@ -33,13 +33,14 @@ deployment = loop.deployment
 
 READ, RAN, PUSHED = "a" * 40, "b" * 40, "c" * 40
 WENT: dict = {}
+APPROVED = ReviewResult(decision="approved", score=90)
 
 
 @activity.defn(name="run_job")
 async def opens(inp: RunJobInput) -> RunResult:
-    return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=hand.PR,
+    return RunResult(ticket_id=inp.issue, state=WENT.get("state", JobState.PR_OPEN), pr_url=hand.PR,
                      read_commit=WENT.get("read", READ), validated_head=WENT.get("ran", RAN),
-                     review=WENT.get("review"), agent_passes=WENT.get("passes", []),
+                     review=WENT.get("review", APPROVED), agent_passes=WENT.get("passes", []),
                      auto_merge=bool(hand.FORGE["auto"]))
 
 
@@ -50,11 +51,18 @@ async def went_in(inp: MergeCheckInput) -> str:
     return WENT["at"]
 
 
+@activity.defn(name="check_pr_status")
+async def polled(inp: MergeCheckInput) -> str:
+    """Where the ending watch is to see the merge, the job's own poll never does."""
+    return "open" if hand.FORGE.get("watch") == "merged" else hand.FORGE["status"]
+
+
 @pytest.fixture(autouse=True)
 def _went():
     WENT.clear()
     kept = list(hand.QUIET)
     hand.QUIET[0] = opens
+    hand.QUIET[hand.QUIET.index(hand.forge_status)] = polled
     hand.QUIET.append(went_in)
     yield
     hand.QUIET[:] = kept
@@ -110,8 +118,7 @@ async def test_a_checks_commit_nobody_knows_is_not_said_to_be_the_merged_one(env
 
 async def test_a_review_whose_commit_is_not_known_is_not_said_to_have_read_nothing(env):
     hand.FORGE.update(by="Rui Costa", mine=False)
-    review = ReviewResult(decision="approved", score=90)
-    WENT.update(at=PUSHED, read=None, ran="", review=review)
+    WENT.update(at=PUSHED, read=None, ran="")
 
     result = await hand._run(env)
 
@@ -123,8 +130,7 @@ async def test_a_card_as_a_person_merge_really_leaves_it_names_what_the_last_pas
     """`read_commit` None and `read_at` "": the head a pass pushed is what the review read."""
     hand.FORGE.update(by="Rui Costa", mine=False)
     passes = [PassAccount(kind="review repair", words="fixed", head=READ)]
-    WENT.update(at=PUSHED, read=None, ran=RAN, passes=passes,
-                review=ReviewResult(decision="approved", score=90))
+    WENT.update(at=PUSHED, read=None, ran="", passes=passes)
 
     result = await hand._run(env)
 
@@ -134,7 +140,7 @@ async def test_a_card_as_a_person_merge_really_leaves_it_names_what_the_last_pas
 
 async def test_a_reviewed_card_with_only_the_checks_commit_names_it_as_the_one_read(env):
     hand.FORGE.update(by="Rui Costa", mine=False)
-    WENT.update(at=PUSHED, read=None, ran=RAN, review=ReviewResult(decision="approved", score=90))
+    WENT.update(at=PUSHED, read=None, ran=RAN)
 
     result = await hand._run(env)
 
@@ -153,9 +159,23 @@ async def test_a_card_nobody_reviewed_but_checked_does_not_say_a_review_read_the
     assert "the review read" not in result.note, result.note
 
 
+@pytest.mark.parametrize("went", [PUSHED, READ])
+@pytest.mark.parametrize("watch", ["", "merged"], ids=["the-poll", "the-ending-watch"])
+async def test_a_project_with_its_review_off_never_says_a_review_read_the_commit_to_merge(
+        env, went, watch):
+    """Where the policy merges, the run names the commit to merge whether or not a review ran."""
+    hand.FORGE.update(by="Rui Costa", mine=False, watch=watch)
+    WENT.update(at=went, read=READ, ran=READ, review=None)
+
+    result = await hand._run(env)
+
+    assert "no review read it" in result.note, result.note
+    assert "the review read" not in result.note, result.note
+
+
 async def test_a_card_nobody_reviewed_says_no_review_read_the_commit(env):
     hand.FORGE.update(by="Rui Costa", mine=False)
-    WENT.update(at=PUSHED, read=None, ran="")
+    WENT.update(at=PUSHED, read=None, ran="", review=None)
 
     result = await hand._run(env)
 
@@ -182,6 +202,27 @@ async def test_the_note_of_a_hand_merge_is_in_the_projects_language(env):
 
     assert "foi mesclado à mão" in result.note and "was merged by hand" not in result.note
     assert "O commit que entrou" in result.note, result.note
+
+
+@pytest.mark.parametrize(("who", "mine", "says"), [
+    ("Rui Costa", False, {"en": "was merged by Rui Costa, outside this job, so the job ended here",
+                          "pt-BR": "foi mesclado por Rui Costa, fora deste job, então o job"}),
+    ("", None, {"en": "was merged by an account the forge does not name while the job waited, so",
+                "pt-BR": "por uma conta que o forge não identifica enquanto o job esperava"})])
+@pytest.mark.parametrize("language", ["en", "pt-BR"])
+async def test_a_merge_made_while_the_job_was_parked_names_the_commits_in_the_projects_language(
+        env, who, mine, says, language):
+    hand.FORGE.update(by=who, mine=mine, watch="merged")
+    WENT.update(at=PUSHED, state=JobState.ON_HOLD)
+
+    result = await hand._run(env, language=language)
+
+    assert result.merged_by_hand and says[language] in result.note, result.note
+    went = {"en": "The commit that went in", "pt-BR": "O commit que entrou"}
+    assert went[language] in result.note, result.note
+    assert all(c[:10] in result.note for c in (PUSHED, READ, RAN)), result.note
+    if language != "en":
+        assert " was merged" not in result.note and "the job" not in result.note, result.note
 
 
 @pytest.mark.parametrize("fails", [True, False], ids=["read-fails", "forge-says-nothing"])

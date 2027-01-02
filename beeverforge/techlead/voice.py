@@ -1478,6 +1478,23 @@ NARRATION: dict[str, dict[str, str]] = {
     "merge.by-hand.nobody-named": {
         "en": "somebody it could not name",
         "pt-BR": "alguém que não pôde ser identificado"},
+    "merge.ended-the-job.outside": {
+        "en": "{pr} was merged by {who}, outside this job, so the job ended here: nothing is "
+              "rebased, repaired or reviewed again on a pull request already merged, and its lane "
+              "is free.",
+        "pt-BR": "{pr} foi mesclado por {who}, fora deste job, então o job terminou aqui: nada é "
+                 "rebaseado, reparado ou revisado de novo em um pull request já mesclado, e a "
+                 "sua faixa está livre."},
+    "merge.ended-the-job.while-it-waited": {
+        "en": "{pr} was merged by {who} while the job waited, so the job ended here: nothing is "
+              "rebased, repaired or reviewed again on a pull request already merged, and its lane "
+              "is free.",
+        "pt-BR": "{pr} foi mesclado por {who} enquanto o job esperava, então o job terminou aqui: "
+                 "nada é rebaseado, reparado ou revisado de novo em um pull request já mesclado, "
+                 "e a sua faixa está livre."},
+    "merge.ended-the-job.nobody-named": {
+        "en": "an account the forge does not name",
+        "pt-BR": "uma conta que o forge não identifica"},
     "merge.by-hand.not-known": {"en": "not known", "pt-BR": "não sabido"},
     "merge.by-hand.as-read-checks-elsewhere": {
         "en": "The commit that went in, {went}, is the one the review read, but the checks ran on "
