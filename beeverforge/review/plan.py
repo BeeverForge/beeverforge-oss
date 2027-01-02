@@ -183,10 +183,28 @@ def the_named_test(named, criterion: int, gates: Sequence[str]) -> tuple[str, st
                 f"({', '.join(f'gate:{g}' for g in by[:3])})")
 
 
+def the_gate(name: str, validations, declared: Sequence[str] | None = None
+             ) -> tuple[str, list[str]]:
+    """`(why it is not proven, the gates that proved it)` for the proof `gate:<name>`, by the
+    blocking gates of `validations` — one of the two empty. WHICH GATES THE NAME MEANS IS READ OVER
+    THE PROJECT'S OWN (`declared`, `name: command`), as the start read it: another gate that runs a
+    browser proves nothing of a card that names `e2e` where the project has one and it did not
+    run. None — a result from before they were carried — reads it over the ones that ran."""
+    ran, _ = _gates(validations)
+    called = {str(v.name).lower(): str(v.name) for v in validations or ()}
+    means = gates_named(name, declared if declared is not None else [
+        f"{v.name}: {v.command}" for v in validations or ()
+        if not getattr(v, "advisory", False)])
+    here = [called[g.lower()] for g in means if g.lower() in ran]
+    if not here:
+        return GATE_NOT_RUN, []
+    return (GATE_FAILED, []) if not all(ran[g.lower()] for g in here) else ("", here)
+
+
 def verify(proofs: Sequence[str], *, criteria: Sequence[str] = (), review=None,
            validations=(), tests_changed: bool | None = None,
            test_gates: Sequence[str] = (), named=None,
-           files_limited: bool = False) -> Verified:
+           files_limited: bool = False, gates: Sequence[str] | None = None) -> Verified:
     """THE PLAN, VERIFIED: each criterion's proof (`proofs`, as its card spells it) against what
     happened. `criteria` are the card's texts, in the same order, to find the review's check of
     each; `named` the tests named for them, as they were found (`the_named_test`); None — a job
@@ -195,14 +213,13 @@ def verify(proofs: Sequence[str], *, criteria: Sequence[str] = (), review=None,
 
     `files_limited`: THE CHECK NEVER CONTRADICTS THE CARD. A card that limits which files change and
     lists no test leaves no room for one, so a `test` nobody named a test for is proven by its
-    gates; a name that was given is still checked."""
+    gates; a name that was given is still checked. `gates` are the project's own (`the_gate`)."""
     by_index = checks_by_criterion(review, criteria)
     ran, all_passed = _gates(validations)
     # THE GATES THAT RAN AND RUN TESTS — by name or by runner — or the test proof did not happen,
     # whatever else went green (`contracts.criteria.test_gates`)
-    blocking = [f"{v.name}: {v.command}" for v in validations or ()
-                if not getattr(v, "advisory", False)]
-    passed_gates = [g for g in blocking if ran.get(g.partition(":")[0].lower())]
+    passed_gates = [f"{v.name}: {v.command}" for v in validations or ()
+                    if not getattr(v, "advisory", False) and ran.get(str(v.name).lower())]
     tested = criteria_test_gates(passed_gates)
     out: dict[str, list] = {k: [] for k in ("proven", "not_met", "not_proven", "after_merge",
                                             "by_hand", "undecided", "unread", "elsewhere")}
@@ -235,13 +252,9 @@ def verify(proofs: Sequence[str], *, criteria: Sequence[str] = (), review=None,
             (out["proven"].append((i, where or "read")) if status == "passed"
              else out["unread"].append(i))
         elif proof.kind == GATE:
-            named_so = gates_named(proof.what, blocking)
-            if not named_so:
-                out["not_proven"].append((i, GATE_NOT_RUN))
-            elif not all(ran[g.lower()] for g in named_so):
-                out["not_proven"].append((i, GATE_FAILED))
-            else:
-                out["proven"].append((i, ", ".join(f"gate:{g}" for g in named_so)))
+            why, by = the_gate(proof.what, validations, gates)
+            (out["not_proven"].append((i, why)) if why else
+             out["proven"].append((i, ", ".join(f"gate:{g}" for g in by))))
         elif proof.kind == TEST:
             if not all_passed:
                 out["not_proven"].append((i, GATES_FAILED))

@@ -54,7 +54,8 @@ class Settle:
 def _plan(result):
     return verify(result.proofs, criteria=result.criteria, review=result.review,
                   validations=result.validations, tests_changed=result.tests_changed,
-                  named=result.named_tests, files_limited=result.files_limited)
+                  named=result.named_tests, files_limited=result.files_limited,
+                  gates=result.gates)
 
 
 def _cut(text: object) -> str:

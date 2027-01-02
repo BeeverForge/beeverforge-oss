@@ -808,6 +808,10 @@ class RunResult(BaseModel):
     #: (`criteria.leaves_no_room_for_a_test`): a `test` proof nobody named a test for is then the
     #: gates' alone, and no pass is sent to add a file the card does not allow.
     files_limited: bool = False
+    #: THE PROJECT'S BLOCKING GATES, `name: command`, as this head's manifest has them
+    #: (`readiness.gates_of`): which gate a proof `gate:<name>` means is read over them, as at the
+    #: card's start. None on a result from before they were carried.
+    gates: list[str] | None = None
     after_merge: list[str] = Field(default_factory=list)
     #: WHAT THE WATCHED RUN MUST HAVE PUBLISHED for those of them that name an artefact: the watch
     #: looks inside the green run for it, and a green run alone confirms none of these. Empty on a
@@ -1125,7 +1129,7 @@ class RunResult(BaseModel):
         change is. Enough to make a `RunResult` of."""
         return {**self.decision_inputs(), **self.model_dump(mode="json", include={
             "state", "review", "proofs", "criteria", "reading_criteria", "tests_changed",
-            "files_limited", "read_commit", "deferred", "not_deferred"})}
+            "files_limited", "gates", "read_commit", "deferred", "not_deferred"})}
 
     @property
     def all_passed(self) -> bool:

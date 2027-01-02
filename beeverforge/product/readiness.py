@@ -1066,22 +1066,23 @@ def gates_of(manifest) -> list[str]:
     """The project's BLOCKING gates as `name: command` — the repository-wide ones and each
     component's, its stack's own among them (`orchestrator.validation.applicable_validations` runs
     them). An advisory gate runs and reports, and proves nothing a merge may rest on."""
-    from beeverforge.contracts.manifest import Gate
+    from beeverforge.orchestrator.validation import as_gate
     from beeverforge.policy.presets import load_preset
 
     out: list[str] = []
     scopes = [manifest.validation]
     for component in manifest.components.values():
-        shipped = {name: Gate.model_validate(gate) if isinstance(gate, Mapping) else gate
+        shipped = {name: gate
                    for name, gate in (load_preset(component.stack).get("validate") or {}).items()
                    if name not in manifest.validation}
         scopes.append({**shipped, **component.validation})
     for scope in scopes:
-        for name, gate in scope.items():
-            if getattr(gate, "advisory", False):
-                continue
-            command = getattr(gate, "command", gate)
-            out.append(f"{name}: {command}")
+        for name, raw in scope.items():
+            # A GATE IN ANY OF ITS SHAPES: a stack's own may be a plain mapping, here and where the
+            # manifest pinned it to a component, and its `advisory` is read all the same
+            gate = as_gate(raw)
+            if not gate.advisory:
+                out.append(f"{name}: {gate.command}")
     return out
 
 

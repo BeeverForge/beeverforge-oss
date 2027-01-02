@@ -526,7 +526,8 @@ def plan_of(result: RunResult):
 
     plan = verify(result.proofs, criteria=result.criteria, review=result.review,
                   validations=result.validations, tests_changed=result.tests_changed,
-                  named=result.named_tests, files_limited=result.files_limited)
+                  named=result.named_tests, files_limited=result.files_limited,
+                  gates=result.gates)
     # ANOTHER CARD VERIFIES WHAT WAS DEFERRED TO IT (#965): it is no longer this one's to prove
     there = {d.criterion - 1 for d in result.deferred}
     if not there:

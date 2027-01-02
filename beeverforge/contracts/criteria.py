@@ -888,7 +888,8 @@ def gates_named(name: str, gates) -> list[str]:
     its end looks for the result: a word of a gate's command (`check` of `ruff check`) is no name,
     and a card that started on one waited for a person with every gate green."""
     token = " ".join(str(name or "").split()).lower()
-    declared = [(str(g).partition(":")[0].strip(), str(g)) for g in gates or ()]
+    # `: ` ENDS A NAME, and a colon alone does not: a project may call a gate `test:web`
+    declared = [(str(g).partition(": ")[0].strip(), str(g)) for g in gates or ()]
     found = [called for called, _ in declared if token and called.lower() == token]
     if not found and token in _A_BROWSER_GATE:
         found = [called for called, whole in declared if RUNS_A_BROWSER.search(whole)]

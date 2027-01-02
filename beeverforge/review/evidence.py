@@ -38,7 +38,8 @@ def cited(evidence: str | None) -> list[str]:
 def settle(review: ReviewResult, validations: list[ValidationResult], *,
            proofs: list[str] | None = None, criteria: list[str] | None = None,
            tests_changed: bool | None = None, test_gates: list[str] | None = None,
-           named=None, files_limited: bool = False) -> ReviewResult:
+           named=None, files_limited: bool = False,
+           gates: list[str] | None = None) -> ReviewResult:
     """`review` with each criterion's `executed_by` set from the gates that ran, and
     `evidence_checked` true. A criterion's own `executed_by` is never trusted: it is recomputed
     here, so a reviewer that writes the field itself gains nothing by it.
@@ -49,12 +50,18 @@ def settle(review: ReviewResult, validations: list[ValidationResult], *,
     a `test` is executed when every gate passed and the tests `named` for it are there and run
     (`plan.the_named_test`) — or, for a job begun before names were asked for (None), when the
     change adds or changes a test (`tests_changed`), by the gates that run tests; a `gate:<name>`
-    when that gate ran and passed — and on a card that limits its files (`files_limited`,
-    `plan.verify`) a `test` nobody named a test for by the gates alone;
-    a reading, an after-merge observation and a person's verification are executed by nothing. A
-    check the review did not map to a criterion is settled by its citation, as before."""
+    when that gate ran and passed (`plan.the_gate`, over the project's own `gates`) — and on a
+    card that limits its files (`files_limited`, `plan.verify`) a `test` nobody named a test for by
+    the gates alone; a reading, an after-merge observation and a person's verification are executed
+    by nothing. A check the review did not map to a criterion is settled by its citation, as
+    before."""
     from beeverforge.contracts.criteria import GATE, TEST, parse
-    from beeverforge.review.plan import checks_by_criterion, no_room_for_one, the_named_test
+    from beeverforge.review.plan import (
+        checks_by_criterion,
+        no_room_for_one,
+        the_gate,
+        the_named_test,
+    )
 
     passed = {v.name.lower(): v.name for v in validations or []
               if v.passed and not v.unrunnable}
@@ -76,7 +83,7 @@ def settle(review: ReviewResult, validations: list[ValidationResult], *,
                 ran = next((passed[g.lower()] for g in test_gates or () if g.lower() in passed),
                            None) or next(iter(passed.values()), None)
             elif proof.kind == GATE:
-                ran = passed.get(proof.what.lower())
+                ran = next(iter(the_gate(proof.what, validations, gates)[1]), None)
             planned[id(check)] = (proof.kind, ran)
     checks = []
     for check in review.acceptance:
