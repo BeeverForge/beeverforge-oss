@@ -730,7 +730,7 @@ def test_the_commit_first_read_reaches_a_local_box_and_a_remote_one(monkeypatch)
     monkeypatch.setattr("beeverforge.paths.events_file", lambda *a: None)
     monkeypatch.setenv("BEEVERFORGE_FIRST_READ", "b" * 40)
     monkeypatch.setenv("BEEVERFORGE_ASKED_SINCE", since)
-    boxed_job.run_review_pass(SimpleNamespace(issue="9", change=0, another_pass=""),
+    boxed_job.run_review_pass(SimpleNamespace(issue="9", change=0, another_pass="", said_since=[]),
                               workdir=Path("/nowhere"), token=None)
     assert seen["first"] == "b" * 40 and seen["asked"] == ["é mais nova primeiro"]
 
@@ -813,13 +813,13 @@ def test_the_review_that_stands_reaches_a_local_box_and_a_remote_one(monkeypatch
     monkeypatch.setattr("beeverforge.observability.registry.journal_for", lambda *a, **k: None)
     monkeypatch.setattr("beeverforge.paths.events_file", lambda *a: None)
     monkeypatch.setenv("BEEVERFORGE_KEPT_REVIEW", carried)
-    boxed_job.run_review_pass(SimpleNamespace(issue="9", change=0, another_pass=""),
+    boxed_job.run_review_pass(SimpleNamespace(issue="9", change=0, another_pass="", said_since=[]),
                               workdir=Path("/nowhere"), token=None)
     assert (seen["kept"], seen["kept_commit"]) == (stands, "c" * 40)
 
     seen.clear()
     monkeypatch.delenv("BEEVERFORGE_KEPT_REVIEW")
-    boxed_job.run_review_pass(SimpleNamespace(issue="9", change=0, another_pass=""),
+    boxed_job.run_review_pass(SimpleNamespace(issue="9", change=0, another_pass="", said_since=[]),
                               workdir=Path("/nowhere"), token=None)
     assert "kept" not in seen, "a review a person asks for is read by the reviewer"
 

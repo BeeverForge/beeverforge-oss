@@ -1,5 +1,4 @@
-"""The delivery reviewer reads the whole card and what people told the run on it, as the builder does
-(BOSS-171).
+"""The delivery reviewer reads the whole card and what people told the run on it, as the builder does.
 
 It read the title, the objective, the criteria and three sections; a section under any other
 heading, the text above the first heading, the decision a person gave, the words that lifted the

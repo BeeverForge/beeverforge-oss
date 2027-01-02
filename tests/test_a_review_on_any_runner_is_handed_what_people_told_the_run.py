@@ -2,7 +2,7 @@
 reads it off the card and gives it to the runner of a re-review or of a repair (a local box), or to
 the variable a remote box reads (`BEEVERFORGE_SAID_SINCE`), which the box's entry points give on.
 Removing any of these hands leaves a re-review that calls what a person asked for unrequested
-scope (BOSS-171)."""
+scope."""
 
 from __future__ import annotations
 
@@ -48,14 +48,14 @@ def worker_side(monkeypatch):
 
 
 def test_a_re_review_on_a_runner_of_its_own_is_given_what_people_said(worker_side):
-    act._run_review_pass(ReviewPassInput(  # noqa: SLF001
+    act._run_review_pass(ReviewPassInput(
         project="p", issue="12", pr_url="https://x/pr/2", sandbox="worktree"))
 
     assert worker_side["review"]["said_since"] == SAID
 
 
 def test_a_repair_on_a_runner_of_its_own_is_given_what_people_said(worker_side):
-    act._run_ci_repair(CiRepairInput(  # noqa: SLF001
+    act._run_ci_repair(CiRepairInput(
         project="p", issue="12", pr_url="https://x/pr/2", sandbox="worktree"),
         ci_log="use the new time")
 
@@ -65,7 +65,7 @@ def test_a_repair_on_a_runner_of_its_own_is_given_what_people_said(worker_side):
 def test_nothing_said_adds_nothing_to_either_pass(worker_side, monkeypatch):
     monkeypatch.setattr(act, "_said_since", lambda *_a: [])
 
-    act._run_review_pass(ReviewPassInput(  # noqa: SLF001
+    act._run_review_pass(ReviewPassInput(
         project="p", issue="12", pr_url="https://x/pr/2", sandbox="worktree"))
 
     assert "said_since" not in worker_side["review"]
@@ -92,8 +92,8 @@ def test_a_remote_box_is_handed_what_people_said_and_gives_it_to_its_review_and_
                         lambda _f, _i, passed, **_k: passed)
     pr = {"project": "p", "issue": "12", "pr_url": "https://x/pr/2", "sandbox": "far"}
 
-    act._run_review_pass(ReviewPassInput(**pr))  # noqa: SLF001
-    act._run_ci_repair(CiRepairInput(**pr))  # noqa: SLF001
+    act._run_review_pass(ReviewPassInput(**pr))
+    act._run_ci_repair(CiRepairInput(**pr))
 
     assert len(launched) == 2
     for env in launched:
