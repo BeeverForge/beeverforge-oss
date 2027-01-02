@@ -63,6 +63,13 @@ def newest_within(lines: list[str], room: int) -> int:
     return kept
 
 
+def end_within(line: str, room: int) -> str:
+    """The end of a `line` that does not fit in `room` bytes, marked as cut; "" where there is no
+    room for any of it."""
+    left = room - size("… ")
+    return "… " + line.encode("utf-8")[-left:].decode("utf-8", errors="ignore") if left > 0 else ""
+
+
 def each_of(room: int, asked: list[int]) -> int:
     """The most one reader of `room` bytes may take when they ask for `asked`. WHAT A SHORT ONE
     DOES NOT USE GOES TO THE LONGER ONES, so nobody is cut while there is room, and where there is

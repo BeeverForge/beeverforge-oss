@@ -332,7 +332,8 @@ def _words(project, module, conversation: str, event_id: str, facts: Facts, open
                     "twice. If you had chosen to send nothing, choose it again.")
     tail.append(said_to_it(facts, now=session._now(project)))
     heading = _BEFORE if opens else _MEANWHILE
-    fixed = session.size("\n\n".join([*head, *tail, heading, ""]))
+    fixed = (session.size("\n\n".join([*head, *tail, heading, ""]))
+             + session.page_of(project).stat().st_size)
     room = session.room_left(fixed, what="what was said in the conversation")
     said = (session._said_before(ex, "", room) if opens
             else session._said_meanwhile(ex, kept, "", home, room))

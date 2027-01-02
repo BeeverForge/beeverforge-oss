@@ -9,6 +9,7 @@ writes them (`transcript.record`); nothing of the record is stood in for.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -241,12 +242,58 @@ def test_an_opening_record_whose_newest_turn_alone_does_not_fit_keeps_its_end(
     assert "the-end" in said and "start " not in said
 
 
+def test_with_no_room_for_the_record_nothing_of_it_is_handed_and_the_line_says_so(
+        project, monkeypatch):
+    _say(project, 0, "start " + "m" * 30_000 + " the-end", role="agent")
+    ex, at = _ex(project)
+
+    for room in (0, 10):
+        said = session._said_before(ex, at, room)
+        assert "the-end" not in said and "mmm" not in said and "1 earlier turn(s)" in said
+
+
+def test_a_turn_cut_to_its_end_says_so_and_what_was_cut_is_counted(project, monkeypatch):
+    _say(project, 0, "start " + "m" * 30_000 + " the-end", role="agent")
+    ex, at = _ex(project)
+
+    said = session._said_before(ex, at, 2_000)
+
+    record = said.splitlines()[-1]
+    assert record.startswith("… ") and record.endswith(" the-end")
+    assert len(said.encode()) <= 2_000
+    counted = int(re.search(r"([\d,.]+) char", said).group(1).replace(",", "").replace(".", ""))
+    assert counted >= 30_000 - 2_000
+
+
+def test_a_news_turn_leaves_room_for_the_roles_own_page(project, monkeypatch, tmp_path):
+    from beeverforge.roles import news
+
+    _a_conversation(project, turns=100, each=1_000)
+    page = session.page_of(project).stat().st_size
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(page + 30_000))
+    plan = SimpleNamespace(memory=SimpleNamespace(unread=False, block="", person_block="",
+                                                  product_block="", held_block="", bearing=None),
+                           told=None)
+    words = news._words(project, SimpleNamespace(context=lambda: SimpleNamespace(name="Shop")),
+                        THREAD, "ev1", news.Facts(asked="a card"), True, Kept(session="s1"),
+                        tmp_path, plan)
+
+    assert "turn 099 " in words and "earlier turn(s)" in words
+    assert len(words.encode()) <= 30_000
+
+
 def test_a_line_older_than_24000_characters_in_front_of_a_session_is_not_said_again(
         project, monkeypatch):
+    """What counts as in front is what the conversation is sure of: a line past it is said again,
+    which is better than one the session never had and is not given."""
     from beeverforge.roles import said_on_this
 
-    monkeypatch.delenv(ENV_VAR_PROMPT_BUDGET, raising=False)
     here = [{"id": f"r{n}", "text": "x" * 1_000} for n in range(60)]
-    assert "r0" in said_on_this._in_front(here)
+    page = session.page_of(project).stat().st_size
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(page + 130_000))
+    assert "r0" in said_on_this._in_front(project, here)
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(page + 100_000))      # half of it is the others'
+    front = said_on_this._in_front(project, here)
+    assert "r0" not in front and "r20" in front
     monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off")
-    assert "r0" not in said_on_this._in_front(here)
+    assert "r0" not in said_on_this._in_front(project, here)

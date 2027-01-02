@@ -39,7 +39,7 @@ from beeverforge.roles.desk import Desk, Said, _append, _rows, moment
 from beeverforge.roles.door_says import did as _did
 from beeverforge.roles.running import Kept, Role, ask, lay_the_ground, one_turn_at_a_time
 from beeverforge.roles.tool import Tool
-from beeverforge.util.room import newest_within, room_left, size
+from beeverforge.util.room import end_within, newest_within, room_left, size
 
 log = logging.getLogger("beeverforge.roles")
 
@@ -366,9 +366,14 @@ _MEANWHILE_HEADING = ("Said in this conversation since your last answer, not by 
 
 
 def _room_of_the_others(ex) -> int | None:
-    """The bytes what the person said in their other conversations may take: half of what the
-    budget leaves beside the role's page, so the conversation itself keeps the rest."""
-    room = room_left(page_of(ex.project).stat().st_size, what="the person's other conversations")
+    """The bytes what the person said in their other conversations may take."""
+    return half_the_room(ex.project, what="the person's other conversations")
+
+
+def half_the_room(project, *, what: str) -> int | None:
+    """Half of what the budget leaves beside the role's page: the most the person's other
+    conversations take, so the conversation itself keeps the rest. None where no budget bounds."""
+    room = room_left(page_of(project).stat().st_size, what=what)
     return None if room is None else room // 2
 
 
@@ -453,14 +458,15 @@ def _said_before(ex, arrival_ts: str, room: int | None = None) -> str:
                                                     chars=10**9)) + 1
         if size("\n".join(lines)) > room:
             avail = max(room - mark, 0)
-            kept = newest_within(lines, avail)
-            if kept == 0 and lines:     # the newest turn alone does not fit: it keeps its end
-                lines[-1] = lines[-1].encode("utf-8")[-avail:].decode("utf-8", errors="ignore")
-                kept = 1
+            kept, end = newest_within(lines, avail), ""
+            if kept == 0:       # the newest turn alone does not fit: it keeps its end, marked cut
+                end = end_within(lines[-1], avail)
             dropped = turns[:len(turns) - kept]
             left_turns += len(dropped)
-            left_chars += sum(len(t.text) for t in dropped)
-            turns, lines = turns[len(turns) - kept:], lines[len(lines) - kept:]
+            left_chars += max(sum(len(t.text) for t in dropped) - len(end), 0)
+            lines = lines[len(lines) - kept:]
+            return "\n".join([*transcript._left_out_lines(kept, (left_turns, left_chars)), *lines,
+                              *([end] if end else [])])
     return "\n".join([*transcript._left_out_lines(len(lines), (left_turns, left_chars)), *lines])
 
 
@@ -540,7 +546,7 @@ def _said_meanwhile(ex, kept: Kept, arrival_ts: str, home: Path | None = None,
     avail = max(room - size(LEFT_OUT_MEANWHILE) - 1, 0)
     kept_lines = newest_within(lines, avail)
     if kept_lines == 0 and lines:       # the newest line alone does not fit: it keeps its end
-        end = lines[-1].encode("utf-8")[-avail:].decode("utf-8", errors="ignore") if avail else ""
+        end = end_within(lines[-1], avail)
         return "\n".join([LEFT_OUT_MEANWHILE, *([end] if end else [])])
     return "\n".join([LEFT_OUT_MEANWHILE, *lines[len(lines) - kept_lines:]])
 

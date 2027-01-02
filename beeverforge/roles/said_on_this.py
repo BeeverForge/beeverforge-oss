@@ -163,7 +163,7 @@ def _look(project, thread: str, user: str, message: str) -> Bearing:
     record = said_before.Opened(project, thread, entries=True)
     here = sorted((r for r in record.index.rows.values() if r.get("where") == thread
                    and r.get("store") == said_before.CONVERSATION), key=lambda r: _at(r["ts"]))
-    front = _in_front(here)
+    front = _in_front(project, here)
     text = _asked_about(message, here)
     if not tokens(text):
         return Bearing(whole=record.whole)
@@ -234,21 +234,23 @@ def _once(lines: list) -> list:
     return list(kept.values())
 
 
-def _in_front(here: list[dict]) -> frozenset[str]:
+def _in_front(project, here: list[dict]) -> frozenset[str]:
     """The lines of this conversation the session has in front of it: the newest, as many as a
-    session that opens is handed: up to the prompt's budget (`util/room.py`), or `session.PAST`
-    characters where no budget bounds the pass. One that goes on has read them as they were said;
-    what is older it may have lost, and is handed again."""
-    from beeverforge.roles.session import PAST
-    from beeverforge.util.room import room_left
+    session that opens is handed. One that goes on has read them as they were said; what is older
+    it may have lost, and is handed again. Counted by the half of the prompt's budget that the
+    person's other conversations never take (`session.half_the_room`), and by `session.PAST`
+    characters where no budget bounds the pass: how much more the record took is known only once
+    the message is composed, and a line said twice costs less than one the session never had."""
+    from beeverforge.roles.session import PAST, half_the_room
+    from beeverforge.util.room import size
 
-    ceiling = room_left(0, what="the lines in front of the session")
-    ceiling = PAST if ceiling is None else ceiling
+    room = half_the_room(project, what="the lines in front of the session")
+    ceiling, length = (PAST, len) if room is None else (room, size)
     kept, spent = [], 0
     for row in reversed(here):
         if row.get("addressed") is False:
             continue
-        spent += len(row["text"])
+        spent += length(row["text"])
         if kept and spent > ceiling:
             break
         kept.append(row["id"])
