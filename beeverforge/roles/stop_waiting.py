@@ -75,12 +75,18 @@ def _awaited(at_home: Path, now: datetime) -> list[dict]:
     """What turns stopped waiting for and nobody has forgotten yet: ONE FOR EACH CHANGE, the last,
     for a turn that waited twice for the same checks sees them end once."""
     try:
-        rows = [json.loads(x) for x in (at_home / AWAITED_FILE).read_text(
-            encoding="utf-8").splitlines() if x.strip()]
+        lines = (at_home / AWAITED_FILE).read_text(encoding="utf-8").splitlines()
     except (OSError, ValueError):
         return []
-    return list({(r["card"], r["pr"]): r for r in rows
-                 if now - datetime.fromisoformat(r["at"]) < FORGOTTEN}.values())
+    rows = {}
+    for line in filter(str.strip, lines):
+        try:
+            row = json.loads(line)
+            if now - datetime.fromisoformat(row["at"]) < FORGOTTEN:
+                rows[(row["card"], row["pr"])] = row
+        except (ValueError, KeyError, TypeError):   # a line cut short costs itself, never the look
+            log.warning("BEEVERFORGE_TECHLEAD_AWAITED_LINE_UNREAD %s", at_home.name)
+    return list(rows.values())
 
 
 def held_until_they_end(project, at_home: Path, found: list, now: datetime) -> list:

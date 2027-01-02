@@ -353,7 +353,8 @@ def _the_checks_time_is_not_its_silence(at_home: Path, found: list[Wake], kept: 
     told, first, at = dict(kept.get("told") or {}), dict(kept.get("first") or {}), now.isoformat()
     for key in held:
         first[key] = at
-        if (row := told.get(key)) and not row.get("open"):
+        row = told.get(key) or {}
+        if not row.get("open"):     # one never told of too: what the turn waited for comes first
             told[key] = {**row, "at": at, **({"answered": at} if row.get("answered") else {})}
     kept = {**kept, "told": told, "first": first}
     _write(at_home, kept)

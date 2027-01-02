@@ -229,7 +229,17 @@ def test_checks_that_ended_while_the_job_does_not_move_are_a_stop_again(
 
     told = [at for at in range(240, 262, 3) if look(at)]
 
-    assert told and told[0] <= 252 and handed == []
+    # not at once: what the turn waited for is told first (`ended`), and may move the job
+    assert told and 243 < told[0] <= 252 and handed == []
+
+
+def test_a_line_of_what_is_awaited_that_cannot_be_read_costs_only_itself(monkeypatch, tmp_path):
+    look, handed = _a_look_at_checks_that_run(monkeypatch, tmp_path, ["pending"])
+    look(0)
+    (tmp_path / stop_waiting.AWAITED_FILE).write_text('{"card": "9", "pr": "x"}\n["7"]\n{"card": "7", "p\n')
+    stop_waiting.awaiting(tmp_path, "7", CHANGE, NOW + timedelta(minutes=2))
+
+    assert look(12) is None and handed == []
 
 
 def test_checks_nobody_waited_for_are_told_as_often_as_before(monkeypatch, tmp_path):
