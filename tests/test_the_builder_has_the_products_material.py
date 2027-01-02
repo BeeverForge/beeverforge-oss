@@ -389,25 +389,6 @@ def test_what_is_lent_has_no_git_and_a_write_to_it_fails_and_it_is_given_back(co
     pm.give_back(material)  # idempotent
 
 
-def test_a_long_requirement_at_the_cards_pin_is_quoted_whole_within_the_prompts_budget(
-        context, cache, tmp_path):
-    """The text of the pin, not the head's, and the brief that has room for it quotes all of it."""
-    long = "Rule 7 of the catalogue applies here. " * 600
-    assert len(long) > pm.REQUIREMENT_INLINE_MAX
-    _one_more_commit(context, {REQUIREMENT_PATH: long}, "a long requirement")
-    pin = _one_more_commit(context, {REQUIREMENT_PATH: "Reworded since.\n"}, "and it moved")
-    material = pm.lend(a_project(tmp_path), a_card(pin=pin), cache=cache)
-    try:
-        assert material.at_the_pin and material.requirement_moved
-        assert (material.requirement_text, material.requirement_long) == ("", long)
-        material.in_box = "/opt/beeverforge-product"
-        brief = ticket_brief(AgentContext(ticket=a_card(pin=pin), prompt_budget=160_000,
-                                          product=material.for_the_brief()), most=None)
-        assert long.strip() in brief and "too long to inline" not in brief
-    finally:
-        pm.give_back(material)
-
-
 def test_a_requirement_too_long_to_inline_is_named_by_its_path(context, cache, tmp_path,
                                                                monkeypatch):
     monkeypatch.setattr(pm, "REQUIREMENT_INLINE_MAX", 50)

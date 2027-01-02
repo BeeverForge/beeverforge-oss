@@ -241,9 +241,8 @@ A builder's brief gains two parts, both fixed (counted first, never left out by 
   where the product's context repository is lent read only in the box, at which commit, and the
   text of the requirement the card executes, inside the brief's fence. The requirement is bounded
   by its own cut (`product_material.REQUIREMENT_INLINE_MAX`, 12,000 characters): a longer one is
-  named by its path instead. *(Superseded by "Amended 2027-01-02" below: a longer one is quoted
-  whole while the brief stays within the budget.)* When the repository could not be read the part
-  says so in one sentence.
+  named by its path instead, so the budget never pays for a long requirement on every turn. When the
+  repository could not be read the part says so in one sentence.
 - **A document card's pointer** (`AgentContext.document`, `base.document_section`): one paragraph
   naming why the card's deliverable is a document and the section of the builder's role to follow.
 
@@ -421,12 +420,3 @@ hold on any harness and in any box. The room is therefore never more than one ar
 line carries, which is also what one environment variable of a remote box holds, and no harness cuts
 those words again (`base.Handed`). With `off`, or when the rest cannot be measured, the old ceilings
 stand.
-
-## Amended 2027-01-02 — a long requirement is quoted whole while the brief is within the budget
-
-`REQUIREMENT_INLINE_MAX` (12,000 characters) was a ceiling nobody measured, below the one budget.
-A longer requirement is now kept by the material (`requirement_long`) and decided in `ticket_brief`,
-where the plan and the failure log are known (`base.with_the_requirement_that_fits`): it is quoted
-whole when the brief, with the documents nothing may leave out, stays within the budget, and the
-other documents give way to it. Above the budget, and on a prompt that must travel as one argument of
-a command line (`hand_over`), the brief names the file as before. With no budget, 12,000 stands.
