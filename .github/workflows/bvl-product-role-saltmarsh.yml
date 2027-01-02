@@ -64,10 +64,10 @@ jobs:
           echo "BEEVERFORGE_PRODUCT_MODEL=claude-opus-5-6" >> "$GITHUB_ENV"
       - name: Fetch the runner of the lab
         run: |
-          curl --fail --silent --show-error --output "$RUNNER_TEMP/bvl_evaluate.py" https://bvl-dev.beeverforge.com/evaluations/runner/4/bvl_evaluate.py
-          echo "2bfe3dbe8fa613ab3358a457a3368a300d270168b04d55bee0984a43cd20303d  $RUNNER_TEMP/bvl_evaluate.py" | sha256sum --check
+          curl --fail --silent --show-error --output "$RUNNER_TEMP/bvl_evaluate.py" https://vlab.beeverforge.com/evaluations/runner/5/bvl_evaluate.py
+          echo "f87c3677ee7eb3ce93b783f7bb8f795f5a406b16d12ce4a2a85d832d2c3b78a5  $RUNNER_TEMP/bvl_evaluate.py" | sha256sum --check
       - name: Run the round
         run: |
-          python3 "$RUNNER_TEMP/bvl_evaluate.py" --lab https://bvl-dev.beeverforge.com --agent 'Product role' --suite Saltmarsh --adapter .bvl/product-role.py ${{ github.event_name == 'push' && '--check' || '' }}
+          python3 "$RUNNER_TEMP/bvl_evaluate.py" --lab https://vlab.beeverforge.com --agent 'Product role' --suite Saltmarsh --adapter .bvl/product-role.py ${{ github.event_name == 'push' && '--check' || '' }}
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

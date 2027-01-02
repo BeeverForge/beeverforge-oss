@@ -247,16 +247,18 @@ def test_a_tool_that_cannot_reach_its_data_says_so(adapter, monkeypatch):
     assert adapter.call("look", {"do": "overview"}, CONTEXT)["status"] == "unreadable"
 
 
+def commands(name: str) -> str:
+    """A pipeline without its comments."""
+    lines = (WORKFLOWS / name).read_text().splitlines()
+    return "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+
+
 def test_the_pipeline_is_the_delivery_reviewers_but_for_whom_it_asks():
     """One way to install Claude Code and to hand it its credential, held by the tests of the other
     pipeline (tests/test_the_delivery_reviewer_is_asked_from_outside.py)."""
-    def commands(name: str) -> str:
-        lines = (WORKFLOWS / name).read_text().splitlines()
-        return "\n".join(line for line in lines if not line.lstrip().startswith("#"))
-
     mine = commands("bvl-product-role-tidewater.yml")
     for this, other in (("Product role", "Delivery reviewer"), ("Tidewater", "Calibration"),
-                        ("product-role", "delivery-reviewer"),
+                        ("product-role", "delivery-reviewer"), ("tidewater", "calibration"),
                         ("HARNESS_PRODUCT", "HARNESS_REVIEWER"),
                         ("PRODUCT_MODEL", "REVIEWER_MODEL")):
         assert this in mine
@@ -274,29 +276,38 @@ def test_the_pipeline_asks_the_model_of_the_recorded_baseline(adapter, monkeypat
     assert (said["client"], said["model"]) == (recorded["harness"], recorded["model"])
 
 
-def test_the_pipeline_of_saltmarsh_is_tidewaters_and_a_push_asks_no_model():
-    """What is held above, and in the tests of the delivery reviewer, of the installation, the
-    model and the credential of one is held of the other. A push only shows the lab the role."""
-    def read(suite: str) -> tuple[dict, dict, dict]:
-        whole = yaml.safe_load((WORKFLOWS / f"bvl-product-role-{suite}.yml").read_text())
-        job = whole["jobs"]["evaluate"]
-        return whole, job, {step.get("name"): step for step in job.pop("steps")}
+def test_the_pipeline_of_saltmarsh_is_tidewaters_but_for_the_suite():
+    """What is held above and below, and in the tests of the delivery reviewer, of one of the three
+    pipelines is so held of each."""
+    saltmarsh = commands("bvl-product-role-saltmarsh.yml")
+    for this, other in (("Saltmarsh", "Tidewater"), ("saltmarsh", "tidewater")):
+        assert this in saltmarsh
+        saltmarsh = saltmarsh.replace(this, other)
+    assert saltmarsh == commands("bvl-product-role-tidewater.yml")
 
-    (whole, job, steps), (other, other_job, others) = read("saltmarsh"), read("tidewater")
+
+def test_a_push_shows_the_lab_the_role_and_asks_no_model():
+    text = commands("bvl-product-role-tidewater.yml")
+    whole = yaml.safe_load(text)
+    job = whole["jobs"]["evaluate"]
+    steps = {step.get("name"): step for step in job["steps"]}
 
     # YAML reads the key `on` as a yes
-    paths = [".bvl/product-role.py", ".github/workflows/bvl-product-role-saltmarsh.yml"]
-    assert whole.pop(True) == {"workflow_dispatch": None, "push": {"paths": paths}}
+    paths = [".bvl/product-role.py", ".github/workflows/bvl-product-role-tidewater.yml"]
+    assert whole[True] == {"workflow_dispatch": None, "push": {"paths": paths}}
     assert all((ROOT / path).is_file() for path in paths)
-    assert job.pop("if") == ("github.event_name != 'push' || "
-                             "github.ref_name == github.event.repository.default_branch")
-    the_round = steps["Run the round"]
-    only_shows = "${{ github.event_name == 'push' && '--check' || '' }}"
-    assert the_round["run"].rstrip().endswith(f" {only_shows}")
-    the_round["run"] = the_round["run"].replace(f" {only_shows}", "").replace(
-        "Saltmarsh", "Tidewater")
-    del other[True], whole["name"], other["name"]
-    # the lab's own program, which each pipeline takes by its digest
-    fetched = [each.pop("Fetch the runner of the lab")["run"] for each in (steps, others)]
-    assert all("| sha256sum --check" in run for run in fetched)
-    assert (whole, job, steps) == (other, other_job, others)
+    assert job["if"] == ("github.event_name != 'push' || "
+                         "github.ref_name == github.event.repository.default_branch")
+    assert steps["Run the round"]["run"].rstrip().endswith(
+        " ${{ github.event_name == 'push' && '--check' || '' }}")
+
+
+def test_the_pipeline_takes_the_labs_program_by_its_digest_and_asks_that_lab():
+    text = commands("bvl-product-role-tidewater.yml")
+    steps = {step.get("name"): step["run"]
+             for step in yaml.safe_load(text)["jobs"]["evaluate"]["steps"] if "run" in step}
+
+    assert re.search(r'echo "[0-9a-f]{64}  \$RUNNER_TEMP/bvl_evaluate\.py" \| sha256sum --check',
+                     steps["Fetch the runner of the lab"])
+    assert set(re.findall(r"https://[\w.-]*beeverforge\.com", text)) == {
+        "https://vlab.beeverforge.com"}
