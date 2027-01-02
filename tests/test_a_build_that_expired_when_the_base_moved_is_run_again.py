@@ -292,6 +292,11 @@ async def test_while_a_person_decides_one_heads_build_runs_again_once_and_the_or
 
         await answer_merge_gate(h, "merge", "", "ana")
         assert await _asked_after(env) < 300
+        for n in (7, 8):
+            gate._CI[0] = _moved(n)         # …and the order stands while it lands: each move asks
+            before = len(_ASKS)
+            await _looks(env, 12)
+            assert len(_ASKS) > before, "the order was given, and the expired build was left"
         await h.terminate("done")
 
 
