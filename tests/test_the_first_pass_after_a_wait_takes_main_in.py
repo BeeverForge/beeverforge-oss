@@ -9,8 +9,13 @@ and the real runner (the harness of `test_a_waiting_pull_request_that_conflicts_
 # ruff: noqa: F811 — `world`, `git_bed` and the git that knows nobody are fixtures, imported by name
 from __future__ import annotations
 
+import pytest
+
 from beeverforge.contracts import JobState
+from beeverforge.contracts import stop as stops
+from beeverforge.contracts.review_threads import GivenThread
 from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (  # noqa: F401
+    BOTH,
     THE_BASES,
     Builder,
     _a_git_that_knows_nobody,
@@ -18,6 +23,7 @@ from tests.test_a_conflict_gets_a_builder_pass_before_anybody_is_called import (
     _branch_tip,
     _git,
     git_bed,
+    leaves_markers,
     resolves,
     world,
 )
@@ -78,7 +84,102 @@ def test_where_main_no_longer_merges_clean_it_is_the_conflict_road(tmp_path, wor
     done = runner.repair_ci("#41", "take the extra file out", pr_url=PR, human=True, main_in=True)
 
     assert done.state is JobState.PR_OPEN and done.code_changed is True, done.note
-    assert "never drop the base's change" in builder.briefs[-1]
+    assert "never drop the base's change" in builder.briefs[0]
+
+
+WORDS = "take the extra file out"
+THREAD = GivenThread(id="T9", bot=True, seen="s")
+COMMENTS = "T9, by rui on cart.py line 9: guard the empty cart"
+ANSWERED = 'done\n```json\n{"review_threads": {"T9": {"fixed": true}}}\n```'
+
+
+class _Answers(Builder):
+    """A builder whose final message says the thread is fixed, whatever it was handed."""
+
+    def repair(self, **handed):
+        return super().repair(**handed).model_copy(update={"summary": ANSWERED})
+
+
+def _then_a_conflict(tmp_path, world, builder, **more):
+    runner, _box, _forge, origin = _waiting(tmp_path, world, builder, **more)
+    was = _branch_tip(origin)
+    _base_moves(origin, tmp_path, {"shared.py": THE_BASES})
+    return runner, origin, was
+
+
+def test_what_a_person_asked_for_reaches_the_builder_after_the_conflict(tmp_path, world):
+    builder = Builder([resolves, _the_pass])
+    runner, origin, was = _then_a_conflict(tmp_path, world, builder)
+
+    done = runner.repair_ci("#41", WORDS, pr_url=PR, human=True, main_in=True)
+
+    assert done.state is JobState.PR_OPEN and done.code_changed is True, done.note
+    conflict, asked = builder.briefs
+    assert "never drop the base's change" in conflict and WORDS not in conflict
+    assert WORDS in asked and "never drop the base's change" not in asked
+    tip = _branch_tip(origin)
+    assert "mended.py" in _git("ls-tree", "--name-only", tip, cwd=origin).split()
+    assert _git("show", f"{tip}:shared.py", cwd=origin) == BOTH.strip()
+    assert _git("rev-parse", f"{tip}^1^1", cwd=origin) == was, "the merge, then what was asked"
+    assert [(p.kind, p.head) for p in done.agent_passes] == [
+        ("conflict repair", _git("rev-parse", f"{tip}^1", cwd=origin)), ("adjust", tip)]
+
+
+def test_review_comments_reach_the_builder_after_the_conflict_and_are_answered(tmp_path, world):
+    builder = _Answers([resolves, _the_pass])
+    runner, _origin, _was = _then_a_conflict(tmp_path, world, builder)
+
+    done = runner.repair_ci("#41", COMMENTS, pr_url=PR, human=True, main_in=True, given=(THREAD,))
+
+    conflict, asked = builder.briefs
+    assert COMMENTS not in conflict and COMMENTS in asked
+    assert [(t.id, t.outcome) for t in done.threads] == [("T9", "fixed")]
+
+
+def test_a_thread_no_builder_was_handed_is_not_answered(tmp_path, world):
+    builder = _Answers([resolves])
+    runner, _origin, _was = _then_a_conflict(tmp_path, world, builder)
+
+    done = runner.repair_ci("#41", f"FAILED test_x\n\n{COMMENTS}", pr_url=PR, main_in=True,
+                            given=(THREAD,))
+
+    assert done.state is JobState.PR_OPEN and done.code_changed is True, done.note
+    (conflict,) = builder.briefs        # a check's repair: the next build is read again
+    assert COMMENTS not in conflict and done.threads == []
+
+
+def test_a_conflict_left_standing_says_that_what_was_asked_was_not_done(tmp_path, world):
+    builder = _Answers([leaves_markers])
+    runner, origin, was = _then_a_conflict(tmp_path, world, builder)
+
+    held = runner.repair_ci("#41", COMMENTS, pr_url=PR, human=True, main_in=True, given=(THREAD,))
+
+    assert held.state is JobState.ON_HOLD and held.code_changed is False
+    assert "What was asked of this pass was not done" in held.note, held.note
+    assert len(builder.briefs) == 1 and held.threads == [] and _branch_tip(origin) == was
+
+
+@pytest.mark.parametrize("more", [{"conflict": True, "human": True}, {"main_in": True}])
+def test_a_pass_nobody_asked_for_speaks_of_the_conflict_alone(tmp_path, world, more):
+    runner, _origin, _was = _then_a_conflict(tmp_path, world, Builder([leaves_markers]))
+
+    held = runner.repair_ci("#41", "FAILED test_x", pr_url=PR, **more)
+
+    assert held.state is JobState.ON_HOLD and "was not done" not in held.note, held.note
+
+
+def test_what_was_asked_and_not_finished_pushes_nothing(tmp_path, world):
+    class _Stops(Builder):
+        def repair(self, **handed):
+            res = super().repair(**handed)
+            return res.model_copy(update={"ok": len(self.briefs) < 2})
+
+    runner, origin, was = _then_a_conflict(tmp_path, world, _Stops([resolves, _the_pass]))
+
+    held = runner.repair_ci("#41", WORDS, pr_url=PR, human=True, main_in=True)
+
+    assert held.state is JobState.ON_HOLD and held.stop.code == stops.AGENT_STOPPED
+    assert held.code_changed is False and _branch_tip(origin) == was
 
 
 def test_the_hold_over_the_project_is_raised_for_the_current_main_line_only(
