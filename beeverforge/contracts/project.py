@@ -593,6 +593,23 @@ class Project(BaseModel):
     # the registry rather than in the client's manifest, and it is off everywhere by default.
     knowledge_experiment: bool = False
 
+    # THE STANDING CONTROL: one of this project's tickets in every so many runs WITHOUT the
+    # knowledge map, so what the map saves stays measured under the version that is running. 0, the
+    # default, leaves no ticket out and the saving is not being measured. Which ticket it is follows
+    # from its number alone, so a ticket keeps its side through every pass and every retry
+    # (beeverforge/knowledge/experiment.py). 1 would leave the map out of every ticket, which the
+    # project's own `knowledge_map: false` says.
+    knowledge_control_one_in: int = 0
+
+    @field_validator("knowledge_control_one_in")
+    @classmethod
+    def some_tickets_have_the_map(cls, one_in: int) -> int:
+        if one_in < 0 or one_in == 1:
+            raise ValueError(f"one ticket in every {one_in} cannot run without the knowledge map: "
+                             "say 2 or more, or 0 for none. To leave the map out of every ticket, "
+                             "the repository's own `knowledge_map: false` says it")
+        return one_in
+
     # The language this project's agents speak when they SPEAK FIRST — an announcement, a
     # diagnosis, a question nobody prompted. A reply always follows the language the person wrote
     # in, whatever this says: someone who asks in English wants an answer in English.

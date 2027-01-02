@@ -22,6 +22,12 @@ AND IT DEGRADES TOWARD THE PROJECT'S SETTING. If the history cannot be read, the
 the project is configured — with the map. A run is never lost over an experiment, and the failure
 shows up as a slightly uneven split rather than as a job that did not happen.
 
+THE STANDING CONTROL (`knowledge_control_one_in`) IS THE OTHER WAY IN, for a project that keeps
+measuring instead of opening a window: one ticket in every so many runs without the map. Here the
+ticket's own number says which, and no history is read. A ticket left out must stay out through its
+repairs, its resumed passes and a second attempt, or its cost would describe neither arm, and a rule
+that reads what has ended so far answers differently each time it is asked.
+
 DECIDED ON THE WORKER, OBEYED IN THE BOX. The job itself runs inside an ephemeral Fargate task that
 is deliberately credential-less (ADR-0001 D-4) — it talks to GitHub and to nothing else, and the
 sandbox scrubs AWS credentials on the way in. Deciding the arm there would mean reading the metrics
@@ -32,6 +38,7 @@ experiment would never run while looking exactly as though it were. So the worke
 
 from __future__ import annotations
 
+import hashlib
 import logging
 
 log = logging.getLogger("beeverforge.knowledge")
@@ -42,8 +49,7 @@ log = logging.getLogger("beeverforge.knowledge")
 INJECTED, OFF, UNAVAILABLE = "injected", "off", "unavailable"
 
 #: THE TICKETS WITH NO ARM ON THEIR RECORD, under a name of their own. No job records it. They are
-#: mostly the ones from before jobs recorded an arm, and a ticket of an attended run
-#: (`beeverforge run`), which records none, is among them.
+#: mostly the ones from before jobs recorded an arm.
 NOT_RECORDED = "pre_okf"
 
 #: EACH ARM'S PART IN THE COMPARISON, said here alone: the dashboard works out its difference from
@@ -52,6 +58,10 @@ NOT_RECORDED = "pre_okf"
 #: before the one that missed the map by accident. The baseline is compared with nothing: nobody
 #: chose it, and most of it ran under an older platform.
 TREATMENT, CONTROLS, BASELINE = INJECTED, (OFF, UNAVAILABLE), NOT_RECORDED
+#: The fewest tickets on each side a percentage is given for. Under it the read says how many there
+#: are and no more. Eight is what the one published comparison had, and it was called a direction
+#: and not a proof (docs/knowledge-layer.md).
+ENOUGH = 8
 PARTS: dict[str, tuple[str, ...]] = {
     "treatment": (TREATMENT,), "control": CONTROLS, "baseline": (BASELINE,)}
 
@@ -109,6 +119,27 @@ def arm_for(project, *, table_name: str | None = None) -> bool:
     return give
 
 
+def control_one_in(project) -> int:
+    """One ticket in how many of `project` runs without the map, 0 when none does by choice and what
+    the map saves is therefore not being measured. An open window is one in two."""
+    return (int(getattr(project, "knowledge_control_one_in", 0) or 0)
+            or (2 if getattr(project, "knowledge_experiment", False) else 0))
+
+
+def standing_arm(project, issue: str) -> bool | None:
+    """Whether `issue` is given the map, by its number alone: False for about one ticket in every
+    `control_one_in`, always the same ones. None when the project measures nothing, and the caller
+    then does what the project's own configuration says.
+
+    A project with an open window and no standing control is answered as one in two: what
+    `arm_for` balances where the job runs on a machine of its own, and nothing chose on a deployment
+    that runs its jobs itself, where the window measured nobody."""
+    if not (one_in := control_one_in(project)):
+        return None
+    ticket = f"{getattr(project, 'name', '')}#{str(issue).strip().lstrip('#')}"
+    return int.from_bytes(hashlib.sha256(ticket.encode()).digest()[:8], "big") % one_in != 0
+
+
 #: How the worker's choice reaches the box. An explicit env var rather than an inferred default,
 #: because "unset" and "off" must not look alike: unset means nobody is running an experiment.
 ARM_ENV = "BEEVERFORGE_KNOWLEDGE_ARM"
@@ -117,6 +148,14 @@ ARM_ENV = "BEEVERFORGE_KNOWLEDGE_ARM"
 def arm_env(give_map: bool) -> dict[str, str]:
     """What to put in the job's environment so the box runs the arm the worker chose."""
     return {ARM_ENV: INJECTED if give_map else OFF}
+
+
+def env_for(project, issue: str) -> dict[str, str]:
+    """`arm_env` for a pass of `issue` that runs on a machine of its own, `{}` when this project
+    keeps no standing control: the box is handed the project without its settings."""
+    if not getattr(project, "knowledge_control_one_in", 0):
+        return {}
+    return arm_env(standing_arm(project, issue) is not False)
 
 
 def arm_from_env(env: dict | None = None) -> bool | None:

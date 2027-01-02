@@ -50,6 +50,7 @@ NEVER = frozenset({
     "product_correct_card", "reopen_acceptance", "product_refine_card", "start",
     "enable", "poller_pause", "poller_resume", "project_add", "project_update", "project_remove",
     "project_set_rounds", "project_set_model", "project_set_language", "project_set_box_image",
+    "project_set_knowledge_control",
     "project_set_preview", "project_set_board_columns", "project_set_tracker_options",
     "project_board_columns", "project_tech_lead", "project_start_check", "product_who_answers",
     "pickup_priority", "pickup_requires_any", "people_invite",

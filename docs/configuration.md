@@ -700,13 +700,13 @@ merge on the base branch reaches the next job even while the operator's clone la
 a change cannot rewrite the rule it is checked against. A rule file that is not committed is not
 read. `beeverforge explain` and `beeverforge doctor` read the checkout as it is on disk.
 
-#### `knowledge_map` — the generated module map (opt-in, OFF by default)
+#### `knowledge_map` — the generated module map (on by default)
 
 The three tiers above are HAND-WRITTEN by the project. A fourth input is GENERATED: a
 deterministic map of "where things live" (ADR-0017, `docs/knowledge-layer.md`).
 
 ```yaml
-knowledge_map: true      # default false — nothing is generated, fetched or injected
+knowledge_map: true      # the default (ADR-0035); false: nothing is generated or injected
 ```
 
 With it on, the platform regenerates the map after every merge that changes sources and
@@ -717,8 +717,13 @@ checksums prove it still describes the job's own checkout**. A missing, stale, o
 injects nothing and the agent searches the code as before, so turning this on cannot make a job
 worse than not having it.
 
-Leave it off unless you are measuring: the flag exists to be A/B'd on the cost dashboard, and
-the layer does not advance until cost/ticket actually drops. Build a map by hand any time with
+**What it saves, kept measured.** The saving was measured once, and a measure grows old with every
+version. `beeverforge project set-knowledge-control <project> 20` leaves one of the project's tickets
+in every 20 without the map (`knowledge_control_one_in` in its registry entry), always the same ones,
+through every pass and every retry; `0`, the default, leaves none. The cost read then compares the two
+sides over every token, says "too few" while either has fewer than eight tickets, and gives the
+saving, what building and renewing the map cost in the same days, and the net. It is a cost the
+operator chooses: those tickets run as they would have without the map. Build a map by hand any time with
 `beeverforge knowledge build <project>` / inspect it with `beeverforge knowledge check <project>`.
 
 ---
