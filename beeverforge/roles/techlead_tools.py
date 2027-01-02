@@ -1149,7 +1149,8 @@ def start(desk: Desk, cards: list, why: str, first: bool = False) -> Done:
             acts.append(Act("start", f"#{ref}", False, f"#{ref} was not queued: {why_not[:160]}"))
             return Done("Only some of the cards were queued.\n" + "\n".join(lines), tuple(acts))
         if first:
-            ahead = [n for n in _the_queue(desk) if n != ref]
+            # before the first card that is not of this call: the ones given keep the order given
+            ahead = [n for n in _the_queue(desk) if n not in refs]
             if ahead:
                 try:
                     said_by += " " + _act(desk, "product_ask_reorder", "", card=ref,
