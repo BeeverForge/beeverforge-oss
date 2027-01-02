@@ -112,6 +112,29 @@ def test_the_how_to_build_section_is_read_as_lines_for_the_builder():
                                  "Release note changes/<n>.<type>.md."]
 
 
+@pytest.mark.parametrize("written", [
+    "First read the seed.\nThen change `a.py`.",
+    "1. Read the seed\n2. Change `a.py`",
+    "- Read the seed\n\n```python\ndef f():\n    return 1\n```\n\nThen change `a.py`."],
+    ids=["prose", "numbers", "bullets and code"])
+@pytest.mark.parametrize("heading", ["How to build it", "Build steps"])
+def test_build_steps_that_are_no_bullets_reach_the_builder_whole_and_in_order(
+        tmp_path, heading, written):
+    body = f"## Objective\nRefunds.\n\n## {heading}\n{written}\n\n## Acceptance criteria\n- {REAL}\n"
+    card = parse_ticket_body(id="#1", title="Refunds", body=body, repo="r").model_copy(
+        update={"raw": body})
+    assert written in ticket_brief(build_context(
+        Manifest(validate={"test": "true"}), tmp_path, card, knowledge_map=""))
+
+
+def test_build_steps_that_are_bullets_are_said_once(tmp_path):
+    body = f"## Objective\nRefunds.\n\n## Build steps\n- {BUILD_1}\n\n## Acceptance criteria\n- {REAL}\n"
+    card = parse_ticket_body(id="#1", title="Refunds", body=body, repo="r").model_copy(
+        update={"raw": body})
+    assert ticket_brief(build_context(
+        Manifest(validate={"test": "true"}), tmp_path, card, knowledge_map="")).count(BUILD_1) == 1
+
+
 def test_a_behaviour_about_a_pull_request_is_still_a_criterion():
     body = ("## Objective\nx\n\n## Acceptance criteria\n"
             "- The pull request opened for a held card carries the reason it is held\n")

@@ -710,7 +710,8 @@ def unnamed_text(body: str) -> list[tuple[str, str]]:
     template writes `## What was asked`, `## Related` and `## In the words of who asked`; none of
     them reached the job, and neither did a sentence under `## Scope` that is not a bullet. What
     is carried: every section the parser has no name for, a repeat of a section it does name (only
-    the first fills the field), and the lines of a scope section that no bullet holds. NOT carried:
+    the first fills the field), the lines of a scope section that no bullet holds, and a build
+    section that holds more than bullets, whole. NOT carried:
     what already reaches the brief — a named section's own text, the parent block of a split child
     (`Ticket.from_parent`) — so nothing is said twice."""
     _fm, md = _split_front_matter(body or "")
@@ -734,6 +735,10 @@ def unnamed_text(body: str) -> list[tuple[str, str]]:
             prose = "\n".join(_read_list(text)[1]).strip()
             if prose:
                 out.append((written, prose))
+        elif key == "how to build it" and any(x.strip() for x in _read_list(text)[1]):
+            # BUILD STEPS WRITTEN AS PROSE, NUMBERS OR CODE ARE CARRIED WHOLE, bullets included:
+            # their order and a code block's lines are what they say, and the field holds bullets
+            out.append((written, text))
         if key is not None:
             seen.add(key)
     return out
