@@ -265,6 +265,27 @@ def test_documents_give_way_only_as_far_as_they_did():
     assert len(none.carried) == 1 and "begin0. " in none.words
 
 
+@pytest.mark.parametrize("n,body", [(1, "rename it"), (30, "b" * 100), (30, "请改" * 60),
+                                    (5, "c" * 7_000), (1, "d\n" * 1_400)],
+                         ids=["one short", "thirty short", "chinese", "long", "many lines"])
+def test_what_the_ceilings_carried_is_carried_where_the_documents_fill_the_prompt(
+        n, body, monkeypatch):
+    """Their headings, authors, indents and ids are counted in the room kept for them."""
+    forge = ForgeWithThreads(*(Thread(f"PRRT_{i}", [("ana", body)]) for i in range(n)))
+    found = forge.review_comments(pr=PR)
+
+    def both(around):
+        return (threads.beside("boom", lambda: forge, PR, around=around),
+                threads.brief_of(found, around=around))
+
+    now = both(lambda: base.Around(rest=BUDGET, fixed=20_000))
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "off")
+    for given, before in zip(now, both(base.Around), strict=True):
+        assert given.full and not before.full and before.given
+        assert given.given == before.given
+        assert size(before.words) <= size(given.words) <= size(before.words) + 1_000
+
+
 def test_the_note_says_what_left_them_out(monkeypatch):
     def note() -> str:
         return threads.what_was_carried(threads.brief_of([
