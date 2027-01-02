@@ -189,7 +189,7 @@ class Told:
     #: the same, less the lines a record of this conversation (its argument) already holds whole
     beside: Callable[[str], str] = lambda record: ""
     #: the bytes what they said in their other conversations takes here, and how many of them are
-    #: past the `ELSEWHERE` characters it was held to before it shared the prompt's budget
+    #: past what it was held to before it shared the prompt's budget (`_at_the_old`)
     others: int = 0
     past: int = 0
     #: the same, told again with so many bytes for those conversations
@@ -234,7 +234,7 @@ def told(project, *, memory: confidence.Memory, thread: str, home: Path, session
     mine.said = list(dict.fromkeys([*mine.said, *handed]))[-HANDED_LINES:]
     return Told(text="\n\n".join(p for p in parts if p), handed=mine, bearing=bearing,
                 beside=lambda record: beside(record=record)[0],
-                others=size(others), past=size(others) - size(others[-ELSEWHERE:]),
+                others=size(others), past=max(size(others) - size(_at_the_old(others)), 0),
                 within=lambda most: told(
                     project, memory=memory, thread=thread, home=home, session=session,
                     opens=opens, last_here=last_here, now=now, room=most))
@@ -385,11 +385,20 @@ def _said_since(rows: list[dict], since: datetime, room: int | None = None
         mark = size(LEFT_OUT) + 1
         if size(out) > room:
             kept = newest_within(lines, max(room - mark, 0))
-            out = "\n".join([LEFT_OUT, *lines[len(lines) - kept:]])
-    elif len(out) > ELSEWHERE:
-        out = LEFT_OUT + "\n" + out[-ELSEWHERE:]
+            whole, old = "\n".join([LEFT_OUT, *lines[len(lines) - kept:]]), _at_the_old(out)
+            # WHOLE LINES, BUT NEVER LESS THAN WAS HANDED BEFORE the budget bounded it, where the
+            # room has that much: the line that does not fit whole is then cut, as it was
+            out = old if size(whole) < size(old) <= room else whole
+    else:
+        out = _at_the_old(out)
     there = set(out.splitlines())
     return out, [key for key, line in zip(ids, lines, strict=True) if key and line in there]
+
+
+def _at_the_old(said: str) -> str:
+    """What was said in the person's other conversations at the `ELSEWHERE` characters it was held
+    to before it shared the prompt's budget: the end of it, under the line that says so."""
+    return said if len(said) <= ELSEWHERE else LEFT_OUT + "\n" + said[-ELSEWHERE:]
 
 
 def _moment(text: str) -> datetime | None:

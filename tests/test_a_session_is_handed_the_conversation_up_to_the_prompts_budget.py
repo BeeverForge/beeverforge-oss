@@ -463,8 +463,32 @@ def test_what_they_said_elsewhere_does_not_cost_the_page_the_room_it_had(
     assert said.count("p" * page) == 1
     assert "other 399 " in said and recollection.LEFT_OUT in said
     assert len(told) > 1 and told[-1].text in said and told[0].text not in said
-    handed = [ln for ln in said.splitlines() if "they: other " in ln]
+    # the line cut to fill the room is not remembered as handed: it was not, whole
+    handed = [ln for ln in said.splitlines() if ln.startswith("[") and "they: other " in ln]
     assert len(told[-1].handed.said) == len(handed) < len(told[0].handed.said)
+
+
+@pytest.mark.parametrize("each", [37, 120, 200, 231])
+@pytest.mark.parametrize("opens", [True, False])
+def test_what_they_said_elsewhere_is_never_less_than_it_was_held_to(
+        project, monkeypatch, tmp_path, opens, each):
+    """A page that needs all the room it had leaves them exactly what they were handed before the
+    budget bounded them, whatever the length of their lines: not one line less."""
+    _a_conversation(project, turns=4, each=500)
+    for k in range(400):
+        _say(project, 100 + k, f"other {k:03d} " + "o" * each, thread="person:ana~k3f9a2")
+
+    said, page, told = _with_others(project, tmp_path, monkeypatch, room=60_000,
+                                    comments=100_000, opens=opens)
+
+    before = recollection.told(
+        project, memory=SimpleNamespace(unread=False, block="", person_block="", product_block="",
+                                        held_block="", bearing=None),
+        thread=THREAD, home=tmp_path, session="s1", opens=opens,
+        last_here=START - timedelta(days=1), now=START + timedelta(days=9), room=None)
+    assert before.others > recollection.ELSEWHERE and recollection.LEFT_OUT in before.text
+    assert told[-1].others >= before.others and told[-1].text in said
+    assert said.count("p" * page) == 1
 
 
 def test_what_they_said_elsewhere_keeps_what_a_short_page_leaves(project, monkeypatch, tmp_path):
