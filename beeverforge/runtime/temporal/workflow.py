@@ -2807,9 +2807,10 @@ class JobWorkflow:
         self._merged_note = ""
         self._merged_by = ""
         self._merged_by_hand = False
-        #: who asked at the job's own gate for a merge that names no commit (`read_commit` is None),
-        #: or one that is not the commit the last review read
-        self._asked_as_it_stands = ""
+        #: the person who asked at the job's own gate for the merge that is under way
+        self._asked_at_the_gate = ""
+        #: …and whether it names the commit the last review read (False: another one, or none)
+        self._named_as_read = False
         self._described: tuple = ()      # what the pull request's description was last made to say
         # THE REVIEW THAT STANDS, when it is newer than the run's (None: the result's is it), and
         # the tests as a reading last looked for them: what a refresh of the description says.
@@ -3617,7 +3618,7 @@ class JobWorkflow:
         the pass, and asked only when there is something to take back."""
         given = ["order"] if self._order_in_doubt else []
         if given:
-            self._asked_as_it_stands = ""   # a later merge is not the one they asked for
+            self._asked_at_the_gate = ""   # a later merge is not the one they asked for
         self._order_in_doubt = False
         if not (given or self._gate is not None) or not workflow.patched(
                 f"{WHAT_WAS_GIVEN_IS_TAKEN_BACK}-{self._passes}"):
@@ -4993,14 +4994,15 @@ class JobWorkflow:
         before = self._merged_note
         if result.auto_merge and result.read_commit:
             await self._what_went_in_is_what_was_named(params, result)
-        if (result.auto_merge and self._asked_as_it_stands and self._merged_note == before
+        if (result.auto_merge and self._asked_at_the_gate
                 and workflow.patched(_THE_MERGE_NAMES_ITS_COMMITS)):
-            # SOMEBODY ELSE MAY HAVE MADE IT MEANWHILE: only the forge's word that it was not the
-            # factory's own account says so, and what it cannot say stays the merge that was asked
+            # SOMEBODY ELSE MAY HAVE MADE IT MEANWHILE, whichever commit was asked for or went in:
+            # only the forge's word that it was not the factory's own account says so, and what it
+            # cannot say stays the merge that was asked
             who, mine = await self._who_ended_it(params, result.pr_url or self._job_pr or "")
             if mine is False:
                 await self._it_was_made_by_hand(params, result, who)
-            else:
+            elif self._merged_note == before and not self._named_as_read:
                 await self._a_merge_asked_as_it_stands(params, result)
         if result.auto_merge or not workflow.patched(_THE_PERSON_WHO_MERGED_IS_NAMED):
             return
@@ -5028,9 +5030,9 @@ class JobWorkflow:
         hand. A commit that cannot be read back leaves today's
         wording, and who asked is said all the same."""
         note = tl_voice.say(tl_voice.NARRATION, "merge.asked-at-the-gate", params.language,
-                            pr=result.pr_url or self._job_pr or "", who=self._asked_as_it_stands)
+                            pr=result.pr_url or self._job_pr or "", who=self._asked_at_the_gate)
         named = await self._with_the_commits_that_went_in(params, result, result.pr_url or "", note)
-        self._merged_by = result.merged_by = self._asked_as_it_stands   # known whatever was read
+        self._merged_by = result.merged_by = self._asked_at_the_gate   # known whatever was read
         if named != note:
             self._merged_note = result.note = named
 
@@ -6351,7 +6353,8 @@ class JobWorkflow:
                     if merged_ok and (not workflow.patched("a-self-merge-is-read-back")
                                       or await self._pr_status(params, pr_url) == "merged"):
                         result.state = JobState.MERGED
-                        if self._asked_as_it_stands:    # …the merge somebody asked for, landed here
+                        if self._asked_at_the_gate and not self._named_as_read:
+                            # …the merge somebody asked for, landed here
                             await self._a_merge_asked_as_it_stands(params, result)
                         return result
                     if merged_ok and not self._landing_itself:
@@ -6722,7 +6725,7 @@ class JobWorkflow:
         """A PERSON'S "MERGE" GIVEN DURING THE WAIT does not stand: it is withdrawn on the forge
         and read back, said, and asked again of them."""
         result.auto_merge = self._order_stands = False
-        self._asked_as_it_stands = ""       # a later merge is not the one they asked for
+        self._asked_at_the_gate = ""       # a later merge is not the one they asked for
         loose = await self._the_arming_is_withdrawn(params, pr_url)
         await self._say_who_acts("main.order.dropped")
         if loose:
@@ -7124,9 +7127,9 @@ class JobWorkflow:
                 # card a protected file had moved on, and reports a false "merged without a
                 # person" fault
                 self._merged_by = who if who != _BY_THE_POLICY else ""
-                self._asked_as_it_stands = who if (
-                    self._order_stands and not answers_for_itself(who)
-                    and result.read_commit != self._last_judged) else ""
+                self._asked_at_the_gate = who if (
+                    self._order_stands and not answers_for_itself(who)) else ""
+                self._named_as_read = result.read_commit == self._last_judged
                 self._merge_wait = {"pr_url": pr_url, "auto": True, "note": self._the_merge_note(
                     params, result, "merge.waits")}
                 return None
@@ -7165,8 +7168,9 @@ class JobWorkflow:
                 # forge holds as blocked, behind or dirty stays waiting on the forge.
                 if workflow.patched("a-merge-asked-for-is-not-a-merge"):
                     self._order_stands = who != _BY_THE_POLICY
-                    self._asked_as_it_stands = who if (
+                    self._asked_at_the_gate = who if (
                         self._order_stands and not answers_for_itself(who)) else ""
+                    self._named_as_read = False
                     self._another_order()
                     self._it_moves_soon()
                     result.auto_merge = True
@@ -7783,7 +7787,7 @@ class JobWorkflow:
             # THE MERGE THAT WAS DECIDED WAS OF WHAT STOOD BEFORE THIS READING, which did not decide
             # it again: the commit it read would have gone in on the earlier word
             result.auto_merge = self._order_stands = False
-            self._asked_as_it_stands = ""
+            self._asked_at_the_gate = ""
         # WHAT THE TECH LEAD SENDS BACK NEXT is not put to anybody before it has
         sending = (self._lead or {}).get("who") == "tech_lead"
         waited = self._waited_reading and workflow.patched(_A_WAITED_READING_AWAITS_THE_PASS)

@@ -294,7 +294,8 @@ async def _merge_at_the_gate(env, language: str = "") -> RunResult:
             await env.sleep(timedelta(minutes=5))
             hand.FORGE["status"] = "merged"
         done = await h.result()
-    assert WENT["asked_at"] == ""       # nothing held the merge to a commit
+    if WENT["read"] is None:
+        assert WENT["asked_at"] == ""   # nothing held the merge to a commit
     assert bool(WENT.get("by_the_watch")) is (hand.FORGE["watch"] == "completes")
     return done
 
@@ -353,16 +354,44 @@ async def test_a_merge_the_forge_cannot_place_stays_the_one_that_was_asked_for(e
     assert "ana" in result.note and PUSHED[:10] in result.note, result.note
 
 
+@pytest.mark.parametrize("went", [READ, PUSHED], ids=["the-named-commit", "another-commit"])
+async def test_somebody_elses_merge_is_theirs_where_the_order_named_the_reviewed_commit_too(
+        env, went):
+    """On a project whose merges name their commit, ana's Merge of the commit the review read
+    waits for the checks, and Rui completes the pull request on the forge meanwhile."""
+    hand.FORGE.update(by="Rui Costa", mine=False, watch="")
+    WENT.update(at=went, read=READ, ran=READ)
+
+    result = await _merge_at_the_gate(env)
+
+    assert (result.merged_by, result.merged_by_hand) == ("Rui Costa", True)
+    assert "by hand" in result.note and "ana" not in result.note, result.note
+    assert went[:10] in result.note, result.note
+    [told] = hand.TOLD
+    assert (told.merged_by, told.merged_by_hand, told.note) == ("Rui Costa", True, result.note)
+
+
+@pytest.mark.parametrize("mine", [True, None], ids=["the-factory", "cannot-be-placed"])
+async def test_a_merge_of_the_reviewed_commit_somebody_asked_for_keeps_its_wording(env, mine):
+    hand.FORGE.update(by="the factory", mine=mine, watch="")
+    WENT.update(at=READ, read=READ, ran=READ)
+
+    result = await _merge_at_the_gate(env)
+
+    assert not result.merged_by_hand and "commit that went in" not in (result.note or "")
+    assert [(t.merged_by, t.merged_by_hand, t.note) for t in hand.TOLD] == [("ana", False, "")]
+
+
 @pytest.mark.parametrize("marked", [True, False], ids=["new-job", "job-from-before"])
 async def test_a_merge_a_pass_took_back_is_credited_to_nobody(monkeypatch, marked):
     """A later merge of the project's own policy is not said to be as that person asked."""
     monkeypatch.setattr(wf.workflow, "patched", lambda _marker: marked)
     job = JobWorkflow()
-    job._asked_as_it_stands, job._order_in_doubt = "ana", True
+    job._asked_at_the_gate, job._order_in_doubt = "ana", True
 
     await job._what_was_given_before()
 
-    assert job._asked_as_it_stands == ""
+    assert job._asked_at_the_gate == ""
 
 
 async def test_a_merge_dropped_after_the_wait_for_main_is_credited_to_nobody(monkeypatch):
@@ -372,22 +401,22 @@ async def test_a_merge_dropped_after_the_wait_for_main_is_credited_to_nobody(mon
     job = JobWorkflow()
     monkeypatch.setattr(job, "_the_arming_is_withdrawn", nothing)
     monkeypatch.setattr(job, "_say_who_acts", nothing)
-    job._asked_as_it_stands = "ana"
+    job._asked_at_the_gate = "ana"
 
     await job._the_order_is_dropped(JobParams(project="p", issue="10"), RunResult(
         ticket_id="10", state=JobState.PR_OPEN), "https://x/pr/1")
 
-    assert job._asked_as_it_stands == ""
+    assert job._asked_at_the_gate == ""
 
 
 async def test_a_pass_that_took_no_order_back_keeps_who_asked(monkeypatch):
     monkeypatch.setattr(wf.workflow, "patched", lambda _marker: True)
     job = JobWorkflow()
-    job._asked_as_it_stands = "ana"
+    job._asked_at_the_gate = "ana"
 
     await job._what_was_given_before()
 
-    assert job._asked_as_it_stands == "ana"
+    assert job._asked_at_the_gate == "ana"
 
 
 async def test_the_jobs_own_merge_keeps_its_wording_and_asks_nothing(env):
