@@ -155,6 +155,9 @@ class Ticket(BaseModel):
         said = handler(self)
         if said.get("earlier_text") is None:
             said.pop("earlier_text", None)
+        if not said.get("how_to_build"):
+            # the same for a card with no build step: its brief is what it was before the field
+            said.pop("how_to_build", None)
         return said
 
     #: WHERE THE TRACKER KEEPS THE CARD — never read as the repository a pull request lives in
