@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from beeverforge.roles import stop_waiting, techlead_tools
 from beeverforge.roles.wakes import DEPLOY, MOST, NOT_READ, NOTICE, Wake, due, unheard
 from tests.a_techlead_session import floor, git_bed  # noqa: F401
@@ -211,15 +213,23 @@ def test_checks_a_turn_gave_up_waiting_for_are_not_a_stop_again_while_they_run(
     assert handed == []
 
 
-def test_checks_that_ended_while_the_job_does_not_move_are_a_stop_again(monkeypatch, tmp_path):
+@pytest.mark.parametrize("told_before", [True, False], ids=["told-once", "never-told"])
+def test_checks_that_ended_while_the_job_does_not_move_are_a_stop_again(
+        monkeypatch, tmp_path, told_before):
+    """However long they ran: the session has the time it always has once they ended, and a person
+    is told only when that is over too."""
     ci = ["pending"]
     look, handed = _a_look_at_checks_that_run(monkeypatch, tmp_path, ci)
-    look(0), look(9)
+    look(0)
+    if told_before:
+        look(9)
     stop_waiting.awaiting(tmp_path, "7", CHANGE, NOW + timedelta(minutes=10))
-    assert look(40) is None
+    assert [look(at) for at in range(12, 240, 3)] == [None] * 76
     ci[0] = "success"
 
-    assert look(43) == f"checks:7:{CHANGE}"
+    told = [at for at in range(240, 262, 3) if look(at)]
+
+    assert told and told[0] <= 252 and handed == []
 
 
 def test_checks_nobody_waited_for_are_told_as_often_as_before(monkeypatch, tmp_path):
