@@ -373,7 +373,10 @@ def test_only_what_the_session_surely_has_counts_as_in_front_of_it(project, monk
     assert front(None) == front(130_000) == 21      # `PAST`, each line with its frame
     assert front(40_000) == 8                       # half of the half the others never take
     assert front(40_000, "m" * 10_000) == 4         # a long message leaves the record less
-    assert front(40_000, "m" * 90_000) == 1
+    assert front(40_000, "m" * 90_000) == 0         # no room is left: the newest may be cut too
+
+    here[-1]["text"] = "x" * 30_000                 # a newest line the record keeps by its end alone
+    assert front(None) == front(40_000) == 0
 
 
 def test_every_line_taken_as_in_front_is_in_the_record_beside_a_page_that_fills_the_prompt(

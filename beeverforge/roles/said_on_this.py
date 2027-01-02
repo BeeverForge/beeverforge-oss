@@ -247,7 +247,8 @@ def _in_front(project, here: list[dict], message: str = "") -> frozenset[str]:
     as they were said; what is older it may have lost, and is handed again. WITH A SMALL BUDGET IT
     MAY HAVE BEEN HANDED LESS: no more is counted than half of what `message` leaves of the
     conversation's own part (`session.half_the_room`), and the rest of the message has the other
-    half. What a session that opens is handed past this is known once its record is composed, and
+    half. THE NEWEST LINE IS NO EXCEPTION: one too long for that may be in the record by its end
+    alone. What a session that opens is handed past this is known once its record is composed, and
     is taken out of the block then (`told`, `record`): a line said twice costs less than one the
     session never had."""
     from beeverforge.roles.session import PAST, half_the_room
@@ -260,7 +261,7 @@ def _in_front(project, here: list[dict], message: str = "") -> frozenset[str]:
         if row.get("addressed") is False:
             continue
         chars, spent = chars + len(row["text"]) + FRAME, spent + size(row["text"]) + FRAME
-        if kept and (chars > PAST or (most is not None and spent > most)):
+        if chars > PAST or (most is not None and spent > most):
             break
         kept.append(row["id"])
     return frozenset(kept)
