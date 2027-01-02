@@ -18,6 +18,8 @@ import test_walking_skeleton as spine
 from temporalio import activity
 
 from beeverforge.contracts import JobState, Manifest, RunResult, ValidationResult
+from beeverforge.contracts.review import ReviewResult
+from beeverforge.contracts.run import PassAccount
 from beeverforge.orchestrator.machine import JobRunner
 from beeverforge.runtime.temporal.io import MergeCheckInput, RunJobInput
 from beeverforge.techlead import voice as tl_voice
@@ -36,7 +38,8 @@ WENT: dict = {}
 @activity.defn(name="run_job")
 async def opens(inp: RunJobInput) -> RunResult:
     return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=hand.PR,
-                     read_commit=READ, validated_head=WENT.get("ran", RAN),
+                     read_commit=WENT.get("read", READ), validated_head=WENT.get("ran", RAN),
+                     review=WENT.get("review"), agent_passes=WENT.get("passes", []),
                      auto_merge=bool(hand.FORGE["auto"]))
 
 
@@ -81,6 +84,82 @@ async def test_a_merge_of_the_commit_that_was_read_says_so_and_writes_nothing_mo
     assert tl_voice.say(tl_voice.NARRATION, "merge.by-hand.not-as-read", "en") not in result.note
     assert "not the one the review read" not in result.note
     assert f"{READ[:10]}, is the one the review read" in result.note, result.note
+
+
+async def test_the_checks_on_another_commit_than_the_one_merged_and_read_is_said(env):
+    hand.FORGE.update(by="Rui Costa", mine=False)
+    WENT.update(at=READ, ran=RAN)
+
+    result = await hand._run(env)
+
+    assert "not the one the review read" not in result.note, result.note
+    assert f"{READ[:10]}, is the one the review read, but the checks ran on {RAN[:10]}" \
+        in result.note, result.note
+    assert "checks ran on it too" not in result.note
+
+
+async def test_a_checks_commit_nobody_knows_is_not_said_to_be_the_merged_one(env):
+    hand.FORGE.update(by="Rui Costa", mine=False)
+    WENT.update(at=READ, ran="")
+
+    result = await hand._run(env)
+
+    assert "checks ran on it too" not in result.note, result.note
+    assert "the commit the checks ran on is not known" in result.note, result.note
+
+
+async def test_a_review_whose_commit_is_not_known_is_not_said_to_have_read_nothing(env):
+    hand.FORGE.update(by="Rui Costa", mine=False)
+    review = ReviewResult(decision="approved", score=90)
+    WENT.update(at=PUSHED, read=None, ran="", review=review)
+
+    result = await hand._run(env)
+
+    assert "the commit the review read is not known" in result.note, result.note
+    assert "no review read it" not in result.note and "Nobody read" not in result.note
+
+
+async def test_a_card_as_a_person_merge_really_leaves_it_names_what_the_last_pass_pushed(env):
+    """`read_commit` None and `read_at` "": the head a pass pushed is what the review read."""
+    hand.FORGE.update(by="Rui Costa", mine=False)
+    passes = [PassAccount(kind="review repair", words="fixed", head=READ)]
+    WENT.update(at=PUSHED, read=None, ran=RAN, passes=passes)
+
+    result = await hand._run(env)
+
+    assert f"the review read {READ[:10]}" in result.note, result.note
+    assert "not the one the review read" in result.note
+
+
+async def test_a_card_nobody_reviewed_says_no_review_read_the_commit(env):
+    hand.FORGE.update(by="Rui Costa", mine=False)
+    WENT.update(at=PUSHED, read=None, ran="")
+
+    result = await hand._run(env)
+
+    assert "no review read it" in result.note, result.note
+
+
+async def test_the_ending_watch_seeing_the_merge_first_names_the_commits_too(env):
+    hand.FORGE.update(by="Rui Costa", mine=False, watch="merged")
+    WENT["at"] = PUSHED
+
+    result = await hand._run(env)
+
+    assert result.merged_by_hand and result.merged_by == "Rui Costa"
+    for commit in (PUSHED, READ, RAN):
+        assert commit[:10] in result.note, result.note
+    assert "not the one the review read" in result.note
+
+
+async def test_the_note_of_a_hand_merge_is_in_the_projects_language(env):
+    hand.FORGE.update(by="Rui Costa", mine=False)
+    WENT["at"] = PUSHED
+
+    result = await hand._run(env, language="pt-BR")
+
+    assert "foi mesclado à mão" in result.note and "was merged by hand" not in result.note
+    assert "O commit que entrou" in result.note, result.note
 
 
 @pytest.mark.parametrize("fails", [True, False], ids=["read-fails", "forge-says-nothing"])

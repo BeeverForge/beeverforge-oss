@@ -4973,9 +4973,9 @@ class JobWorkflow:
         who, mine = await self._who_ended_it(params, pr_url)
         if mine is True:
             return
-        note = (f"{pr_url} was merged by hand on the forge by "
-                f"{who or 'somebody it could not name'}, outside this job: the merge policy held "
-                f"it for a person, and nothing here merged it.")
+        note = tl_voice.say(tl_voice.NARRATION, "merge.by-hand.note", params.language,
+                            pr=pr_url, who=who or tl_voice.say(
+                                tl_voice.NARRATION, "merge.by-hand.nobody-named", params.language))
         note = await self._with_the_commits_that_went_in(params, result, pr_url, note)
         self._merged_note, self._merged_by = note, who or _UNNAMED
         self._merged_by_hand = True
@@ -4999,13 +4999,24 @@ class JobWorkflow:
                                     params.issue, pr_url, describe(exc))
         if not went:
             return note
-        read = result.read_at or result.read_commit or _the_head_a_pass_pushed(result)
-        ran = result.validated_head
-        key = ("merge.by-hand.as-read" if read and went == read and ran in ("", went)
-               else "merge.by-hand.not-as-read" if read else "merge.by-hand.unread")
+        read = (result.read_at or result.read_commit or _the_head_a_pass_pushed(result)
+                or result.validated_head or "")
+        ran = result.validated_head or ""
+        if not read:
+            key = "merge.by-hand.read-unknown" if result.review is not None else \
+                "merge.by-hand.unread"
+        elif went != read:
+            key = "merge.by-hand.not-as-read"
+        elif not ran:
+            key = "merge.by-hand.as-read-checks-unknown"
+        elif ran != went:
+            key = "merge.by-hand.as-read-checks-elsewhere"
+        else:
+            key = "merge.by-hand.as-read"
+        unknown = tl_voice.say(tl_voice.NARRATION, "merge.by-hand.not-known", params.language)
         return f"{note} " + tl_voice.say(
-            tl_voice.NARRATION, key, params.language, went=went[:10], read=(read or "")[:10],
-            ran=(ran or "")[:10] or "-")
+            tl_voice.NARRATION, key, params.language, went=went[:10], read=read[:10] or unknown,
+            ran=ran[:10] or unknown)
 
     async def _what_went_in_is_what_was_named(self, params: JobParams, result: RunResult) -> None:
         """THE COMMIT THAT MERGED IS READ BACK and compared with the one this job named. The forge

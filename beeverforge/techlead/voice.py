@@ -1465,6 +1465,30 @@ NARRATION: dict[str, dict[str, str]] = {
               "it too.",
         "pt-BR": "O commit que entrou, {went}, é o que a revisão leu, e as verificações também "
                  "rodaram nele."},
+    "merge.by-hand.note": {
+        "en": "{pr} was merged by hand on the forge by {who}, outside this job: the merge policy "
+              "held it for a person, and nothing here merged it.",
+        "pt-BR": "{pr} foi mesclado à mão no forge por {who}, fora deste job: a política de "
+                 "merge o deixou para uma pessoa, e nada aqui o mesclou."},
+    "merge.by-hand.nobody-named": {
+        "en": "somebody it could not name",
+        "pt-BR": "alguém que não pôde ser identificado"},
+    "merge.by-hand.not-known": {"en": "not known", "pt-BR": "não sabido"},
+    "merge.by-hand.as-read-checks-elsewhere": {
+        "en": "The commit that went in, {went}, is the one the review read, but the checks ran on "
+              "{ran}, not on it.",
+        "pt-BR": "O commit que entrou, {went}, é o que a revisão leu, mas as verificações "
+                 "rodaram em {ran}, e não nele."},
+    "merge.by-hand.as-read-checks-unknown": {
+        "en": "The commit that went in, {went}, is the one the review read; the commit the checks "
+              "ran on is not known.",
+        "pt-BR": "O commit que entrou, {went}, é o que a revisão leu; o commit em que as "
+                 "verificações rodaram não é sabido."},
+    "merge.by-hand.read-unknown": {
+        "en": "The commit that went in is {went}; the commit the review read is not known (the "
+              "checks ran on {ran}).",
+        "pt-BR": "O commit que entrou é {went}; o commit que a revisão leu não é sabido (as "
+                 "verificações rodaram em {ran})."},
     "merge.by-hand.not-as-read": {
         "en": "The commit that went in is {went}, and it is not the one the review read: the "
               "review read {read}, and the checks ran on {ran}. Nobody read what went in.",
