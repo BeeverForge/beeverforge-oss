@@ -123,12 +123,34 @@ async def test_a_card_as_a_person_merge_really_leaves_it_names_what_the_last_pas
     """`read_commit` None and `read_at` "": the head a pass pushed is what the review read."""
     hand.FORGE.update(by="Rui Costa", mine=False)
     passes = [PassAccount(kind="review repair", words="fixed", head=READ)]
-    WENT.update(at=PUSHED, read=None, ran=RAN, passes=passes)
+    WENT.update(at=PUSHED, read=None, ran=RAN, passes=passes,
+                review=ReviewResult(decision="approved", score=90))
 
     result = await hand._run(env)
 
     assert f"the review read {READ[:10]}" in result.note, result.note
     assert "not the one the review read" in result.note
+
+
+async def test_a_reviewed_card_with_only_the_checks_commit_names_it_as_the_one_read(env):
+    hand.FORGE.update(by="Rui Costa", mine=False)
+    WENT.update(at=PUSHED, read=None, ran=RAN, review=ReviewResult(decision="approved", score=90))
+
+    result = await hand._run(env)
+
+    assert f"the review read {RAN[:10]}" in result.note, result.note
+
+
+@pytest.mark.parametrize("went", [PUSHED, RAN])
+async def test_a_card_nobody_reviewed_but_checked_does_not_say_a_review_read_the_checks_commit(
+        env, went):
+    hand.FORGE.update(by="Rui Costa", mine=False)
+    WENT.update(at=went, read=None, ran=RAN, review=None)
+
+    result = await hand._run(env)
+
+    assert "no review read it" in result.note, result.note
+    assert "the review read" not in result.note, result.note
 
 
 async def test_a_card_nobody_reviewed_says_no_review_read_the_commit(env):

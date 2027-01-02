@@ -4999,8 +4999,9 @@ class JobWorkflow:
                                     params.issue, pr_url, describe(exc))
         if not went:
             return note
-        read = (result.read_at or result.read_commit or _the_head_a_pass_pushed(result)
-                or result.validated_head or "")
+        read = result.read_at or result.read_commit or ""
+        if not read and result.review is not None:    # only a review reads: no review, no fallback
+            read = _the_head_a_pass_pushed(result) or result.validated_head or ""
         ran = result.validated_head or ""
         if not read:
             key = "merge.by-hand.read-unknown" if result.review is not None else \
