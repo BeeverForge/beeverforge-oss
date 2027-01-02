@@ -9,131 +9,81 @@ import itertools
 import pytest
 
 from beeverforge.adapters.tracker.parse import parse_ticket_body
-from beeverforge.contracts import criteria
-from beeverforge.contracts.criteria import gates_named, parse
+from beeverforge.contracts.criteria import is_a_gate, parse
 from beeverforge.contracts.manifest import Manifest
 from beeverforge.contracts.review import AcceptanceCheck, ReviewResult
-from beeverforge.contracts.run import RunResult, ValidationResult
+from beeverforge.contracts.run import ValidationResult
 from beeverforge.orchestrator.validation import applicable_validations, as_gate
 from beeverforge.policy.presets import available_stacks
 from beeverforge.product import contract, readiness
 from beeverforge.review.evidence import cited, settle
-from beeverforge.review.plan import GATE_FAILED, GATE_NOT_RUN, verify
+from beeverforge.review.plan import GATE_NOT_RUN, verify
 
 #: Gates whose commands are full of words that are no gate's name.
 PYTHON = {"test": "bash scripts/database.sh && pytest -q -n 8",
           "lint": "ruff check app tests && ruff format --check app tests",
           "types": "mypy app", "web": "npm run lint && npm test && npm run build"}
 BROWSER = {"Test": "pytest -q", "screens": "npx playwright test"}
+COLONS = {"test:web": "npx vitest", "lint:web": "npx eslint .", "test:web:unit": "npx vitest u",
+          "test:web.slow-ones": "npx vitest s"}
 NAMED = ("test", "TEST", "lint", "types", "web", "screens", "check", "ruff", "app", "build", "run",
-         "e2e", "browser", "ui", "playwright", "format", "q")
+         "e2e", "browser", "ui", "playwright", "format", "q", "test:web", "LINT:web",
+         "test:web:unit", "test:web.slow-ones", "test:api", "test:web:api", "web:unit")
+SAID = "Every declared gate passes"
 
 
 def _card(proof: str):
     body = (f"---\nproves_with: [\"{proof}\"]\n---\n## Objective\n\nThe total is right.\n\n"
-            "## Acceptance criteria\n\n- [ ] Every declared gate passes\n")
+            f"## Acceptance criteria\n\n- [ ] {SAID}\n")
     return parse_ticket_body(id="#7", title="The total is right", body=body, repo="x/y")
 
 
-def _starts(name: str, gates: dict[str, str]) -> bool:
-    found = readiness.readiness(_card(f"gate:{name}"),
-                                gates=[f"{n}: {c}" for n, c in gates.items()])
-    return not any(p.kind == readiness.NO_CHECK for p in found)
+def _listed(gates: dict[str, str]) -> list[str]:
+    return [f"{n}: {c}" for n, c in gates.items()]
 
 
-def _ran(gates: dict[str, str], **red) -> list[ValidationResult]:
-    return [ValidationResult(name=n, command=c, exit_code=0, passed=n not in red, output_tail="")
+def _ran(gates: dict[str, str]) -> list[ValidationResult]:
+    return [ValidationResult(name=n, command=c, exit_code=0, passed=True, output_tail="")
             for n, c in gates.items()]
 
 
-def _ends(name: str, results: list[ValidationResult], declared: dict[str, str] | None = None):
-    return verify([f"gate:{name}"], criteria=["Every declared gate passes"], review=None,
-                  validations=results,
-                  gates=None if declared is None else [f"{n}: {c}" for n, c in declared.items()])
-
-
-def _settled(name: str, results: list[ValidationResult], declared: dict[str, str]) -> str | None:
+def _settled(evidence: str, results, **plan) -> str | None:
     """The gate the review's check of the criterion is said to be executed by."""
-    said = "Every declared gate passes"
     review = ReviewResult(decision="approved", score=90, summary="", acceptance=[
-        AcceptanceCheck(criterion=said, status="passed", evidence="read")])
-    [check] = settle(review, results, proofs=[f"gate:{name}"], criteria=[said],
-                     gates=[f"{n}: {c}" for n, c in declared.items()]).acceptance
+        AcceptanceCheck(criterion=SAID, status="passed", evidence=evidence)])
+    [check] = settle(review, results, **plan).acceptance
     return check.executed_by
 
 
-@pytest.mark.parametrize(("name", "gates"), list(itertools.product(NAMED, (PYTHON, BROWSER))))
+@pytest.mark.parametrize(("name", "gates"),
+                         list(itertools.product(NAMED, (PYTHON, BROWSER, COLONS))))
 def test_a_card_starts_on_a_named_gate_exactly_when_its_end_can_find_it(name, gates):
-    plan = _ends(name, _ran(gates), gates)
-    assert _starts(name, gates) is bool(plan.proven)
-    assert bool(_settled(name, _ran(gates), gates)) is bool(plan.proven)
-    assert bool(plan.proven) is not bool(plan.not_proven)
-    reach = contract.Reach(gates=tuple(f"{n}: {c}" for n, c in gates.items()))
-    assert contract.executable(f"gate:{name}", _card(""), reach) is bool(plan.proven)
+    proof, there = f"gate:{name}", name.lower() in {n.lower() for n in gates}
+    stops = [p.kind for p in readiness.readiness(_card(proof), gates=_listed(gates))]
+    plan = verify([proof], criteria=[SAID], review=None, validations=_ran(gates))
+    assert (readiness.NO_CHECK not in stops) is there
+    assert contract.executable(proof, _card(""), contract.Reach(gates=tuple(_listed(gates)))) is there
+    assert bool(plan.proven) is there
+    assert plan.not_proven == (() if there else ((0, GATE_NOT_RUN),))
+    assert bool(_settled("read", _ran(gates), proofs=[proof], criteria=[SAID])) is there
 
 
-def test_a_word_of_a_command_is_no_gate():
-    assert gates_named("check", [f"{n}: {c}" for n, c in PYTHON.items()]) == []
-    [problem] = readiness.readiness(_card("gate:check"),
-                                    gates=[f"{n}: {c}" for n, c in PYTHON.items()])
+@pytest.mark.parametrize(("name", "gates"), [("check", PYTHON), ("e2e", BROWSER)])
+def test_a_name_no_gate_has_is_refused_with_the_names_there_are(name, gates):
+    """A word of a command is no name, and what a gate does is none either."""
+    [problem] = readiness.readiness(_card(f"gate:{name}"), gates=_listed(gates))
     assert problem.kind == readiness.NO_CHECK and readiness.stops_the_start(problem)
-    assert all(name in problem.text for name in PYTHON), "its writer is told the ones there are"
-    assert _ends("check", _ran(PYTHON)).not_proven == ((0, GATE_NOT_RUN),)
-
-
-def test_a_browser_gate_is_found_by_what_it_does_and_its_result_decides():
-    assert gates_named("e2e", [f"{n}: {c}" for n, c in BROWSER.items()]) == ["screens"]
-    assert gates_named("e2e", ["e2e: make e2e", "screens: npx playwright test"]) == ["e2e"]
-    assert _ends("e2e", _ran(BROWSER)).proven == ((0, "gate:screens"),)
-    assert _ends("e2e", _ran(BROWSER, screens=False)).not_proven == ((0, GATE_FAILED),)
+    assert all(called in problem.text for called in gates)
 
 
 def test_an_advisory_gate_is_not_found_at_either_end():
     manifest = Manifest.model_validate({"validate": {
         "test": "pytest -q", "scan": {"command": "scanner .", "advisory": True}}})
-    assert gates_named("scan", readiness.gates_of(manifest)) == []
+    assert not is_a_gate("scan", readiness.gates_of(manifest))
     advisory = _ran({"scan": "scanner ."})[0].model_copy(update={"advisory": True})
-    assert _ends("scan", [advisory, *_ran({"test": "pytest -q"})]).not_proven == (
-        (0, GATE_NOT_RUN),)
-
-
-def test_another_browser_gate_proves_nothing_of_the_one_the_project_calls_so():
-    """A component's own `e2e` did not run, because the change touches nothing of it; the
-    repository's visual check did, and is not what the card named."""
-    declared = {"visual": "npx chromatic", "e2e": "npx playwright test"}
-    ran = _ran({"visual": "npx chromatic"})
-    assert _ends("e2e", ran, declared).not_proven == ((0, GATE_NOT_RUN),)
-    assert _settled("e2e", ran, declared) is None
-    assert _ends("ui", ran, declared).proven == ((0, "gate:visual"),), "it is one of the two"
-
-
-def test_what_a_finished_job_hands_on_still_says_which_gates_the_project_has():
-    """The merge decided again, elsewhere, answers as the first one did."""
-    from beeverforge.orchestrator.merge_policy import plan_of
-
-    result = RunResult(ticket_id="#7", state="pr_open", proofs=["gate:e2e"],
-                       criteria=["It opens"], validations=_ran({"visual": "npx chromatic"}),
-                       gates=["visual: npx chromatic", "e2e: npx playwright test"])
-    again = RunResult.model_validate(result.what_the_policy_reads())
-    assert plan_of(result).not_proven == plan_of(again).not_proven == ((0, GATE_NOT_RUN),)
-
-
-COLONS = {"test:web": "npx vitest", "lint:web": "npx eslint .", "test:web:unit": "npx vitest u",
-          "test:web.slow-ones": "npx vitest s"}
-
-
-@pytest.mark.parametrize(("name", "there"), [
-    ("test:web", True), ("LINT:web", True), ("test:web:unit", True), ("test:web.slow-ones", True),
-    ("test", False), ("lint", False), ("web", False), ("test:api", False),
-    ("test:web:api", False), ("web:unit", False)])
-def test_a_gate_with_a_colon_in_its_name_is_named_by_the_whole_of_it(name, there):
-    for gates in (COLONS, {**COLONS, "web:test": "npm test"}):
-        plan = _ends(name, _ran(gates), gates)
-        assert _starts(name, gates) is bool(plan.proven) is there
-        assert contract.executable(f"gate:{name}", _card(""), contract.Reach(
-            gates=tuple(f"{n}: {c}" for n, c in gates.items()))) is there
-    assert criteria.test_gates([f"{n}: {c}" for n, c in COLONS.items()]) == [
-        "test:web", "test:web:unit", "test:web.slow-ones"]
+    plan = verify(["gate:scan"], criteria=[SAID], review=None,
+                  validations=[advisory, *_ran({"test": "pytest -q"})])
+    assert plan.not_proven == ((0, GATE_NOT_RUN),)
 
 
 @pytest.mark.parametrize("said", [
@@ -144,13 +94,17 @@ def test_what_follows_a_gates_name_is_not_read_into_it(said):
     assert parse(said).what == "test" == cited(f"Shown by {said}")[0]
 
 
-@pytest.mark.parametrize("name", list(COLONS))
-def test_a_review_that_cites_a_gate_is_read_as_the_card_is(name):
+@pytest.mark.parametrize(("says", "by"), [
+    *((f"gate:{name}.", name) for name in COLONS), ("gate:test:test_rounds", "test"),
+    ("gate:test:web:test_opens", "test:web"), ("gate:build:test_rounds", None)])
+def test_a_review_cites_a_gate_by_its_whole_name_and_may_name_a_test_after_it(says, by):
     """A check the review tied to no criterion is executed by the gate its evidence cites."""
-    review = ReviewResult(decision="approved", score=90, summary="", acceptance=[
-        AcceptanceCheck(criterion="It opens", status="passed", evidence=f"Shown by gate:{name}.")])
-    [check] = settle(review, _ran({"test": "pytest -q", **COLONS})).acceptance
-    assert check.executed_by == name
+    assert _settled(f"Shown by {says}", _ran({"test": "pytest -q", **COLONS})) == by
+
+
+def test_a_gate_that_failed_is_not_read_as_the_shorter_one_that_passed():
+    red = _ran({"test:web": "npx vitest"})[0].model_copy(update={"passed": False})
+    assert _settled("gate:test:web", [*_ran({"test": "pytest -q"}), red]) is None
 
 
 @pytest.mark.parametrize("stack", sorted(available_stacks()))
@@ -159,13 +113,9 @@ def test_every_blocking_gate_the_factory_runs_can_be_named(stack):
     manifest = Manifest.model_validate({
         "validate": {"own": "make own"},
         "components": {"app": {"path": "app/**", "stack": stack, "validate": {"more": "make x"}}}})
-    runs = {name for name, gate in applicable_validations(["app"], manifest).items()
-            if not as_gate(gate).advisory}
-    assert runs
-    named = {g.partition(": ")[0] for g in readiness.gates_of(manifest)}
-    # the repository's own floor and the component's are both the project's; nothing advisory is
-    assert runs <= named and not named & {
-        n for n, g in applicable_validations(["app"], manifest).items() if as_gate(g).advisory}
+    gates = {n: as_gate(g) for n, g in applicable_validations(["app"], manifest).items()}
+    named = readiness.gates_of(manifest)
+    assert all(is_a_gate(n, named) is not g.advisory for n, g in gates.items())
 
 
 def test_two_components_of_one_stack_bring_its_gates_once():

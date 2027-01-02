@@ -2716,25 +2716,9 @@ def _not_read_whole(ticket, held: list[int], documents) -> str:
     return "; ".join(dict.fromkeys(f"`{d.path}` ({why_not_read(d)})" for d in named))
 
 
-def _gates_declared(manifest) -> list[str] | None:
-    """The project's blocking gates, `name: command` (`readiness.gates_of`), or None where they
-    cannot be named: a stand-in manifest, or none."""
-    from beeverforge.product.readiness import gates_of
-
-    if manifest is None:
-        return None
-    try:
-        return gates_of(manifest)
-    except Exception as exc:  # noqa: BLE001 — a stand-in manifest names no gate
-        log.info("BEEVERFORGE_GATES_UNNAMED the project's gates could not be named (%s) — a proof "
-                 "that names one is read over the gates that ran", str(exc)[:120])
-        return None
-
-
-def _the_plan(card, folders, project: str = "", gates: list[str] | None = None) -> dict:
+def _the_plan(card, folders, project: str = "") -> dict:
     """The plan of `card` a result carries (proof at the source): each criterion's proof as the
-    card spells it, its text clipped, the project's `gates` a proof is looked for among, and what
-    is still to be seen after the merge."""
+    card spells it, its text clipped, and what is still to be seen after the merge."""
     from beeverforge.contracts.criteria import (
         AFTER_MERGE,
         expected_artefacts,
@@ -2760,7 +2744,7 @@ def _the_plan(card, folders, project: str = "", gates: list[str] | None = None) 
         proofs.append("")
         texts.append(limits.reached("card.criteria", project, shown=CRITERIA_KEPT, of=every,
                                     what="criteria"))
-    return {"proofs": proofs, "criteria": texts, "gates": gates,
+    return {"proofs": proofs, "criteria": texts,
             # …and whether the card leaves room for a test file at all
             "files_limited": leaves_no_room_for_a_test(card),
             # what the watch looks for inside the green run (`runtime/run_contents.py`)
@@ -3566,18 +3550,25 @@ class JobRunner:
             leaves_no_room_for_a_test,
             test_gates,
         )
+        from beeverforge.product.readiness import gates_of
         from beeverforge.review.documents import without_the_unread
         from beeverforge.review.evidence import settle
 
-        gates = _gates_declared(getattr(self, "manifest", None))
+        manifest = getattr(self, "manifest", None)
         decided = fixed_at_the_start(ticket)
+        try:
+            gates = test_gates(gates_of(manifest)) if manifest is not None else []
+        except Exception as exc:  # noqa: BLE001 — a stand-in manifest names no gate
+            log.info("BEEVERFORGE_TEST_GATES_UNNAMED the gates that run tests could not be named "
+                     "(%s) — a test is settled by any gate that passed", str(exc)[:120])
+            gates = []
         settled = settle(review, ran,
                          proofs=([d.spelled if d is not None else "" for d in decided]
                                  if any(d is not None for d in decided) else None),
                          criteria=[c.text for c in ticket.acceptance_criteria],
                          tests_changed=_tests_changed(getattr(self, "_diff_paths", None)),
-                         test_gates=test_gates(gates or ()), named=getattr(self, "_named", None),
-                         files_limited=leaves_no_room_for_a_test(ticket), gates=gates)
+                         test_gates=gates, named=getattr(self, "_named", None),
+                         files_limited=leaves_no_room_for_a_test(ticket))
         # …AND WHAT NEEDED A DOCUMENT NOBODY COULD OPEN IS NOT PASSED, whichever reading this is:
         # what was held for one stays held when the same reading is settled again
         self._held_for_documents: set[int] = getattr(self, "_held_for_documents", set())
@@ -6823,8 +6814,7 @@ class JobRunner:
                 "reading_criteria": reading_criteria(ticket.acceptance_criteria,
                                                      document=bool(document), prose_only=prose),
                 # THE PLAN, as this head reads it (proof at the source)
-                **_the_plan(ticket, folders, str(getattr(self.project, "name", "") or ""),
-                            _gates_declared(self.manifest)),
+                **_the_plan(ticket, folders, str(getattr(self.project, "name", "") or "")),
                 "tests_changed": _tests_changed(changed),
                 "named_tests": self._named}
 
@@ -11415,8 +11405,7 @@ class JobRunner:
         for key, value in _the_plan(getattr(self, "_proof_card", None),
                                     docs_folders(getattr(self, "manifest", None)),
                                     str(getattr(getattr(self, "project", None), "name", "")
-                                        or ""),
-                                    _gates_declared(getattr(self, "manifest", None))).items():
+                                        or "")).items():
             setattr(result, key, value)
         result.tests_changed = _tests_changed(touched_paths)
         before = getattr(self, "_census_before", None)

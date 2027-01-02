@@ -8944,8 +8944,8 @@ class JobWorkflow:
             why = A_REPAIR_PASS
             # …AND IS HANDED WHAT THE FIRST DECISION WAS: the walk that found the pull request open
             # knows no test named for a criterion, and no document the card delivers beside it
-            for field in ("named_tests", "criteria", "proofs", "files_limited", "gates",
-                          "documents", "delivers"):
+            for field in ("named_tests", "criteria", "proofs", "files_limited", "documents",
+                          "delivers"):
                 setattr(result, field, getattr(self._as_it_began, field))
             self._documents, self._delivers = list(result.documents), result.delivers
         self._after_a_pass, result.auto_merge = self._after_a_pass or why, False
