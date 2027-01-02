@@ -32,8 +32,8 @@ import logging
 from bisect import bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
-from beeverforge.adapters.agent.base import ARGV_PROMPT_CEILING, Around, Handed, _argv_bytes
 from beeverforge.adapters.forge.base import (
     CommentsNotListed,
     ReviewComment,
@@ -44,6 +44,9 @@ from beeverforge.adapters.forge.base import (
 from beeverforge.contracts.forge_capabilities import can
 from beeverforge.contracts.review_threads import GivenThread, ThreadAnswer
 from beeverforge.util.room import each_of, room_left
+
+if TYPE_CHECKING:
+    from beeverforge.adapters.agent.base import Around
 
 log = logging.getLogger("beeverforge.review.threads")
 
@@ -77,6 +80,8 @@ def where(comment: ReviewComment) -> str:
 
 def _whole_prompt() -> Around | None:
     """What stands around words that are the whole prompt: nothing."""
+    from beeverforge.adapters.agent.base import Around
+
     return Around()
 
 
@@ -139,6 +144,8 @@ def _room(around: Callable[[], Around | None], beside: str, bodies: list[str], *
 
     THE PROJECT'S DOCUMENTS GIVE WAY AS FAR AS THEY DID, and no further: to `MAX_CHARS` characters
     of comments. What fixed parts leave bounds that too."""
+    from beeverforge.adapters.agent.base import ARGV_PROMPT_CEILING
+
     if room_left(0, what=what) is None or (stands := around()) is None:
         return None
     spent = _argv_bytes(beside)
@@ -149,6 +156,14 @@ def _room(around: Callable[[], Around | None], beside: str, bodies: list[str], *
 
     before = _argv_bytes("\n".join(bodies)[:MAX_CHARS])
     return max(left(stands.rest), min(left(stands.fixed), before))
+
+
+def _argv_bytes(text: str) -> int:
+    """`base._argv_bytes`, imported where it is used: a workflow imports this module, and the
+    agents' package reads a file as it loads, which Temporal's sandbox refuses."""
+    from beeverforge.adapters.agent.base import _argv_bytes as quoted
+
+    return quoted(text)
 
 
 def _takes(block: str, thread: str) -> int:
@@ -176,6 +191,8 @@ def as_handed(words: str, *, human: bool) -> str:
     """`words` as a harness is handed them: what this module measured is marked, so no harness cuts
     it again (`base.Handed`). That is all a person's pass is about, and, beside a build's log, the
     open threads. Where no budget bounds the pass the words are what they were."""
+    from beeverforge.adapters.agent.base import Handed
+
     if room_left(0, what="the words of a pass") is None:
         return words
     at = words.find(f"\n{OPEN_THREADS}\n")

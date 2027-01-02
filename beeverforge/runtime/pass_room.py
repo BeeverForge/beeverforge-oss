@@ -8,9 +8,12 @@ has them, and the product's documents it is lent.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
-from beeverforge.adapters.agent.base import Around, around_the_words
 from beeverforge.util.room import UNREAD
+
+if TYPE_CHECKING:
+    from beeverforge.adapters.agent.base import Around
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +24,8 @@ def around_a_pass(project, card: str) -> Around | None:
 
     READS ONLY: what it is lent of the product's documents is given back here, and is not recorded
     as what the card's run was lent."""
+    # Not above: a workflow imports this module, and the agents' package reads a file as it loads.
+    from beeverforge.adapters.agent.base import around_the_words
     from beeverforge.factory import resolve_repo_path
     from beeverforge.knowledge.pipeline import discard_fetched_bundle, generate_bundle_for
     from beeverforge.loader import load_manifest
