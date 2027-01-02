@@ -2083,8 +2083,8 @@ def _brief_nonce(context: AgentContext, failures: str) -> str:
              *context.waits_unread, *context.waits_can_mean, *context.a_mend]
     return _marker_nonce([str(v) for v in (t.title, t.objective, t.context, context.knowledge_map,
                                            failures, context.another_pass, *said, *t.in_scope,
-                                           *criteria, *t.out_of_scope, t.from_parent,
-                                           *_also_written(t), *lent)
+                                           *criteria, *t.how_to_build, *t.out_of_scope,
+                                           t.from_parent, *_also_written(t), *lent)
                           if v])
 
 
@@ -2121,6 +2121,10 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
     elif t.acceptance_criteria:
         parts += ["", "### Acceptance criteria"] + _fenced(
             nonce, *(c.bullet() for c in t.acceptance_criteria))
+    if t.how_to_build:
+        parts += ["", "### How to build it — the way the card asks the change to be built; you "
+                      "follow it, and no check grades it"] + _fenced(
+            nonce, *(f"- {x}" for x in t.how_to_build))
     if t.out_of_scope:
         parts += ["", "### Out of scope"] + _fenced(nonce, *(f"- {x}" for x in t.out_of_scope))
     parts += proofs_section(t, name_the_tests=context.name_the_tests)

@@ -369,15 +369,24 @@ class IssueDraft(BaseModel):
     #: WHERE THE CARD'S DOCUMENT IS WRITTEN in the code repository, when it writes one there (an
     #: analysis): the contract checks the folder exists. "" for a card that changes code.
     deliverable_path: str = ""
+    #: HOW THE CHANGE IS BUILT (BOSS-170): what the builder reads and no check grades — the order
+    #: tests and code are written in, how commits are laid out, what the pull request describes.
+    #: Filed under its own `## How to build it` heading, never among the criteria; a build step a
+    #: writer put among the criteria is moved here (`_no_headings`).
+    how_to_build: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _no_headings(self):
-        """A heading is never a criterion, so it is never filed as one. The proof and the needs of
-        each criterion are kept by position, so they leave with the heading they sat beside."""
-        from beeverforge.contracts.criteria import is_a_heading
+        """A heading is never a criterion, so it is never filed as one, and neither is a build step
+        (`criteria.is_a_build_step`): it is filed under `how_to_build`. The proof and the needs of
+        each criterion are kept by position, so they leave with the line they sat beside."""
+        from beeverforge.contracts.criteria import is_a_build_step, is_a_heading
 
         gone = {i for i, c in enumerate(self.acceptance_criteria)
-                if is_a_heading(c, colon=False)}
+                if is_a_heading(c, colon=False) or is_a_build_step(c)}
+        self.how_to_build = [*self.how_to_build, *(
+            c for i, c in enumerate(self.acceptance_criteria)
+            if i in gone and not is_a_heading(c, colon=False))]
         if gone:
             def keep(items):
                 return [x for i, x in enumerate(items) if i not in gone]

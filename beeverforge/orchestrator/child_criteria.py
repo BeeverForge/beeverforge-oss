@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 
+from beeverforge.contracts.criteria import release_note_mark
+
 #: `(key in the child's dict, the label its criterion wears on the card)` — in the order they read.
 REQUIRED: tuple[tuple[str, str], ...] = (
     ("upgrade", "Upgrade over existing data"),
@@ -104,7 +106,12 @@ def carried(children: list[dict]) -> list[dict]:
         for key, label in REQUIRED:
             text = _said(child.get(key))
             if text:
-                criteria.append(f"{label}: {text}")
+                line = f"{label}: {text}"
+                if key == "release_note":
+                    # ALWAYS PLANNED AS A READING, of the file it names: a review that reads it met
+                    # counts it as proven, never as unverified
+                    line = f"{line} {release_note_mark(text)}"
+                criteria.append(line)
         criteria += [f"Left over from part {i}: {text}" for text in left]
         written["criteria"] = criteria
         out.append(written)

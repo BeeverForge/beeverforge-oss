@@ -937,3 +937,41 @@ def is_a_test_path(path: str) -> bool:
     """Whether `path` is a test file — what a change must add or change for a `test` proof to have
     happened."""
     return bool(_A_TEST_PATH.search(str(path or "").strip().lstrip("./")))
+
+
+# ── a build step is no criterion (BOSS-170) ─────────────────────────────────────────────────────
+
+#: HOW THE CHANGE IS BUILT, written where a criterion goes: the order tests and code are written in,
+#: how commits are laid out, what the pull request describes. No gate, new test, reading or
+#: person's verification shows one, so it is not a criterion: it is read as an instruction for the
+#: builder (`Ticket.how_to_build`) and no check grades it. Deliberately narrow — a criterion about
+#: what the PLATFORM does with a pull request ("the pull request opened for a held card carries the
+#: reason") is behaviour and stays one.
+_A_BUILD_STEP = re.compile(
+    r"\b(?:failing\s+tests?\s+first|tests?[\s-]+first|test[\s-]+first|tdd|red[\s/-]+green"
+    r"|tests?\s+(?:are\s+|is\s+)?(?:written\s+)?before\s+(?:the\s+)?(?:code|change|implementation)"
+    r"|(?:in|as)\s+(?:its|their|a|one|a\s+separate|a\s+single)\s+own\s+commits?"
+    r"|in\s+(?:a\s+)?(?:separate|single|one)\s+commits?"
+    r"|(?:one|a\s+single)\s+commit\s+per\b)"
+    r"|^\W*(?:the\s+|each\s+|every\s+)?(?:pr|pull\s+request)\s+(?:body\s+|description\s+)?"
+    r"(?:lists|describes|names|states|explains|mentions)\s+"
+    r"(?:the|its|each|every|all)\s+(?:platform\s+)?(?:actions?|reads?|changes?|failures?|tests?)\b",
+    re.IGNORECASE)
+
+
+def is_a_build_step(text: str | None) -> bool:
+    """Whether `text`, written as an acceptance criterion, says HOW the change is built and not what
+    must be true of it (`_A_BUILD_STEP`)."""
+    return bool(_A_BUILD_STEP.search(" ".join(str(text or "").split())))
+
+
+#: A changes/ file, as a release note names it: `changes/42.fix.md`, `changes/ABC-12.fix.md`.
+_A_CHANGES_FILE = re.compile(r"changes/[\w.\-]+\.md\b")
+
+
+def release_note_mark(text: str | None) -> str:
+    """The mark a split child's release-note criterion carries its proof by: always a reading, of
+    the `changes/` file the criterion names, or of the change when it names none (`n/a because …`).
+    Appended to the criterion's text, where `proof_in_words` reads it."""
+    file = _A_CHANGES_FILE.search(str(text or ""))
+    return f"(proof: read: {file.group(0)})" if file else "(proof: reading)"

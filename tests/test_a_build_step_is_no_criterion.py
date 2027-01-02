@@ -1,0 +1,206 @@
+"""A card's criteria hold only what a check can prove (BOSS-170).
+
+Build steps ("failing tests first, in their own commit", "the PR lists the actions it relies on")
+are not criteria: no gate, test, reading or person's verification shows them. They go under
+"How to build it", which the builder reads and no check grades. A split child's release note is
+always planned as a reading of its `changes/` file.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from beeverforge.adapters.agent.base import ticket_brief
+from beeverforge.adapters.agent.roles import role_prompt
+from beeverforge.adapters.tracker.parse import parse_ticket_body
+from beeverforge.contracts import Manifest
+from beeverforge.contracts.criteria import READING
+from beeverforge.orchestrator import child_criteria
+from beeverforge.orchestrator.context import build_context
+from beeverforge.product import readiness
+from beeverforge.review import verdict as review_verdict
+
+PACKAGE = Path(__file__).resolve().parent.parent / "beeverforge"
+RULE_FILE = PACKAGE / "org_defaults" / "roles" / "card_rule.md"
+
+BUILD_1 = "Failing tests first, in their own commit"
+BUILD_2 = "The PR lists the actions it relies on"
+REAL = "A refund of an unknown order answers 404"
+
+
+def _child(**over) -> dict:
+    child = {"title": "Refunds", "objective": "Refund an order.", "criteria": [REAL],
+             "upgrade": "n/a because no data changes", "failure_paths": "a refused refund is 404",
+             "real_conditions": "tests/test_refunds.py runs in CI",
+             "release_note": "changes/BOSS-9.fix.md says refunds of unknown orders are 404"}
+    child.update(over)
+    return child
+
+
+def _split_child_card(**over):
+    from beeverforge.runtime.temporal.activities import _child_sections
+
+    child = child_criteria.carried([_child(**over)])[0]
+    body = _child_sections(child, "#1", 1, 1, carried=("", []), limit=60000, parent_url="",
+                           title="Refunds")
+    return parse_ticket_body(id="#2", title="Refunds", body=body, repo="r")
+
+
+# ── 1. the split's release note is proven by reading ─────────────────────────────────────────────
+
+def test_a_split_childs_release_note_is_planned_as_a_reading_of_its_changes_file():
+    card = _split_child_card()
+    at = next(i for i, c in enumerate(card.acceptance_criteria) if c.text.startswith("Release note"))
+    decided = readiness.proofs_of(card)[at]
+    assert decided.proof is not None and decided.proof.kind == READING
+    assert decided.proof.what == "changes/BOSS-9.fix.md"
+
+
+def test_a_release_note_with_no_file_named_is_still_a_reading():
+    card = _split_child_card(release_note="n/a because the change is internal")
+    at = next(i for i, c in enumerate(card.acceptance_criteria) if c.text.startswith("Release note"))
+    assert readiness.proofs_of(card)[at].proof.kind == READING
+
+
+def test_a_verdict_that_reads_the_release_note_met_counts_it_read_not_unverified():
+    card = _split_child_card()
+    rows = [{"status": "passed", "proof": p.proof.kind,
+             "executed_by": "gate:test" if p.proof.kind == "test" else ""}
+            for p in readiness.proofs_of(card)]
+    tally = review_verdict.criteria({"acceptance": rows})
+    assert tally["read"] == 1 and tally["unverified"] == 0
+
+
+# ── 2. a build step among the criteria is no criterion ───────────────────────────────────────────
+
+def _card_with_build_steps():
+    body = ("## Objective\nRefunds.\n\n## Acceptance criteria\n"
+            f"- {BUILD_1}\n- {REAL}\n- {BUILD_2}\n\n## Out of scope\n- nothing\n")
+    return parse_ticket_body(id="#3", title="Refunds", body=body, repo="r")
+
+
+def test_a_build_step_is_handed_to_the_builder_and_is_no_criterion(tmp_path):
+    card = _card_with_build_steps()
+    assert [c.text for c in card.acceptance_criteria] == [REAL]
+    assert card.how_to_build == [BUILD_1, BUILD_2]
+    brief = ticket_brief(build_context(Manifest(validate={"test": "true"}), tmp_path, card,
+                                       knowledge_map=""))
+    assert BUILD_1 in brief and BUILD_2 in brief and "How to build it" in brief
+    assert len(readiness.proofs_of(card)) == 1
+    # the pre-flight's own read holds the card for none of the two lines
+    held = " ".join(str(p) for p in readiness.readiness(card))
+    assert BUILD_1 not in held and BUILD_2 not in held
+
+
+def test_the_how_to_build_section_is_read_as_lines_for_the_builder():
+    body = ("## Objective\nx\n\n## Acceptance criteria\n- " + REAL +
+            "\n\n## How to build it\n- Failing tests first, then the change.\n"
+            "- Release note changes/<n>.<type>.md.\n")
+    card = parse_ticket_body(id="#4", title="t", body=body, repo="r")
+    assert [c.text for c in card.acceptance_criteria] == [REAL]
+    assert card.how_to_build == ["Failing tests first, then the change.",
+                                 "Release note changes/<n>.<type>.md."]
+
+
+def test_a_behaviour_about_a_pull_request_is_still_a_criterion():
+    body = ("## Objective\nx\n\n## Acceptance criteria\n"
+            "- The pull request opened for a held card carries the reason it is held\n")
+    card = parse_ticket_body(id="#5", title="t", body=body, repo="r")
+    assert len(card.acceptance_criteria) == 1 and card.how_to_build == []
+
+
+def test_the_proofs_a_card_names_stay_with_their_criteria_when_a_build_step_is_lifted():
+    body = ("---\nproves_with: [reading, 'new test: tests/a.py', reading]\n---\n"
+            f"## Objective\nx\n\n## Acceptance criteria\n- {BUILD_1}\n- {REAL}\n- Other\n")
+    card = parse_ticket_body(id="#6", title="t", body=body, repo="r")
+    assert [c.verified_by for c in card.acceptance_criteria] == ["new test: tests/a.py", "reading"]
+    written = ("---\nproves_with: ['new test: tests/a.py', reading]\n---\n"
+               f"## Objective\nx\n\n## Acceptance criteria\n- {BUILD_1}\n- {REAL}\n- Other\n")
+    again = parse_ticket_body(id="#6", title="t", body=written, repo="r")
+    assert [c.verified_by for c in again.acceptance_criteria] == ["new test: tests/a.py", "reading"]
+
+
+# ── 3. the rule is held in one place and read by every card-writing role ─────────────────────────
+
+def _said(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_the_card_writing_rule_is_in_the_text_of_every_role_that_writes_a_card():
+    rule = _said(RULE_FILE.read_text())
+    assert "How to build it" in rule and "changes/<n>.<type>.md" in rule
+    texts = {
+        "product.md": role_prompt("product"),
+        "sizer.md": role_prompt("sizer"),
+        "the product session": (PACKAGE / "roles" / "instructions" / "product.md").read_text(),
+        "the tech lead's cards": (PACKAGE / "roles" / "instructions"
+                                  / "techlead_cards.md").read_text(),
+    }
+    for name, text in texts.items():
+        assert rule in _said(text), name
+
+
+def test_the_drafting_tools_tell_their_writer_where_a_build_step_goes():
+    from beeverforge.roles import product_tools
+
+    props = product_tools.CARD["properties"]
+    assert "how_to_build" in props
+    assert "no check grades" in props["how_to_build"]["description"].lower()
+
+
+# ── 4. every path that files a model's draft keeps the two under separate headings ───────────────
+
+def _headings_of(body: str) -> tuple[list[str], list[str]]:
+    card = parse_ticket_body(id="#7", title="t", body=body, repo="r")
+    return [c.text for c in card.acceptance_criteria], card.how_to_build
+
+
+def test_the_product_roles_card_files_criteria_and_build_steps_under_separate_headings():
+    from beeverforge.product.authoring import issue_body
+    from beeverforge.product.role import IssueDraft
+
+    draft = IssueDraft(title="t", objective="o", acceptance_criteria=[REAL],
+                       how_to_build=["Failing tests first, then the change."])
+    body = issue_body(draft, requirement_path="docs/req.md", docs_repo="d/r", commit="abc")
+    assert "## Acceptance criteria" in body and "## How to build it" in body
+    assert body.index("## Acceptance criteria") < body.index("## How to build it")
+    assert _headings_of(body) == ([REAL], ["Failing tests first, then the change."])
+
+
+def test_a_card_with_no_requirement_behind_it_files_them_under_separate_headings():
+    from beeverforge.product.role import IssueDraft
+    from beeverforge.roles.product_tools import _plain_body
+
+    draft = IssueDraft(title="t", objective="o", acceptance_criteria=[REAL],
+                       how_to_build=["Tests first."])
+    assert _headings_of(_plain_body(draft)) == ([REAL], ["Tests first."])
+
+
+def test_a_split_child_files_them_under_separate_headings():
+    card = _split_child_card(how_to_build=["Failing tests first, then the change."])
+    assert card.how_to_build == ["Failing tests first, then the change."]
+    assert all("Failing tests first" not in c.text for c in card.acceptance_criteria)
+    assert REAL in [c.text for c in card.acceptance_criteria]
+
+
+def test_a_draft_that_wrote_a_build_step_as_a_criterion_is_filed_without_it_among_them():
+    from beeverforge.product.authoring import issue_body
+    from beeverforge.product.role import IssueDraft
+
+    draft = IssueDraft(title="t", objective="o", acceptance_criteria=[BUILD_1, REAL])
+    body = issue_body(draft, requirement_path="docs/req.md", docs_repo="d/r", commit="abc")
+    assert _headings_of(body) == ([REAL], [BUILD_1])
+
+
+# ── 5. a verdict written before this change reads as it did ──────────────────────────────────────
+
+def test_a_verdict_written_before_reads_with_the_same_tally():
+    old = {"acceptance": [
+        {"status": "passed", "executed_by": "gate:test", "proof": "test"},
+        {"status": "passed", "proof": "reading"},
+        {"status": "passed"},
+        {"status": "failed"},
+        {"status": "unknown", "proof": "manual-verify"}]}
+    tally = review_verdict.criteria(old)
+    assert (tally["total"], tally["verified"], tally["read"], tally["unverified"],
+            tally["by_hand"], tally["failed"]) == (5, 1, 1, 1, 1, 1)
+    assert tally["unverified_at"] == [3]

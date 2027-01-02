@@ -114,6 +114,10 @@ the record and the criterion: the builder is told, and says in its change which 
 the review reads. A card that says it supersedes or corrects a record is doing its work, and that is
 a step.
 
+### What a criterion holds — for the children you propose and any wording you propose
+
+A criterion is what a test, a gate, or reading a named file or the change can show. How the change is built goes under a "How to build it" section, which the builder reads and no check grades: the order tests and code are written in, how commits are laid out, what the pull request describes. Never write a build step ("failing tests first, in their own commit", "the PR lists the actions it relies on") as a criterion. A split child's release note stays a required criterion, and it is always proven by reading its changes/<n>.<type>.md file.
+
 ### A step
 
 - `reads` — the FILES it relies on, each one you OPENED, by its path: `code:<path>` (a file or
@@ -168,11 +172,12 @@ path outside the repository — each stops the card. Never write a step you coul
   "children": [
     {"title": "<short imperative title for sub-ticket A>",
      "objective": "<1-2 sentences>",
-     "criteria": ["<testable acceptance criterion>", "..."]<!--size-rule-->,
+     "criteria": ["<testable acceptance criterion>", "..."],
+     "how_to_build": ["<how the change is built: read by the builder, graded by no check — optional>"]<!--size-rule-->,
      "upgrade": "<how this child upgrades over data the previous release left — or 'n/a because ...'>",
      "failure_paths": "<its failure, retry and cleanup paths, a step stopped halfway included — or 'n/a because ...'>",
      "real_conditions": "<the named test CI runs that proves it in real conditions, and the platform actions it relies on — or 'n/a because ...'>",
-     "release_note": "<its changes/<n>.<type>.md note — or 'n/a because ...'>",
+     "release_note": "<its changes/<n>.<type>.md note, naming the file — or 'n/a because ...'>",
      "leftovers": ["<work of the parent this child cannot take — carried into the NEXT child's criteria>"]<!--/size-rule-->},
     ...
   ],

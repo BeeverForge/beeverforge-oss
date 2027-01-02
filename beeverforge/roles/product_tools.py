@@ -878,6 +878,8 @@ def _declared_gates(module) -> list:
 def _plain_body(draft) -> str:
     return (f"## Objective\n\n{draft.objective}\n\n## Acceptance criteria\n\n"
             + "\n".join(f"- [ ] {c}" for c in draft.acceptance_criteria)
+            + ("\n\n## How to build it\n\n"
+               + "\n".join(f"- {c}" for c in draft.how_to_build) if draft.how_to_build else "")
             + "\n\n## Out of scope\n\n"
             + ("\n".join(f"- {o}" for o in draft.out_of_scope) or "- nothing said") + "\n")
 
@@ -1001,6 +1003,9 @@ def checked_cards(project, module, cards: list, requirement, *,
             acceptance_criteria=[x["must"] for x in card["criteria"]],
             proves_with=[x["proof"] for x in card["criteria"]],
             out_of_scope=card.get("out_of_scope") or [], target_repo=card.get("repository") or "",
+            how_to_build=[str(x) for x in (card.get("how_to_build") if isinstance(
+                card.get("how_to_build"), list) else [card.get("how_to_build")])
+                if x and str(x).strip()],
             cites=requirement.number or None, builds_on=card.get("builds_on") or [],
             depends_on=card.get("waits_for") or [], completes=str(card.get("completes") or ""))
         labels, strange = checks.spelled_labels(project, rows, card.get("labels"))
@@ -1863,6 +1868,11 @@ CARD = arguments({
         "proof": said(TEXT, "`test` (or `new test: <path>`), `gate:<name>`, `reading`, "
                             "`after-merge`, or `manual-verify` only when the person asked to "
                             "check it by hand")}, ["must", "proof"])},
+    "how_to_build": said(TEXTS, "how the change is built, for the builder to read: the order tests "
+                                "and code are written in, how commits are laid out, what the pull "
+                                "request describes. No check grades it, so nothing that must be "
+                                "true of the change goes here, and no build step goes in "
+                                "`criteria`"),
     "out_of_scope": TEXTS,
     "repository": said(TEXT, "the source repository it changes; empty for the project's own"),
     "builds_on": {"type": "array", "items": NUMBER, "description":

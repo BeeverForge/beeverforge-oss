@@ -78,6 +78,10 @@ _ALIASES: dict[str, tuple[str, ...]] = {
         "criterios de aceitacao", "criterio de aceitacao",
         "criterios de sucesso", "aceite", "quando esta pronto",
     ),
+    "how to build it": (
+        "how to build it", "how to build", "build steps", "how it is built",
+        "como construir", "como construir isso", "como construir o cartao",
+    ),
     "in scope": (
         "in scope", "scope",
         "escopo", "no escopo", "dentro do escopo",
@@ -933,6 +937,42 @@ def _with_their_checks(items: list[str], fm: dict) -> list[AcceptanceCriterion]:
             for i, t in enumerate(items)]
 
 
+def _criteria_and_build_steps(items: list[str], fm: dict) -> tuple[list[AcceptanceCriterion],
+                                                                    list[str]]:
+    """`(the criteria, the build steps)` of a criteria section (BOSS-170): a line that says HOW the
+    change is built is no criterion (`criteria.is_a_build_step`) and is handed to the builder.
+
+    THE NAMED PROOFS STAY WITH THEIR CRITERIA. `proves_with:` and `needs:` are one entry per
+    criterion, in order: written for the list as the writer wrote it (one entry per line) or, by
+    the start check, for the criteria the card carries (one per criterion left). Each is read as the
+    length says."""
+    from beeverforge.contracts.criteria import is_a_build_step
+
+    keep = [i for i, t in enumerate(items) if not is_a_build_step(t)]
+    lifted = [t for t in items if is_a_build_step(t)]
+    if not lifted:
+        return _with_their_checks(items, fm), []
+
+    def spread(entries: object, filler: object) -> list:
+        """`entries` one-per-kept-criterion, laid out one-per-item (as the writer's list is)."""
+        said = list(entries) if isinstance(entries, list) else []
+        if len(said) == len(keep) and len(said) != len(items):
+            out: list = [filler] * len(items)
+            for slot, entry in zip(keep, said, strict=True):
+                out[slot] = entry
+            return out
+        return said
+
+    aligned = {**fm, "proves_with": spread(fm.get("proves_with"), ""),
+               "needs": spread(fm.get("needs"), None)}
+    if not isinstance(fm.get("proves_with"), list):
+        aligned.pop("proves_with")
+    if not isinstance(fm.get("needs"), list):
+        aligned.pop("needs")
+    everyone = _with_their_checks(items, aligned)
+    return [everyone[i] for i in keep], lifted
+
+
 def _needs_of(fm: dict, count: int) -> list[list[str] | None]:
     """What each criterion relies on, as its writer declared it: `needs:` in the fence is one list
     per criterion, in order. A criterion the fence has no entry for, or one whose entry is not a
@@ -974,6 +1014,8 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
     areas, areas_source = record_in(fm)
     s = _split_sections(md)
     carried = _normalise(FROM_THE_PARENT)
+    criteria_read, lifted = _criteria_and_build_steps(_criteria_items(
+        s.get("acceptance criteria", "")), fm)
     return Ticket(
         id=id,
         title=title,
@@ -983,8 +1025,8 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
                           if norm.startswith(carried) and text), None),
         in_scope=_list_items(s.get("in scope", "")),
         out_of_scope=_list_items(s.get("out of scope", "")),
-        acceptance_criteria=_with_their_checks(
-            _criteria_items(s.get("acceptance criteria", "")), fm),
+        acceptance_criteria=criteria_read,
+        how_to_build=[*_list_items(s.get("how to build it", "")), *lifted],
         depends_on=_waits_for(fm, id),
         waits_unread=_waits_for_no_card(fm, md),
         waits_decided=_waits_decided(fm),
