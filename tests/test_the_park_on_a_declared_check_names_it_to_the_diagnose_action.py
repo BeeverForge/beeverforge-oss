@@ -1,4 +1,4 @@
-"""BOSS-167 — the diagnose action learns which declared review checks to read only from the
+"""The diagnose action learns which declared review checks to read only from the
 `declared_checks` a park publishes on `awaiting_action`. The action's own test writes that key by
 hand; this one parks a REAL `JobWorkflow` on a declared check and reads what the query says."""
 

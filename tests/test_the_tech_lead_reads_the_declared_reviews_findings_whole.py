@@ -1,4 +1,4 @@
-"""BOSS-167 — the tech lead that triages a parked card is given the declared review's findings for the
+"""The tech lead that triages a parked card is given the declared review's findings for the
 pull request's head, whole, as a fenced data section of its own.
 
 WHAT IT COST (PR #1878 and #1869): the triage said the findings were "cut off" ("6 of 34 lines") and
