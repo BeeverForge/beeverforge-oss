@@ -92,6 +92,24 @@ def test_the_operators_door_writes_a_number_it_can_measure_with_and_no_other(sai
     assert (out.code == actions.INVALID, held) == ((True, 7) if kept is None else (False, kept))
 
 
+@pytest.mark.parametrize("window, measured", [(True, 2), (False, 0)])
+def test_switching_the_control_off_says_what_an_open_window_still_leaves_out(window, measured,
+                                                                             tmp_path,
+                                                                             monkeypatch):
+    from beeverforge import actions
+    from beeverforge.registry import ProjectRegistry
+
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    ProjectRegistry().add(_project(knowledge_control_one_in=7, knowledge_experiment=window))
+
+    out = asyncio.run(actions.perform(
+        "project_set_knowledge_control", project="acme", one_in="0",
+        by=actions.Actor(id="operator", via="cli", admin=True)))
+
+    assert out.ok and control_one_in(ProjectRegistry().get("acme")) == measured
+    assert ("knowledge_experiment" in out.message) is window
+
+
 def test_a_project_with_an_open_window_keeps_the_sides_its_history_balances(monkeypatch):
     from beeverforge.knowledge import experiment
 
@@ -107,9 +125,10 @@ def test_a_project_with_an_open_window_keeps_the_sides_its_history_balances(monk
 
 @pytest.fixture
 def side(tmp_path, monkeypatch):
-    """`side(name, one_in)`: the arm the cost read gives the one card of a deployment that runs its
-    jobs itself, and whether its agent was handed the map."""
+    """`side(name, one_in, window)`: the arm the cost read gives the one card of a deployment that
+    runs its jobs itself, and whether its agent was handed the map."""
     from beeverforge import own_work
+    from beeverforge.registry import ProjectRegistry
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv(own_work.VARIABLE, "1")
@@ -130,12 +149,16 @@ def side(tmp_path, monkeypatch):
             given.append(bool(getattr(kw["context"], "knowledge_map", "")))
             return super().execute(**kw)
 
-    def run(name: str, one_in: int | None = None) -> tuple[str, list[bool]]:
+    def run(name: str, one_in: int | None = None, window: bool = False) -> tuple[str, list[bool]]:
         monkeypatch.setitem(HARNESSES, "scripted", lambda **_: _Told())
         assert om.cli("project", "init", name, str(repo))[0] == 0
         om.plug_the_project_in(repo, merge_policy="auto")
         if one_in is not None:
             assert om.cli("project", "set-knowledge-control", name, str(one_in))[0] == 0
+        if window:
+            held = ProjectRegistry().get(name)
+            ProjectRegistry().remove(name)
+            ProjectRegistry().add(held.model_copy(update={"knowledge_experiment": True}))
         om.cli("act", "card_create", "-p", name, "-P", "title=Add the feature",
                "-P", f"body={om.CARD_BODY}")
         om.cli("act", "card_move", "-p", name, "-i", "1", "-P", "column=TO-DO")
@@ -147,12 +170,14 @@ def side(tmp_path, monkeypatch):
     return run
 
 
-def test_a_deployment_that_runs_its_own_jobs_leaves_a_chosen_ticket_without_the_map(side):
+@pytest.mark.parametrize("chosen_by", [{"one_in": 2}, {"window": True}])
+def test_a_deployment_that_runs_its_own_jobs_leaves_a_chosen_ticket_without_the_map(chosen_by,
+                                                                                    side):
     # the first card of the board is #1: a project's name in which that ticket is the one left out
     name = next(f"app{n}" for n in range(99)
                 if standing_arm(_project(f"app{n}", knowledge_control_one_in=2), "1") is False)
 
-    assert side(name, one_in=2) == (OFF, [False])
+    assert side(name, **chosen_by) == (OFF, [False])
 
 
 def test_the_same_ticket_has_the_map_where_nothing_is_measured(side):
@@ -248,6 +273,14 @@ def test_a_map_pass_that_did_not_say_its_tokens_leaves_the_net_unknown():
     assert saving["usd"] == {"spared": 1.0 * ENOUGH, "map_cost": None, "net": None}
 
 
+def test_one_map_pass_without_a_price_leaves_the_dollars_unknown_and_not_short():
+    saving = dashboard([*_compared(), _map_pass("2030-01-06", 1500, 4.0),
+                        _map_pass("2030-01-07", 500, None)], project="acme")["knowledge_ab"]["saving"]
+
+    assert saving["usd"] == {"spared": 1.0 * ENOUGH, "map_cost": None, "net": None}
+    assert saving["tokens"]["map_cost"] == 2000
+
+
 def test_a_map_that_cost_no_pass_in_those_days_is_all_saving():
     saving = dashboard(_compared(), project="acme")["knowledge_ab"]["saving"]
 
@@ -264,3 +297,26 @@ def test_the_read_says_whether_the_saving_is_being_measured(one_in, measuring, t
     ab = cost_dashboard(project="acme", control_of=lambda name: one_in)["knowledge_ab"]
 
     assert (ab["control_one_in"], ab["measuring"]) == (one_in, measuring)
+
+
+@pytest.mark.parametrize("settings, asked, said", [
+    ({"knowledge_control_one_in": 20}, "acme", (20, True)),
+    ({"knowledge_experiment": True}, "acme", (2, True)),
+    ({}, "acme", (0, False)),
+    ({}, "gone", (None, None))])
+def test_the_api_reads_it_off_the_projects_own_entry(settings, asked, said, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api import app as api
+    from beeverforge.registry import ProjectRegistry
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    ProjectRegistry().add(_project(**settings))
+
+    got = TestClient(api.app).get("/api/v1/metrics", params={"project": asked})
+
+    assert got.status_code == 200, got.text
+    ab = got.json()["knowledge_ab"]
+    assert (ab["control_one_in"], ab["measuring"]) == said

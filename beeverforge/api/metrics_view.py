@@ -336,14 +336,14 @@ def _saved_by_the_map(arms: dict, delta: dict | None, days: list[str],
     SPARED IS THE DIFFERENCE OF THE TWO MEDIANS, once for each ticket that had the map: an estimate,
     below zero where its tickets cost more. WHAT IT COST is every pass that built or renewed it from
     the first to the last day of a compared ticket; the part of the map the platform reads off the
-    code costs no token. A figure nobody reported is None, and so is the net of one."""
+    code costs no token. A figure one of them did not report is None, and so is the net of it."""
     if delta is None or delta["too_few"] or not days:
         return None
     first, last = min(days), max(days)
     passes = [p for p in map_passes if first <= str(p.get("ts") or "")[:10] <= last]
     priced = [p["cost_usd"] for p in passes if p.get("cost_usd") is not None]
     spent = {"tokens": _tokens(passes)["all_tokens"] if passes else 0,
-             "usd": round(sum(priced), 4) if priced or not passes else None}
+             "usd": round(sum(priced), 4) if len(priced) == len(passes) else None}
     c, t = arms[delta["control"]], arms[TREATMENT]
     out: dict = {"from": first, "to": last, "map_passes": len(passes)}
     for name, measure in (("tokens", "all_tokens"), ("usd", "cost_usd")):

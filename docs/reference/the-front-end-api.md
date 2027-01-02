@@ -765,7 +765,7 @@ percentage. A single measure that fewer tickets said is left out the same way. `
 until then, and after it has, over the days `from` the first compared ticket `to` the last, and in
 `tokens` and `usd`: what the map `spared` the tickets that had it (the difference of the two medians,
 once for each), the `map_cost` of the `map_passes` that built or renewed it in those days, and the
-`net`. Each is `null` where nobody reported it.
+`net`. A figure is `null` where one of those passes did not report it, and so is its `net`.
 
 **Tokens and the prompt cache.** `GET /api/v1/metrics` carries four counts: `input_tokens` (input
 that was neither read from the cache nor written to it), `output_tokens`, `cache_read_tokens` and

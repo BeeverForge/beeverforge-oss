@@ -15152,9 +15152,16 @@ async def _project_set_knowledge_control(*, project: str, one_in: int, by: Actor
         return _no_such_project(project)
     except ValueError as exc:
         return refused(INVALID, f"{found.name}: nothing was changed — {exc}", project=found.name)
-    said = (f"one ticket in every {number} runs without the knowledge map from its next run, and "
-            f"the cost read compares the two sides once each has enough tickets" if number else
-            "no ticket is left without the knowledge map, and what it saves is not being measured")
+    if number:
+        said = (f"one ticket in every {number} runs without the knowledge map from its next run, "
+                f"and the cost read compares the two sides once each has enough tickets")
+    elif getattr(found, "knowledge_experiment", False):
+        said = ("no ticket is left out by this setting, but the project's open experiment "
+                "(`knowledge_experiment`) still leaves about one in two without the knowledge map, "
+                "and what it saves is being measured")
+    else:
+        said = ("no ticket is left without the knowledge map, and what it saves is not being "
+                "measured")
     return done(f"{project}: {said}.", project=project, one_in=number)
 
 
