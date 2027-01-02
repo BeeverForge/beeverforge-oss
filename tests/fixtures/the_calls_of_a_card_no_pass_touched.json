@@ -1752,6 +1752,7 @@
    [
     {
      "issue": "12",
+     "merged_by": "ana",
      "pr_url": "https://x/pr/1",
      "project": "p"
     }
@@ -2153,6 +2154,7 @@
    [
     {
      "issue": "12",
+     "merged_by": "ana",
      "pr_url": "https://x/pr/1",
      "project": "p"
     }
@@ -3566,6 +3568,7 @@
    [
     {
      "issue": "12",
+     "merged_by": "ana",
      "pr_url": "https://x/pr/1",
      "project": "p"
     }
@@ -3993,6 +3996,7 @@
    [
     {
      "issue": "12",
+     "merged_by": "ana",
      "pr_url": "https://x/pr/1",
      "project": "p"
     }
