@@ -515,3 +515,62 @@ def test_a_line_cut_to_its_end_keeps_its_lead_where_there_is_room_for_both():
     for room in range(40):
         cut = end_within(line, room, lead=lead)
         assert size(cut) <= room and (not cut or cut.endswith("d"))
+
+
+NOTHING_KEPT = SimpleNamespace(unread=False, block="", person_block="", product_block="",
+                               held_block="", bearing=None)
+
+
+@pytest.mark.parametrize("turn", ["a person's", "the news"])
+@pytest.mark.parametrize("opens", [True, False])
+def test_without_a_page_this_conversation_has_its_old_ceiling_before_the_others_pass_theirs(
+        project, monkeypatch, tmp_path, opens, turn):
+    """A long conversation here and a lot said elsewhere, with room for both only at their old
+    ceilings: what they said elsewhere gives way, and what is kept as handed is what was told."""
+    from beeverforge.roles import news
+
+    _a_conversation(project, turns=60, each=1_000)
+    for k in range(400):
+        _say(project, 100 + k, f"other {k:03d} " + "o" * 200, thread="person:ana~k3f9a2")
+    ceiling = session.PAST if opens else session.MEANWHILE
+    beside = ceiling + 7_000
+    own = session.page_of(project).stat().st_size
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(own + beside))
+    ex, at = _ex(project, n=90)
+    kept = Kept(session="s1", turn="prev", at=(START - timedelta(days=1)).isoformat())
+    last = START - timedelta(days=1)
+    told = recollection.told(project, memory=NOTHING_KEPT, thread=THREAD, home=tmp_path,
+                             session="s1", opens=opens, last_here=last,
+                             room=session._room_of_the_others(ex))
+    plan = SimpleNamespace(memory=NOTHING_KEPT, told=told)
+    if turn == "the news":
+        monkeypatch.setattr(session, "_last_spoke_here", lambda *_a: last)
+        said = news._words(project, ex.module, THREAD, "ev1", news.Facts(asked="a card"), opens,
+                           kept, tmp_path, plan)
+    else:
+        def less(most: int):
+            plan.told = plan.told.within(most)
+            return plan.told
+
+        said = session.said_to_it(ex, kept, opens=opens, again=False, arrival_ts=at,
+                                  known=told.text, others=told, tell_less=less)
+
+    assert size(said) <= beside
+    here = sum(len(line) for line in said.splitlines() if "w" * 1_000 in line)
+    assert here > ceiling - 1_100                       # all but the turn that does not fit whole
+    assert told.others > plan.told.others >= recollection.ELSEWHERE
+    assert plan.told.text in said and "other 399 " in said
+
+
+def test_with_no_budget_what_was_said_meanwhile_keeps_its_old_ceiling(project, monkeypatch):
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off")
+    for n in range(40):
+        _say(project, n, f"news {n:02d} " + "n" * 500, role="agent")
+    ex, at = _ex(project)
+    kept = Kept(session="s1", turn="prev", at=(START - timedelta(days=1)).isoformat())
+
+    said = session._said_meanwhile(ex, kept, at)
+
+    assert said.splitlines()[0] == session.LEFT_OUT_MEANWHILE
+    assert len(said) == len(session.LEFT_OUT_MEANWHILE) + 1 + session.MEANWHILE
+    assert "news 39 " in said and "news 00 " not in said

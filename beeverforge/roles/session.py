@@ -350,7 +350,7 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
     # bounded it, and the record is given what the page leaves: a conversation of a few lines
     # leaves the page all the room it had, a long one never costs it more than it did. SO ARE THE
     # PERSON'S OTHER CONVERSATIONS: what they take past their old ceiling is not counted here, and
-    # is given back below where the page needs it
+    # is given back below where the page or the record needs it
     heading = _BEFORE if opens else _MEANWHILE_HEADING
     framed = size(heading) + 4          # its words, and the two blank lines around them
     ceiling = PAST if opens else MEANWHILE
@@ -359,17 +359,16 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
     said = said_before(room_left(counted + own + framed, what=what))
     least = size(said[-ceiling:])
     page = looking(counted + framed + least) if looking else ""
-    for to_the_old in (False, True):        # by what is missing; then, if need be, all of it
-        if not (page and others and others.past and tell_less):
-            break
-        # what they may take past their old ceiling, the page and the record having theirs
-        room = room_left(rest - others.past + own + framed + size(page) + least, what=what)
-        if room is None or room >= others.past:
-            break
-        others = tell_less(others.others - others.past + (0 if to_the_old else room))
+    if others and tell_less:
+        def beside_them(told: recollection.Told) -> int:
+            return size("\n\n".join([*(x for part in around(told.text, told.bearing)
+                                       for x in part), ""]))
+
+        others = giving_way(others, tell_less, lambda told: room_left(
+            beside_them(told) - told.past + own + framed + size(page) + least, what=what))
         bearing, beside = others.bearing, others.beside
         first, then, after = around(others.text, bearing)
-        rest = size("\n\n".join([*first, *then, *after, ""]))
+        rest = beside_them(others)
     room = room_left(rest + own + framed + size(page), what=what)
     if room is not None and size(said) > room:
         said = said_before(room)
@@ -390,6 +389,20 @@ _BEFORE = ("What was said in this conversation before, from the platform's recor
            "You have not read it yet:")
 _MEANWHILE_HEADING = ("Said in this conversation since your last answer, not by you. Their message "
                       "may be about it:")
+
+
+def giving_way(others: recollection.Told, tell_less: Callable[[int], recollection.Told],
+               left: Callable[[recollection.Told], int | None]) -> recollection.Told:
+    """What the person said in their other conversations, told again with less where what they take
+    past their old ceiling is needed by what comes before it: this conversation up to ITS old
+    ceiling, and the page they write from. `left` is the bytes free for that part, None where no
+    budget bounds. By what is missing first; then, if need be, all of it."""
+    for to_the_old in (False, True):
+        room = left(others) if others.past else None
+        if room is None or room >= others.past:
+            break
+        others = tell_less(others.others - others.past + (0 if to_the_old else room))
+    return others
 
 
 def _room_of_the_others(ex) -> int | None:
