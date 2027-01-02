@@ -1465,6 +1465,64 @@ NARRATION: dict[str, dict[str, str]] = {
     "merge.held.policy-unread": {
         "en": "the project's merge policy could not be read",
         "pt-BR": "a política de merge do projeto não pôde ser lida"},
+    "merge.by-hand.as-read": {
+        "en": "The commit that went in, {went}, is the one the review read, and the checks ran on "
+              "it too.",
+        "pt-BR": "O commit que entrou, {went}, é o que a revisão leu, e as verificações também "
+                 "rodaram nele."},
+    "merge.by-hand.note": {
+        "en": "{pr} was merged by hand on the forge by {who}, outside this job: the merge policy "
+              "held it for a person, and nothing here merged it.",
+        "pt-BR": "{pr} foi mesclado à mão no forge por {who}, fora deste job: a política de "
+                 "merge o deixou para uma pessoa, e nada aqui o mesclou."},
+    "merge.asked-at-the-gate": {
+        "en": "{pr} was merged as {who} asked at this job's own gate.",
+        "pt-BR": "{pr} foi mesclado como {who} pediu na etapa de merge deste job."},
+    "merge.by-hand.nobody-named": {
+        "en": "somebody it could not name",
+        "pt-BR": "alguém que não pôde ser identificado"},
+    "merge.ended-the-job.outside": {
+        "en": "{pr} was merged by {who}, outside this job, so the job ended here: nothing is "
+              "rebased, repaired or reviewed again on a pull request already merged, and its lane "
+              "is free.",
+        "pt-BR": "{pr} foi mesclado por {who}, fora deste job, então o job terminou aqui: nada é "
+                 "rebaseado, reparado ou revisado de novo em um pull request já mesclado, e a "
+                 "sua faixa está livre."},
+    "merge.ended-the-job.while-it-waited": {
+        "en": "{pr} was merged by {who} while the job waited, so the job ended here: nothing is "
+              "rebased, repaired or reviewed again on a pull request already merged, and its lane "
+              "is free.",
+        "pt-BR": "{pr} foi mesclado por {who} enquanto o job esperava, então o job terminou aqui: "
+                 "nada é rebaseado, reparado ou revisado de novo em um pull request já mesclado, "
+                 "e a sua faixa está livre."},
+    "merge.ended-the-job.nobody-named": {
+        "en": "an account the forge does not name",
+        "pt-BR": "uma conta que o forge não identifica"},
+    "merge.by-hand.not-known": {"en": "not known", "pt-BR": "não sabido"},
+    "merge.by-hand.as-read-checks-elsewhere": {
+        "en": "The commit that went in, {went}, is the one the review read, but the checks ran on "
+              "{ran}, not on it.",
+        "pt-BR": "O commit que entrou, {went}, é o que a revisão leu, mas as verificações "
+                 "rodaram em {ran}, e não nele."},
+    "merge.by-hand.as-read-checks-unknown": {
+        "en": "The commit that went in, {went}, is the one the review read; the commit the checks "
+              "ran on is not known.",
+        "pt-BR": "O commit que entrou, {went}, é o que a revisão leu; o commit em que as "
+                 "verificações rodaram não é sabido."},
+    "merge.by-hand.read-unknown": {
+        "en": "The commit that went in is {went}; the commit the review read is not known (the "
+              "checks ran on {ran}).",
+        "pt-BR": "O commit que entrou é {went}; o commit que a revisão leu não é sabido (as "
+                 "verificações rodaram em {ran})."},
+    "merge.by-hand.not-as-read": {
+        "en": "The commit that went in is {went}, and it is not the one the review read: the "
+              "review read {read}, and the checks ran on {ran}.",
+        "pt-BR": "O commit que entrou é {went}, e não é o que a revisão leu: a revisão leu "
+                 "{read}, e as verificações rodaram em {ran}."},
+    "merge.by-hand.unread": {
+        "en": "The commit that went in is {went}; no review read it (the checks ran on {ran}).",
+        "pt-BR": "O commit que entrou é {went}; nenhuma revisão o leu (as verificações rodaram "
+                 "em {ran})."},
     "merge.another-commit": {
         "en": "#{issue}: {pr} was merged at {went}, and the commit that was to be merged is "
               "{named}. What went in was not what was read: read that difference now.",

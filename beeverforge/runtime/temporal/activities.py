@@ -8508,8 +8508,9 @@ async def tell_the_requester_it_merged(inp: MergedInput) -> bool:
             moved = transition(project, inp.issue, CardEvent.MERGED,
                                by=inp.merged_by or "the workflow",
                                facts={"pr_url": inp.pr_url, "stages_follow": inp.stages_follow,
-                                      "note": "",
-                                      **({"merged_by": inp.merged_by} if inp.merged_by else {})},
+                                      "note": inp.note if inp.merged_by_hand else "",
+                                      **({"merged_by": inp.merged_by} if inp.merged_by else {}),
+                                      **({"merged_by_hand": True} if inp.merged_by_hand else {})},
                                tracker=_tracker_for(project),
                                event_id=merged_event(inp.pr_url) if inp.pr_url else "")
             if moved.refused:

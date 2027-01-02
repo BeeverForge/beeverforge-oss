@@ -617,9 +617,10 @@ class RunResult(BaseModel):
     state: JobState  # the terminal state this attempt reached
     branch: str = ""
     note: str | None = None  # e.g. the NEEDS_REFINEMENT reason
-    #: A MERGE A PERSON MADE BY HAND while the job waited for one: who the forge named ("" when it
-    #: could not), and that it was by hand. The panel says it from these, not from the sentence it
-    #: has for a merge the job made itself.
+    #: WHO THE MERGE IS CREDITED TO: the person who made it by hand while the job waited, as the
+    #: forge named them ("" when it could not), who asked for it at the job's own gate, or the Tech
+    #: Lead; and, apart from it, that it was made by hand. The panel says a hand merge from
+    #: `merged_by_hand`, not from the sentence it has for a merge the job made itself.
     merged_by: str = ""
     merged_by_hand: bool = False
     #: THIS PARK IS THE OPERATORS' ALONE: a workspace that could not be prepared, which nobody who
