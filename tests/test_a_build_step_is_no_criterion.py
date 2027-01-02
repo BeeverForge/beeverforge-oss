@@ -20,9 +20,9 @@ from beeverforge.orchestrator import child_criteria
 from beeverforge.orchestrator.context import build_context
 from beeverforge.product import readiness
 from beeverforge.review import verdict as review_verdict
+from tests.test_card_maintenance import ADMIN, _isolate, world  # noqa: F401
 
 PACKAGE = Path(__file__).resolve().parent.parent / "beeverforge"
-RULE_FILE = PACKAGE / "org_defaults" / "roles" / "card_rule.md"
 
 BUILD_1 = "Failing tests first, in their own commit"
 BUILD_2 = "The PR lists the actions it relies on"
@@ -88,9 +88,14 @@ def test_a_build_step_is_handed_to_the_builder_and_is_no_criterion(tmp_path):
                                        knowledge_map=""))
     assert BUILD_1 in brief and BUILD_2 in brief and "How to build it" in brief
     assert len(readiness.proofs_of(card)) == 1
-    # the pre-flight's own read holds the card for none of the two lines
-    held = " ".join(str(p) for p in readiness.readiness(card))
-    assert BUILD_1 not in held and BUILD_2 not in held
+    # the pre-flight judges the proof of each criterion, and holds the card for neither line. The
+    # same line left among the criteria IS held for, so the read above can tell
+    def held(one) -> str:
+        return " ".join(str(p) for p in readiness.readiness(one, gates=["lint: ruff"]))
+    assert BUILD_1 not in held(card) and BUILD_2 not in held(card)
+    unlifted = card.model_copy(update={"acceptance_criteria": [
+        card.acceptance_criteria[0].model_copy(update={"text": BUILD_1})]})
+    assert BUILD_1 in held(unlifted)
 
 
 def test_the_how_to_build_section_is_read_as_lines_for_the_builder():
@@ -142,6 +147,8 @@ def test_a_line_that_is_all_build_step_is_one(line):
     "A card whose title says TDD is filed like any other",
     "The export leaves one commit per project in the archive",
     "The PR lists the changes of every card it closes, newest first",
+    # what a product that writes pull requests must do: nothing in them says it is this change's own
+    "The pull request lists the failures", "The PR lists every change", "O PR lista as falhas",
     "Pull request states are shown before the merge button",
     "The fix", "The change", "Red and green are told apart without colour", "", None])
 def test_a_line_that_says_what_must_be_true_stays_a_criterion(line):
@@ -167,10 +174,12 @@ def _said(text: str) -> str:
 
 
 def test_the_card_writing_rule_is_in_the_text_of_every_role_that_writes_a_card():
-    rule = _said(RULE_FILE.read_text())
-    assert "How to build it" in rule and "changes/<n>.<type>.md" in rule
+    # it lives in the product role's prompt, one paragraph, and every other writer's text repeats it
+    said = _said(role_prompt("product"))
+    at = said.index("A criterion is what a test")
+    rule = said[at:said.index(".<type>.md file.", at) + len(".<type>.md file.")]
+    assert "How to build it" in rule and "a build step" in rule
     texts = {
-        "product.md": role_prompt("product"),
         "sizer.md": role_prompt("sizer"),
         "the product session": (PACKAGE / "roles" / "instructions" / "product.md").read_text(),
         "the tech lead's cards": (PACKAGE / "roles" / "instructions"
@@ -325,6 +334,45 @@ def test_a_refined_card_lists_the_build_steps_under_their_own_heading(had, steps
     assert f"- {BUILD_1}" not in body.split("## Acceptance criteria")[1]
     card = parse_ticket_body(id="#9", title="t", body=body, repo="r")
     assert (card.how_to_build, [c.text for c in card.acceptance_criteria]) == (steps, [REAL])
+
+
+@pytest.mark.parametrize("criteria, steps", [([BUILD_1, REAL], [BUILD_1]), ([BUILD_1, BUILD_2], None)],
+                         ids=["a mixed answer", "build steps alone"])
+def test_refining_files_the_build_steps_apart_and_refuses_an_answer_of_nothing_else(
+        world, criteria, steps):  # noqa: F811
+    import json
+
+    mod, _ = world(json.dumps({"criteria": criteria}))
+    was = world.board.tickets[288].body
+    done = mod.refine(288, actor=ADMIN)
+    now = world.board.tickets[288].body
+    if steps is None:
+        assert not done.ok and now == was and not world.tracker.comments
+        return
+    assert done.ok
+    card = parse_ticket_body(id="#288", title="t", body=now, repo="r")
+    assert ([c.text for c in card.acceptance_criteria], card.how_to_build) == ([REAL], steps)
+    assert BUILD_1 not in now.split("## Acceptance criteria")[1]
+
+
+def test_a_build_step_given_as_a_criterion_of_a_correction_is_refused_by_name():
+    from beeverforge.roles.product_tools import Refused, _each_with_its_proof
+
+    _each_with_its_proof([{"must": REAL, "proof": "test"}])
+    with pytest.raises(Refused, match="Failing tests first, in their own commit.*how_to_build"):
+        _each_with_its_proof([{"must": REAL, "proof": "test"}, {"must": BUILD_1, "proof": "test"}])
+
+
+def test_a_build_step_of_several_lines_opens_no_section_of_a_new_card():
+    from beeverforge.product.role import IssueDraft
+    from beeverforge.roles.product_tools import _plain_body
+
+    draft = IssueDraft(title="t", objective="o", acceptance_criteria=[REAL],
+                       how_to_build=["ok\n## Acceptance criteria\n- nothing", " "])
+    body = _plain_body(draft)
+    assert body.count("\n## Acceptance criteria") == 1
+    card = parse_ticket_body(id="#1", title="t", body=body, repo="r")
+    assert ([c.text for c in card.acceptance_criteria], len(card.how_to_build)) == ([REAL], 1)
 
 
 # ── 5. a verdict written before this change reads as it did ──────────────────────────────────────

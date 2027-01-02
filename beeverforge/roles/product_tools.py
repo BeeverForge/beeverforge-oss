@@ -907,11 +907,19 @@ def _in_the_card(card, position: int) -> tuple[list[str], dict | None]:
 
 
 def _each_with_its_proof(criteria: list | None) -> None:
-    """Refuse criteria given for a card that are not each a behaviour and its proof."""
+    """Refuse criteria given for a card that are not each a behaviour and its proof. A BUILD STEP IS
+    NEITHER, and is refused by name: written among them it would read as a promise that no check
+    grades (`criteria.is_a_build_step`)."""
+    from beeverforge.contracts.criteria import is_a_build_step
+
     given = {"title": "-", "objective": "-", "criteria": criteria}
     if criteria is not None and _in_the_card(given, 1)[1] is None:
         raise Refused("Each criterion needs `must` and `proof`, and a card needs at least one. "
                       "Nothing was changed.")
+    if steps := [f"`{one['must']}`" for one in criteria or [] if is_a_build_step(one["must"])]:
+        raise Refused(f"{', '.join(steps)}: how the change is built, which no check can show. "
+                      "Leave it out of `criteria`; a tool that takes `how_to_build` writes it "
+                      "there. Nothing was changed.")
 
 
 def _what_stops_a_card(found) -> tuple[list[str], list[str]]:

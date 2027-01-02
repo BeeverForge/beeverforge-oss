@@ -379,7 +379,8 @@ class IssueDraft(BaseModel):
     def _no_headings(self):
         """A heading is never a criterion, so it is never filed as one, and neither is a build step
         (`criteria.is_a_build_step`): it is filed under `how_to_build`. The proof and the needs of
-        each criterion are kept by position, so they leave with the line they sat beside."""
+        each criterion are kept by position, so they leave with the line they sat beside. A step is
+        written as ONE LINE of the card: a heading inside it would open a section of its own."""
         from beeverforge.contracts.criteria import is_a_build_step, is_a_heading
 
         gone = {i for i, c in enumerate(self.acceptance_criteria)
@@ -394,6 +395,8 @@ class IssueDraft(BaseModel):
             self.acceptance_criteria = keep(self.acceptance_criteria)
             self.proves_with = keep(self.proves_with)
             self.needs = keep(self.needs)
+        self.how_to_build = [line for step in self.how_to_build
+                             if (line := " ".join(str(step).split()))]
         return self
 
     @field_validator("needs", mode="before")

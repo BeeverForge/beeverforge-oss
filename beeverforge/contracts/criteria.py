@@ -986,25 +986,28 @@ def _nouns(noun: str, also: str) -> str:
 
 #: What the pull request of this change says, the one line read whole: "the PR lists the actions it
 #: relies on", and the project's own rule, "… the platform actions or reads the change relies on and
-#: how each failure is handled". What the platform does with a pull request ("the pull request
-#: opened for a held card carries the reason") is behaviour.
+#: how each failure is handled". THE LINE ITSELF SAYS THE PULL REQUEST IS THIS CHANGE'S OWN, by what
+#: the change relies on or how each failure is handled: "the pull request lists the failures" is
+#: what a product that writes pull requests must do, and stays a criterion. What the platform does
+#: with one ("the pull request opened for a held card carries the reason") is behaviour too.
+_HANDLED = (r"(?:\s*,?\s+and\s+how\s+(?:(?:each|every|the|their|its)\s+)?(?:one|failures?)"
+            r"(?:\s+of\s+(?:them|each))?\s+(?:is|are)\s+handled)")
 _THE_PR_SAYS = re.compile(
     r"(?:the\s+|this\s+)?(?:pr|pull\s+request)(?:'s)?\s+(?:body\s+|description\s+)?"
     r"(?:lists|describes|names|states|explains|mentions|says)\s+(?:(?:the|its|each|every|all)\s+)+"
     + _nouns(r"(?:(?:the|its)\s+)?(?:(?:platform|core)\s+)?"
              r"(?:actions?|reads?|changes?|failures?|tests?)", "(?:and|or)")
     + r"(?:\s+(?:that\s+)?(?:it|they|the\s+change)\s+(?:relies|rely|depends?|makes?|adds?)"
-      r"(?:\s+on)?)?"
-      r"(?:\s*,?\s+and\s+how\s+(?:(?:each|every|the|their|its)\s+)?(?:one|failures?)"
-      r"(?:\s+of\s+(?:them|each))?\s+(?:is|are)\s+handled)?",
+      rf"(?:\s+on)?{_HANDLED}?|{_HANDLED})",
     re.IGNORECASE)
+_HANDLED_PT = r"(?:\s*,?\s+e\s+como\s+(?:cada\s+)?(?:uma|falha)\s+[eé]\s+tratada)"
 _THE_PR_SAYS_PT = re.compile(
     r"(?:o\s+|este\s+)?(?:pr|pull\s+request)\s+"
     r"(?:lista|descreve|nomeia|diz|explica|menciona)\s+(?:(?:as?|os?|suas?|seus?|cada|tod[ao]s)\s+)+"
     + _nouns(r"(?:(?:as|os|suas|seus)\s+)?(?:a[cç](?:[aã]o|[oõ]es)|leituras?|mudan[cç]as?|falhas?|"
              r"testes?)(?:\s+da\s+plataforma)?", "(?:e|ou)")
-    + r"(?:\s+(?:de|em)\s+que\s+(?:(?:ele|ela|a\s+mudan[cç]a)\s+)?depende)?"
-      r"(?:\s*,?\s+e\s+como\s+(?:cada\s+)?(?:uma|falha)\s+[eé]\s+tratada)?",
+    + r"(?:\s+(?:de|em)\s+que\s+(?:(?:ele|ela|a\s+mudan[cç]a)\s+)?depende"
+      rf"{_HANDLED_PT}?|{_HANDLED_PT})",
     re.IGNORECASE)
 
 
