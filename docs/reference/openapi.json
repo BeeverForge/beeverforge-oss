@@ -9519,6 +9519,20 @@
             ],
             "title": "Cache By Day"
           },
+          "cache_usual_share": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Usual Share"
+          },
           "cache_by_model": {
             "anyOf": [
               {

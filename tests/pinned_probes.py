@@ -206,6 +206,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     "sealing": lambda: (True, "sealing is on; the installation's key is a vault secret", "", ""),
     # Nothing set of how the panel presents this deployment, so no `presentation` line.
     "presentation": lambda: ("", ""),
+    # No role the prompt cache serves less of since an update, so no `prompt_cache` line.
+    "prompt_cache": lambda: ("", ""),
     # An App installation on the one organisation the registry names (#743) — the line reads the
     # account and compares. A test about no App, a spanning registry or another organisation
     # names its own scope.

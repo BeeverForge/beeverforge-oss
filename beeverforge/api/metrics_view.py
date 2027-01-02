@@ -10,7 +10,7 @@ from collections import defaultdict
 
 from beeverforge.knowledge.experiment import BASELINE, CONTROLS, ENOUGH, TREATMENT
 from beeverforge.lifecycle.record import KIND as _CARD_TRANSITION
-from beeverforge.observability import cache_saving
+from beeverforge.observability import cache_saving, cache_share
 from beeverforge.onboarding.spend import BACKFILL_ROLE
 
 log = logging.getLogger("beeverforge.metrics")
@@ -545,6 +545,7 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         "refused_calls": _opt_int(r.get("refused_calls")),
         "turns_to_first_edit": _opt_int(r.get("turns_to_first_edit")),
     } for r, kind in zip(runs, kinds, strict=True)]
+    usual, low = cache_share.low_days(runs)
     return {
         "projects": projects,
         "project": project,
@@ -555,7 +556,10 @@ def dashboard(records: list[dict], project: str | None = None, *, only=None) -> 
         "by_harness": _sum_by("harness"),
         "by_role": _sum_by("role"),
         # beside the spend maps above, which stay plain numbers: what the cache did, same names
-        "cache_by_day": _tokens_by(runs, lambda r: str(r.get("ts") or "")[:10]),
+        # a day far below the project's usual share is marked (`cache_share.low_days`)
+        "cache_by_day": {day: {**of, "low": day in low} for day, of in
+                         _tokens_by(runs, lambda r: str(r.get("ts") or "")[:10]).items()},
+        "cache_usual_share": usual,
         "cache_by_model": _tokens_by(runs, lambda r: str(r.get("model") or "unknown")),
         "cache_by_harness": _tokens_by(runs, lambda r: str(r.get("harness") or "unknown")),
         "cache_by_role": _tokens_by(runs, lambda r: str(r.get("role") or "unknown")),
