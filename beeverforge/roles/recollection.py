@@ -61,8 +61,9 @@ LINE = 240
 WINDOW = timedelta(days=3)
 #: How many transcript rows the person's conversations are read from (the page's own bound).
 SCAN = 5000
-#: How many of the lines a session was handed are remembered as handed: the newest.
-HANDED_LINES = 400
+#: How many of the lines a session was handed are remembered as handed, the newest: as many as can
+#: be handed at once.
+HANDED_LINES = SCAN
 
 _BLOCKS = (("person", confidence.PERSON_HEADING), ("product", confidence.PRODUCT_HEADING),
            ("held", confidence.HELD_HEADING))

@@ -19,6 +19,7 @@ from beeverforge.memory import sealed, transcript
 from beeverforge.orchestrator.context import ENV_VAR_PROMPT_BUDGET
 from beeverforge.roles import recollection, session
 from beeverforge.roles.running import Kept
+from beeverforge.util.room import end_within, size
 
 THREAD = "person:ana"
 START = datetime(2027, 1, 1, 8, 0, tzinfo=UTC)
@@ -171,6 +172,7 @@ def test_a_long_message_said_meanwhile_keeps_its_end_when_it_alone_does_not_fit(
     said = session.said_to_it(ex, kept, opens=False, again=False, arrival_ts=at)
 
     assert recollection.LEFT_OUT in said and "the-end" in said and "start " not in said
+    assert "[2027-01-01 08:01 UTC] the platform: … m" in said
 
 
 def test_the_others_take_at_most_half_of_what_the_budget_leaves_beside_the_page(
@@ -259,7 +261,7 @@ def test_a_turn_cut_to_its_end_says_so_and_what_was_cut_is_counted(project, monk
     said = session._said_before(ex, at, 2_000)
 
     record = said.splitlines()[-1]
-    assert record.startswith("… ") and record.endswith(" the-end")
+    assert record.startswith("Nina: … ") and record.endswith(" the-end")      # and who said it
     assert len(said.encode()) <= 2_000
     counted = int(re.search(r"([\d,.]+) char", said).group(1).replace(",", "").replace(".", ""))
     assert counted >= 30_000 - 2_000
@@ -341,3 +343,31 @@ def test_every_line_taken_as_in_front_is_in_the_record_beside_a_page_that_fills_
     front = said_on_this._in_front(project, here, ex.text)
     assert "ppp" in said and "earlier turn(s)" in said and len(front) > 50
     assert [line for line in front if line not in said] == []
+
+
+def test_every_line_of_their_other_conversations_it_was_handed_is_remembered_as_handed(
+        project, tmp_path):
+    """Hundreds of short lines fit in the room: each of them is known as handed afterwards, so
+    none is said again as something from before."""
+    for k in range(900):
+        _say(project, 100 + k, f"other {k:03d} o", thread="person:ana~k3f9a2")
+    rows = transcript.rows_of(project, "person:ana~k3f9a2")
+
+    told = recollection.told(
+        project, memory=SimpleNamespace(unread=False, block="", person_block="", product_block="",
+                                        held_block="", bearing=None),
+        thread=THREAD, home=tmp_path, session="s1", opens=True,
+        last_here=START - timedelta(days=1), now=START + timedelta(days=2), room=70_000)
+    told.keep(tmp_path)
+
+    assert told.text.count("they: other ") == 900
+    assert set(recollection.read(tmp_path).said) == {f"t:{r['ticket']}:{r['ts']}" for r in rows}
+
+
+def test_a_line_cut_to_its_end_keeps_its_lead_where_there_is_room_for_both():
+    line, lead = "Ana: " + "w" * 50 + " end", "Ana: "
+    assert end_within(line, 30, lead=lead).startswith("Ana: … w")
+    assert end_within(line, 12, lead=lead) == "… wwww end"       # the words before who said them
+    for room in range(40):
+        cut = end_within(line, room, lead=lead)
+        assert size(cut) <= room and (not cut or cut.endswith("d"))

@@ -63,11 +63,21 @@ def newest_within(lines: list[str], room: int) -> int:
     return kept
 
 
-def end_within(line: str, room: int) -> str:
+#: What stands where the beginning of a line was cut.
+CUT = "… "
+
+
+def end_within(line: str, room: int, *, lead: str = "") -> str:
     """The end of a `line` that does not fit in `room` bytes, marked as cut; "" where there is no
-    room for any of it."""
-    left = room - size("… ")
-    return "… " + line.encode("utf-8")[-left:].decode("utf-8", errors="ignore") if left > 0 else ""
+    room for any of it. `lead` is what the line opens with (who said it, and when), and is kept
+    before the mark unless it would take more of the room than the words."""
+    left = room - size(CUT)
+    if left <= 0:
+        return ""
+    if size(lead) > left // 2:
+        lead = ""
+    words = line[len(lead):].encode("utf-8")[-(left - size(lead)):]
+    return lead + CUT + words.decode("utf-8", errors="ignore")
 
 
 def each_of(room: int, asked: list[int]) -> int:

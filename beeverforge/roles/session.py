@@ -39,7 +39,7 @@ from beeverforge.roles.desk import Desk, Said, _append, _rows, moment
 from beeverforge.roles.door_says import did as _did
 from beeverforge.roles.running import Kept, Role, ask, lay_the_ground, one_turn_at_a_time
 from beeverforge.roles.tool import Tool
-from beeverforge.util.room import end_within, newest_within, room_left, size
+from beeverforge.util.room import CUT, end_within, newest_within, room_left, size
 
 log = logging.getLogger("beeverforge.roles")
 
@@ -465,10 +465,11 @@ def _said_before(ex, arrival_ts: str, room: int | None = None) -> str:
             avail = max(room - mark, 0)
             kept, end = newest_within(lines, avail), ""
             if kept == 0:       # the newest turn alone does not fit: it keeps its end, marked cut
-                end = end_within(lines[-1], avail)
+                end = end_within(lines[-1], avail, lead=lines[-1].removesuffix(turns[-1].text))
             dropped = turns[:len(turns) - kept]
             left_turns += len(dropped)
-            left_chars += max(sum(len(t.text) for t in dropped) - len(end), 0)
+            left_chars += max(sum(len(t.text) for t in dropped)
+                              - len(end.partition(CUT)[2]), 0)
             lines = lines[len(lines) - kept:]
             return "\n".join([*transcript._left_out_lines(kept, (left_turns, left_chars)), *lines,
                               *([end] if end else [])])
@@ -540,7 +541,8 @@ def _said_meanwhile(ex, kept: Kept, arrival_ts: str, home: Path | None = None,
             continue        # the news it wrote itself (`news.py`): announced under its event's id
         who = ("the platform" if str(row.get("role")) == "agent"
                else str(extra.get("actor", "")) or "somebody")
-        lines.append(f"[{at:%Y-%m-%d %H:%M} UTC] {who}: {said}")
+        lead = f"[{at:%Y-%m-%d %H:%M} UTC] {who}: "
+        lines.append(lead + said)
     text = "\n".join(lines)
     if room is None:
         if len(text) <= MEANWHILE:
@@ -551,7 +553,7 @@ def _said_meanwhile(ex, kept: Kept, arrival_ts: str, home: Path | None = None,
     avail = max(room - size(LEFT_OUT_MEANWHILE) - 1, 0)
     kept_lines = newest_within(lines, avail)
     if kept_lines == 0 and lines:       # the newest line alone does not fit: it keeps its end
-        end = end_within(lines[-1], avail)
+        end = end_within(lines[-1], avail, lead=lead)
         return "\n".join([LEFT_OUT_MEANWHILE, *([end] if end else [])])
     return "\n".join([LEFT_OUT_MEANWHILE, *lines[len(lines) - kept_lines:]])
 
