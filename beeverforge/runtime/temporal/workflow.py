@@ -582,6 +582,9 @@ _AN_ORDER_FORGETS_THE_READING = "an-order-forgets-the-expired-reading-before-it"
 #: THE MARKER OF A BUILD ASKED FOR WHILE THE MERGE WAITS ON A PERSON, suffixed with the look that
 #: read it expired: a job at its gate before this replays the looks it made, and its next one asks.
 _A_PERSONS_GATE_ASKS_TOO = "an-expired-build-is-run-again-at-a-persons-gate"
+#: THE MARKER OF A GATE THAT LEAVES A BUILD FOR THE ORDER, suffixed with how many were asked for
+#: before it: a job that asked for more of them replays each one it recorded.
+_A_PERSONS_GATE_ASKS_ONCE = "a-persons-gate-asks-for-one-heads-expired-build-once"
 #: What a park hears besides `resume` and `skip`: nothing, for every park but the merge watch's
 #: question about a pull request that went to people (#746, `_hears_adjust`) and the one on a pull
 #: request whose last gates were red (#574, `_hears_merge`). Read-only, because it is every park's
@@ -5530,6 +5533,11 @@ class JobWorkflow:
         waited for beside a build that would never be green, until they pressed Merge. Nothing is
         armed nor merged by it: the build runs, and they read what it says.
 
+        WHILE A PERSON DECIDES, ON THE FIRST BASE THAT MOVED AND ON NO OTHER: a gate stands for
+        days, every change that lands makes the result old again, and the builds nobody was about
+        to merge on took the machines the other cards were waiting for. When the base moves once
+        more the gate says that the order asks for it, and the order does (`_another_order`).
+
         AT THE SECOND LOOK THAT READS THE SAME, because a build the forge is about to start reads
         like one it will never start; where a merge is landing the first look opens the quick
         window, so the second is two minutes away. A person's gate keeps its own pace: it stands
@@ -5555,7 +5563,11 @@ class JobWorkflow:
             return self._expired_said       # it runs again, or passed: what was asked stands
         head = self._expired.partition("..")[0]
         said, why = "build.expired", ""
-        if self._expired != seen:
+        elsewhere = any(a.startswith(f"{head}..") and a != self._expired for a in self._asked_again)
+        if (elsewhere and not result.auto_merge
+                and workflow.patched(f"{_A_PERSONS_GATE_ASKS_ONCE}-{len(self._asked_again)}")):
+            said = "build.expired.at_the_order"
+        elif self._expired != seen:
             if result.auto_merge:
                 self._it_moves_soon()
         elif (self._asked_again.count(self._expired) >= _AN_EXPIRED_BUILD_IS_ASKED_FOR

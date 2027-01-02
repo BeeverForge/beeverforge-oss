@@ -205,8 +205,8 @@ ADJUST_PASSES = 2
 ADJUST_PASSES_CEILING = 10
 #: THE LONGEST INSTRUCTION A PERSON GIVES A PASS, one number for every door and for the workflow's
 #: cut, so what reaches the pass is never shorter than what was confirmed. It is free text that
-#: lands in an agent's context at the card's trust level, so it is bounded; the bound is the one the
-#: review comments of a pass have (`review.threads.MAX_CHARS`).
+#: lands in an agent's context at the card's trust level, so it is bounded. The review comments of a
+#: pass have the same bound where no prompt budget bounds it (`review.threads.MAX_CHARS`).
 ADJUST_INSTRUCTION_CHARS = 12_000
 
 #: HOW MANY DAYS A STOPPED JOB WAITS FOR AN ANSWER, when the project says nothing, and the most a
