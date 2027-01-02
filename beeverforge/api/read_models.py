@@ -810,6 +810,8 @@ class MetricsRead(ReadModel):
     by_role: dict[str, Number] | None = None
     #: tokens and the cache's share under each day, model, harness and role
     cache_by_day: dict[str, dict[str, Any]] | None = None
+    #: the share a day of this project usually has, which a day marked `low` is far below
+    cache_usual_share: Number | None = None
     cache_by_model: dict[str, dict[str, Any]] | None = None
     cache_by_harness: dict[str, dict[str, Any]] | None = None
     cache_by_role: dict[str, dict[str, Any]] | None = None
