@@ -5119,10 +5119,6 @@ class JobWorkflow:
                     else "merge.ended-the-job.while-it-waited", params.language, pr=pr_url,
                     who=who or tl_voice.say(tl_voice.NARRATION, "merge.ended-the-job.nobody-named",
                                             params.language))
-            if mine is True and self._asked_as_it_stands:   # asked at the gate, landed by the forge
-                note = await self._with_the_commits_that_went_in(
-                    params, self._carried or RunResult(
-                        ticket_id=params.issue, state=JobState.MERGED, pr_url=pr_url), pr_url, note)
             if leads:
                 before = self._merged_note
                 await self._what_went_in_is_what_was_named(
