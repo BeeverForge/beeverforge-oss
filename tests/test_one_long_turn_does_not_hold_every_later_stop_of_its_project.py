@@ -209,7 +209,7 @@ def test_checks_a_turn_gave_up_waiting_for_are_not_a_stop_again_while_they_run(
 
     assert [look(at) for at in range(12, 180, 3)] == [None] * 56
     ci[0] = "unreadable"
-    assert look(181) is None
+    assert look(183) is None
     assert handed == []
 
 
@@ -224,13 +224,24 @@ def test_checks_that_ended_while_the_job_does_not_move_are_a_stop_again(
     if told_before:
         look(9)
     stop_waiting.awaiting(tmp_path, "7", CHANGE, NOW + timedelta(minutes=10))
-    assert [look(at) for at in range(12, 240, 3)] == [None] * 76
+    assert [look(at) for at in range(12, 180, 3)] == [None] * 56
     ci[0] = "success"
 
-    told = [at for at in range(240, 262, 3) if look(at)]
+    told = [at for at in range(180, 202, 3) if look(at)]
 
     # not at once: what the turn waited for is told first (`ended`), and may move the job
-    assert told and 243 < told[0] <= 252 and handed == []
+    assert told and 183 < told[0] <= 192 and handed == []
+
+
+@pytest.mark.parametrize("state", ["pending", "unreadable"])
+def test_checks_that_never_end_reach_a_person_in_the_end(monkeypatch, tmp_path, state):
+    look, handed = _a_look_at_checks_that_run(monkeypatch, tmp_path, [state])
+    look(0), look(9)
+    stop_waiting.awaiting(tmp_path, "7", CHANGE, NOW + timedelta(minutes=10))
+
+    told = [at for at in range(12, 300, 3) if look(at)]
+
+    assert told and 190 <= told[0] <= 205 and handed == [f"checks:7:{CHANGE}"]
 
 
 def test_a_line_of_what_is_awaited_that_cannot_be_read_costs_only_itself(monkeypatch, tmp_path):

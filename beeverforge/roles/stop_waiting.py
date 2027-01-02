@@ -60,6 +60,10 @@ AWAITED = "awaited:"
 AWAITED_FILE = "awaited.jsonl"
 #: A wait nobody came back to is forgotten after this long.
 FORGOTTEN = timedelta(days=2)
+#: Checks are left to run in silence for this long after a turn stopped waiting for them. Past it
+#: nobody knows that they end (a runner that was lost, a forge that does not answer), so the stop is
+#: told again, and a person hears of it once its tellings are over.
+HELD_AT_MOST = timedelta(hours=3)
 
 
 def awaiting(at_home: Path, card: str, pr: str, now: datetime) -> None:
@@ -100,7 +104,8 @@ def held_until_they_end(project, at_home: Path, found: list, now: datetime) -> l
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.roles.wakes import CHECKS
 
-    awaited = {f"{CHECKS}{row['card']}:{row['pr']}": row["pr"] for row in _awaited(at_home, now)}
+    awaited = {f"{CHECKS}{row['card']}:{row['pr']}": row["pr"] for row in _awaited(at_home, now)
+               if now - datetime.fromisoformat(row["at"]) < HELD_AT_MOST}
     if not any(stop.key in awaited for stop in found):
         return found
     out = []
