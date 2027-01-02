@@ -1080,11 +1080,14 @@ def write_cards(desk: Desk, cards: list, requirement_number: int = 0, fault: boo
 
 
 def _the_queue(desk: Desk) -> list[str]:
-    """The open cards in the queue, in the board's order. Which column is the queue is the board's
+    """The open cards in the queue, in the order they start: the pickup's own. The board read says
+    which cards are queued, and gives them newest first. Which column is the queue is the board's
     to say (`product/board.stages_of`): a deployment names its columns as it likes."""
     rows = [t for t in product._board(desk) if str(t.state or "") != "closed"]
-    stages = desk.module()._stages(rows)
-    return [str(t.number) for t in rows if stages.get(t.column) == "todo"]
+    module = desk.module()
+    stages = module._stages(rows)
+    return module._in_the_order_they_start(
+        [str(t.number) for t in rows if stages.get(t.column) == "todo"])
 
 
 def _had_stopped(desk: Desk, ref: str) -> bool:

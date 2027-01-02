@@ -301,6 +301,7 @@ def next_stop(project, *, now: datetime | None = None, jobs=None, cards=None, st
                         shared=bool(getattr(project, "shared_board", False)),
                         waits=waits,
                         pickup=lambda: _pickup_held(project, cards, stages, waits))
+    found = stop_waiting.held_until_they_end(project, at_home, found, now)
     more, unread = _beside_the_floor(project, jobs, cards, board=board)
     found += more
     live = {stop.key for stop in found}
