@@ -407,3 +407,16 @@ composing its prompt with `util.room.elastic`, handing it over with `hand_over` 
 before (`base.as_it_can_deliver`, and `ticket_brief` with no `most`). The product
 role's message to its session never travels that way: a harness that holds a session reads it on
 standard input (`claude_code.converse`), so the budget is its only bound.
+
+## Amended 2027-01-02 — the review comments of a pull request share it too
+
+A pass over an open pull request is handed the review comments whole while there is room, once the
+rest of its prompt is counted: the card, the documents, the role prompt, and the log or the request
+they stand beside. The documents give way only to the 12,000 characters of comments they always
+gave way to.
+
+The pull request is told which comments a pass carries before the pass runs, so what is told must
+hold on any harness and in any box. The room is therefore never more than one argument of a command
+line carries, which is also what one environment variable of a remote box holds, and no harness cuts
+those words again (`base.Handed`). With `off`, or when the rest cannot be measured, the old ceilings
+stand.

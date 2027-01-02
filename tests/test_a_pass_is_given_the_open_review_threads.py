@@ -97,7 +97,8 @@ def test_a_threads_text_cannot_pass_for_the_platforms_lines():
         "Thread T, on app/cart.py line 12:"]
 
 
-def test_what_does_not_fit_is_counted():
+def test_what_does_not_fit_is_counted(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "off")  # the ceilings of before
     many = ForgeWithThreads(*(Thread(f"T{n}", [("ana", "x" * 900)]) for n in range(6)))
     words = threads.beside(LOG, lambda: many, PR, room=2000).words
     assert words.count("\nThread T") == 2 and "4 more are open and did not fit here" in words

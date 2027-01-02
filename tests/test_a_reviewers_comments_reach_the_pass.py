@@ -232,7 +232,8 @@ def test_the_brief_carries_each_comment_with_who_and_where():
     assert "Comment 2, by rui on the pull request:\nneeds a test" in carried.words
 
 
-def test_the_brief_stops_where_one_pass_stops_and_counts_the_rest():
+def test_the_brief_stops_where_one_pass_stops_and_counts_the_rest(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "off")  # the ceilings of before
     carried = threads.brief_of(_comments(threads.MAX_COMMENTS + 5))
     assert len(carried.carried) == threads.MAX_COMMENTS and carried.left_out == 5
     assert "5 more were not carried" in carried.words
@@ -241,14 +242,16 @@ def test_the_brief_stops_where_one_pass_stops_and_counts_the_rest():
     assert len(by_size.words) <= threads.MAX_CHARS + 200 and by_size.left_out > 0
 
 
-def test_one_long_comment_cannot_crowd_out_the_others():
+def test_one_long_comment_cannot_crowd_out_the_others(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "off")  # the ceilings of before
     carried = threads.brief_of([ReviewComment(author="log", body="y" * 50000),
                                 ReviewComment(author="ana", body="the real request")])
     assert [c.author for c in carried.carried] == ["log", "ana"]
     assert "cut here" in carried.words
 
 
-def test_the_note_on_the_pull_request_says_what_the_pass_took():
+def test_the_note_on_the_pull_request_says_what_the_pass_took(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "off")  # the ceilings of before
     carried = threads.brief_of(_comments(threads.MAX_COMMENTS + 2))
     note = threads.what_was_carried(carried, by="ana", pass_number=2)
     assert "ana asked for the review comments to be addressed. Adjust pass 2 carries 30" in note

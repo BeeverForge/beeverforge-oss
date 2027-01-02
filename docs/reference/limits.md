@@ -63,9 +63,9 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 | `adapters/reviewer/claude_code.py::_TIMEOUT` | `1200` | one review pass | the pass is killed and says it never ran | `said` | — |
 | `orchestrator/a_persons_mend.py::NAMED` | `20` | commits a person made on the branch, in the brief | the older are counted | `said` | — |
 | `orchestrator/a_persons_mend.py::READ` | `500` | commits read to find them | the count says "+" | `said` | — |
-| `review/threads.py::MAX_CHARS` | `12000` | review comments one pass carries, and what a person asked for with the open review threads beside it | the rest wait for the next pass, which the text says; beside a request that leaves no room even to say so, the threads are not handed and the log says it (`BEEVERFORGE_REVIEW_THREADS_NOT_HANDED`) | `said` | — |
-| `review/threads.py::MAX_COMMENTS` | `30` | the same, as a count | as above | `said` | — |
-| `review/threads.py::MAX_ONE` | `3000` | one review comment | its end is cut, with a mark | `said` | — |
+| `review/threads.py::MAX_CHARS` | within the prompt's budget, and one argument of a command line (`ARGV_PROMPT_CEILING`), once the rest of the prompt is counted (`12000` where no budget bounds the pass, or the rest could not be measured: logged `BEEVERFORGE_ROOM_UNREAD`) | review comments one pass carries, and the open review threads beside a log or a person's request | the project's documents give way to them as far as `12000` characters; the rest wait for the next pass, which the text says. Where `12000` is the bound, a request that leaves no room even to say so goes without the threads and the log says it (`BEEVERFORGE_REVIEW_THREADS_NOT_HANDED`) | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
+| `review/threads.py::MAX_COMMENTS` | within the prompt's budget (`30` where no budget bounds the pass, or the rest could not be measured) | the same, as a count | as above | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
+| `review/threads.py::MAX_ONE` | within the prompt's budget, shared by the comments (never less than `3000`, which is also the bound where no budget bounds the pass, or the rest could not be measured) | one review comment | its end is cut, with a mark | `said` | `BEEVERFORGE_PROMPT_BUDGET` |
 | `runtime/product_material.py::REQUIREMENT_INLINE_MAX` | `12000` | the requirement inside the brief | the brief names the file instead of quoting it | `said` | — |
 | `runtime/product_material.py::REVIEW_DOCUMENT_MAX` | `40000` | one cited document in a review (#1270) | its end is cut, and the prompt and the hold say so | `said` | `BEEVERFORGE_REVIEW_DOCUMENT_MAX` |
 | `runtime/product_material.py::REVIEW_DOCUMENTS_MAX` | `240000` | all cited documents in a review (#1270) | the rest are named as not shown | `said` | `BEEVERFORGE_REVIEW_DOCUMENTS_MAX` |
@@ -83,7 +83,7 @@ the truth. How long a gate, the setup or the test listing may take is a setting 
 
 | bound | value | what it bounds | when it is reached | told | set by |
 |---|---|---|---|---|---|
-| `adapters/agent/base.py::FAILURES_MAX_CHARS` | `12000` | what a repair pass must fix, on codex, kimi and opencode | a log is cut around its `##[error]` lines, anything else in its middle, with a mark | `said` | — |
+| `adapters/agent/base.py::FAILURES_MAX_CHARS` | `12000` | what a repair pass must fix, on codex, kimi and opencode; not the review comments and threads the prompt's budget bounded already (`review/threads.py`) | a log is cut around its `##[error]` lines, anything else in its middle, with a mark | `said` | — |
 | `contracts/project.py::ADJUST_PASSES` | `2` | passes a change may be sent back for at the merge gate | the gate offers no other pass until a product admin grants one (`product_grant_pass`), and says so | `said` | `adjust_passes` of the project |
 | `contracts/project.py::ADJUST_PASSES_CEILING` | `10` | the most that setting may ask for, and the most passes a card may have with its grants | a larger number is lowered to it; a grant past it is refused, with both numbers | `said` | — |
 | `runtime/temporal/workflow.py::_CI_REPAIR_MAX` | `2` | repair passes on a red build | the job stops for a person, with the count | `said` | — |

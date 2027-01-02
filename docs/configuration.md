@@ -657,7 +657,7 @@ This keeps prompts small while the full knowledge base stays reachable.
 **One budget bounds what a pass inlines** (ADR-0056). The card, the plan, the knowledge map, a
 repair's failure log, the reference index and every document tier share
 `BEEVERFORGE_PROMPT_BUDGET` bytes — 160,000 unless the operator sets another number, or `off` to
-inline every document (what people wrote on the card then keeps the ceilings it has under any
+inline every document (what people wrote on the card or its pull request then keeps the ceilings it has under any
 budget, `docs/reference/limits.md`). The budget is filled in this order: the project's own guidelines (the last
 declared first), then the decision records newest first, then the operator's guidelines, then a
 profile's additions. The framework's baseline is always inlined. What is kept is still handed

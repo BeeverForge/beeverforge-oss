@@ -348,7 +348,13 @@ def test_a_shorter_request_keeps_the_threads_that_fit_beside_it(monkeypatch):
     forge = ForgeWithThreads(*(Thread(f"T{n}", [("ana", "x" * 60)]) for n in range(30)))
     for size in range(9000, 12_001, 7):
         request = _request(size)
-        handed = threads.beside(request, lambda: forge, THEIRS, whole=threads.MAX_CHARS)
+        # measured against the prompt's room, and marked so that no harness cuts it again
+        roomy = threads.beside(request, lambda: forge, THEIRS, whole=threads.MAX_CHARS)
+        assert roomy.words.startswith(request) and roomy.left_out == 0
+        assert failures_shown(threads.as_handed(roomy.words, human=True)) == roomy.words
+        # where the rest of the prompt could not be measured, within what every harness shows
+        handed = threads.beside(request, lambda: forge, THEIRS, whole=threads.MAX_CHARS,
+                                around=lambda: None)
         assert handed.words.startswith(request) and failures_shown(handed.words) == handed.words
         if size < 11_000:
             assert handed.carried and "Thread T0" in handed.words
