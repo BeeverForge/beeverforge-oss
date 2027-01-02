@@ -3615,6 +3615,8 @@ class JobWorkflow:
         A pass that measured "nothing changed" never comes here: what was given stands. PATCHED by
         the pass, and asked only when there is something to take back."""
         given = ["order"] if self._order_in_doubt else []
+        if given:
+            self._asked_as_it_stands = ""   # a later merge is not the one they asked for
         self._order_in_doubt = False
         if not (given or self._gate is not None) or not workflow.patched(
                 f"{WHAT_WAS_GIVEN_IS_TAKEN_BACK}-{self._passes}"):
@@ -6706,6 +6708,7 @@ class JobWorkflow:
         """A PERSON'S "MERGE" GIVEN DURING THE WAIT does not stand: it is withdrawn on the forge
         and read back, said, and asked again of them."""
         result.auto_merge = self._order_stands = False
+        self._asked_as_it_stands = ""       # a later merge is not the one they asked for
         loose = await self._the_arming_is_withdrawn(params, pr_url)
         await self._say_who_acts("main.order.dropped")
         if loose:

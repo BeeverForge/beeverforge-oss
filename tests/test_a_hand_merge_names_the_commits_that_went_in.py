@@ -25,6 +25,7 @@ from beeverforge.contracts.review import ReviewResult
 from beeverforge.contracts.run import PassAccount
 from beeverforge.orchestrator.machine import JobRunner
 from beeverforge.runtime.temporal import view as tv
+from beeverforge.runtime.temporal import workflow as wf
 from beeverforge.runtime.temporal.io import JobParams, MergeCheckInput, RunJobInput
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 from beeverforge.techlead import voice as tl_voice
@@ -326,6 +327,43 @@ async def test_a_merge_at_the_gate_whose_commit_cannot_be_read_back_still_says_w
 
     assert result.state == JobState.MERGED and "commit that went in" not in (result.note or "")
     assert result.merged_by == "ana" and {t.merged_by for t in hand.TOLD} == {"ana"}
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["new-job", "job-from-before"])
+async def test_a_merge_a_pass_took_back_is_credited_to_nobody(monkeypatch, marked):
+    """A later merge of the project's own policy is not said to be as that person asked."""
+    monkeypatch.setattr(wf.workflow, "patched", lambda _marker: marked)
+    job = JobWorkflow()
+    job._asked_as_it_stands, job._order_in_doubt = "ana", True
+
+    await job._what_was_given_before()
+
+    assert job._asked_as_it_stands == ""
+
+
+async def test_a_merge_dropped_after_the_wait_for_main_is_credited_to_nobody(monkeypatch):
+    async def nothing(*_args, **_kwargs) -> str:
+        return ""
+
+    job = JobWorkflow()
+    monkeypatch.setattr(job, "_the_arming_is_withdrawn", nothing)
+    monkeypatch.setattr(job, "_say_who_acts", nothing)
+    job._asked_as_it_stands = "ana"
+
+    await job._the_order_is_dropped(JobParams(project="p", issue="10"), RunResult(
+        ticket_id="10", state=JobState.PR_OPEN), "https://x/pr/1")
+
+    assert job._asked_as_it_stands == ""
+
+
+async def test_a_pass_that_took_no_order_back_keeps_who_asked(monkeypatch):
+    monkeypatch.setattr(wf.workflow, "patched", lambda _marker: True)
+    job = JobWorkflow()
+    job._asked_as_it_stands = "ana"
+
+    await job._what_was_given_before()
+
+    assert job._asked_as_it_stands == "ana"
 
 
 async def test_the_jobs_own_merge_keeps_its_wording_and_asks_nothing(env):

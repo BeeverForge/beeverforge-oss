@@ -1556,8 +1556,10 @@ class MergedInput(BaseModel):
     issue: str
     pr_url: str
     stages_follow: bool = False
-    #: Who merged it when a person did, by hand, while the job waited ("" when the job's own merge
-    #: or an account nobody can place): the row's `by`, never "the workflow" for such a merge.
+    #: Who the merge is credited to: the person who made it by hand while the job waited, who asked
+    #: for it at the job's own gate, or the Tech Lead ("" when nobody of these did, or an account
+    #: nobody can place). It is the row's `by`, never "the workflow" for such a merge. Only
+    #: `merged_by_hand` says that it was made by hand.
     merged_by: str = ""
     #: The merge was made by hand on the forge, outside the job, and `note` says so with the commits
     #: that went in: the `merged` row of the card carries both.
