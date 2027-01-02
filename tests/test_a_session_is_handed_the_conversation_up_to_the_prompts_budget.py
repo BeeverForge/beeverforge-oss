@@ -230,6 +230,37 @@ def test_a_real_turn_gives_the_other_conversations_their_room(tmp_path, monkeypa
     assert asked and asked[0] == 5_000
 
 
+def test_a_real_turn_remembers_as_handed_what_was_told_when_the_page_took_the_room(
+        tmp_path, monkeypatch):
+    """`_answered` hands the message the means to tell the others again with less, and keeps the
+    lines of that second telling as handed: those of the first were never read by the session."""
+    from test_a_conversation_is_one_session_that_goes_on import World
+
+    world = World(tmp_path, monkeypatch)
+    told: list = []
+    real = session.said_to_it
+
+    def squeezed(ex, kept, **kw):
+        first = kw["others"]
+        assert first.text == kw["known"]
+        less = recollection.Told(text="", handed=recollection.Handed(session=kept.session,
+                                                                     said=["the second telling"]))
+        object.__setattr__(first, "within", lambda most: told.append(most) or less)
+        assert kw["tell_less"](700) is less
+        return real(ex, kept, **{**kw, "others": less, "known": ""})
+
+    monkeypatch.setattr(session, "said_to_it", squeezed)
+    kept: list = []
+    write = recollection.Handed.write
+    monkeypatch.setattr(recollection.Handed, "write",
+                        lambda self, home: kept.append(self.said) or write(self, home))
+    world.plans({"say": "Ok."})
+
+    world.asks("hello")
+
+    assert told == [700] and kept == [["the second telling"]]
+
+
 def test_a_news_turn_is_handed_the_past_and_the_others_up_to_the_budget(
         project, monkeypatch, tmp_path):
     from beeverforge.roles import news
@@ -384,6 +415,70 @@ def test_every_line_of_their_other_conversations_it_was_handed_is_remembered_as_
 
     assert told.text.count("they: other ") == 900
     assert set(recollection.read(tmp_path).said) == {f"t:{r['ticket']}:{r['ts']}" for r in rows}
+
+
+def _with_others(project, tmp_path, monkeypatch, *, room: int, comments: int, opens: bool = True):
+    """A turn composed as `_answered` composes it, the person having said a lot elsewhere and
+    writing from a page whose comments ask for `comments` bytes: the message, the room the page
+    was given, the budget, and what the session is told."""
+    own = session.page_of(project).stat().st_size
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(own + room))
+    memory = SimpleNamespace(unread=False, block="", person_block="", product_block="",
+                             held_block="", bearing=None)
+    ex, at = _ex(project)
+    kept = Kept(session="s1")
+    told = [recollection.told(
+        project, memory=memory, thread=THREAD, home=tmp_path, session="s1", opens=opens,
+        last_here=START - timedelta(days=1), now=START + timedelta(days=9),
+        room=session._room_of_the_others(ex))]
+    given: list[int] = []
+
+    def looking(around: int) -> str:
+        given.append(room - around - 2)
+        return "p" * min(comments, given[-1])
+
+    def less(most: int):
+        told.append(told[-1].within(most))
+        return told[-1]
+
+    said = session.said_to_it(ex, kept, opens=opens, again=False, arrival_ts=at, looking=looking,
+                              known=told[0].text, others=told[0], tell_less=less)
+    assert len(given) == 1                       # a card is read once
+    assert size(said) + own <= own + room
+    return said, given[0], told
+
+
+@pytest.mark.parametrize("opens", [True, False])
+def test_what_they_said_elsewhere_does_not_cost_the_page_the_room_it_had(
+        project, monkeypatch, tmp_path, opens):
+    _a_conversation(project, turns=4, each=500)
+    for k in range(400):
+        _say(project, 100 + k, f"other {k:03d} " + "o" * 200, thread="person:ana~k3f9a2")
+
+    said, page, told = _with_others(project, tmp_path, monkeypatch, room=60_000,
+                                    comments=100_000, opens=opens)
+
+    # all that is not the page, with the others at the 4,000 characters they were held to
+    assert page > 60_000 - 4_000 - 4_000
+    assert said.count("p" * page) == 1
+    assert "other 399 " in said and recollection.LEFT_OUT in said
+    assert len(told) > 1 and told[-1].text in said and told[0].text not in said
+    handed = [ln for ln in said.splitlines() if "they: other " in ln]
+    assert len(told[-1].handed.said) == len(handed) < len(told[0].handed.said)
+
+
+def test_what_they_said_elsewhere_keeps_what_a_short_page_leaves(project, monkeypatch, tmp_path):
+    _a_conversation(project, turns=4, each=500)
+    for k in range(400):
+        _say(project, 100 + k, f"other {k:03d} " + "o" * 200, thread="person:ana~k3f9a2")
+
+    said, _, told = _with_others(project, tmp_path, monkeypatch, room=60_000, comments=1_000)
+    assert len(told) == 1 and told[0].text in said and told[0].others > 29_000
+
+    # a page in between takes only what it needs of them
+    said, _, told = _with_others(project, tmp_path, monkeypatch, room=60_000, comments=40_000)
+    assert "p" * 40_000 in said
+    assert 12_000 < told[-1].others < told[0].others
 
 
 def test_a_line_cut_to_its_end_keeps_its_lead_where_there_is_room_for_both():

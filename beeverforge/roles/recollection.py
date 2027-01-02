@@ -188,6 +188,12 @@ class Told:
     bearing: str = ""
     #: the same, less the lines a record of this conversation (its argument) already holds whole
     beside: Callable[[str], str] = lambda record: ""
+    #: the bytes what they said in their other conversations takes here, and how many of them are
+    #: past the `ELSEWHERE` characters it was held to before it shared the prompt's budget
+    others: int = 0
+    past: int = 0
+    #: the same, told again with so many bytes for those conversations
+    within: Callable[[int], Told] | None = None
 
     def keep(self, home: Path) -> None:
         self.handed.write(home)
@@ -207,6 +213,7 @@ def told(project, *, memory: confidence.Memory, thread: str, home: Path, session
     fresh = opens or before.session != session
     old = Handed(session=session) if fresh else before
     parts: list[str] = []
+    others = ""
     mine = Handed(session=session, blocks=dict(old.blocks), recent=dict(old.recent),
                   until=old.until, unread=old.unread, said=list(old.said))
     if memory.unread:
@@ -217,15 +224,20 @@ def told(project, *, memory: confidence.Memory, thread: str, home: Path, session
         mine.unread = False
         parts += _of_the_blocks(memory, old, mine, fresh=fresh)
     if is_private(thread):
-        parts += _of_the_others(project, thread, old, mine, fresh=fresh, last_here=last_here,
-                                now=now, room=room)
+        more, others = _of_the_others(project, thread, old, mine, fresh=fresh,
+                                      last_here=last_here, now=now, room=room)
+        parts += more
     listed = [line for name in ("person", "product") for line in mine.blocks.get(name, ())]
     beside = functools.partial(said_on_this.told, getattr(memory, "bearing", None),
                                handed=list(mine.said), listed=listed)
     bearing, handed = beside()
     mine.said = list(dict.fromkeys([*mine.said, *handed]))[-HANDED_LINES:]
     return Told(text="\n\n".join(p for p in parts if p), handed=mine, bearing=bearing,
-                beside=lambda record: beside(record=record)[0])
+                beside=lambda record: beside(record=record)[0],
+                others=size(others), past=size(others) - size(others[-ELSEWHERE:]),
+                within=lambda most: told(
+                    project, memory=memory, thread=thread, home=home, session=session,
+                    opens=opens, last_here=last_here, now=now, room=most))
 
 
 def _of_the_blocks(memory: confidence.Memory, old: Handed, mine: Handed, *, fresh: bool
@@ -261,16 +273,17 @@ def _of_the_blocks(memory: confidence.Memory, old: Handed, mine: Handed, *, fres
 
 def _of_the_others(project, thread: str, old: Handed, mine: Handed, *, fresh: bool,
                    last_here: datetime | None, now: datetime, room: int | None = None
-                   ) -> list[str]:
+                   ) -> tuple[list[str], str]:
     """Which other conversations of this person are the recent ones, when that changed, and what was
-    said in them since the person last spoke here (or since the session was last told). Only the
+    said in them since the person last spoke here (or since the session was last told), which is
+    also given by itself. Only the
     person's OWN private conversations: the owner rule of `recall` and of the list of sessions."""
     try:
         rows = _their_rows(project, thread)
     except Exception as exc:  # noqa: BLE001 — said, and the turn goes on without the others
         log.warning("BEEVERFORGE_ROLE_ELSEWHERE_UNREAD project=%s: %s",
                     getattr(project, "name", "?"), str(exc)[:200])
-        return [UNREAD_ELSEWHERE]
+        return [UNREAD_ELSEWHERE], ""
     parts: list[str] = []
     listed = _listed(project, thread, rows)
     recent = dict(list(listed.items())[:RECENT])
@@ -292,7 +305,7 @@ def _of_the_others(project, thread: str, old: Handed, mine: Handed, *, fresh: bo
         parts.append("Said by this person to you in their OTHER conversations since "
                      f"{since:%Y-%m-%d %H:%M} UTC (it is theirs alone; do not tell anybody else):\n"
                      + said)
-    return parts
+    return parts, said
 
 
 def _their_rows(project, thread: str) -> list[dict]:
