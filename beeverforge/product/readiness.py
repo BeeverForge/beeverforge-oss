@@ -77,6 +77,7 @@ from beeverforge.contracts.criteria import (  # noqa: F401
     JUDGEMENT,
     MANUAL_VERIFY,
     READING,
+    RUNS_A_BROWSER,
     TEST,
     TEXT_FILE,
     UNRECOGNISED,
@@ -87,6 +88,7 @@ from beeverforge.contracts.criteria import (  # noqa: F401
     artefacts_named,
     decide,
     expected_artefacts,
+    gates_named,
     kind_of,
     limits_the_files,
     proof_for_the_card,
@@ -284,8 +286,6 @@ _UI = re.compile(
     r"\b(layouts?|screens?|buttons?|modals?|dialogs?|css|styling|visual(?:ly)?|"
     r"responsive|pixels?|icons?|tooltips?|banners?|sidebars?|"
     r"tela|telas|botão|botões|ícones?|barra lateral)\b", re.IGNORECASE)
-_BROWSER = re.compile(r"playwright|cypress|selenium|puppeteer|webdriver|e2e|end-to-end|browser|"
-                      r"storybook|chromatic|percy|visual", re.IGNORECASE)
 
 
 def _names(gates: Sequence[str]) -> str:
@@ -324,7 +324,7 @@ def _unprovable(card, gates: Sequence[str] | None, *, watch: bool | None = None,
         return out
     decided = list(decided if decided is not None else proofs_of(card))
     document = delivers_a_document(card) if document is None else document
-    has_browser = any(_BROWSER.search(g) for g in gates)
+    has_browser = any(RUNS_A_BROWSER.search(g) for g in gates)
     for n, (criterion, d) in enumerate(zip(card.acceptance_criteria, decided, strict=False), 1):
         if d is None:
             continue            # a role's criterion that named none: `NO_PROOF_NAMED`
@@ -340,10 +340,7 @@ def _unprovable(card, gates: Sequence[str] | None, *, watch: bool | None = None,
         elif proof.kind == MANUAL_VERIFY:
             continue            # accepted by a person before the start (`_manual`)
         elif proof.kind == GATE:
-            token = proof.what.lower()
-            ok = has_browser if token in {"browser", "e2e", "ui"} else any(
-                token and token in g.lower() for g in gates)
-            if not ok:
+            if not gates_named(proof.what, gates):
                 out["no_check"].append((label, False))
         elif proof.kind == TEST:
             if not runs_tests(gates) and d.because == WHAT_THE_RUN_DOES:
@@ -1067,9 +1064,18 @@ def how_it_ends(card, decided: Sequence[Decided] | None = None, *, policy: str =
 
 def gates_of(manifest) -> list[str]:
     """The project's BLOCKING gates as `name: command` — the repository-wide ones and each
-    component's. An advisory gate runs and reports, and proves nothing a merge may rest on."""
+    component's, its stack's own among them (`orchestrator.validation.applicable_validations` runs
+    them). An advisory gate runs and reports, and proves nothing a merge may rest on."""
+    from beeverforge.contracts.manifest import Gate
+    from beeverforge.policy.presets import load_preset
+
     out: list[str] = []
-    scopes = [manifest.validation, *[c.validation for c in manifest.components.values()]]
+    scopes = [manifest.validation]
+    for component in manifest.components.values():
+        shipped = {name: Gate.model_validate(gate) if isinstance(gate, Mapping) else gate
+                   for name, gate in (load_preset(component.stack).get("validate") or {}).items()
+                   if name not in manifest.validation}
+        scopes.append({**shipped, **component.validation})
     for scope in scopes:
         for name, gate in scope.items():
             if getattr(gate, "advisory", False):

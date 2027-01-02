@@ -874,6 +874,27 @@ def test_gates(gates) -> list[str]:
     return out
 
 
+#: A GATE THAT RUNS A BROWSER, by its name or its runner; and the words a card names one with,
+#: whatever the project calls it.
+RUNS_A_BROWSER = re.compile(r"playwright|cypress|selenium|puppeteer|webdriver|e2e|end-to-end|"
+                            r"browser|storybook|chromatic|percy|visual", re.IGNORECASE)
+_A_BROWSER_GATE = frozenset({"browser", "e2e", "ui"})
+
+
+def gates_named(name: str, gates) -> list[str]:
+    """The names of the gates of `gates` (each `name: command`, or a bare name) that the proof
+    `gate:<name>` means: the one the project calls so, else, for `browser`, `e2e` and `ui`, the
+    ones that run a browser. ONE RULE, asked where a card is written, where it starts and where
+    its end looks for the result: a word of a gate's command (`check` of `ruff check`) is no name,
+    and a card that started on one waited for a person with every gate green."""
+    token = " ".join(str(name or "").split()).lower()
+    declared = [(str(g).partition(":")[0].strip(), str(g)) for g in gates or ()]
+    found = [called for called, _ in declared if token and called.lower() == token]
+    if not found and token in _A_BROWSER_GATE:
+        found = [called for called, whole in declared if RUNS_A_BROWSER.search(whole)]
+    return list(dict.fromkeys(found))
+
+
 #: THE KINDS OF FILE EACH RUNNER RUNS, by the runner's word in a gate's command — what tells, with
 #: nothing executed again, that a green `dotnet test` says nothing about a Python test.
 _JS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte")

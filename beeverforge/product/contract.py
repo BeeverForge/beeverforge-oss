@@ -728,13 +728,7 @@ def executable(check: str, card, reach: Reach, *, creates: Iterable[str] = (),
     if is_manual(text):
         return bool(getattr(card, "manual_verify_accepted_by", None))
     if low.startswith("gate:"):
-        token = low[5:].strip()
-        if reach.gates is None:
-            return None
-        if token in ("browser", "e2e", "ui"):
-            return any(readiness._BROWSER.search(g) for g in reach.gates)
-        return bool(token) and any(token == g.split(":", 1)[0].strip().lower() or token in g.lower()
-                                   for g in reach.gates)
+        return None if reach.gates is None else bool(criteria.gates_named(low[5:], reach.gates))
     # A PATH ALONE FIRST (`_PATH_ALONE`): read as "test, then a path" it loses its folder
     found = _PATH_ALONE.match(text) or _TEST_CHECK.match(text)
     if found:

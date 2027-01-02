@@ -38,6 +38,7 @@ from beeverforge.contracts.criteria import (
     READING,
     TEST,
     Proof,
+    gates_named,
     gates_that_prove,
     parse,
 )
@@ -199,8 +200,9 @@ def verify(proofs: Sequence[str], *, criteria: Sequence[str] = (), review=None,
     ran, all_passed = _gates(validations)
     # THE GATES THAT RAN AND RUN TESTS — by name or by runner — or the test proof did not happen,
     # whatever else went green (`contracts.criteria.test_gates`)
-    passed_gates = [f"{v.name}: {v.command}" for v in validations or ()
-                    if not getattr(v, "advisory", False) and ran.get(str(v.name).lower())]
+    blocking = [f"{v.name}: {v.command}" for v in validations or ()
+                if not getattr(v, "advisory", False)]
+    passed_gates = [g for g in blocking if ran.get(g.partition(":")[0].lower())]
     tested = criteria_test_gates(passed_gates)
     out: dict[str, list] = {k: [] for k in ("proven", "not_met", "not_proven", "after_merge",
                                             "by_hand", "undecided", "unread", "elsewhere")}
@@ -233,14 +235,13 @@ def verify(proofs: Sequence[str], *, criteria: Sequence[str] = (), review=None,
             (out["proven"].append((i, where or "read")) if status == "passed"
              else out["unread"].append(i))
         elif proof.kind == GATE:
-            name = proof.what.lower()
-            passed = ran.get(name)
-            if passed is None:
+            named_so = gates_named(proof.what, blocking)
+            if not named_so:
                 out["not_proven"].append((i, GATE_NOT_RUN))
-            elif not passed:
+            elif not all(ran[g.lower()] for g in named_so):
                 out["not_proven"].append((i, GATE_FAILED))
             else:
-                out["proven"].append((i, f"gate:{proof.what}"))
+                out["proven"].append((i, ", ".join(f"gate:{g}" for g in named_so)))
         elif proof.kind == TEST:
             if not all_passed:
                 out["not_proven"].append((i, GATES_FAILED))
