@@ -1,0 +1,27 @@
+# What a token costs at the API's list price, in US dollars per million tokens. Read by
+# `observability/cache_saving.py`, for one figure: what the prompt cache saved.
+#
+# A row is one model, by the id the API answers with (no date suffix). Every row carries the page
+# its prices were read on (`source`) and the day they were read (`as_of`); one without either is
+# refused. When a price changes, replace the row and its date: a saving is always worked out at the
+# prices written here, whatever the day of the run.
+#
+# A MODEL WITH NO ROW HAS A SAVING IN TOKENS AND NONE IN MONEY. Left out on purpose:
+# `claude-haiku-5-5`, which has two prices, by the length of each prompt. A run records the sum of
+# its prompts, not their lengths, so the price that applied is not known.
+prices:
+  - {model: claude-fable-5-2, input: 8, cache_read: 0.20, cache_write_5m: 10, cache_write_1h: 16, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-fable-5-1, input: 10, cache_read: 0.25, cache_write_5m: 12.50, cache_write_1h: 20, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-fable-5, input: 10, cache_read: 1, cache_write_5m: 12.50, cache_write_1h: 20, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-opus-5-6, input: 4, cache_read: 0.20, cache_write_5m: 5, cache_write_1h: 8, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-opus-5-5, input: 4, cache_read: 0.20, cache_write_5m: 5, cache_write_1h: 8, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-opus-5, input: 5, cache_read: 0.50, cache_write_5m: 6.25, cache_write_1h: 10, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-opus-4-8, input: 5, cache_read: 0.50, cache_write_5m: 6.25, cache_write_1h: 10, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-opus-4-7, input: 5, cache_read: 0.50, cache_write_5m: 6.25, cache_write_1h: 10, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-opus-4-6, input: 5, cache_read: 0.50, cache_write_5m: 6.25, cache_write_1h: 10, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-opus-4-5, input: 5, cache_read: 0.50, cache_write_5m: 6.25, cache_write_1h: 10, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-sonnet-5-6, input: 2, cache_read: 0.10, cache_write_5m: 2.50, cache_write_1h: 4, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-sonnet-5-5, input: 2, cache_read: 0.10, cache_write_5m: 2.50, cache_write_1h: 4, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-sonnet-5, input: 2, cache_read: 0.20, cache_write_5m: 2.50, cache_write_1h: 4, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-sonnet-4-6, input: 3, cache_read: 0.30, cache_write_5m: 3.75, cache_write_1h: 6, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}
+  - {model: claude-haiku-4-5, input: 1, cache_read: 0.10, cache_write_5m: 1.25, cache_write_1h: 2, as_of: 2027-01-02, source: "https://platform.claude.com/docs/en/about-claude/pricing"}

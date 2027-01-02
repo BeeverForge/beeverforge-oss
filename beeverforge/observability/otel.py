@@ -30,7 +30,8 @@ _LOOPBACK_NAMES = frozenset({"localhost"})
 _NUMERIC_GAUGES = {
     "cost_usd": "USD", "num_turns": "{turn}", "input_tokens": "{token}",
     "output_tokens": "{token}", "cache_read_tokens": "{token}",
-    "cache_creation_tokens": "{token}", "prompt_chars": "{char}", "tool_calls": "{call}",
+    "cache_creation_tokens": "{token}", "cache_creation_1h_tokens": "{token}",
+    "prompt_chars": "{char}", "tool_calls": "{call}",
     "repeated_calls": "{call}", "refused_calls": "{call}", "turns_to_first_edit": "{turn}",
     "wall_s": "s", "total_cost_usd": "USD",
 }

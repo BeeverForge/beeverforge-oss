@@ -127,6 +127,12 @@ class MetricRecord(BaseModel):
     # cache_creation)`. None is "not measured" (a harness that does not say), never zero.
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
+    # What the saving is worked out with (`observability/cache_saving.py`), as the harness's result
+    # says it: the part of the writes made to live an hour, the id of the model that answered
+    # (`model` above is the one asked for), and who paid: `subscription` or `api`.
+    cache_creation_1h_tokens: int | None = None
+    served_model: str | None = None
+    paid_by: str | None = None
     #: the characters of the prompt this run was handed — what a turn's prompt weighs, measured
     prompt_chars: int | None = None
     # What the pass DID, not only what it cost (`observability.trajectory`). Cost and turns say how
