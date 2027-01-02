@@ -21,11 +21,12 @@ from __future__ import annotations
 import re
 
 from beeverforge.contracts import ReviewResult, ValidationResult
+from beeverforge.contracts.criteria import GATE_NAME
 from beeverforge.contracts.review import not_a_verdict
 
 #: How the reviewer cites a gate in `evidence`. A bare gate name is not a citation: gates are
 #: called `test`, `lint`, `type`, and those words appear in every sentence about code.
-CITATION = re.compile(r"\bgate:\s*`?([A-Za-z0-9_.\-]+)`?", re.IGNORECASE)
+CITATION = re.compile(rf"\bgate:\s*`?({GATE_NAME})`?", re.IGNORECASE)
 
 
 def cited(evidence: str | None) -> list[str]:

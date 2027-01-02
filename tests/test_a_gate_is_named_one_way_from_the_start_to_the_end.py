@@ -17,7 +17,7 @@ from beeverforge.contracts.run import RunResult, ValidationResult
 from beeverforge.orchestrator.validation import applicable_validations, as_gate
 from beeverforge.policy.presets import available_stacks
 from beeverforge.product import contract, readiness
-from beeverforge.review.evidence import settle
+from beeverforge.review.evidence import cited, settle
 from beeverforge.review.plan import GATE_FAILED, GATE_NOT_RUN, verify
 
 #: Gates whose commands are full of words that are no gate's name.
@@ -118,26 +118,39 @@ def test_what_a_finished_job_hands_on_still_says_which_gates_the_project_has():
     assert plan_of(result).not_proven == plan_of(again).not_proven == ((0, GATE_NOT_RUN),)
 
 
-COLONS = {"test:web": "npx vitest", "lint:web": "npx eslint ."}
+COLONS = {"test:web": "npx vitest", "lint:web": "npx eslint .", "test:web:unit": "npx vitest u",
+          "test:web.slow-ones": "npx vitest s"}
 
 
 @pytest.mark.parametrize(("name", "there"), [
-    ("test:web", True), ("LINT:web", True), ("test", False), ("lint", False), ("web", False),
-    ("test:api", False)])
+    ("test:web", True), ("LINT:web", True), ("test:web:unit", True), ("test:web.slow-ones", True),
+    ("test", False), ("lint", False), ("web", False), ("test:api", False),
+    ("test:web:api", False), ("web:unit", False)])
 def test_a_gate_with_a_colon_in_its_name_is_named_by_the_whole_of_it(name, there):
     for gates in (COLONS, {**COLONS, "web:test": "npm test"}):
         plan = _ends(name, _ran(gates), gates)
         assert _starts(name, gates) is bool(plan.proven) is there
         assert contract.executable(f"gate:{name}", _card(""), contract.Reach(
             gates=tuple(f"{n}: {c}" for n, c in gates.items()))) is there
-    assert criteria.test_gates([f"{n}: {c}" for n, c in COLONS.items()]) == ["test:web"]
+    assert criteria.test_gates([f"{n}: {c}" for n, c in COLONS.items()]) == [
+        "test:web", "test:web:unit", "test:web.slow-ones"]
 
 
 @pytest.mark.parametrize("said", [
-    "gate:test", "gate: `test`", "gate:test:tests/test_x.py", "gate:test:test_x.py",
-    "gate:test::test_x", "gate:test: it passes", "gate:test."])
+    "gate:test", "gate: `test`", "gate:test:tests/test_x.py", "gate:test:test_x.py::test_a",
+    "gate:test:rates.py:12", "gate:test:src/rates", "gate:test::test_x", "gate:test: it passes",
+    "gate:test:412 passed", "gate:test.", "gate:test, gate:lint"])
 def test_what_follows_a_gates_name_is_not_read_into_it(said):
-    assert parse(said).what.rstrip(".") == "test"
+    assert parse(said).what == "test" == cited(f"Shown by {said}")[0]
+
+
+@pytest.mark.parametrize("name", list(COLONS))
+def test_a_review_that_cites_a_gate_is_read_as_the_card_is(name):
+    """A check the review tied to no criterion is executed by the gate its evidence cites."""
+    review = ReviewResult(decision="approved", score=90, summary="", acceptance=[
+        AcceptanceCheck(criterion="It opens", status="passed", evidence=f"Shown by gate:{name}.")])
+    [check] = settle(review, _ran({"test": "pytest -q", **COLONS})).acceptance
+    assert check.executed_by == name
 
 
 @pytest.mark.parametrize("stack", sorted(available_stacks()))
@@ -153,3 +166,10 @@ def test_every_blocking_gate_the_factory_runs_can_be_named(stack):
     # the repository's own floor and the component's are both the project's; nothing advisory is
     assert runs <= named and not named & {
         n for n, g in applicable_validations(["app"], manifest).items() if as_gate(g).advisory}
+
+
+def test_two_components_of_one_stack_bring_its_gates_once():
+    manifest = Manifest.model_validate({"validate": {"own": "make own"}, "components": {
+        n: {"path": f"{n}/**", "stack": "python"} for n in ("api", "jobs")}})
+    gates = readiness.gates_of(manifest)
+    assert len(gates) == len(set(gates)) > 1

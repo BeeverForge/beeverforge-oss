@@ -290,7 +290,7 @@ _UI = re.compile(
 
 
 def _names(gates: Sequence[str]) -> str:
-    return ", ".join(name_and_command(g)[0] for g in gates) or "none"
+    return ", ".join(dict.fromkeys(name_and_command(g)[0] for g in gates)) or "none"
 
 
 def _clip(text: str, limit: int = 70) -> str:
@@ -1084,7 +1084,7 @@ def gates_of(manifest) -> list[str]:
             gate = as_gate(raw)
             if not gate.advisory:
                 out.append(f"{name}: {gate.command}")
-    return out
+    return list(dict.fromkeys(out))         # two components of one stack bring the same gates
 
 
 def accept_manual_verify(body: str, by: str, *, at: str = "") -> str:
