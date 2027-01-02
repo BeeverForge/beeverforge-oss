@@ -40,7 +40,7 @@ from tests.test_a_conversation_is_one_session_that_goes_on import World
 ANA, BRUNO = "ana", "bruno"
 HERE, ELSEWHERE, BRUNOS = "person:ana", "person:ana~k3f9a2", "person:bruno"
 ROOM, SHARED, ACTION = "acme", "room:abc123de", "room:a0123456789a"
-REAL = {name: getattr(transcript, name) for name in ("rows_of", "recent")}
+REAL = {name: getattr(transcript, name) for name in ("rows_of", "recent", "recent_window")}
 LONG_AGO = datetime.now(UTC) - timedelta(days=60)
 
 BREAK = "Between two bookings of the same room there has to be a break of 10 minutes for cleaning."

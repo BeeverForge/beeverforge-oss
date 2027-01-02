@@ -39,18 +39,26 @@ from beeverforge.roles.desk import Desk, Said, _append, _rows, moment
 from beeverforge.roles.door_says import did as _did
 from beeverforge.roles.running import Kept, Role, ask, lay_the_ground, one_turn_at_a_time
 from beeverforge.roles.tool import Tool
-from beeverforge.util.room import size
+from beeverforge.util.room import newest_within, room_left, size
 
 log = logging.getLogger("beeverforge.roles")
 
 #: The page the product role is instructed with, whole, in place of the harness's own.
 INSTRUCTIONS = Path(__file__).resolve().parent / "instructions" / "product.md"
 
-#: How much of what was said before a session opens is handed to it, in characters.
+#: How much of what was said before a session opens is handed to it, in characters, WHERE NO
+#: BUDGET BOUNDS THE PASS (`BEEVERFORGE_PROMPT_BUDGET=off`, or one that could not be read). With
+#: one it is what the prompt's budget leaves once the rest of the message is counted (ADR-0056);
+#: it is also what the page the person writes from is sized against, so the page keeps the room it
+#: had.
 PAST = 24_000
 
-#: How much of what was said here while the session was not there is handed to it.
+#: The same, for what was said here while the session was not there.
 MEANWHILE = 8_000
+
+#: The line that says what the budget left out of a record (`transcript.LEFT_OUT_LINE` names the
+#: turns; this one is for the lines of what was said meanwhile).
+LEFT_OUT_MEANWHILE = "(the earlier part is left out)"
 
 PHASE = "product_answer"
 
@@ -114,7 +122,8 @@ def _answered(ex, desk: Desk, agent, *, arrival_ts: str, again: bool):
         composed = datetime.now(UTC).isoformat()
         known = recollection.told(
             ex.project, memory=state.memory, thread=ex.thread, home=home, session=kept.session,
-            opens=opens, last_here=_last_spoke_here(ex, arrival_ts) if opens else None)
+            opens=opens, last_here=_last_spoke_here(ex, arrival_ts) if opens else None,
+            room=_room_of_the_others(ex))
         state.told = known
         said = said_to_it(ex, kept, opens=opens, again=again,
                           arrival_ts=arrival_ts, sent=sent, home=home,
@@ -299,36 +308,68 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
     the room all the rest leaves: it is given the bytes of this message without it. THE PROMPT
     BUDGET IS ITS ONLY BOUND: a session's message is handed on standard input and is never an
     argument of a command line (`claude_code.converse`), so nothing here is said again shorter."""
-    parts = []
+    head: list[str] = []
     if opens:
-        parts.append(_who_you_are(ex))
+        head.append(_who_you_are(ex))
         if known:
-            parts.append(known)
+            head.append(known)
             known = ""
-        before = _said_before(ex, arrival_ts)
-        if before:
-            parts.append("What was said in this conversation before, from the platform's record, "
-                         f"oldest first. You have not read it yet:\n\n{before}")
-    else:
-        meanwhile = _said_meanwhile(ex, kept, arrival_ts, home)
-        if meanwhile:
-            parts.append("Said in this conversation since your last answer, not by you. Their "
-                         f"message may be about it:\n\n{meanwhile}")
+    tail: list[str] = []
     if known:
-        parts.append(known)
+        tail.append(known)
     if again:
-        parts.append("Your answer to the message below was cut by a restart, and the person has "
-                     "not seen it. Go on from where you were: what your tools reported done is "
-                     "done; look before doing anything twice. Then answer it.")
-    parts += [asked] if asked else []
-    at = len(parts)
-    parts += [bearing] if bearing else []
-    parts.append(f"[{_now(ex.project)}, {ex.user} writes.]\n{ex.text}")
+        tail.append("Your answer to the message below was cut by a restart, and the person has "
+                    "not seen it. Go on from where you were: what your tools reported done is "
+                    "done; look before doing anything twice. Then answer it.")
+    tail += [asked] if asked else []
+    after = [bearing] if bearing else []
+    after.append(f"[{_now(ex.project)}, {ex.user} writes.]\n{ex.text}")
     if sent:
-        parts.append(sent)
-    if looking and (page := looking(size("\n\n".join([*parts, ""])))):
-        parts.insert(at, page)
+        after.append(sent)
+    # THE RECORD TAKES WHAT THE BUDGET LEAVES once everything else is counted, the page the person
+    # writes from at the room it had when the record was at its old ceiling: the page is measured
+    # first, then the record is given the rest
+    beside = page_of(ex.project).stat().st_size
+    rest = size("\n\n".join([*head, *tail, *after, ""]))
+
+    def said_before(room: int | None) -> str:
+        if opens:
+            return _said_before(ex, arrival_ts, room)
+        return _said_meanwhile(ex, kept, arrival_ts, home, room)
+
+    # THE PAGE IS MEASURED AGAINST WHAT THE RECORD WILL TAKE, up to what it took before the budget
+    # bounded it, and the record is given what the page leaves: a conversation of a few lines
+    # leaves the page all the room it had, a long one never costs it more than it did
+    heading = _BEFORE if opens else _MEANWHILE_HEADING
+    framed = size(heading) + 4          # its words, and the two blank lines around them
+    ceiling = PAST if opens else MEANWHILE
+    what = "what was said in the conversation"
+    said = said_before(room_left(rest + beside + framed, what=what))
+    page = looking(rest + framed + size(said[-ceiling:])) if looking else ""
+    room = room_left(rest + beside + framed + size(page), what=what)
+    if room is not None and size(said) > room:
+        said = said_before(room)
+    record = f"{heading}\n\n{said}" if said else ""
+    parts = [*head, *([record] if record else []), *tail]
+    if page:
+        parts.append(page)
+    parts += after
     return "\n\n".join(parts)
+
+
+#: What a session that opens is told before the record of the conversation, and what one that goes
+#: on is told before what was said while it was away.
+_BEFORE = ("What was said in this conversation before, from the platform's record, oldest first. "
+           "You have not read it yet:")
+_MEANWHILE_HEADING = ("Said in this conversation since your last answer, not by you. Their message "
+                      "may be about it:")
+
+
+def _room_of_the_others(ex) -> int | None:
+    """The bytes what the person said in their other conversations may take: half of what the
+    budget leaves beside the role's page, so the conversation itself keeps the rest."""
+    room = room_left(page_of(ex.project).stat().st_size, what="the person's other conversations")
+    return None if room is None else room // 2
 
 
 def _what_is_open(ex, desk: Desk, asked: open_questions.Found) -> str:
@@ -386,21 +427,39 @@ def _now(project) -> str:
     return f"{clock.current().astimezone(zone):%A %Y-%m-%d %H:%M} {zone_name}"
 
 
-def _said_before(ex, arrival_ts: str) -> str:
-    """What the record holds of this conversation, newest within `PAST`, oldest first."""
+def _said_before(ex, arrival_ts: str, room: int | None = None) -> str:
+    """What the record holds of this conversation, newest first kept, oldest first said: up to
+    `room` bytes of the prompt's budget, or `PAST` characters where no budget bounds the pass. What
+    is left out is counted in a line under the heading, the line itself counted in `room`."""
     from beeverforge.memory import transcript
 
     try:
-        turns = transcript.recent(ex.project, thread=ex.thread, channel=ex.channel, budget=PAST,
-                                  excluding=arrival_ts)
+        window = transcript.recent_window(
+            ex.project, thread=ex.thread, channel=ex.channel, excluding=arrival_ts,
+            budget=PAST if room is None else _EVERY_TURN, keep_last_reply=False)
     except Exception as exc:  # noqa: BLE001 — a past that cannot be read costs the past
         log.warning("BEEVERFORGE_ROLE_RECORD_UNREAD project=%s: %s",
                     getattr(ex.project, "name", "?"), str(exc)[:200])
         return "(the record could not be read just now: if it matters, ask them)"
     cfg = getattr(ex.project, "product", None)
-    return "\n".join(transcript.render_lines(
-        turns, agent_name=str(getattr(cfg, "agent_name", "") or ""), you="you", somebody="somebody",
-        platform=("the platform", "written", "not written", "unchanged")))
+    turns, left_turns, left_chars = window.turns, window.left_out_turns, window.left_out_chars
+    lines = transcript.render_lines(
+        turns, agent_name=str(getattr(cfg, "agent_name", "") or ""), you="you",
+        somebody="somebody", platform=("the platform", "written", "not written", "unchanged"))
+    if room is not None:
+        mark = size(transcript.LEFT_OUT_LINE.format(kept=10**6, of=10**6, turns=10**6,
+                                                    chars=10**9)) + 1
+        if size("\n".join(lines)) > room:
+            kept = newest_within(lines, max(room - mark, 0))
+            dropped = turns[:len(turns) - kept]
+            left_turns += len(dropped)
+            left_chars += sum(len(t.text) for t in dropped)
+            turns, lines = turns[len(turns) - kept:], lines[len(lines) - kept:]
+    return "\n".join([*transcript._left_out_lines(len(lines), (left_turns, left_chars)), *lines])
+
+
+#: What a read of the whole record asks of `transcript.recent_window`: no turn is left out by it.
+_EVERY_TURN = 10**12
 
 
 def _done_so_far(desk: Desk) -> str:
@@ -439,7 +498,8 @@ def _last_heard(kept: Kept, home: Path | None) -> datetime | None:
     return moment(kept.at)
 
 
-def _said_meanwhile(ex, kept: Kept, arrival_ts: str, home: Path | None = None) -> str:
+def _said_meanwhile(ex, kept: Kept, arrival_ts: str, home: Path | None = None,
+                    room: int | None = None) -> str:
     """What was said here since the session last spoke, by the platform or by people to each other:
     everything but its own last answer and the message it is being handed."""
     from beeverforge.memory import transcript
@@ -469,9 +529,14 @@ def _said_meanwhile(ex, kept: Kept, arrival_ts: str, home: Path | None = None) -
                else str(extra.get("actor", "")) or "somebody")
         lines.append(f"[{at:%Y-%m-%d %H:%M} UTC] {who}: {said}")
     text = "\n".join(lines)
-    if len(text) <= MEANWHILE:
+    if room is None:
+        if len(text) <= MEANWHILE:
+            return text
+        return f"{LEFT_OUT_MEANWHILE}\n{text[-MEANWHILE:]}"
+    if size(text) <= room:
         return text
-    return f"(the earlier part is left out)\n{text[-MEANWHILE:]}"
+    kept_lines = newest_within(lines, max(room - size(LEFT_OUT_MEANWHILE) - 1, 0))
+    return "\n".join([LEFT_OUT_MEANWHILE, *lines[len(lines) - kept_lines:]])
 
 
 # ── the files sent with a message ────────────────────

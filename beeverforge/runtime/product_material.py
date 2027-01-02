@@ -78,9 +78,12 @@ from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.product_material")
 
-#: The most of the requirement's text the brief carries inline, in characters. Past it the brief
-#: names the file instead: a requirement is a page or two, and one longer than this is one the
-#: builder reads where it is rather than one the prompt budget pays for on every turn.
+#: The most of the requirement's text the brief carries inline WHERE NO BUDGET BOUNDS THE PASS, in
+#: characters (`BEEVERFORGE_PROMPT_BUDGET=off`, or one that could not be read), and the length
+#: up to which it is carried whatever the rest of the brief weighs. Past it, a requirement is
+#: quoted whole while the brief stays within the prompt's one budget (`requirement_long`,
+#: `adapters/agent/base.py::with_the_requirement_that_fits`); above the budget the brief names
+#: the file instead.
 REQUIREMENT_INLINE_MAX = 12_000
 #: The bounds of what is lent. A context repository is documents — requirements, decisions, a
 #: spreadsheet or a PDF a person gave — and a file past this is a recording or an archive nobody
@@ -192,6 +195,9 @@ class ProductMaterial:
     requirement_found: bool = False
     requirement_text: str = ""
     requirement_chars: int = 0
+    #: a requirement longer than `REQUIREMENT_INLINE_MAX` that the prompt's budget could hold: the
+    #: brief quotes it whole when the rest of the brief leaves room, and names the file when not
+    requirement_long: str = ""
     #: the files the bounds left out: the first `LEFT_OUT_NAMED`, and how many in all
     left_out: list[str] = field(default_factory=list)
     left_out_count: int = 0
@@ -228,7 +234,8 @@ class ProductMaterial:
             unread=("" if readable else self.unread or "this job's box could not open them"),
             requirement=self.requirement, requirement_path=self.requirement_path,
             requirement_found=self.requirement_found, requirement_text=self.requirement_text,
-            requirement_chars=self.requirement_chars, left_out=list(self.left_out),
+            requirement_long=self.requirement_long, requirement_chars=self.requirement_chars,
+            left_out=list(self.left_out),
             left_out_count=self.left_out_count, requirement_pinned=self.pinned,
             requirement_moved=self.requirement_moved,
             requirement_at_the_pin=self.requirement_at_the_pin, knowledge=list(self.knowledge),
@@ -464,7 +471,27 @@ def _read_requirement(material: ProductMaterial, root: Path, number: int | None)
     material.requirement_path = rel
     material.requirement_found = True
     material.requirement_chars = len(text)
-    material.requirement_text = text if len(text) <= REQUIREMENT_INLINE_MAX else ""
+    material.requirement_text, material.requirement_long = _inline_or_long(text)
+
+
+def _inline_or_long(text: str) -> tuple[str, str]:
+    """`(inline, long)`: the text up to `REQUIREMENT_INLINE_MAX` is carried inline; a longer one is
+    kept as `long` when the prompt's budget could hold it at all (it is still the brief's to
+    decide, with the rest of the prompt counted), and is named by its path when not. A budget that
+    is off or could not be read bounds nothing, and the old ceiling stands."""
+    if len(text) <= REQUIREMENT_INLINE_MAX:
+        return text, ""
+    try:
+        from beeverforge.orchestrator.context import prompt_budget
+
+        budget = prompt_budget()
+    except Exception as exc:  # noqa: BLE001 — the ceiling of before stands, and the log says why
+        log.warning("BEEVERFORGE_ROOM_UNREAD — the prompt budget could not be read for the "
+                    "requirement (%s); its ceiling of before stands", str(exc)[:200])
+        return "", ""
+    if budget is not None and len(text.encode("utf-8")) <= budget:
+        return "", text
+    return "", ""
 
 
 def lend(project, ticket, *, cache=None, for_a_run: bool = True, at: str = "",
@@ -637,7 +664,7 @@ def _the_requirement_at_the_pin(material: ProductMaterial, served: Path, pinned:
         here is not None and here.is_file()) else ""
     material.requirement_found = True
     material.requirement_chars = len(text)
-    material.requirement_text = text if len(text) <= REQUIREMENT_INLINE_MAX else ""
+    material.requirement_text, material.requirement_long = _inline_or_long(text)
     material.requirement_moved = " ".join(text.split()) != " ".join(now.split())
     if material.requirement_moved and not material.requirement_text:
         copy = dest / AT_THE_PIN / _readable(named)

@@ -111,6 +111,9 @@ class ProductInReach(BaseModel):
     requirement_path: str = ""
     requirement_found: bool = False
     requirement_text: str = ""
+    #: a requirement longer than `REQUIREMENT_INLINE_MAX`, which `with_the_requirement_that_fits`
+    #: moves to `requirement_text` when the whole brief stays within the prompt's budget
+    requirement_long: str = ""
     requirement_chars: int = 0
     left_out: list[str] = Field(default_factory=list)
     left_out_count: int = 0
@@ -1830,6 +1833,31 @@ def found_section(found: ProductFound | None, nonce: str) -> list[str]:
         if one.excerpt:
             lines += _fenced(nonce, one.excerpt)
     return lines
+
+
+def with_the_requirement_that_fits(context: AgentContext) -> AgentContext:
+    """The requirement the card executes, quoted whole while the prompt is within its budget.
+
+    A requirement past `REQUIREMENT_INLINE_MAX` was named by its path, a ceiling nobody measured
+    (ADR-0056 gives a prompt ONE budget). It is quoted here when the brief with it inline, and
+    with only the documents nothing may leave out, is within `context.prompt_budget`: the other
+    documents give way to it, as they do to the card's own words. Above the budget the brief
+    names the file, as it did. With no budget the text it always got stands."""
+    product = context.product
+    if product is None or not product.requirement_long:
+        return context
+    whole = product.requirement_long
+    named = context.model_copy(update={"product": product.model_copy(
+        update={"requirement_long": ""})})
+    if context.prompt_budget is None:
+        return named
+    inline = context.model_copy(update={"product": product.model_copy(
+        update={"requirement_text": whole, "requirement_long": ""})})
+    fixed = [d for d in inline.documents if d.pinned or d.cited]
+    rest = [d for d in inline.documents if not (d.pinned or d.cited)]
+    used = _size(_render(inline, fixed, rest, failures="", this_pass="repair",
+                         nonce=_brief_nonce(inline, ""))) + _size(inline.plan)
+    return inline if used <= context.prompt_budget else named
 
 
 def product_section(product: ProductInReach | None, nonce: str) -> list[str]:

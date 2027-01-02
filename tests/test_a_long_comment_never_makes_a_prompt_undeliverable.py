@@ -387,7 +387,8 @@ def told(session, monkeypatch):
     def over(around: str) -> tuple[str, int]:
         harness = Scripted("All is well.")
         monkeypatch.setattr("beeverforge.adapters.agent.build_product", lambda project: harness)
-        monkeypatch.setattr(roles_session, "_said_before", lambda ex, arrival_ts: around)
+        monkeypatch.setattr(roles_session, "_said_before", lambda ex, arrival_ts, room=None: (
+            around if room is None else around.encode()[:room].decode(errors="ignore")))
         blocks = recollection.Remembered(
             product_block="What the product remembers\n- " + "é" * 1_500,
             held_block="Held in confidence\n- " + "é" * 1_000)

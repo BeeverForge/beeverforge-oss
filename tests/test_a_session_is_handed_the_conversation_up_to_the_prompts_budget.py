@@ -1,0 +1,149 @@
+"""A session that opens on a long conversation is handed it whole, or up to the prompt's budget
+with the line that says what was left out (ADR-0056); and what the person said in their other
+conversations takes what the budget leaves, with its own left-out line and its 'could not be read'
+line when the read fails.
+
+The transcript store is a real sqlite file, and the messages are written through the door that
+writes them (`transcript.record`); nothing of the record is stood in for.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from beeverforge.memory import sealed, transcript
+from beeverforge.orchestrator.context import ENV_VAR_PROMPT_BUDGET
+from beeverforge.roles import recollection, session
+from beeverforge.roles.running import Kept
+
+THREAD = "person:ana"
+START = datetime(2027, 1, 1, 8, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def project(monkeypatch, tmp_path):
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    monkeypatch.setattr(sealed, "_HELD", {})
+    monkeypatch.setattr(sealed, "_FAILED", {})
+    return SimpleNamespace(name="acme", language="en", product=SimpleNamespace(
+        conversation="session", agent_name="Nina", admins=["ana"], timezone="", docs_repo=""))
+
+
+def _say(project, n: int, text: str, *, thread: str = THREAD, role: str = "person") -> str:
+    at = (START + timedelta(minutes=n)).isoformat()
+    return transcript.record(project, thread=thread, role=role, text=text,
+                             actor="ana" if role == "person" else "", at=at, message_id=f"m{n}")
+
+
+def _a_conversation(project, turns: int, each: int) -> None:
+    for n in range(turns):
+        _say(project, n, f"turn {n:03d} " + "w" * each,
+             role="person" if n % 2 == 0 else "agent")
+
+
+def _ex(project, *, text: str = "and now?", n: int = 9000):
+    at = (START + timedelta(minutes=n)).isoformat()
+    _say(project, n, text)
+    return SimpleNamespace(project=project, thread=THREAD, channel="", user="ana", text=text,
+                           module=SimpleNamespace(context=lambda: SimpleNamespace(name="Shop")),
+                           message=SimpleNamespace(id=f"m{n}", context=None)), at
+
+
+def _opens(project, **more) -> str:
+    ex, at = _ex(project)
+    return session.said_to_it(ex, Kept(session="s1"), opens=True, again=False, arrival_ts=at, **more)
+
+
+def test_a_session_that_opens_on_100000_characters_is_handed_them_whole(project, monkeypatch):
+    monkeypatch.delenv(ENV_VAR_PROMPT_BUDGET, raising=False)
+    _a_conversation(project, turns=100, each=1_000)        # 100,000+ characters
+    assert sum(len(t.text) for t in transcript.of_conversation(project, THREAD)) > 100_000
+
+    said = _opens(project)
+
+    assert "turn 000 " in said and "turn 099 " in said
+    assert "left out" not in said.split("and now?")[0]
+    assert said.count("w" * 1_000) == 100
+
+
+def test_with_less_budget_it_is_handed_the_newest_up_to_it_and_the_line_that_says_so(
+        project, monkeypatch):
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "60000")
+    _a_conversation(project, turns=100, each=1_000)
+
+    said = _opens(project)
+
+    assert "turn 099 " in said and "turn 000 " not in said
+    assert "Kept " in said and "left out " in said and "earlier turn(s)" in said
+    assert len(said.encode()) <= 60_000 - session.page_of(project).stat().st_size
+
+
+def test_with_no_budget_the_old_ceiling_stands_and_still_says_what_it_left_out(
+        project, monkeypatch):
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off")
+    _a_conversation(project, turns=100, each=1_000)
+
+    said = _opens(project)
+
+    assert "turn 099 " in said and "turn 000 " not in said
+    assert said.count("w" * 1_000) < 30 and "earlier turn(s)" in said
+
+
+def test_what_was_said_meanwhile_is_handed_whole_up_to_the_budget(project, monkeypatch):
+    monkeypatch.delenv(ENV_VAR_PROMPT_BUDGET, raising=False)
+    for n in range(40):
+        _say(project, n, f"news {n:02d} " + "n" * 500, role="agent")
+    ex, at = _ex(project)
+    kept = Kept(session="s1", turn="prev", at=(START - timedelta(days=1)).isoformat())
+
+    said = session.said_to_it(ex, kept, opens=False, again=False, arrival_ts=at)
+
+    assert "news 00 " in said and "news 39 " in said and "left out" not in said.split("and now?")[0]
+
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(session.page_of(project).stat().st_size + 5_000))
+    short = session.said_to_it(ex, kept, opens=False, again=False, arrival_ts=at)
+    assert "news 39 " in short and "news 00 " not in short
+    assert recollection.LEFT_OUT in short
+
+
+def _others(project, n: int, each: int) -> list[dict]:
+    for k in range(n):
+        _say(project, 100 + k, f"other {k:03d} " + "o" * each, thread="person:ana:2")
+    return transcript.rows_of(project, "person:ana:2")
+
+
+def test_the_other_conversations_take_what_the_budget_leaves_with_their_left_out_line(project):
+    rows = _others(project, 60, 200)
+    since = START - timedelta(days=1)
+
+    whole, _ = recollection._said_since(rows, since, room=None)
+    assert recollection.LEFT_OUT in whole and len(whole) <= recollection.ELSEWHERE + 40
+
+    roomy, ids = recollection._said_since(rows, since, room=200_000)
+    assert recollection.LEFT_OUT not in roomy and roomy.count("other ") == 60 and len(ids) == 60
+
+    tight, _ = recollection._said_since(rows, since, room=3_000)
+    assert tight.splitlines()[0] == recollection.LEFT_OUT
+    assert len(tight.encode()) <= 3_000 and "other 059 " in tight and "other 000 " not in tight
+
+
+def test_the_left_out_line_and_the_could_not_be_read_line_still_appear_when_a_read_fails(
+        project, monkeypatch, tmp_path):
+    rows = _others(project, 60, 200)
+    monkeypatch.setattr(recollection, "_their_rows", lambda project, thread: rows)
+    kept = dict(memory=SimpleNamespace(unread=False, block="", person_block="", product_block="",
+                                       held_block="", bearing=None),
+                thread=THREAD, session="s1", opens=True, last_here=START - timedelta(days=1))
+    told = recollection.told(project, home=tmp_path, room=3_000, **kept)
+    assert recollection.LEFT_OUT in told.text
+
+    def fails(project, thread):
+        raise OSError("the store is gone")
+
+    monkeypatch.setattr(recollection, "_their_rows", fails)
+    failed = recollection.told(project, home=tmp_path, room=3_000, **kept)
+    assert recollection.UNREAD_ELSEWHERE in failed.text
