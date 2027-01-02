@@ -190,7 +190,7 @@ _ADDED_SINCE = ("asked", "decision", "said_since", "another_pass")
 
 def _empty_since(brief) -> set | None:
     if type(brief).__name__ != "ReviewInput":   # the builder's brief always had these fields
-        return {"asked"} if hasattr(brief, "asked") and not getattr(brief, "asked") else None
+        return {"asked"} if hasattr(brief, "asked") and not brief.asked else None
     left = {f for f in _ADDED_SINCE if not getattr(brief, f)}
     return left or None
 
