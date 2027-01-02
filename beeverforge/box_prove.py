@@ -63,7 +63,7 @@ from beeverforge.credentials import CredentialUnavailable
 from beeverforge.locks import Lock, Waited, lock_for
 from beeverforge.observability.job_record import record_one_pass
 from beeverforge.orchestrator.validation import advisory_gates, gate_commands, gate_timeout
-from beeverforge.project_options import what_gives_the_privileges_back
+from beeverforge.project_options import BOX_PRIVILEGES, what_gives_the_privileges_back
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
@@ -1119,8 +1119,11 @@ def _setup_station(setup: list[str], image: str, run: Callable[..., tuple[int, s
                       "the path, or declare that directory as a component); a file it needs "
                       "that is not in the repository; or a private feed needing credentials, "
                       "whose environment variables go in the registry's `box.env`")
-            remedy = ". Otherwise, ".join(
-                filter(None, (what_gives_the_privileges_back(out), remedy)))
+            # a box that runs the image is a container; whether the registry already gave the
+            # privileges back is not known here, and the sentence says what the switch does
+            few = BOX_PRIVILEGES[0] if honours_image else None
+            remedy = ". Otherwise, ".join(filter(None, (
+                what_gives_the_privileges_back(out, privileges=few), remedy)))
         return Finding("setup", False, f"{said}\n{_tail(out)}", remedy, brief=_in_brief(said, out))
     return Finding("setup", True, f"{len(setup)} command(s)")
 

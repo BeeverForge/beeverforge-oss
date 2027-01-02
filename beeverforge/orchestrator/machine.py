@@ -6904,7 +6904,8 @@ class JobRunner:
                     self._emit(ticket, "warning", f"setup failed: {cmd} (exit {rc})")
                     ended = (f"was stopped after {self.manifest.timeouts.named('setup_minutes')}"
                              if timed_out(rc, out) else f"exited {rc}")
-                    hint = what_gives_the_privileges_back(out)
+                    hint = what_gives_the_privileges_back(
+                        out, privileges=getattr(self.sandbox, "privileges", None))
                     raise SetupFailed(
                         f"the environment could not be prepared — `{cmd}` {ended}."
                         + (f" {hint}." if hint else "")

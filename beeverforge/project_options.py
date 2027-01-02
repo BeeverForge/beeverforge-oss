@@ -23,14 +23,17 @@ BOX_PRIVILEGES: tuple[str, ...] = ("reduced", "docker")
 _A_PRIVILEGE_REFUSED = re.compile(r'"no new privileges" flag is set|Operation not permitted')
 
 
-def what_gives_the_privileges_back(output: str) -> str:
+def what_gives_the_privileges_back(output: str, *, privileges: str | None) -> str:
     """The sentence that names the switch, for a `setup:` whose output says a privilege was
-    refused; "" for any other. Said by the job, the proof and the rehearsal alike."""
-    if not _A_PRIVILEGE_REFUSED.search(output or ""):
+    refused; "" for any other. Said by the job, the proof and the rehearsal alike. `privileges` is
+    how the box started, and only one that started with few of them is told. THE COMMAND COMES
+    FIRST: the line that says why a pickup is held keeps the front of a remedy."""
+    if privileges != BOX_PRIVILEGES[0] or not _A_PRIVILEGE_REFUSED.search(output or ""):
         return ""
-    return ("The output says a privilege was refused, and a container box starts with few of them. "
-            "For Docker's own defaults, when the project has not asked for them yet: `beeverforge "
-            "project set-box-options <name> privileges=docker`")
+    return ("`beeverforge project set-box-options <name> privileges=docker` starts the box with "
+            "Docker's own defaults: the output says a privilege was refused, and a box starts with "
+            "few of them")
+
 
 #: The axis prefix `project_add`'s `options` items may name.
 PROJECT_AXES: tuple[str, ...] = ("tracker", "forge", "box")

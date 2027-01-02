@@ -1133,7 +1133,8 @@ class _Runner:
             if rc != 0:
                 self.finish(_fail(
                     "setup", f"`{command}` exited {rc}\n{_tail(out)}",
-                    ". Otherwise, ".join(filter(None, (what_gives_the_privileges_back(out), (
+                    ". Otherwise, ".join(filter(None, (what_gives_the_privileges_back(
+                        out, privileges=getattr(self.box, "privileges", None)), (
                         "this is YOUR `setup:` running in YOUR image — a private feed needing a "
                         "credential is the usual cause, and this round deliberately withholds "
                         "every name in `box.env` (it carries only the harness's own route), so a "

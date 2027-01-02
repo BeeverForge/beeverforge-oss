@@ -11,6 +11,7 @@ import test_walking_skeleton as skeleton
 
 import beeverforge.adapters.sandbox.container as container
 from beeverforge import box_prove, factory
+from beeverforge.adapters.sandbox import WorktreeSandbox
 from beeverforge.contracts.manifest import Manifest
 from beeverforge.contracts.project import BoxConfig, Project, ProviderRef
 from beeverforge.onboarding import firstrun
@@ -114,18 +115,23 @@ def test_a_value_that_is_neither_loads_the_project_and_is_refused_by_the_box(wri
 #: What `sudo` prints in a box that starts as this one does.
 SUDO_REFUSED = ('sudo: The "no new privileges" flag is set, which prevents sudo from running as '
                 "root.")
+KERNEL_REFUSED = "mknod: /dev/x: Operation not permitted"
 SWITCH = "privileges=docker"
 
 
-def _proved(out: str):
-    proof = box_prove.prove("shop", "img", readiness._probes(
+def _prove(out: str, **given):
+    return box_prove.prove("shop", "img", readiness._probes(
         setup_commands=lambda: ["sudo apt-get update"],
-        run_in_box=lambda cmd: (1, out) if cmd.startswith("sudo") else (0, "")))
-    return next(f for f in proof.findings if f.check == "setup").remedy
+        run_in_box=lambda cmd: (1, out) if cmd.startswith("sudo") else (0, ""), **given))
 
 
-def _rehearsed(out: str):
+def _proved(out: str, few: bool = True) -> str:
+    return next(f for f in _prove(out, honours_image=few).findings if f.check == "setup").remedy
+
+
+def _rehearsed(out: str, few: bool = True) -> str:
     box = rehearsal.FakeBox(setup_rc=1)
+    box.privileges = "reduced" if few else "docker"
     run = box.run
     box.run = lambda **kw: (1, out) if "pip install" in kw["command"] else run(**kw)
     probes, _ = rehearsal._probes(box=box, reviewer=rehearsal.FakeReviewer())
@@ -134,17 +140,27 @@ def _rehearsed(out: str):
 
 
 @pytest.mark.parametrize("door", [_proved, _rehearsed], ids=["the proof", "the rehearsal"])
-def test_a_setup_that_is_refused_a_privilege_is_told_of_the_switch(door):
-    assert SWITCH in door(SUDO_REFUSED)
-    assert SWITCH in door("mknod: /dev/x: Operation not permitted")
-    assert SWITCH not in door("npm error code EINTEGRITY")
+def test_a_setup_that_is_refused_a_privilege_is_told_of_the_switch_before_the_usual_causes(door):
+    usual = door("npm error code EINTEGRITY")
+
+    assert SWITCH not in usual
+    for refused in (SUDO_REFUSED, KERNEL_REFUSED):
+        switch, _, rest = door(refused).partition(". Otherwise, ")
+        assert SWITCH in switch and rest == usual
+        assert door(refused, few=False) == usual, "a box that started with them all"
 
 
-def test_a_job_whose_setup_is_refused_a_privilege_names_it_and_spends_no_builder_turn(
-        repo, tmp_path):
-    agent = mending.Builder()
+def test_the_line_that_says_why_the_pickup_is_held_names_the_whole_command():
+    assert SWITCH in box_prove._the_failure_said(_prove(SUDO_REFUSED, honours_image=True), "prove")
 
-    _runner, result = mending._job(repo, tmp_path, agent,
-                                   setup=(f"echo '{SUDO_REFUSED}'; exit 1",))
 
-    assert agent.order == [] and SWITCH in result.note
+@pytest.mark.parametrize("out,turns", [(SUDO_REFUSED, []), (KERNEL_REFUSED, ["repair"])])
+def test_a_job_whose_setup_is_refused_a_privilege_names_it_and_sudo_spends_no_builder_turn(
+        out, turns, repo, tmp_path):
+    agent, box = mending.Builder(), WorktreeSandbox(root=tmp_path / "ws")
+    box.privileges = "reduced"
+
+    _runner, result = mending._job(repo, tmp_path, agent, sandbox=box,
+                                   setup=(f"echo '{out}'; exit 1",))
+
+    assert agent.order == turns and SWITCH in result.note
