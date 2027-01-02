@@ -382,6 +382,38 @@ def test_what_is_among_the_newest_lines_of_this_conversation_is_not_handed_and_w
     assert BREAK in block(world), "past what a session is handed of its own conversation"
 
 
+@pytest.mark.parametrize(("budget", "again"), [(None, False), (40_000, True)])
+def test_an_old_line_of_this_conversation_is_handed_once_beside_the_record(
+        world, monkeypatch, budget, again):
+    """More than `PAST` characters back: the record of a session that opens holds it where the
+    budget has room, and then the block does not say it again; where it was cut, the block does."""
+    if budget:
+        page = session.page_of(world.project).stat().st_size
+        monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", str(page + budget))
+    says(world, HERE, BREAK)
+    for n in range(40):
+        says(world, HERE, f"Another matter, number {n}: " + "w" * 1_000, days=1 + n / 100)
+
+    asks(world, QUESTION)
+
+    assert told(world).count(BREAK) == 1
+    assert (BREAK in block(world)) is again
+
+
+def test_a_line_cut_from_a_small_record_is_handed_with_the_message(world, monkeypatch):
+    """Among the newest `PAST` characters, and still not in front of the session: the budget is
+    small and its record was cut before that line."""
+    page = session.page_of(world.project).stat().st_size
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", str(page + 16_000))
+    says(world, HERE, BREAK)
+    for n in range(18):
+        says(world, HERE, f"Another matter, number {n}: " + "w" * 1_000, days=1 + n / 100)
+
+    asks(world, QUESTION)
+
+    assert BREAK in block(world) and told(world).count(BREAK) == 1
+
+
 def test_an_old_line_whose_change_is_in_front_of_the_session_says_so(world):
     says(world, ELSEWHERE, BREAK)
     said = says(world, HERE, CHANGE, days=21)

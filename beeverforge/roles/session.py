@@ -128,7 +128,8 @@ def _answered(ex, desk: Desk, agent, *, arrival_ts: str, again: bool):
         said = said_to_it(ex, kept, opens=opens, again=again,
                           arrival_ts=arrival_ts, sent=sent, home=home,
                           known=known.text,
-                          asked=_what_is_open(ex, desk, asked), bearing=known.bearing,
+                          asked=_what_is_open(ex, desk, asked),
+                          bearing=known.bearing, beside=known.beside,
                           looking=functools.partial(_looking_at, ex))
         _append(home / "composed.jsonl", {"turn": desk.turn, "at": composed})
         return said
@@ -299,12 +300,13 @@ def _agent_of(module):
 def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sent: str = "",
                home: Path | None = None, known: str = "",
                asked: str = "", looking: Callable[[int], str] | None = None,
-               bearing: str = "") -> str:
+               bearing: str = "", beside: Callable[[str], str] | None = None) -> str:
     """The person's message as the session reads it: what it has not heard, who writes and when,
     what their yes is worth now, and their words. A session that opens is told what was said here
     before it. `known` is what it is told of what the platform remembers (`recollection.told`),
     `asked` what the platform asked them and is open (`open_questions.told`), `bearing` what people
-    said that bears on this message (`said_on_this`). `looking` says the page they write from, in
+    said that bears on this message (`said_on_this`), and `beside` the same less what the record
+    handed here holds. `looking` says the page they write from, in
     the room all the rest leaves: it is given the bytes of this message without it. THE PROMPT
     BUDGET IS ITS ONLY BOUND: a session's message is handed on standard input and is never an
     argument of a command line (`claude_code.converse`), so nothing here is said again shorter."""
@@ -329,7 +331,7 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
     # THE RECORD TAKES WHAT THE BUDGET LEAVES once everything else is counted, the page the person
     # writes from at the room it had when the record was at its old ceiling: the page is measured
     # first, then the record is given the rest
-    beside = page_of(ex.project).stat().st_size
+    own = page_of(ex.project).stat().st_size
     rest = size("\n\n".join([*head, *tail, *after, ""]))
 
     def said_before(room: int | None) -> str:
@@ -344,12 +346,15 @@ def said_to_it(ex, kept: Kept, *, opens: bool, again: bool, arrival_ts: str, sen
     framed = size(heading) + 4          # its words, and the two blank lines around them
     ceiling = PAST if opens else MEANWHILE
     what = "what was said in the conversation"
-    said = said_before(room_left(rest + beside + framed, what=what))
+    said = said_before(room_left(rest + own + framed, what=what))
     page = looking(rest + framed + size(said[-ceiling:])) if looking else ""
-    room = room_left(rest + beside + framed + size(page), what=what)
+    room = room_left(rest + own + framed + size(page), what=what)
     if room is not None and size(said) > room:
         said = said_before(room)
     record = f"{heading}\n\n{said}" if said else ""
+    if bearing and beside and record:
+        # MEASURED WHOLE, THEN SAID WITHOUT WHAT THE RECORD HOLDS: what goes only leaves room
+        after[:1] = [less] if (less := beside(record)) else []
     parts = [*head, *([record] if record else []), *tail]
     if page:
         parts.append(page)

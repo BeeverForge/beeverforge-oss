@@ -28,10 +28,12 @@ private words of EVERYONE in it are kept out, the speaker's included (`of_a_room
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -183,6 +185,8 @@ class Told:
     handed: Handed
     #: what bears on this message, which is put beside it (`session.said_to_it`)
     bearing: str = ""
+    #: the same, less the lines a record of this conversation (its argument) already holds whole
+    beside: Callable[[str], str] = lambda record: ""
 
     def keep(self, home: Path) -> None:
         self.handed.write(home)
@@ -215,10 +219,12 @@ def told(project, *, memory: confidence.Memory, thread: str, home: Path, session
         parts += _of_the_others(project, thread, old, mine, fresh=fresh, last_here=last_here,
                                 now=now, room=room)
     listed = [line for name in ("person", "product") for line in mine.blocks.get(name, ())]
-    bearing, handed = said_on_this.told(getattr(memory, "bearing", None), handed=mine.said,
-                                        listed=listed)
+    beside = functools.partial(said_on_this.told, getattr(memory, "bearing", None),
+                               handed=list(mine.said), listed=listed)
+    bearing, handed = beside()
     mine.said = list(dict.fromkeys([*mine.said, *handed]))[-HANDED_LINES:]
-    return Told(text="\n\n".join(p for p in parts if p), handed=mine, bearing=bearing)
+    return Told(text="\n\n".join(p for p in parts if p), handed=mine, bearing=bearing,
+                beside=lambda record: beside(record=record)[0])
 
 
 def _of_the_blocks(memory: confidence.Memory, old: Handed, mine: Handed, *, fresh: bool

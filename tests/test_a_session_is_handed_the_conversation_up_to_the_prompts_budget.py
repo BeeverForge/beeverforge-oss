@@ -282,18 +282,40 @@ def test_a_news_turn_leaves_room_for_the_roles_own_page(project, monkeypatch, tm
     assert len(words.encode()) <= 30_000
 
 
-def test_a_line_older_than_24000_characters_in_front_of_a_session_is_not_said_again(
-        project, monkeypatch):
-    """What counts as in front is what the conversation is sure of: a line past it is said again,
-    which is better than one the session never had and is not given."""
+@pytest.mark.parametrize("newest", ["a short one", "start " + "m" * 30_000 + " the-end"])
+def test_a_news_turn_of_a_session_that_goes_on_keeps_to_the_budget(
+        project, monkeypatch, tmp_path, newest):
+    """What was said since its last answer is cut with its mark and never takes the turn past the
+    budget, the role's page counted; a newest line that alone does not fit keeps its end."""
+    from beeverforge.roles import news
+
+    _a_conversation(project, turns=40, each=1_000)
+    _say(project, 50, newest)
+    page = session.page_of(project).stat().st_size
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(page + 15_000))
+    plan = SimpleNamespace(memory=SimpleNamespace(unread=False, block="", person_block="",
+                                                  product_block="", held_block="", bearing=None),
+                           told=None)
+    kept = Kept(session="s1", turn="prev", at=(START - timedelta(days=1)).isoformat())
+    words = news._words(project, SimpleNamespace(context=lambda: SimpleNamespace(name="Shop")),
+                        THREAD, "ev1", news.Facts(asked="a card"), False, kept, tmp_path, plan)
+
+    assert news._MEANWHILE in words and session.LEFT_OUT_MEANWHILE in words
+    assert newest[-7:] in words and "turn 000 " not in words
+    assert len(words.encode()) <= 15_000
+
+
+def test_only_what_the_session_surely_has_counts_as_in_front_of_it(project, monkeypatch):
     from beeverforge.roles import said_on_this
 
     here = [{"id": f"r{n}", "text": "x" * 1_000} for n in range(60)]
     page = session.page_of(project).stat().st_size
-    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(page + 130_000))
-    assert "r0" in said_on_this._in_front(project, here)
-    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, str(page + 100_000))      # half of it is the others'
-    front = said_on_this._in_front(project, here)
-    assert "r0" not in front and "r20" in front
-    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off")
-    assert "r0" not in said_on_this._in_front(project, here)
+
+    def front(beside: int | None, message: str = "") -> int:
+        monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off" if beside is None else str(page + beside))
+        return len(said_on_this._in_front(project, here, message))
+
+    assert front(None) == front(130_000) == session.PAST // 1_000
+    assert front(40_000) == 10                      # half of the half the others never take
+    assert front(40_000, "m" * 10_000) == 5         # a long message leaves the record less
+    assert front(40_000, "m" * 90_000) == 1
