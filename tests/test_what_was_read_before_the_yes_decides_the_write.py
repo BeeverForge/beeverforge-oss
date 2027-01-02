@@ -264,7 +264,7 @@ def test_aligning_it_writes_what_it_is_for_and_its_criteria(session, monkeypatch
 
 def test_aligning_it_writes_its_new_build_steps_and_drops_the_earlier_texts(session, monkeypatch):
     """`## How to build it` is a section the platform writes: one left by the retired text would
-    be followed by the builder under the new requirement (BOSS-170)."""
+    be followed by the builder under the new requirement."""
     number, ref = _stopped(session, monkeypatch)
     assert _module(session).accept(number, actor=ADMIN).ok
     answers = iter([[SECOND, "Failing tests first"], [SECOND], ["Failing tests first"]])

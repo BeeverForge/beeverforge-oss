@@ -2337,7 +2337,7 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
         parts += [f"- [ ] {c}" for c in draft.acceptance_criteria]
         parts += [""]
     if draft.how_to_build:
-        # BEHIND ITS OWN HEADING: the builder reads it, and no check grades it (BOSS-170)
+        # BEHIND ITS OWN HEADING: the builder reads it, and no check grades it
         parts += ["## How to build it", ""] + [f"- {c}" for c in draft.how_to_build] + [""]
     if draft.out_of_scope:
         parts += ["## Out of scope", ""] + [f"- {c}" for c in draft.out_of_scope] + [""]

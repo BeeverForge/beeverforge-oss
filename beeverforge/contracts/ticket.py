@@ -96,7 +96,7 @@ class Ticket(BaseModel):
     in_scope: list[str] = Field(default_factory=list)
     out_of_scope: list[str] = Field(default_factory=list)
     acceptance_criteria: list[AcceptanceCriterion] = Field(default_factory=list)
-    #: HOW THE CHANGE IS BUILT (BOSS-170): the lines of the card's `## How to build it`, and any
+    #: HOW THE CHANGE IS BUILT: the lines of the card's `## How to build it`, and any
     #: build step its writer put among the criteria ("failing tests first, in their own commit").
     #: The builder reads them as instructions and no check grades them: they are no criterion, the
     #: review does not count them and the pre-flight does not hold the card for them. The default

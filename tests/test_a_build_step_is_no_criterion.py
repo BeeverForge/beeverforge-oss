@@ -1,4 +1,4 @@
-"""A card's criteria hold only what a check can prove (BOSS-170).
+"""A card's criteria hold only what a check can prove.
 
 Build steps ("failing tests first, in their own commit", "the PR lists the actions it relies on")
 are not criteria: no gate, test, reading or person's verification shows them. They go under

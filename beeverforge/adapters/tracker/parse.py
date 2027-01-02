@@ -210,7 +210,7 @@ def carried_sections(body: str) -> tuple[str, list[tuple[str, str]]]:
     `## Housekeeping`, the factory template's `## What was asked` — is carried whether or not the
     parser has a name for it, because the parent is closed and the child is all anybody reads.
 
-    A BUILD STEP WRITTEN AMONG THE CRITERIA IS CARRIED TOO (BOSS-170), under `## How to build it`:
+    A BUILD STEP WRITTEN AMONG THE CRITERIA IS CARRIED TOO, under `## How to build it`:
     it is no criterion, so the sizer rewrites it for no child."""
     from beeverforge.contracts.criteria import is_a_build_step
 
@@ -953,7 +953,7 @@ def _with_their_checks(items: list[str], fm: dict) -> list[AcceptanceCriterion]:
 
 def _criteria_and_build_steps(items: list[str], fm: dict) -> tuple[list[AcceptanceCriterion],
                                                                     list[str]]:
-    """`(the criteria, the build steps)` of a criteria section (BOSS-170): a line that says HOW the
+    """`(the criteria, the build steps)` of a criteria section: a line that says HOW the
     change is built is no criterion (`criteria.is_a_build_step`) and is handed to the builder.
 
     THE NAMED PROOFS STAY WITH THEIR CRITERIA. `proves_with:` and `needs:` are one entry per

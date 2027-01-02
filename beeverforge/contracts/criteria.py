@@ -939,7 +939,7 @@ def is_a_test_path(path: str) -> bool:
     return bool(_A_TEST_PATH.search(str(path or "").strip().lstrip("./")))
 
 
-# ── a build step is no criterion (BOSS-170) ─────────────────────────────────────────────────────
+# ── a build step is no criterion ─────────────────────────────────────────────────────
 
 #: HOW THE CHANGE IS BUILT, written where a criterion goes: the order tests and code are written in,
 #: how commits are laid out, what the pull request describes. No gate, new test, reading or

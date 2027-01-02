@@ -369,7 +369,7 @@ class IssueDraft(BaseModel):
     #: WHERE THE CARD'S DOCUMENT IS WRITTEN in the code repository, when it writes one there (an
     #: analysis): the contract checks the folder exists. "" for a card that changes code.
     deliverable_path: str = ""
-    #: HOW THE CHANGE IS BUILT (BOSS-170): what the builder reads and no check grades — the order
+    #: HOW THE CHANGE IS BUILT: what the builder reads and no check grades — the order
     #: tests and code are written in, how commits are laid out, what the pull request describes.
     #: Filed under its own `## How to build it` heading, never among the criteria; a build step a
     #: writer put among the criteria is moved here (`_no_headings`).
