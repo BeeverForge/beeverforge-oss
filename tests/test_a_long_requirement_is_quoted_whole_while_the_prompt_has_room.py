@@ -11,6 +11,8 @@ import pytest
 
 from beeverforge.adapters.agent.base import (
     AgentContext,
+    CardComment,
+    InlinedDocument,
     ProductInReach,
     ticket_brief,
     with_the_requirement_that_fits,
@@ -106,6 +108,62 @@ def test_the_failure_log_and_the_plan_of_this_pass_are_counted_before_the_requir
     heavy = context.model_copy(update={"plan": "p" * 30_000})
     brief = ticket_brief(heavy, most=None)
     assert "Rule 7 of the catalogue" not in brief and "too long to inline" in brief
+
+
+def _document(path: str, *, pinned: bool = False, cited: bool = False) -> InlinedDocument:
+    text = f"words of {path} " + "d" * 30_000
+    return InlinedDocument(source="docs.guidelines", path=path, open_at=None if pinned else path,
+                           text=text, chars_on_disk=len(text), cited=cited)
+
+
+def test_a_document_that_can_be_left_out_gives_way_to_the_requirement_and_is_named():
+    context = AgentContext(ticket=_card(), product=_product(), prompt_budget=40_000,
+                           documents=[_document("docs/style.md")])
+    assert "words of docs/style.md" in ticket_brief(context, most=None)     # it fits by itself
+
+    brief = ticket_brief(context.model_copy(update={"product": _product(LONG)}), most=None)
+
+    assert LONG.strip() in brief and len(brief.encode()) <= 40_000
+    assert "words of docs/style.md" not in brief and "docs/style.md" in brief
+
+
+@pytest.mark.parametrize("kind", ["pinned", "cited"])
+def test_a_document_nothing_may_leave_out_is_counted_before_the_requirement(kind):
+    context = AgentContext(ticket=_card(), product=_product(LONG), prompt_budget=40_000,
+                           documents=[_document("docs/law.md", **{kind: True})])
+
+    brief = ticket_brief(context, most=None)
+
+    assert "words of docs/law.md" in brief and len(brief.encode()) <= 40_000
+    assert "Rule 7 of the catalogue" not in brief and "too long to inline" in brief
+    # with room for both, both are in it
+    roomy = ticket_brief(context.model_copy(update={"prompt_budget": 70_000}), most=None)
+    assert "words of docs/law.md" in roomy and LONG.strip() in roomy
+
+
+def test_an_instruction_on_the_card_is_handed_whole_before_the_requirement_is():
+    """The agent can open the requirement at its path, and not the end of an instruction."""
+    asked = "do this " + "i" * 20_000 + " and no more"
+    said = [CardComment(author="ana", at="2027-01-01T08:00:00+00:00", text=asked,
+                        standing="requester")]
+    context = AgentContext(ticket=_card(), product=_product(LONG), prompt_budget=40_000,
+                           said_since=said)
+    brief = ticket_brief(context, most=None)
+    assert asked in brief and "too long to inline" in brief
+
+    for budget in range(44_000, 52_000, 100):        # never one at the cost of the other's end
+        brief = ticket_brief(context.model_copy(update={"prompt_budget": budget}), most=None)
+        assert asked in brief and len(brief.encode()) <= budget
+    assert LONG.strip() in brief
+
+    # and where the prompt travels as one argument, the room is the instruction's first
+    roomy = context.model_copy(update={"prompt_budget": 160_000})
+    past = len(asked) - 3_000
+    for most in (past, len(LONG), len(LONG) + past - 1):
+        brief = ticket_brief(roomy, most=most)
+        assert asked in brief and "too long to inline" in brief
+    brief = ticket_brief(roomy, most=len(LONG) + past)
+    assert asked in brief and LONG.strip() in brief
 
 
 def test_a_prompt_that_must_fit_one_argument_names_the_file_and_pays_first_from_the_room():

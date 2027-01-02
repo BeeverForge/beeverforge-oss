@@ -427,6 +427,9 @@ stand.
 `REQUIREMENT_INLINE_MAX` (12,000 characters) was a ceiling nobody measured, below the one budget.
 A longer requirement is now kept by the material (`requirement_long`) and decided in `ticket_brief`,
 where the plan and the failure log are known (`base.with_the_requirement_that_fits`): it is quoted
-whole when the brief, with the documents nothing may leave out, stays within the budget, and the
-other documents give way to it. Above the budget, and on a prompt that must travel as one argument of
-a command line (`hand_over`), the brief names the file as before. With no budget, 12,000 stands.
+whole when the brief, with the documents nothing may leave out and the instructions on the card,
+whole, stays within the budget. It comes after those instructions and before the documents that can
+be left out, which give way to it: the agent can open the requirement at its path, and cannot open
+the end of an instruction that was cut. Above the budget, and on a prompt that must travel as one
+argument of a command line that does not carry it (`hand_over`), the brief names the file as before.
+With no budget, 12,000 stands.

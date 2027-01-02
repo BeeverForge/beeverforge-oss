@@ -1851,13 +1851,14 @@ def with_the_requirement_that_fits(
     (ADR-0056 gives a prompt ONE budget). It is quoted here when the brief with it inline, with
     THIS PASS'S failure log and plan counted and only the documents nothing may leave out, is
     within `context.prompt_budget`: the other documents give way to it, as they do to the card's
-    own words. Above the budget the brief names the file, as it did. With no budget the text it
-    always got stands.
+    own words. WHAT THIS RUN IS ASKED ON THE CARD COMES BEFORE IT, whole: the agent can open the
+    requirement at its path and cannot open the end of an instruction that was cut. Above the
+    budget the brief names the file, as it did. With no budget the text it always got stands.
 
     IT IS DECIDED HERE, in `ticket_brief`, because the plan and the failure log exist only there,
     and `most` (the bytes a prompt said again may take past the ceilings of before, `hand_over`)
-    is paid FIRST by the requirement: a prompt that must travel as one argument of a command line
-    (`most` below the requirement's bytes, or not asked at all) names the file instead."""
+    pays for the instructions and then for the requirement: a prompt that must travel as one
+    argument of a command line (`most` below both, or not asked at all) names the file instead."""
     product = context.product
     if product is None or not product.requirement_long:
         return context, most
@@ -1867,14 +1868,19 @@ def with_the_requirement_that_fits(
     cost = _size(whole)
     if context.prompt_budget is None:
         return named, most
-    if most is not None and most < cost:
+    asked = [c for c in context.said_since if c.instructs]
+    past = _past_floor(asked, SAID_SINCE_MAX_CHARS)
+    if most is not None and most < cost + past:
         return named, most
     inline = context.model_copy(update={"product": product.model_copy(
         update={"requirement_text": whole, "requirement_long": ""})})
     fixed = [d for d in inline.documents if d.pinned or d.cited]
     rest = [d for d in inline.documents if not (d.pinned or d.cited)]
+    # the room each instruction is whole in, and the marks `said_room` keeps back beside it
+    room = _said_floor(context.said_since) + past
     used = _size(_render(inline, fixed, rest, failures=failures, this_pass=this_pass,
-                         nonce=_brief_nonce(inline, failures))) + _size(inline.plan)
+                         nonce=_brief_nonce(inline, failures), room=room)) + _size(inline.plan)
+    used += _SAID_MARKS if context.said_since else 0
     if used > context.prompt_budget:
         return named, most
     return inline, (None if most is None else most - cost)
