@@ -350,6 +350,26 @@ def test_a_pass_held_for_another_reason_does_not_say_it_did_not_run(monkeypatch)
     assert not [b for _, _, b in forge.said if "did not run" in b], forge.said
 
 
+def test_a_pass_a_conflict_stopped_says_that_it_did_not_reach_the_comments(monkeypatch):
+    from beeverforge.contracts import stop as stops
+    from beeverforge.runtime.temporal import activities as acts
+
+    forge = _Forge([ReviewComment(author="rui", body="guard the empty cart", path="cart.py",
+                                  line=9)])
+    monkeypatch.setattr(acts, "_forge_for", lambda project: forge)
+    monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda name: name))
+    monkeypatch.setattr(acts, "_run_ci_repair", lambda inp, run_id=None, **kw: RunResult(
+        ticket_id=inp.issue, state=JobState.ON_HOLD, merge_refused=True, code_changed=False,
+        stop=stops.of(stops.CONFLICT_WHILE_IT_WAITED, base="main")))
+
+    acts._run_adjust(AdjustInput(project="shop", issue="7", pr_url=PR, attempt=2,
+                                 source=REVIEW_THREAD, by="ana"))
+
+    carried, stopped = (body for _, _, body in forge.said)
+    assert "Adjust pass 2 carries 1" in carried
+    assert "Adjust pass 2 did not reach these comments" in stopped, stopped
+
+
 @pytest.mark.parametrize("found, why", [
     ([], "every thread is resolved"),
     (CommentsNotListed("this vendor hides threads"), "this vendor hides threads"),

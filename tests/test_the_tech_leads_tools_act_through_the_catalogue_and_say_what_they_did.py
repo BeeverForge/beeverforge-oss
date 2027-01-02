@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from beeverforge.adapters.forge.base import Reran, RerunRefused
+from beeverforge.roles import techlead_tools
 from tests.a_techlead_session import Floor, floor, git_bed  # noqa: F401
 
 
@@ -363,6 +364,52 @@ def test_start_queues_and_puts_a_repair_card_first(floor, monkeypatch):
     assert not refused, text
     assert [n for n, _ in floor.performed] == ["product_ask_queue", "product_ask_reorder"]
     assert floor.performed[1][1] == {"card": card, "before": other}
+
+
+def test_a_card_put_first_goes_before_the_one_that_starts_next_not_the_newest(floor, monkeypatch):
+    """Seen in use: the board read gives the newest card first, so a repair of the main line was
+    put before the LAST card of the queue, and five cards that could not pass started ahead."""
+    from beeverforge.techlead import sight
+
+    repair = floor.a_card()
+    next_up, later, newest = (floor.a_card(f"Closing pack: part {n}") for n in (1, 2, 3))
+    rows = [SimpleNamespace(number=n, column="Para fazer", state="open")
+            for n in (newest, later, next_up)]
+    rows.append(SimpleNamespace(number=repair, column="Acervo", state="open"))
+    monkeypatch.setattr("beeverforge.roles.techlead_tools.product._board", lambda desk: rows)
+    monkeypatch.setattr("beeverforge.product.module.ProductModule._stages",
+                        lambda self, tickets: {"Para fazer": "todo", "Acervo": "backlog"})
+    starts = [str(n) for n in (next_up, later, newest)]
+    monkeypatch.setattr(sight, "queue", lambda project, **kwargs: sight.Queue(
+        cards=[SimpleNamespace(id=n) for n in starts],
+        places={n: SimpleNamespace(position=at) for at, n in enumerate(starts, 1)}))
+
+    text, refused = floor.call("start", cards=[repair], why="repairs the red main line", first=True)
+
+    assert not refused, text
+    assert floor.performed[1] == ("product_ask_reorder", {"card": repair, "before": next_up})
+
+
+def test_cards_put_first_together_keep_the_order_they_were_given(floor, monkeypatch):
+    first, second, next_up = (floor.a_card(f"Closing pack: part {n}") for n in (1, 2, 3))
+    queue = [next_up]
+    rows = [SimpleNamespace(number=n, column="To do", state="open")
+            for n in (first, second, next_up)]
+    monkeypatch.setattr("beeverforge.roles.techlead_tools.product._board", lambda desk: rows)
+    monkeypatch.setattr("beeverforge.roles.techlead_tools._the_queue", lambda desk: list(queue))
+    act = techlead_tools._act
+
+    def moved(desk, name, *args, **said):
+        if name == "product_ask_reorder":
+            queue.insert(queue.index(said["before"]), said["card"])
+        return act(desk, name, *args, **said)
+
+    monkeypatch.setattr(techlead_tools, "_act", moved)
+
+    text, refused = floor.call("start", cards=[first, second], why="the two repairs", first=True)
+
+    assert not refused, text
+    assert queue == [first, second, next_up]
 
 
 def test_write_cards_files_a_repair_card_through_the_product_roles_own_function(floor):

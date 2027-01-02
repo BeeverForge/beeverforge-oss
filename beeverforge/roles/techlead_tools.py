@@ -1080,11 +1080,14 @@ def write_cards(desk: Desk, cards: list, requirement_number: int = 0, fault: boo
 
 
 def _the_queue(desk: Desk) -> list[str]:
-    """The open cards in the queue, in the board's order. Which column is the queue is the board's
+    """The open cards in the queue, in the order they start: the pickup's own. The board read says
+    which cards are queued, and gives them newest first. Which column is the queue is the board's
     to say (`product/board.stages_of`): a deployment names its columns as it likes."""
     rows = [t for t in product._board(desk) if str(t.state or "") != "closed"]
-    stages = desk.module()._stages(rows)
-    return [str(t.number) for t in rows if stages.get(t.column) == "todo"]
+    module = desk.module()
+    stages = module._stages(rows)
+    return module._in_the_order_they_start(
+        [str(t.number) for t in rows if stages.get(t.column) == "todo"])
 
 
 def _had_stopped(desk: Desk, ref: str) -> bool:
@@ -1146,7 +1149,8 @@ def start(desk: Desk, cards: list, why: str, first: bool = False) -> Done:
             acts.append(Act("start", f"#{ref}", False, f"#{ref} was not queued: {why_not[:160]}"))
             return Done("Only some of the cards were queued.\n" + "\n".join(lines), tuple(acts))
         if first:
-            ahead = [n for n in _the_queue(desk) if n != ref]
+            # before the first card that is not of this call: the ones given keep the order given
+            ahead = [n for n in _the_queue(desk) if n not in refs]
             if ahead:
                 try:
                     said_by += " " + _act(desk, "product_ask_reorder", "", card=ref,
