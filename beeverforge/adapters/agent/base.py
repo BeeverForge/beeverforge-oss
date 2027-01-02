@@ -26,6 +26,7 @@ from beeverforge.adapters.forge.base import ERROR_TOKEN, error_anchored_excerpt
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.adapters.tracker.parse import unnamed_text
 from beeverforge.contracts import AgentRunResult, Ticket
+from beeverforge.contracts.checks import carries_findings
 from beeverforge.contracts.handover import PROVEN_BY, parse_proven_by
 from beeverforge.contracts.ticket import INSTRUCTS
 from beeverforge.util.room import UNREAD, Elastic, chars_within
@@ -1127,6 +1128,11 @@ def failures_shown(failure_log: str) -> str:
     total = len(failure_log)
     if total <= FAILURES_MAX_CHARS:
         return failure_log
+    if carries_findings(failure_log) and ERROR_TOKEN not in failure_log:
+        # a review is read from its first finding: cut from the end only, and said
+        from beeverforge.contracts.checks import kept_review
+
+        return kept_review(failure_log, limit=FAILURES_MAX_CHARS)
     if ERROR_TOKEN in failure_log:
         return error_anchored_excerpt(failure_log, FAILURES_MAX_CHARS)
     half = FAILURES_MAX_CHARS // 2
