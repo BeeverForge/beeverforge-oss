@@ -5009,7 +5009,9 @@ class JobWorkflow:
             return note
         # THE READING THAT STANDS NAMES WHAT IT READ, never the run's result: a newer review is kept
         # apart from it, and a run with its review off still names the commit to merge
-        reviewed = (self._latest_review or result.review) is not None
+        # …and one that paused or did not complete read nothing anybody can go by
+        review = self._latest_review or result.review
+        reviewed = review is not None and not not_a_verdict(review)
         read = self._verdict_of if reviewed else ""
         ran = self._checks_ran_on
         if not read:

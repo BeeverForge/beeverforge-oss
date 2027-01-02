@@ -173,6 +173,22 @@ async def test_a_project_with_its_review_off_never_says_a_review_read_the_commit
     assert "the review read" not in result.note, result.note
 
 
+@pytest.mark.parametrize("stopped", [
+    {"did_not_complete": True, "summary": "the review did not complete"},
+    {"pause_reason": "a usage limit", "summary": "the review paused"}])
+@pytest.mark.parametrize("went", [PUSHED, RAN])
+async def test_a_review_that_judged_nothing_is_not_said_to_have_read_the_commit(
+        env, stopped, went):
+    hand.FORGE.update(by="Rui Costa", mine=False)
+    WENT.update(at=went, read=RAN, ran=RAN,
+                review=ReviewResult(decision="rejected", score=0, **stopped))
+
+    result = await hand._run(env)
+
+    assert "no review read it" in result.note, result.note
+    assert "the review read" not in result.note, result.note
+
+
 async def test_a_card_nobody_reviewed_says_no_review_read_the_commit(env):
     hand.FORGE.update(by="Rui Costa", mine=False)
     WENT.update(at=PUSHED, read=None, ran="", review=None)

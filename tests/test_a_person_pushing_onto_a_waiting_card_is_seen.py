@@ -738,6 +738,34 @@ async def test_a_history_recorded_before_the_step_replays_and_never_asks(env, mo
         f"the ungated replay failed for another reason: {caught.value!r}")
 
 
+async def test_a_hand_merge_recorded_before_the_note_named_its_commits_replays(env, monkeypatch):
+    from temporalio import workflow as tw
+
+    real = tw.patched
+
+    def _answers(says: bool):
+        return lambda name: says if name == wf._THE_MERGE_NAMES_ITS_COMMITS else real(name)
+
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", _answers(False))
+        async with after._worker(env, MOCKS):
+            h = await after._start_with(env)
+            await _rounds(env)
+            gate._MERGED.append(after.PR)
+            done = await head._merged(h)
+        assert done.merged_by_hand and "commit that went in" not in done.note, done.note
+        before = await h.fetch_history()
+
+    replayer = Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter)
+    await replayer.replay_workflow(before)
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", _answers(True))    # the read-back without its marker
+        with pytest.raises(Exception) as caught:
+            await replayer.replay_workflow(before)
+    assert "determinis" in str(caught.value).lower() or "TMPRL1100" in str(caught.value), (
+        f"the ungated replay failed for another reason: {caught.value!r}")
+
+
 async def test_a_job_that_was_told_of_a_push_replays_its_own_history(env):
     _ANSWER[0] = PERSON
     async with after._worker(env, MOCKS):
