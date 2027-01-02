@@ -482,10 +482,10 @@ def _inline_or_long(text: str) -> tuple[str, str]:
     if len(text) <= REQUIREMENT_INLINE_MAX:
         return text, ""
     try:
-        from beeverforge.orchestrator.context import prompt_budget
+        from beeverforge.orchestrator.context import PromptBudgetError, prompt_budget
 
         budget = prompt_budget()
-    except Exception as exc:  # noqa: BLE001 — the ceiling of before stands, and the log says why
+    except PromptBudgetError as exc:
         log.warning("BEEVERFORGE_ROOM_UNREAD — the prompt budget could not be read for the "
                     "requirement (%s); its ceiling of before stands", str(exc)[:200])
         return "", ""
