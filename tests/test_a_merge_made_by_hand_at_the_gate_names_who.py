@@ -157,12 +157,12 @@ async def env():
         await e.shutdown()
 
 
-async def _run(env) -> RunResult:
+async def _run(env, language: str = "") -> RunResult:
     from beeverforge.runtime.temporal.io import JobParams
 
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=QUIET):
         h = await env.client.start_workflow(
-            JobWorkflow.run, JobParams(project="p", issue="10", promote=False),
+            JobWorkflow.run, JobParams(project="p", issue="10", promote=False, language=language),
             id=tv.job_id("p", "10"), task_queue=TQ)
         await env.sleep(timedelta(minutes=5))       # the job waits at its gate
         FORGE["status"] = "merged"                  # …and somebody merges it on the forge

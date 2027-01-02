@@ -889,6 +889,9 @@ _A_MERGE_MADE_OUTSIDE_LANDS_LIKE_ANY = "a-merge-made-outside-lands-like-any"
 #: THE MARKER OF A MERGE SEEN WHILE THE JOB WAITED FOR A PERSON, said as made by hand and by whom
 #: (`_a_person_merged_it`): the forge is asked who, from whichever look saw the merge first.
 _THE_PERSON_WHO_MERGED_IS_NAMED = "the-person-who-merged-it-is-named"
+#: THE MARKER OF A HAND MERGE SAID WITH ITS COMMITS (`_the_commits_that_went_in`): which commit went
+#: in, which the review read and which the checks ran on. The read-back adds a command at the merge.
+_THE_MERGE_NAMES_ITS_COMMITS = "the-merge-names-its-commits"
 #: THE MARKER OF THE TECH LEAD'S OWN MERGE SAID AS THE JOB'S (`_a_person_merged_it`): once the
 #: forge took the commit the job asked for, the merge is its own on its own word, never on the
 #: name the forge gives (an account that is not the factory's reads as a hand's).
@@ -2568,6 +2571,11 @@ class JobWorkflow:
         #: factory left on the branch since ("" for one the forge could not name), and what the
         #: card was told, once, of a person's push after it (`_a_person_pushed`)
         self._verdict_of = ""
+        #: the last commit the factory's own checks ran on ("": not known), whichever pass ran them
+        self._checks_ran_on = ""
+        #: the commit the last review THAT JUDGED SOMETHING read ("": it cannot be named), or None
+        #: while none has: one that paused or did not complete leaves it as it was
+        self._last_judged: str | None = None
         self._left_since: list[str] = []
         self._outside = ""
         #: that push while the card is not told of it (its tracker was down), and the tries left
@@ -2601,6 +2609,8 @@ class JobWorkflow:
         # while the checks still run, never read back as the merge policy's own generic wording.
         # Display-only, the same as `_merge_wait` above: replay-safe for jobs already in flight.
         self._merged_by: str = ""
+        #: the merge in `_merged_note` was made by hand, outside the job (`_a_person_merged_it`)
+        self._merged_by_hand: bool = False
         # THE HUMAN'S ANSWER TO THE MERGE GATE (#68, C-32) — {answer, instruction, by}.
         #
         # Until this existed the gate could not be answered AT ALL. `_paused` is never set during
@@ -2796,6 +2806,11 @@ class JobWorkflow:
         # is run on it again. Beside the normal path's own note, never instead of it.
         self._merged_note = ""
         self._merged_by = ""
+        self._merged_by_hand = False
+        #: the person who asked at the job's own gate for the merge that is under way
+        self._asked_at_the_gate = ""
+        #: …and whether it names the commit the last review read (False: another one, or none)
+        self._named_as_read = False
         self._described: tuple = ()      # what the pull request's description was last made to say
         # THE REVIEW THAT STANDS, when it is newer than the run's (None: the result's is it), and
         # the tests as a reading last looked for them: what a refresh of the description says.
@@ -3430,6 +3445,13 @@ class JobWorkflow:
         return {"result": stands.what_the_policy_reads(), "read_at": stands.read_at,
                 "unread": self._unread, "after_a_pass": bool(self._after_a_pass)}
 
+    def _the_checks_ran(self, result: RunResult) -> None:
+        """Keep the commit `result`'s own checks ran on. One that ran none keeps what was known; a
+        pass that pushed and ran them on a commit it could not name leaves it not known, because
+        the commit before it is then the wrong answer."""
+        if result.validated_head or (result.code_changed is True and result.validations):
+            self._checks_ran_on = result.validated_head
+
     def _reviewed_again(self, result: RunResult) -> bool:
         """A repair pass came back with its own reading of what it pushed — publish it (#155).
 
@@ -3443,6 +3465,8 @@ class JobWorkflow:
         stale instead. A pass that could not review (`review_mode: off`, a deployment with no
         reviewer) falls back to the honest marker rather than to silence.
         """
+        # …the gates it ran, whether or not it read anything: every pass comes back through here
+        self._the_checks_ran(result)
         if getattr(result, "review", None) is None:
             return False
         self._latest_review = result.review
@@ -3593,6 +3617,8 @@ class JobWorkflow:
         A pass that measured "nothing changed" never comes here: what was given stands. PATCHED by
         the pass, and asked only when there is something to take back."""
         given = ["order"] if self._order_in_doubt else []
+        if given:
+            self._asked_at_the_gate = ""   # a later merge is not the one they asked for
         self._order_in_doubt = False
         if not (given or self._gate is not None) or not workflow.patched(
                 f"{WHAT_WAS_GIVEN_IS_TAKEN_BACK}-{self._passes}"):
@@ -3847,11 +3873,14 @@ class JobWorkflow:
         THE PROJECTION IS `verdict.of_result` since #414: the worker that applies the pull request
         the box handed back tells its requester the review's word from the same result, and two
         hand-listed copies of it would come to disagree. Pure — no command, replay-safe."""
+        self._the_checks_ran(result)
         projected = of_result(result)
         if projected is None:
             return  # nothing was measured — say nothing rather than an empty verdict
         self._verdict = projected
         self._verdict_of, self._outside = _the_commit_it_read(result), ""
+        if result.review is not None and not not_a_verdict(result.review):
+            self._last_judged = self._verdict_of
         self._untold = ("", 0)
         left = result.validated_head or _the_head_a_pass_pushed(result)
         self._left_since = [left] if left else []
@@ -4962,19 +4991,88 @@ class JobWorkflow:
                 self._merged_note, self._merged_by = note, "the Tech Lead"
                 result.note, result.merged_by = note, "the Tech Lead"
             return
+        before = self._merged_note
         if result.auto_merge and result.read_commit:
             await self._what_went_in_is_what_was_named(params, result)
+        if (result.auto_merge and self._asked_at_the_gate
+                and workflow.patched(_THE_MERGE_NAMES_ITS_COMMITS)):
+            # SOMEBODY ELSE MAY HAVE MADE IT MEANWHILE, whichever commit was asked for or went in:
+            # only the forge's word that it was not the factory's own account says so, and what it
+            # cannot say stays the merge that was asked
+            who, mine = await self._who_ended_it(params, result.pr_url or self._job_pr or "")
+            if mine is False:
+                await self._it_was_made_by_hand(params, result, who)
+            elif self._merged_note == before and not self._named_as_read:
+                await self._a_merge_asked_as_it_stands(params, result)
         if result.auto_merge or not workflow.patched(_THE_PERSON_WHO_MERGED_IS_NAMED):
             return
         pr_url = result.pr_url or self._job_pr or ""
         who, mine = await self._who_ended_it(params, pr_url)
-        if mine is True:
-            return
-        note = (f"{pr_url} was merged by hand on the forge by "
-                f"{who or 'somebody it could not name'}, outside this job: the merge policy held "
-                f"it for a person, and nothing here merged it.")
+        if mine is not True:
+            await self._it_was_made_by_hand(params, result, who)
+
+    async def _it_was_made_by_hand(self, params: JobParams, result: RunResult, who: str) -> None:
+        """The merge said as made by hand on the forge by `who`, with the commits that went in."""
+        pr_url = result.pr_url or self._job_pr or ""
+        note = tl_voice.say(tl_voice.NARRATION, "merge.by-hand.note", params.language,
+                            pr=pr_url, who=who or tl_voice.say(
+                                tl_voice.NARRATION, "merge.by-hand.nobody-named", params.language))
+        note = await self._with_the_commits_that_went_in(params, result, pr_url, note)
         self._merged_note, self._merged_by = note, who or _UNNAMED
+        self._merged_by_hand = True
         result.note, result.merged_by, result.merged_by_hand = note, who, True
+
+    async def _a_merge_asked_as_it_stands(self, params: JobParams, result: RunResult) -> None:
+        """A PERSON'S Merge AT THE JOB'S OWN GATE OF WHAT NO REVIEW IS KNOWN TO HAVE READ: where the
+        project's policy leaves every merge to a person, the forge is asked for the branch as it
+        stands, and a commit pushed after the review goes in with it; where a commit is named, it
+        may be one the last review did not read. The record says so, as it does of a merge made by
+        hand. A commit that cannot be read back leaves today's
+        wording, and who asked is said all the same."""
+        note = tl_voice.say(tl_voice.NARRATION, "merge.asked-at-the-gate", params.language,
+                            pr=result.pr_url or self._job_pr or "", who=self._asked_at_the_gate)
+        named = await self._with_the_commits_that_went_in(params, result, result.pr_url or "", note)
+        self._merged_by = result.merged_by = self._asked_at_the_gate   # known whatever was read
+        if named != note:
+            self._merged_note = result.note = named
+
+    async def _with_the_commits_that_went_in(self, params: JobParams, result: RunResult,
+                                             pr_url: str, note: str) -> str:
+        """`note` followed, for a merge made by hand, by its commits: the one that went in, the
+        one the review read and the one the checks ran on, and in plain words whether they are the
+        same. The commit that went in is read back from the forge; a read that fails leaves the
+        note as it was, without the commit, and never fails the job. PATCHED: it adds a command."""
+        if not workflow.patched(_THE_MERGE_NAMES_ITS_COMMITS):
+            return note
+        went = ""
+        try:
+            went = await workflow.execute_activity(
+                the_commit_it_is_at, MergeCheckInput(project=params.project, pr_url=pr_url),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_TWICE) or ""
+        except ActivityError as exc:
+            workflow.logger.warning("#%s: which commit of %s went in could not be read back (%s)",
+                                    params.issue, pr_url, describe(exc))
+        if not went:
+            return note
+        # THE REVIEW THAT JUDGED LAST NAMES WHAT IT READ, never the run's result: a newer review is
+        # kept apart from it, and a run with its review off still names the commit to merge. One
+        # that paused or did not complete read nothing, and takes nothing from the one before it
+        reviewed, read = self._last_judged is not None, self._last_judged or ""
+        ran = self._checks_ran_on
+        if not read:
+            key = "merge.by-hand.read-unknown" if reviewed else "merge.by-hand.unread"
+        elif went != read:
+            key = "merge.by-hand.not-as-read"
+        elif not ran:
+            key = "merge.by-hand.as-read-checks-unknown"
+        elif ran != went:
+            key = "merge.by-hand.as-read-checks-elsewhere"
+        else:
+            key = "merge.by-hand.as-read"
+        unknown = tl_voice.say(tl_voice.NARRATION, "merge.by-hand.not-known", params.language)
+        return f"{note} " + tl_voice.say(
+            tl_voice.NARRATION, key, params.language, went=went[:10], read=read[:10] or unknown,
+            ran=ran[:10] or unknown)
 
     async def _what_went_in_is_what_was_named(self, params: JobParams, result: RunResult) -> None:
         """THE COMMIT THAT MERGED IS READ BACK and compared with the one this job named. The forge
@@ -5034,6 +5132,12 @@ class JobWorkflow:
             note = (f"{pr_url} was merged{by}{when} so the job ended here: nothing is rebased, "
                     f"repaired or reviewed again on a pull request already merged, and its lane "
                     f"is free.")
+            if mine is not True:    # the same, in the project's language
+                note = tl_voice.say(
+                    tl_voice.NARRATION, "merge.ended-the-job.outside" if mine is False
+                    else "merge.ended-the-job.while-it-waited", params.language, pr=pr_url,
+                    who=who or tl_voice.say(tl_voice.NARRATION, "merge.ended-the-job.nobody-named",
+                                            params.language))
             if leads:
                 before = self._merged_note
                 await self._what_went_in_is_what_was_named(
@@ -5053,6 +5157,10 @@ class JobWorkflow:
                     self._merged_by = "the Tech Lead"
                 elif mine is not True and workflow.patched(_THE_PERSON_WHO_MERGED_IS_NAMED):
                     self._merged_by = who or _UNNAMED
+                    self._merged_by_hand = True
+                    named = await self._with_the_commits_that_went_in(
+                        params, self._carried or landed, pr_url, note)
+                    self._merged_note = landed.note = named
                     landed = landed.model_copy(update={"merged_by": who, "merged_by_hand": True})
                 if self._carried is not None:
                     # what the run that opened it knew of the project and the change, and none of
@@ -6245,6 +6353,9 @@ class JobWorkflow:
                     if merged_ok and (not workflow.patched("a-self-merge-is-read-back")
                                       or await self._pr_status(params, pr_url) == "merged"):
                         result.state = JobState.MERGED
+                        if self._asked_at_the_gate and not self._named_as_read:
+                            # …the merge somebody asked for, landed here
+                            await self._a_merge_asked_as_it_stands(params, result)
                         return result
                     if merged_ok and not self._landing_itself:
                         # ONCE A HEAD: this runs at every look that finds the pull request clean,
@@ -6614,6 +6725,7 @@ class JobWorkflow:
         """A PERSON'S "MERGE" GIVEN DURING THE WAIT does not stand: it is withdrawn on the forge
         and read back, said, and asked again of them."""
         result.auto_merge = self._order_stands = False
+        self._asked_at_the_gate = ""       # a later merge is not the one they asked for
         loose = await self._the_arming_is_withdrawn(params, pr_url)
         await self._say_who_acts("main.order.dropped")
         if loose:
@@ -7015,6 +7127,9 @@ class JobWorkflow:
                 # card a protected file had moved on, and reports a false "merged without a
                 # person" fault
                 self._merged_by = who if who != _BY_THE_POLICY else ""
+                self._asked_at_the_gate = who if (
+                    self._order_stands and not answers_for_itself(who)) else ""
+                self._named_as_read = result.read_commit == self._last_judged
                 self._merge_wait = {"pr_url": pr_url, "auto": True, "note": self._the_merge_note(
                     params, result, "merge.waits")}
                 return None
@@ -7053,6 +7168,9 @@ class JobWorkflow:
                 # forge holds as blocked, behind or dirty stays waiting on the forge.
                 if workflow.patched("a-merge-asked-for-is-not-a-merge"):
                     self._order_stands = who != _BY_THE_POLICY
+                    self._asked_at_the_gate = who if (
+                        self._order_stands and not answers_for_itself(who)) else ""
+                    self._named_as_read = False
                     self._another_order()
                     self._it_moves_soon()
                     result.auto_merge = True
@@ -7669,6 +7787,7 @@ class JobWorkflow:
             # THE MERGE THAT WAS DECIDED WAS OF WHAT STOOD BEFORE THIS READING, which did not decide
             # it again: the commit it read would have gone in on the earlier word
             result.auto_merge = self._order_stands = False
+            self._asked_at_the_gate = ""
         # WHAT THE TECH LEAD SENDS BACK NEXT is not put to anybody before it has
         sending = (self._lead or {}).get("who") == "tech_lead"
         waited = self._waited_reading and workflow.patched(_A_WAITED_READING_AWAITS_THE_PASS)
@@ -8904,7 +9023,10 @@ class JobWorkflow:
                 tell_the_requester_it_merged,
                 MergedInput(project=params.project, issue=params.issue,
                             pr_url=result.pr_url or "", stages_follow=stages_follow,
-                            merged_by=self._merged_by),
+                            merged_by=self._merged_by,
+                            **({"merged_by_hand": True, "note": self._merged_note}
+                               if self._merged_by_hand
+                               and workflow.patched(_THE_MERGE_NAMES_ITS_COMMITS) else {})),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=AGAIN,  # the card's door says it once, however often it is asked
             )

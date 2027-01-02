@@ -510,8 +510,21 @@ async def test_a_pass_whose_head_nothing_read_is_merged_at_the_commit_the_forge_
         await _when(env, after._the_tellings)
         await _looks_go_on(env, 3)
         await answer_merge_gate(h, "merge", "", "ana")
-        await head._merged(h)
+        done = await head._merged(h)
     assert _commits() == [THEIRS]
+    # …and the card says that the commit they merged is not the one a review read
+    assert done.merged_by == "ana" and not done.merged_by_hand
+    assert f"{THEIRS[:10]}, and it is not the one the review read" in done.note, done.note
+
+
+async def test_a_persons_merge_of_the_commit_the_review_read_says_nothing_more(env):
+    head._AUTO[0], gate._CI[0] = False, GREEN
+    async with _worker(env):
+        h = await gate._start(env.client)
+        await _looks_go_on(env)
+        await answer_merge_gate(h, "merge", "", "ana")
+        done = await head._merged(h)
+    assert _commits() == [READ] and "the review read" not in (done.note or ""), done.note
 
 
 async def test_a_pass_that_pushed_nothing_leaves_the_commit_to_be_merged(env):
@@ -646,14 +659,15 @@ async def test_a_merge_of_the_commit_named_or_one_nobody_can_read_alarms_nobody(
 
 
 async def test_a_merge_a_person_makes_on_the_forge_is_not_compared(env):
-    """Nothing was asked for by the job, so there is no commit it answers for."""
+    """Nothing was asked for by the job, so there is no commit it answers for: the commit that went
+    in is read back once, to be named on the card, and no alarm is raised for a difference."""
     head._AUTO[0] = False
     async with _worker(env):
         h = await gate._start(env.client)
         await head._at_the_gate(h)
         gate._MERGED.append(after.PR)
         await head._merged(h)
-    assert _LOOKED == []
+    assert len(_LOOKED) == 1 and _notices() == []
 
 
 # ── replay ──────────────────────────────────────────────────────────────────────────────────────

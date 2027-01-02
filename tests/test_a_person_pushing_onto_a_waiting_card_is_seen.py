@@ -46,7 +46,13 @@ from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.conformance.contract import (
     every_commit_of_a_change_is_listed_oldest_first_with_who_made_it,
 )
-from beeverforge.contracts import AcceptanceCriterion, Manifest, RunResult, Ticket
+from beeverforge.contracts import (
+    AcceptanceCriterion,
+    Manifest,
+    RunResult,
+    Ticket,
+    ValidationResult,
+)
 from beeverforge.contracts.bot import BotIdentity
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.run import PassAccount
@@ -651,6 +657,82 @@ async def test_a_pass_that_changed_nothing_leaves_the_verdict_out_of_date(env):
         await h.terminate("done")
 
 
+@pytest.mark.parametrize("reviewed", [True, False])
+async def test_a_hand_merge_after_a_pass_names_what_the_newest_review_read_and_the_newest_checks(
+        env, reviewed):
+    """A repair pushed and ran the gates on what it left, and where a review runs it read that: the
+    commit that went in is measured against those two, never against the first run's."""
+    mended = "d" * 40
+
+    @activity.defn(name="review_pr")
+    async def reads_the_repair(inp: ReviewPassInput) -> RunResult:
+        head._READS.append(inp)
+        return RunResult(ticket_id=inp.issue, state="pr_open", pr_url=inp.pr_url,
+                         code_changed=False, review=head.READ, read_commit=mended)
+
+    @activity.defn(name="the_commit_it_is_at")
+    async def went_in(inp: MergeCheckInput) -> str:
+        return mended
+
+    gate._CI[0] = gate.RED
+    after._REPAIRS_SAY.append({"ci": GREEN, "validated_head": mended, "agent_passes": [
+        PassAccount(kind="CI repair", words="fixed", head=mended)]})
+    mocks = [*(m for m in MOCKS if m not in (after.mock_review, mock_at)), reads_the_repair,
+             went_in]
+    async with after._worker(env, mocks):
+        h = await after._start_with(env, review=reviewed)
+        await after._the_clock_runs(env, lambda: head._READS if reviewed else head._REPAIRS)
+        await _rounds(env)
+        gate._MERGED.append(after.PR)
+        done = await head._merged(h)
+    assert done.merged_by_hand, done
+    if reviewed:
+        assert f"{mended[:10]}, is the one the review read, and the checks ran on it too" \
+            in done.note, done.note
+    else:
+        assert f"the review read {READ_AT[:10]}, and the checks ran on {mended[:10]}" \
+            in done.note, done.note
+
+
+@pytest.mark.parametrize("stopped", [{"did_not_complete": True}, {"pause_reason": "a usage limit"}])
+@pytest.mark.parametrize("went", [READ_AT, "d" * 40])
+async def test_a_second_review_that_stopped_does_not_hide_the_one_that_read_the_commit(
+        env, stopped, went):
+    """A review read the first commit, a repair pushed another and the review of it stopped: the
+    note of a hand merge still names the commit that was read, and never one only looked at."""
+    mended = "d" * 40
+
+    @activity.defn(name="review_pr")
+    async def stops(inp: ReviewPassInput) -> RunResult:
+        head._READS.append(inp)
+        return RunResult(
+            ticket_id=inp.issue, state="pr_open", pr_url=inp.pr_url, code_changed=False,
+            read_commit=mended, review=type(head.READ)(
+                decision="rejected", score=0, summary="the review stopped", **stopped))
+
+    @activity.defn(name="the_commit_it_is_at")
+    async def went_in(inp: MergeCheckInput) -> str:
+        return went
+
+    gate._CI[0] = gate.RED
+    after._REPAIRS_SAY.append({"ci": GREEN, "validated_head": mended, "agent_passes": [
+        PassAccount(kind="CI repair", words="fixed", head=mended)]})
+    mocks = [*(m for m in MOCKS if m not in (after.mock_review, mock_at)), stops, went_in]
+    async with after._worker(env, mocks):
+        h = await after._start_with(env)
+        await after._the_clock_runs(env, lambda: head._READS)
+        await _rounds(env)
+        gate._MERGED.append(after.PR)
+        done = await head._merged(h)
+    assert done.merged_by_hand, done
+    assert "no review read it" not in done.note, done.note
+    if went == READ_AT:
+        assert f"{READ_AT[:10]}, is the one the review read" in done.note, done.note
+    else:
+        assert f"the review read {READ_AT[:10]}, and the checks ran on {mended[:10]}" \
+            in done.note, done.note
+
+
 async def test_after_a_pass_the_watch_measures_from_the_head_the_new_review_read(env):
     """A repair pushed on a card a person merges, and the platform read what it left: that reading's
     own commit is where the watch measures from, and the repair's push is nobody else's."""
@@ -695,6 +777,49 @@ async def test_a_history_recorded_before_the_step_replays_and_never_asks(env, mo
     await replayer.replay_workflow(before)
     with monkeypatch.context() as m:
         m.setattr(tw, "patched", _answers(True))    # the step without its marker
+        with pytest.raises(Exception) as caught:
+            await replayer.replay_workflow(before)
+    assert "determinis" in str(caught.value).lower() or "TMPRL1100" in str(caught.value), (
+        f"the ungated replay failed for another reason: {caught.value!r}")
+
+
+async def test_checks_a_pass_ran_on_a_commit_it_cannot_name_are_not_said_to_be_the_last_ones(env):
+    gate._CI[0] = gate.RED
+    after._REPAIRS_SAY.append({
+        "ci": GREEN, "code_changed": True, "validated_head": "",
+        "validations": [ValidationResult(name="test", command="true", exit_code=0, passed=True)]})
+    async with after._worker(env, MOCKS):
+        h = await after._start_with(env, review=False)
+        await after._the_clock_runs(env, lambda: head._REPAIRS)
+        await _rounds(env)
+        gate._MERGED.append(after.PR)
+        done = await head._merged(h)
+    assert done.merged_by_hand and f"checks ran on {READ_AT[:10]}" not in done.note, done.note
+    assert "not known" in done.note, done.note
+
+
+async def test_a_hand_merge_recorded_before_the_note_named_its_commits_replays(env, monkeypatch):
+    from temporalio import workflow as tw
+
+    real = tw.patched
+
+    def _answers(says: bool):
+        return lambda name: says if name == wf._THE_MERGE_NAMES_ITS_COMMITS else real(name)
+
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", _answers(False))
+        async with after._worker(env, MOCKS):
+            h = await after._start_with(env)
+            await _rounds(env)
+            gate._MERGED.append(after.PR)
+            done = await head._merged(h)
+        assert done.merged_by_hand and "commit that went in" not in done.note, done.note
+        before = await h.fetch_history()
+
+    replayer = Replayer(workflows=[JobWorkflow], data_converter=pydantic_data_converter)
+    await replayer.replay_workflow(before)
+    with monkeypatch.context() as m:
+        m.setattr(tw, "patched", _answers(True))    # the read-back without its marker
         with pytest.raises(Exception) as caught:
             await replayer.replay_workflow(before)
     assert "determinis" in str(caught.value).lower() or "TMPRL1100" in str(caught.value), (
