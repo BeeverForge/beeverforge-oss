@@ -9,6 +9,7 @@ of the findings the triage got. The forge is a contract-tested fake (`FakeGh` be
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +21,7 @@ from beeverforge.runtime.temporal import activities as acts
 from beeverforge.runtime.temporal.io import HoldSyncInput
 from beeverforge.techlead import diagnosis
 from tests.test_a_required_review_check_is_repaired_from_its_findings import (
+    MARKER,
     NAME,
     OLD,
     PR,
@@ -34,15 +36,15 @@ FINDINGS = "\n".join([f"{i}. finding number {i}" for i in range(1, 29)] + [LONG_
                      + [f"{i}. finding number {i}" for i in range(30, 60)] + [MARKER_LINE])
 
 
-def _a_lead(monkeypatch) -> dict:
-    """`diagnosis.diagnose` with a model that answers nothing readable and nothing cloned: what it
-    was told is `seen["situation"]`."""
+def _a_lead(monkeypatch, answer: str = "not a handoff") -> dict:
+    """`diagnosis.diagnose` with a model that answers `answer`, nothing readable unless said, and
+    nothing cloned: what it was told is `seen["situation"]`."""
     seen: dict = {}
 
     class _Lead:
         def diagnose(self, *, sandbox, workspace, situation):
             seen["situation"] = situation
-            return AgentRunResult(ok=True, cost_usd=0.0, actions=[], summary="not a handoff")
+            return AgentRunResult(ok=True, cost_usd=0.0, actions=[], summary=answer)
 
     monkeypatch.setattr(diagnosis, "_checkout", lambda project, ref, branch="": (Path("."), False))
     monkeypatch.setattr(diagnosis, "_why_its_deploy_failed", lambda project, issue: "")
@@ -55,8 +57,8 @@ def _a_lead(monkeypatch) -> dict:
     return seen
 
 
-def _a_park(monkeypatch, forge) -> dict:
-    seen = _a_lead(monkeypatch)
+def _a_park(monkeypatch, forge, answer: str = "not a handoff") -> dict:
+    seen = _a_lead(monkeypatch, answer)
     monkeypatch.setattr(acts, "ProjectRegistry", lambda: SimpleNamespace(get=lambda _n: "proj"))
     monkeypatch.setattr(acts, "_tracker_for", lambda _p: SimpleNamespace())
     monkeypatch.setattr(acts, "_the_failing_log", lambda _p, _i: "")
@@ -106,15 +108,14 @@ def test_a_review_that_writes_the_marker_cannot_close_its_own_fence(monkeypatch)
     assert f"<<<end findings {new_token}>>>" not in inside
 
 
-async def test_the_diagnose_action_hands_the_same_whole_review(monkeypatch):
+async def _asked_to_diagnose(monkeypatch, **action):
+    """The `diagnose` action's answer, on a job parked with `action` beside its note."""
     from beeverforge import actions
     from tests.test_the_action_layer import _parked_floor
 
-    forge, _ = _forge(comments=[_review(text=FINDINGS)])
-    seen = _a_park(monkeypatch, forge)
     _parked_floor(monkeypatch, [{
         "project": "demo", "issue": "12", "state": "on_hold", "attention": True, "pr_url": PR,
-        "action": {"note": "CI still failing", "declared_checks": [NAME]}}])
+        "action": {"note": "CI still failing", **action}}])
 
     class _Job:
         async def query(self, asked):
@@ -122,8 +123,31 @@ async def test_the_diagnose_action_hands_the_same_whole_review(monkeypatch):
 
     monkeypatch.setattr("beeverforge.runtime.temporal.view.job_handle",
                         lambda client, project, issue: _Job())
-    await actions.perform("diagnose", by=actions.SYSTEM, project="demo", issue="12")
+    return await actions.perform("diagnose", by=actions.SYSTEM, project="demo", issue="12")
+
+
+async def test_the_diagnose_action_hands_the_same_whole_review(monkeypatch):
+    forge, _ = _forge(comments=[_review(text=FINDINGS)])
+    seen = _a_park(monkeypatch, forge)
+    await _asked_to_diagnose(monkeypatch, declared_checks=[NAME])
     _holds_the_whole_review(seen["situation"])
+
+
+async def test_the_diagnose_action_drops_a_skip_as_the_park_does(monkeypatch):
+    """A card parked on a declared review's findings is never told to drop them, by either path;
+    one parked on anything else keeps what the tech lead suggests."""
+    skip = json.dumps({"headline": "h", "what_happened": "w", "recommendation": "Let it go.",
+                       "suggested_command": "skip #12"})
+    forge, _ = _forge(comments=[_review(text=FINDINGS)])
+    seen = _a_park(monkeypatch, forge, skip)
+
+    declared = await _asked_to_diagnose(monkeypatch, declared_checks=[NAME])
+    assert declared.ok and "`skip` would drop work" in declared.message
+    assert "skip #12" not in declared.message
+    assert "Recommend how they get acted on" in seen["situation"]
+
+    other = await _asked_to_diagnose(monkeypatch)
+    assert other.ok and "skip #12" in other.message
 
 
 def test_a_forge_that_cannot_be_read_is_said_and_never_stops_the_diagnosis(monkeypatch):
@@ -204,3 +228,21 @@ def test_each_of_two_declared_checks_has_a_section_of_its_own_and_one_failed_rea
     situation = seen["situation"]
     assert situation.count("<<<findings ") == 1, "one read, one section"
     assert MARKER_LINE in situation and other in situation and "could not be read" in situation
+
+
+def test_two_declared_checks_that_are_both_read_have_a_fence_and_a_text_each(monkeypatch):
+    other, marker = "Second Review", "<!-- other:review -->"
+    theirs = _review(text="THE-SECOND-REVIEWS-OWN-LINE").replace(MARKER, marker)
+    forge, _ = _forge(comments=[_review(text=FINDINGS), theirs])
+    forge.declared_checks = {**forge.declared_checks,
+                             other: forge.declared_checks[NAME].model_copy(
+                                 update={"marker": marker})}
+    seen = _a_park(monkeypatch, forge)
+    acts._do_diagnose(HoldSyncInput(project="p", issue="12", note="CI still failing", pr_url=PR,
+                                    declared_checks=[NAME, other]))
+    lines = seen["situation"].splitlines()
+    opened = [i for i, line in enumerate(lines) if line.startswith("<<<findings ")]
+    assert len(opened) == 2
+    first, second = ("\n".join(lines[opened[0]:opened[1]]), "\n".join(lines[opened[1]:]))
+    assert MARKER_LINE in first and "THE-SECOND-REVIEWS-OWN-LINE" not in first
+    assert "THE-SECOND-REVIEWS-OWN-LINE" in second and MARKER_LINE not in second

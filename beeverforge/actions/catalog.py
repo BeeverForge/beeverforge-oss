@@ -4342,6 +4342,8 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
     findings = await asyncio.to_thread(
         _the_declared_findings_of, found, str(job.get("pr_url") or act.get("pr_url") or ""),
         act.get("declared_checks"))
+    # THE PARK'S OWN RULE (#1206), here too: told where the findings are, and a `skip` is dropped
+    declared = [str(n) for n in act.get("declared_checks") or () if str(n).strip()]
     ho = await asyncio.to_thread(diagnosis.diagnose, found, issue=ref,
                                  state=str(job.get("state") or ""),
                                  note=diagnosis.with_the_whole_cause(
@@ -4349,6 +4351,7 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
                                      await _the_whole_failure_of(client, found.name, ref)),
                                  **({"asks": asks} if asks else {}),
                                  **({"findings": findings} if findings else {}),
+                                 **({"declared_checks": declared} if declared else {}),
                                  branch=namespace.job_branch(
                                      branch_id(found, ref), change=change,
                                      prefix=str(act.get("branch_prefix") or "")),
