@@ -251,10 +251,10 @@ _WORD = r"[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*"
 _A_FILE = (r"[\w.\-]*\.(?:py|[cm]?[jt]sx?|vue|svelte|go|rs|cs|fs|vb|java|kts?|groovy|scala|rb|php|"
            r"bats|sh|bash|swift|exs?|c|cc|cpp|cxx|hpp?|sql|ya?ml|json|toml|md)(?!\w)")
 #: A GATE'S NAME AS A SENTENCE SAYS IT after `gate:`, on a card and in what a review cites. A COLON
-#: INSIDE IT IS THE NAME'S, however many (`test:web:unit`); one before a path, a file, a test or a
-#: number is not (`gate:test:tests/test_x.py`, `gate:test:test_rounds`, `gate:lint:app.py:12`), and
-#: the full stop of the sentence is not either.
-GATE_NAME = rf"{_WORD}(?::(?!{_A_FILE}|test_)(?=[\w.\-]*[A-Za-z]){_WORD}(?![\w/\-]|\.\w|::))*"
+#: INSIDE IT IS THE NAME'S, however many (`test:web:unit`); one before a path, a file or a number
+#: is not (`gate:test:tests/test_x.py`, `gate:lint:app.py:12`), and the full stop of the sentence
+#: is not either.
+GATE_NAME = rf"{_WORD}(?::(?!{_A_FILE})(?=[\w.\-]*[A-Za-z]){_WORD}(?![\w/\-]|\.\w|::))*"
 _SAID_GATE = re.compile(rf"^gate\s*:\s*`?(?P<what>{GATE_NAME})`?", re.IGNORECASE)
 _TEST_PATH = (r"(?:[\w.\-]+/)*(?:tests?|specs?|__tests__|e2e)/[^\s;()`]+"
               r"|[^\s;()`/]*(?:/[^\s;()`/]+)*/?(?:test_[\w.\-]+|[\w.\-]+_test|[\w.\-]+\.(?:test|spec)"
@@ -889,25 +889,14 @@ def test_gates(gates) -> list[str]:
     return out
 
 
-#: A GATE THAT RUNS A BROWSER, by its name or its runner; and the words a card names one with,
-#: whatever the project calls it.
-RUNS_A_BROWSER = re.compile(r"playwright|cypress|selenium|puppeteer|webdriver|e2e|end-to-end|"
-                            r"browser|storybook|chromatic|percy|visual", re.IGNORECASE)
-_A_BROWSER_GATE = frozenset({"browser", "e2e", "ui"})
-
-
-def gates_named(name: str, gates) -> list[str]:
-    """The names of the gates of `gates` (each `name: command`, or a bare name) that the proof
-    `gate:<name>` means: the one the project calls so, else, for `browser`, `e2e` and `ui`, the
-    ones that run a browser. ONE RULE, asked where a card is written, where it starts and where
-    its end looks for the result: a word of a gate's command (`check` of `ruff check`) is no name,
-    and a card that started on one waited for a person with every gate green."""
-    token = " ".join(str(name or "").split()).lower()
-    declared = [(name_and_command(g)[0], str(g)) for g in gates or ()]
-    found = [called for called, _ in declared if token and called.lower() == token]
-    if not found and token in _A_BROWSER_GATE:
-        found = [called for called, whole in declared if RUNS_A_BROWSER.search(whole)]
-    return list(dict.fromkeys(found))
+def is_a_gate(name: str, gates) -> bool:
+    """Whether `name` is what the project calls one of its `gates` (each `name: command`, or a bare
+    name) — what the proof `gate:<name>` names. ONE RULE, where a card is written and where it
+    starts, and the one its end looks for the result by: a word of a gate's command (`check` of
+    `ruff check`) is no name, nor is what a gate does (`e2e`, for one that runs a browser), and a
+    card that started on one waited for a person with every gate green."""
+    said = " ".join(str(name or "").split()).lower()
+    return bool(said) and any(said == name_and_command(g)[0].lower() for g in gates or ())
 
 
 #: THE KINDS OF FILE EACH RUNNER RUNS, by the runner's word in a gate's command — what tells, with

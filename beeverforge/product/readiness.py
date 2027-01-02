@@ -77,7 +77,6 @@ from beeverforge.contracts.criteria import (  # noqa: F401
     JUDGEMENT,
     MANUAL_VERIFY,
     READING,
-    RUNS_A_BROWSER,
     TEST,
     TEXT_FILE,
     UNRECOGNISED,
@@ -88,7 +87,7 @@ from beeverforge.contracts.criteria import (  # noqa: F401
     artefacts_named,
     decide,
     expected_artefacts,
-    gates_named,
+    is_a_gate,
     kind_of,
     limits_the_files,
     name_and_command,
@@ -287,6 +286,8 @@ _UI = re.compile(
     r"\b(layouts?|screens?|buttons?|modals?|dialogs?|css|styling|visual(?:ly)?|"
     r"responsive|pixels?|icons?|tooltips?|banners?|sidebars?|"
     r"tela|telas|botão|botões|ícones?|barra lateral)\b", re.IGNORECASE)
+_BROWSER = re.compile(r"playwright|cypress|selenium|puppeteer|webdriver|e2e|end-to-end|browser|"
+                      r"storybook|chromatic|percy|visual", re.IGNORECASE)
 
 
 def _names(gates: Sequence[str]) -> str:
@@ -325,14 +326,14 @@ def _unprovable(card, gates: Sequence[str] | None, *, watch: bool | None = None,
         return out
     decided = list(decided if decided is not None else proofs_of(card))
     document = delivers_a_document(card) if document is None else document
-    has_browser = any(RUNS_A_BROWSER.search(g) for g in gates)
+    has_browser = any(_BROWSER.search(g) for g in gates)
     for n, (criterion, d) in enumerate(zip(card.acceptance_criteria, decided, strict=False), 1):
         if d is None:
             continue            # a role's criterion that named none: `NO_PROOF_NAMED`
         label = _clip(criterion.text) + (f" [{d.said}]" if d.said else "")
         proof = d.proof
         inferred = d.because != DECLARED
-        if proof is None and d.because == UNRECOGNISED and _a_gate_named(d.said, gates):
+        if proof is None and d.because == UNRECOGNISED and is_a_gate(d.said, gates):
             continue            # a gate named by its bare name: the project declares it
         if proof is None:
             # A JUDGEMENT read off its words, or a check in free words: a suspicion at a door, the
@@ -341,7 +342,7 @@ def _unprovable(card, gates: Sequence[str] | None, *, watch: bool | None = None,
         elif proof.kind == MANUAL_VERIFY:
             continue            # accepted by a person before the start (`_manual`)
         elif proof.kind == GATE:
-            if not gates_named(proof.what, gates):
+            if not is_a_gate(proof.what, gates):
                 out["no_check"].append((label, False))
         elif proof.kind == TEST:
             if not runs_tests(gates) and d.because == WHAT_THE_RUN_DOES:
@@ -365,12 +366,6 @@ def _unprovable(card, gates: Sequence[str] | None, *, watch: bool | None = None,
                 artefacts is False and _names_an_artefact(card, n))):
             out["gap"].append((label, inferred))
     return out
-
-
-def _a_gate_named(said: str, gates: Sequence[str]) -> bool:
-    """Whether `said` is the bare name of one of the project's `gates` (`name: command`)."""
-    name = " ".join(str(said or "").split()).lower()
-    return bool(name) and any(name == name_and_command(g)[0].lower() for g in gates)
 
 
 def manual_criteria(criteria: Sequence[str], proves_with: Sequence[str] = ()) -> list[str]:

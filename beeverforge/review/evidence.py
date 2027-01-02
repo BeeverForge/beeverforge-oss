@@ -29,18 +29,28 @@ from beeverforge.contracts.review import not_a_verdict
 CITATION = re.compile(rf"\bgate:\s*`?({GATE_NAME})`?", re.IGNORECASE)
 
 
-def cited(evidence: str | None) -> list[str]:
-    """The gate names `evidence` cites, in order, lower-cased. THE FULL STOP OF THE SENTENCE IS NOT
+def _the_gate_of(said: str, gates) -> str:
+    """The longest head of `said`, cut at its colons, that is one of `gates`; `said` whole where
+    none is. A review writes a test after its gate (`gate:test:test_rounds`), and a project may
+    call a gate `test:web`: which one it is, only the names of the gates can say."""
+    parts = said.split(":")
+    heads = (":".join(parts[:n]) for n in range(len(parts), 0, -1))
+    return next((h for h in heads if h in gates), said)
+
+
+def cited(evidence: str | None, gates=()) -> list[str]:
+    """The gate names `evidence` cites, in order, lower-cased, each read among `gates`, the ones
+    that ran (`_the_gate_of`). THE FULL STOP OF THE SENTENCE IS NOT
     OF THE NAME: "executed by gate:test." was read as a gate called `test.`, which never ran, so a
     criterion its tests had executed held the merge for a person (seen on a real stop)."""
-    return [m.group(1).rstrip(".-").lower() for m in CITATION.finditer(evidence or "")]
+    return [_the_gate_of(m.group(1).rstrip(".-").lower(), gates)
+            for m in CITATION.finditer(evidence or "")]
 
 
 def settle(review: ReviewResult, validations: list[ValidationResult], *,
            proofs: list[str] | None = None, criteria: list[str] | None = None,
            tests_changed: bool | None = None, test_gates: list[str] | None = None,
-           named=None, files_limited: bool = False,
-           gates: list[str] | None = None) -> ReviewResult:
+           named=None, files_limited: bool = False) -> ReviewResult:
     """`review` with each criterion's `executed_by` set from the gates that ran, and
     `evidence_checked` true. A criterion's own `executed_by` is never trusted: it is recomputed
     here, so a reviewer that writes the field itself gains nothing by it.
@@ -51,21 +61,16 @@ def settle(review: ReviewResult, validations: list[ValidationResult], *,
     a `test` is executed when every gate passed and the tests `named` for it are there and run
     (`plan.the_named_test`) — or, for a job begun before names were asked for (None), when the
     change adds or changes a test (`tests_changed`), by the gates that run tests; a `gate:<name>`
-    when that gate ran and passed (`plan.the_gate`, over the project's own `gates`) — and on a
-    card that limits its files (`files_limited`, `plan.verify`) a `test` nobody named a test for by
-    the gates alone; a reading, an after-merge observation and a person's verification are executed
-    by nothing. A check the review did not map to a criterion is settled by its citation, as
-    before."""
+    when that gate ran and passed — and on a card that limits its files (`files_limited`,
+    `plan.verify`) a `test` nobody named a test for by the gates alone;
+    a reading, an after-merge observation and a person's verification are executed by nothing. A
+    check the review did not map to a criterion is settled by its citation, as before."""
     from beeverforge.contracts.criteria import GATE, TEST, parse
-    from beeverforge.review.plan import (
-        checks_by_criterion,
-        no_room_for_one,
-        the_gate,
-        the_named_test,
-    )
+    from beeverforge.review.plan import checks_by_criterion, no_room_for_one, the_named_test
 
     passed = {v.name.lower(): v.name for v in validations or []
               if v.passed and not v.unrunnable}
+    ran_here = {v.name.lower() for v in validations or []}
     blocking = [v for v in validations or [] if not getattr(v, "advisory", False)]
     all_passed = bool(blocking) and all(v.passed and not v.unrunnable for v in blocking)
     planned: dict[int, tuple[str, str | None]] = {}
@@ -84,7 +89,7 @@ def settle(review: ReviewResult, validations: list[ValidationResult], *,
                 ran = next((passed[g.lower()] for g in test_gates or () if g.lower() in passed),
                            None) or next(iter(passed.values()), None)
             elif proof.kind == GATE:
-                ran = next(iter(the_gate(proof.what, validations, gates)[1]), None)
+                ran = passed.get(proof.what.lower())
             planned[id(check)] = (proof.kind, ran)
     checks = []
     for check in review.acceptance:
@@ -92,7 +97,7 @@ def settle(review: ReviewResult, validations: list[ValidationResult], *,
             kind, name = planned[id(check)]
             checks.append(check.model_copy(update={"executed_by": name, "proof": kind or None}))
             continue
-        name = next((passed[g] for g in cited(check.evidence) if g in passed), None)
+        name = next((passed[g] for g in cited(check.evidence, ran_here) if g in passed), None)
         checks.append(check.model_copy(update={"executed_by": name, "proof": None}))
     out = review.model_copy(update={"acceptance": checks, "evidence_checked": True})
     return _decided(out)

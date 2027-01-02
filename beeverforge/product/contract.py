@@ -729,8 +729,8 @@ def executable(check: str, card, reach: Reach, *, creates: Iterable[str] = (),
         return bool(getattr(card, "manual_verify_accepted_by", None))
     if low.startswith("gate:"):
         said = criteria.parse(text)
-        return None if reach.gates is None else bool(
-            said is not None and criteria.gates_named(said.what, reach.gates))
+        return None if reach.gates is None else (
+            said is not None and criteria.is_a_gate(said.what, reach.gates))
     # A PATH ALONE FIRST (`_PATH_ALONE`): read as "test, then a path" it loses its folder
     found = _PATH_ALONE.match(text) or _TEST_CHECK.match(text)
     if found:
@@ -749,7 +749,7 @@ def executable(check: str, card, reach: Reach, *, creates: Iterable[str] = (),
         return True         # a reading, declared: proven by the review reading it
     if reach.gates is None:
         return None
-    return any(low == criteria.name_and_command(g)[0].lower() for g in reach.gates)
+    return criteria.is_a_gate(low, reach.gates)
 
 
 _TEST_FOLDERS = frozenset({"tests", "test", "__tests__", "spec", "specs", "fixtures", "testdata"})
