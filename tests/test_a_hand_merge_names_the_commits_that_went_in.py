@@ -329,6 +329,30 @@ async def test_a_merge_at_the_gate_whose_commit_cannot_be_read_back_still_says_w
     assert result.merged_by == "ana" and {t.merged_by for t in hand.TOLD} == {"ana"}
 
 
+async def test_a_merge_somebody_else_made_after_one_was_asked_for_at_the_gate_is_theirs(env):
+    """ana's order waits for the checks; Rui completes the pull request on the forge meanwhile."""
+    hand.FORGE.update(by="Rui Costa", mine=False, watch="")
+    WENT.update(at=PUSHED, read=None, ran=RAN)
+
+    result = await _merge_at_the_gate(env)
+
+    assert (result.merged_by, result.merged_by_hand) == ("Rui Costa", True)
+    assert "by hand" in result.note and "ana" not in result.note, result.note
+    assert PUSHED[:10] in result.note
+    [told] = hand.TOLD
+    assert (told.merged_by, told.merged_by_hand, told.note) == ("Rui Costa", True, result.note)
+
+
+async def test_a_merge_the_forge_cannot_place_stays_the_one_that_was_asked_for(env):
+    hand.FORGE.update(by="Rui Costa", mine=None, watch="")
+    WENT.update(at=PUSHED, read=None, ran=RAN)
+
+    result = await _merge_at_the_gate(env)
+
+    assert (result.merged_by, result.merged_by_hand) == ("ana", False)
+    assert "ana" in result.note and PUSHED[:10] in result.note, result.note
+
+
 @pytest.mark.parametrize("marked", [True, False], ids=["new-job", "job-from-before"])
 async def test_a_merge_a_pass_took_back_is_credited_to_nobody(monkeypatch, marked):
     """A later merge of the project's own policy is not said to be as that person asked."""
