@@ -4313,6 +4313,7 @@ class JobWorkflow:
         parked_at = workflow.now()
         self._waited = True
         ends = self._no_later_than_its_own_end(parked_at + timeout)
+        about = list(declared or getattr(result, "declared_checks", None) or [])
         if kind == "impediment":
             self._gives_its_place_up()
         self._paused = {"kind": kind, "state": result.state.value, "note": result.note or "",
@@ -4371,6 +4372,10 @@ class JobWorkflow:
                         # and nothing else, and the reason is at the END of the text
                         # (`RunResult.failure`). "" for every park that has none.
                         "failure": result.failure or "",
+                        # …and THE DECLARED REVIEW CHECKS it is about, for the on-demand diagnosis
+                        # to read their findings: as the ask named them, or as the result of a
+                        # spent repair budget does. A query payload, so no command is added
+                        **({"declared_checks": about} if about else {}),
                         **({} if first or kind != "impediment" else self._lead_left),
                         **({"acting": dict(acting)} if acting else {}),
                         # NO BUILDER RUNS WHEN THIS GOES ON: whoever answers with words is told

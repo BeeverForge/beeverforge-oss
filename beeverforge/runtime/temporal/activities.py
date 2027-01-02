@@ -10870,6 +10870,27 @@ def _the_failing_log(project, inp: HoldSyncInput) -> str:
         return ""
 
 
+def _the_declared_findings(project, pr_url: str, names) -> str:
+    """What the declared review checks `names` reported for the head of `pr_url`, as the diagnosis
+    is told it (`diagnosis.declared_findings_section`); "" when there is no check or no pull
+    request. The forge is built here, and a forge that cannot be built is said as an unread
+    finding: the diagnosis goes on either way."""
+    from beeverforge.runtime.failure_evidence import scrubbed
+    from beeverforge.techlead import diagnosis
+
+    names = [str(n) for n in (names or []) if n]
+    if not names or not pr_url:
+        return ""
+    try:
+        forge = _forge_reading_declared_checks(project, pr_url)
+    except Exception as exc:  # said to the tech lead; the diagnosis goes on
+        why = scrubbed(str(exc))[:200]
+        activity.logger.warning("the findings of %s could not be read for the diagnosis (%s)",
+                                pr_url, why[:160])
+        return "".join(diagnosis._said_unread(n, why) for n in dict.fromkeys(names))
+    return diagnosis.declared_findings_section(forge, pr_url, names)
+
+
 def _do_diagnose(inp: HoldSyncInput) -> bool:
     """The tech lead on an IMPEDIMENT (ADR-0015): produce a HandOff and render it to BOTH surfaces
     — a rich ticket comment (durable) and the channel (the voice).
@@ -10902,12 +10923,14 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     # locates a qualified or bare ref exactly as every other method does, so this no longer
     # unpacks a repo and a number just to concatenate a vendor's URL shape by hand.
     ref = str(inp.issue).strip()
+    findings = _the_declared_findings(project, inp.pr_url, inp.declared_checks)
 
     ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state,
                             note=diagnosis.with_the_whole_cause(inp.note, inp.failure),
                             tracker=tracker, branch=inp.branch, stop=getattr(inp, "stop", None),
                             ci_log=_the_failing_log(project, inp),
                             declared_checks=list(inp.declared_checks),
+                            **({"findings": findings} if findings else {}),
                             **({"asks": inp.asks} if inp.asks else {}))
     if ho is None:
         logs.announce(activity.logger, f"BEEVERFORGE_TECHLEAD: no parseable handoff for "
