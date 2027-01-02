@@ -106,8 +106,9 @@ def test_the_sizer_prompt_is_unchanged_without_a_rule_and_drops_the_conflict_wit
 #: for what the rehearsal may call missing (#1241): material, a dependency, a criterion nothing
 #: can prove — and a detail the builder settles, which is a decision — and for the sizes and turns
 #: the sizer now states (#508); and for a criterion the card's own "Out of scope" excludes (#965);
-#: and for the repository what is needed lives in, when it is another one (#1609).
-_SIZER_BEFORE = "803e3b8e836dff68b3d14b2f0e926ec4fb7d26f6af3a272584adc227991a658a"
+#: and for the repository what is needed lives in, when it is another one (#1609); and for the
+#: card-writing rule, and the `how_to_build` a child may carry.
+_SIZER_BEFORE = "b2937abf52aaf7a92dd5e66b0b4d830ab65149dd6480a64c11c5123f01ddb4e1"
 
 
 def test_the_sizer_prompt_is_byte_identical_with_no_rule():

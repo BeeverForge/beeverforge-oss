@@ -96,6 +96,12 @@ class Ticket(BaseModel):
     in_scope: list[str] = Field(default_factory=list)
     out_of_scope: list[str] = Field(default_factory=list)
     acceptance_criteria: list[AcceptanceCriterion] = Field(default_factory=list)
+    #: HOW THE CHANGE IS BUILT: the lines of the card's `## How to build it`, and any
+    #: build step its writer put among the criteria ("failing tests first, in their own commit").
+    #: The builder reads them as instructions and no check grades them: they are no criterion, the
+    #: review does not count them and the pre-flight does not hold the card for them. The default
+    #: keeps a payload serialised before this field existed (a Temporal history) valid.
+    how_to_build: list[str] = Field(default_factory=list)
 
     # Declared dependencies are deterministic truth (D-7). A card a text names is never one by
     # itself (#1025): what lands here is somebody's decision, `waits_decided` says whose.
@@ -149,6 +155,9 @@ class Ticket(BaseModel):
         said = handler(self)
         if said.get("earlier_text") is None:
             said.pop("earlier_text", None)
+        if not said.get("how_to_build"):
+            # the same for a card with no build step: its brief is what it was before the field
+            said.pop("how_to_build", None)
         return said
 
     #: WHERE THE TRACKER KEEPS THE CARD — never read as the repository a pull request lives in

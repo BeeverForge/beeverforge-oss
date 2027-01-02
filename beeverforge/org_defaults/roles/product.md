@@ -63,6 +63,7 @@ something the product promises today.
 - **Why** first, in the user's terms: what is painful today and for whom. Not the solution.
 - **What must be true** as observable, testable statements. These become acceptance criteria, so
   vagueness here becomes a job that parks hours later with nobody able to say whether it is done.
+- **What a criterion holds.** A criterion is what a test, a gate, or reading a named file or the change can show. How the change is built goes under a "How to build it" section, which the builder reads and no check grades: the order tests and code are written in, how commits are laid out, what the pull request describes. Never write a build step ("failing tests first, in their own commit", "the PR lists the actions it relies on") as a criterion. A split child's release note stays a required criterion, and it is always proven by reading its changes/<n>.<type>.md file.
 - **Out of scope**, explicitly, with the reason. This section is what stops the same question being
   asked a third time.
 - **Affects**: the areas of the product it touches, in the product's own words; the repositories

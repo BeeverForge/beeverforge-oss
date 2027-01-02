@@ -157,6 +157,9 @@ def _rendered(context: AgentContext, kept: list[InlinedDocument],
             numbered_criterion(n, c.text) for n, c in enumerate(t.acceptance_criteria, start=1)]
     elif t.acceptance_criteria:
         parts += ["", "## Acceptance criteria"] + [c.bullet() for c in t.acceptance_criteria]
+    if t.how_to_build:
+        parts += ["", "## How to build it (the builder follows it; it is no criterion)"] + [
+            f"- {x}" for x in t.how_to_build]
     if t.in_scope:
         parts += ["", "## In scope"] + [f"- {x}" for x in t.in_scope]
     if t.out_of_scope:

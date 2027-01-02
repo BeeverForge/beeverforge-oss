@@ -262,6 +262,25 @@ def test_aligning_it_writes_what_it_is_for_and_its_criteria(session, monkeypatch
     assert 'Add `"objective": str`' not in asked[1], "a card of this very text keeps its own"
 
 
+def test_aligning_it_writes_its_new_build_steps_and_drops_the_earlier_texts(session, monkeypatch):
+    """`## How to build it` is a section the platform writes: one left by the retired text would
+    be followed by the builder under the new requirement."""
+    number, ref = _stopped(session, monkeypatch)
+    assert _module(session).accept(number, actor=ADMIN).ok
+    answers = iter([[SECOND, "Failing tests first"], [SECOND], ["Failing tests first"]])
+    monkeypatch.setattr(ProductModule, "_role", lambda self, **_: SimpleNamespace(
+        ask_json=lambda **_k: {"criteria": next(answers), "objective": "A pack."}))
+
+    assert _module(session).align_card(ref, requirement=number, actor=ADMIN).ok
+    assert (_criteria(session, ref), _card(session, ref).how_to_build) == (
+        [SECOND], ["Failing tests first"])
+    assert _module(session).align_card(ref, requirement=number, actor=ADMIN).ok
+    assert (_criteria(session, ref), _card(session, ref).how_to_build) == ([SECOND], [])
+    # an answer of build steps alone says nothing that must be true: the card stays as it is
+    assert not _module(session).align_card(ref, requirement=number, actor=ADMIN).ok
+    assert _criteria(session, ref) == [SECOND]
+
+
 @pytest.mark.parametrize("parts, free", [
     ({"objective": "Each client has a pack."}, False),
     ({"criteria": [{"must": SECOND, "proof": "test"}]}, True),

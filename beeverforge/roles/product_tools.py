@@ -878,6 +878,8 @@ def _declared_gates(module) -> list:
 def _plain_body(draft) -> str:
     return (f"## Objective\n\n{draft.objective}\n\n## Acceptance criteria\n\n"
             + "\n".join(f"- [ ] {c}" for c in draft.acceptance_criteria)
+            + ("\n\n## How to build it\n\n"
+               + "\n".join(f"- {c}" for c in draft.how_to_build) if draft.how_to_build else "")
             + "\n\n## Out of scope\n\n"
             + ("\n".join(f"- {o}" for o in draft.out_of_scope) or "- nothing said") + "\n")
 
@@ -905,11 +907,22 @@ def _in_the_card(card, position: int) -> tuple[list[str], dict | None]:
 
 
 def _each_with_its_proof(criteria: list | None) -> None:
-    """Refuse criteria given for a card that are not each a behaviour and its proof."""
+    """Refuse criteria given for a card that are not each a behaviour and its proof. A BUILD STEP IS
+    NEITHER, and is refused by name: written among them it would read as a promise that no check
+    grades (`criteria.is_a_build_step`)."""
+    from beeverforge.contracts.criteria import is_a_build_step
+
     given = {"title": "-", "objective": "-", "criteria": criteria}
     if criteria is not None and _in_the_card(given, 1)[1] is None:
         raise Refused("Each criterion needs `must` and `proof`, and a card needs at least one. "
                       "Nothing was changed.")
+    if steps := [one["must"] for one in criteria or [] if is_a_build_step(one["must"])]:
+        raise Refused(f"{_no_criterion(steps)} Nothing was changed.")
+
+
+def _no_criterion(steps: list[str]) -> str:
+    return (", ".join(f"`{s}`" for s in steps) + ": how the change is built, which no check can "
+            "show. Leave it out of `criteria`; a tool that takes `how_to_build` writes it there.")
 
 
 def _what_stops_a_card(found) -> tuple[list[str], list[str]]:
@@ -1001,8 +1014,16 @@ def checked_cards(project, module, cards: list, requirement, *,
             acceptance_criteria=[x["must"] for x in card["criteria"]],
             proves_with=[x["proof"] for x in card["criteria"]],
             out_of_scope=card.get("out_of_scope") or [], target_repo=card.get("repository") or "",
+            how_to_build=[str(x) for x in (card.get("how_to_build") if isinstance(
+                card.get("how_to_build"), list) else [card.get("how_to_build")])
+                if x and str(x).strip()],
             cites=requirement.number or None, builds_on=card.get("builds_on") or [],
             depends_on=card.get("waits_for") or [], completes=str(card.get("completes") or ""))
+        if not draft.acceptance_criteria and draft.how_to_build:
+            # EVERY CRITERION GIVEN IS A BUILD STEP: said as that, not as a card that gave none
+            problems.append(f"card {position} has no criterion: "
+                            + _no_criterion([x["must"] for x in card["criteria"]]))
+            continue
         labels, strange = checks.spelled_labels(project, rows, card.get("labels"))
         draft = draft.model_copy(update={"labels": labels})
         # JUDGED AGAINST THE REPOSITORY ITS CHANGE IS MADE IN: its code, its manifest, its checks
@@ -1863,6 +1884,11 @@ CARD = arguments({
         "proof": said(TEXT, "`test` (or `new test: <path>`), `gate:<name>`, `reading`, "
                             "`after-merge`, or `manual-verify` only when the person asked to "
                             "check it by hand")}, ["must", "proof"])},
+    "how_to_build": said(TEXTS, "how the change is built, for the builder to read: the order tests "
+                                "and code are written in, how commits are laid out, what the pull "
+                                "request describes. No check grades it, so nothing that must be "
+                                "true of the change goes here, and no build step goes in "
+                                "`criteria`"),
     "out_of_scope": TEXTS,
     "repository": said(TEXT, "the source repository it changes; empty for the project's own"),
     "builds_on": {"type": "array", "items": NUMBER, "description":

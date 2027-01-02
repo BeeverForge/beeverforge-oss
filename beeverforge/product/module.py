@@ -6558,10 +6558,15 @@ class ProductModule:
                     "the PRODUCT.\n\n"
                     f"## Card #{ticket.number} — {ticket.title}\n\n{ticket.body}\n\n"
                     + self._REFINE_SCHEMA))
-        criteria = (answer or {}).get("criteria") or []
-        if not isinstance(answer, dict) or not criteria:
+        from beeverforge.contracts.criteria import is_a_build_step
+
+        given = (answer.get("criteria") or []) if isinstance(answer, dict) else []
+        criteria = [c for c in given if not is_a_build_step(str(c))]
+        if not criteria:            # build steps alone say nothing that must be true either
             return WriteResult(ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
                                detail=card_said("no_criteria", language=lang))
+        answer = {**answer, "criteria": criteria,
+                  "how_to_build": [c for c in given if c not in criteria]}
 
         # the role's words, with its paths as the card's repository reads them (journey 0, #640)
         answer = _in_repository_terms(self, answer, self._repository_of_card(number))
@@ -8174,9 +8179,14 @@ class ProductModule:
         # being true the moment the criteria are re-derived. The questions THIS pass could not
         # answer go in the comment (`voice.align_note`), where nothing orders an executor to meet
         # them.
-        canonical = issue_body(IssueDraft(acceptance_criteria=criteria,
-                                          out_of_scope=answer.get("out_of_scope") or [],
-                                          cites=requirement),
+        draft = IssueDraft(acceptance_criteria=criteria,
+                           out_of_scope=answer.get("out_of_scope") or [], cites=requirement)
+        criteria = draft.acceptance_criteria
+        if not criteria:            # nothing but build steps (`criteria.is_a_build_step`)
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
+                               detail=card_said("no_criteria_from", requirement=requirement,
+                                                language=lang))
+        canonical = issue_body(draft,
                                requirement_path=self._requirement_path(req),
                                docs_repo=ctx.link.docs_repo, docs_url=self._docs_url(),
                                commit=ctx.docs_commit)
@@ -8186,7 +8196,7 @@ class ProductModule:
         # card refined AFTER the headings were canonicalised kept the retired text's open
         # questions under a Source line ordering the executor to meet the new requirement.
         body = _rewritten(card.body, canonical,
-                          ("Acceptance criteria", "Out of scope", "Open questions", "Source"))
+                          ALIGNED_SECTIONS)
         if earlier:
             objective = str(answer.get("objective") or "").strip()
             body = new_text.lifted(proofs_follow_their_criteria(card.body or "", _with_section(
@@ -8443,6 +8453,9 @@ _ALSO_CALLED: dict[str, tuple[str, ...]] = {
     "acceptance criteria": ("Critérios de aceite", "Criterios de aceite"),
     "out of scope": ("Fora de escopo",),
     "open questions": ("Em aberto",),
+    "how to build it": ("How to build", "Build steps", "How it is built", "Como construir",
+                        "Como construir isso", "Como construir o cartão",
+                        "Como construir o cartao"),
     # THE SECTION A CORRECTION REWRITES, IN EVERY LANGUAGE A CARD IS WRITTEN IN (#429): the card
     # templates ship per language, and a card written in Portuguese before or after is one card
     "what was asked": ("O que foi pedido",),
@@ -8597,7 +8610,8 @@ def _without_its_bar(text: str) -> tuple[str, list[str]]:
 
 
 #: The sections `parts` rewrites whole, by the part's name (criteria go through `_with_the_bar`).
-_PART_SECTIONS = {"objective": "Objective", "out_of_scope": "Out of scope"}
+_PART_SECTIONS = {"objective": "Objective", "how_to_build": "How to build it",
+                  "out_of_scope": "Out of scope"}
 
 #: What the writer of a card found by reading, inside its objective (`product_tools._file`).
 WHAT_EXISTS = "### What exists today, and where"
@@ -8714,7 +8728,7 @@ def _the_parts(module, parts: dict | None, home) -> dict:
                                                   for c in value], home)
             given[name] = [{"must": m, "proof": str(c["proof"]).strip()}
                            for m, c in zip(musts, value, strict=True)]
-        elif name == "out_of_scope" and value is not None:
+        elif name in ("out_of_scope", "how_to_build") and value is not None:
             given[name] = _in_repository_terms(module, [" ".join(str(o).split()) for o in value
                                                         if str(o).strip()], home)
         elif name in ("objective", "context") and str(value or "").strip():
@@ -8737,7 +8751,7 @@ def _with_the_parts(body: str, parts: dict, kind: str = "", title: str = "") -> 
             continue
         heading = _as_the_builder_reads(body, ours, kind)
         old = _section_of(body, heading)
-        if not old and name == "out_of_scope" and not parts[name]:
+        if not old and name != "objective" and not parts[name]:
             continue            # nothing is out of scope, and the card already says nothing of it
         named, _, said = old.partition("\n")
         said = said if old or name != "objective" else title
@@ -8751,6 +8765,10 @@ def _with_the_parts(body: str, parts: dict, kind: str = "", title: str = "") -> 
             kept = f"\n\n{WHAT_EXISTS}\n\n{exists}" if exists else ""
         else:
             new = "\n".join(f"- {o}" for o in parts[name]) or "- nothing said"
+        if name == "how_to_build" and not parts[name]:
+            # NO STEP IS NO SECTION: the builder follows what it finds there, "nothing said" too
+            were[name], body = said.strip(), _without_section(body, heading)
+            continue
         if _as_said(said) != _as_said(new):
             were[name] = said.strip()
         elif "context" not in were or name != "objective":
@@ -8819,6 +8837,7 @@ def parts_read(body: str, title: str = "") -> dict[str, str]:
     return {"the objective": said, "the criteria": "\n".join(c.text for c in bar),
             REPOSITORY: repository_named(body),
             HOW_PROVEN: "\n".join(str(p) for p in front_matter_of(body).get("proves_with") or ()),
+            "how it is built": part(body, "How to build it"),
             "what is out of scope": part(body, "Out of scope"),
             "what the builder is told exists today, and where (`context`)": exists}
 
@@ -9125,6 +9144,13 @@ _TITLE_PREFIX_RE = re.compile(r"^\s*(REQ-\d+)(?=\s*[:—–-])")
 _TITLE_WORDS = re.compile(r"(?i)\b(?:titles?|titled|t[ií]tulos?)\b")
 
 
+#: The sections `align_card` re-derives from the new requirement, each taken from the canonical
+#: render or removed when that has none. "How to build it" is one: a build step the model put
+#: among the criteria is filed there, and the retired text's own must not stay for the builder.
+ALIGNED_SECTIONS = ("Acceptance criteria", "Out of scope", "Open questions", "Source",
+                    "How to build it")
+
+
 def _rewritten(body: str, canonical: str, headings: tuple[str, ...]) -> str:
     """`body` with each of `headings` taken from `canonical` — INCLUDING the ones `canonical` does
     not have, which are REMOVED.
@@ -9390,6 +9416,11 @@ def _with_criteria(body: str, answer: dict, *, agent: str = "",
     """
     from beeverforge.product.voice import _pick, signature
 
+    if steps := "\n".join(f"- {c}" for c in answer.get("how_to_build") or []):
+        # beside the steps the card has, if any: nothing somebody wrote is replaced
+        had = _section_of(body, "How to build it")
+        body = _with_section(body, "How to build it",
+                             f"{had}\n{steps}" if had else f"## How to build it\n\n{steps}")
     parts = [(body or "").rstrip(), "", "## Acceptance criteria", ""]
     parts += [f"- [ ] {c}" for c in answer.get("criteria") or []]
     if answer.get("out_of_scope"):

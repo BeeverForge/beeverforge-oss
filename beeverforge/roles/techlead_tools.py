@@ -676,7 +676,7 @@ def _no_section_in(*fields: object) -> None:
 def correct_card(desk: Desk, number: str, why: str, objective: str = "",
                  criteria: list | None = None, out_of_scope: list | None = None,
                  title: str = "", waits_for: list | None = None, context: str = "",
-                 repository: str = "") -> Done:
+                 repository: str = "", how_to_build: list | None = None) -> Done:
     """The card's text, when the card itself is what is wrong. It never takes away a criterion that
     stands on the requirement the card cites (`limits.criteria_left_out`), unless another card of
     that requirement already carries it: it may reword what the requirement does not name, split,
@@ -684,12 +684,13 @@ def correct_card(desk: Desk, number: str, why: str, objective: str = "",
 
     ref = _ref(desk, number)
     limits.check(desk, ref, "correct_card")
-    _no_section_in(title, objective, criteria, out_of_scope, context)
+    _no_section_in(title, objective, criteria, out_of_scope, context, how_to_build)
     card = next((t for t in product._board(desk) if str(t.number) == ref), None)
     if card is None:
         raise Refused(f"There is no card #{ref} on this board. Nothing was changed.")
     if waits_for is not None and not (title or objective or context or criteria is not None
-                                      or out_of_scope is not None or repository):
+                                      or out_of_scope is not None or repository
+                                      or how_to_build is not None):
         return _its_waits_changed(desk, ref, waits_for, why)
     job = _job(desk, ref)
     if job.get("status") == "running" and (
@@ -703,7 +704,7 @@ def correct_card(desk: Desk, number: str, why: str, objective: str = "",
     # WRITTEN HERE AND NOT THROUGH THE PERSON'S DOOR (`roles/door.py`): nobody's word is claimed. A
     # STOPPED CARD IS CORRECTED TOO: no builder runs on it, and the resumed run reads it again.
     told, _parts, new = _corrected(desk, card, title, objective, context, criteria, out_of_scope,
-                                   repository=repository)
+                                   repository=repository, how_to_build=how_to_build)
     if waits_for is not None:
         try:
             told, new = told + "\n\n" + _its_waits_changed(desk, ref, waits_for, why).text, True
@@ -789,14 +790,15 @@ def _its_waits_changed(desk: Desk, ref: str, waits_for: list, why: str) -> Done:
 
 def _corrected(desk: Desk, card, title: str, objective: str, context: str, criteria: list | None,
                out_of_scope: list | None, asked: dict | None = None,
-               repository: str = "") -> tuple[str, str, bool]:
+               repository: str = "", how_to_build: list | None = None
+               ) -> tuple[str, str, bool]:
     """The card's text written over: what it reads now, what changed (`parts_told`), if any did."""
     from beeverforge.product.existing_cards import only_over_what_it_read
     from beeverforge.product.module import card_with_parts, parts_told
 
     repository = str(repository or "").strip()
     if not (title or objective or context or criteria is not None or out_of_scope is not None
-            or repository):
+            or repository or how_to_build is not None):
         raise Refused("Say what changes on the card. Nothing was changed.")
     product.a_title_within_the_limit(title)      # BEFORE any of the text is written
     product._each_with_its_proof(criteria)
@@ -810,7 +812,8 @@ def _corrected(desk: Desk, card, title: str, objective: str, context: str, crite
         try:
             body = card_with_parts(module, old, {k: v for k, v in (
                 ("objective", objective), ("context", context), ("criteria", criteria),
-                ("out_of_scope", out_of_scope)) if v not in (None, "")}, card.title or "")
+                ("how_to_build", how_to_build), ("out_of_scope", out_of_scope))
+                if v not in (None, "")}, card.title or "")
             if repository:
                 body = card_home.given(module, ref, body, repository)
         except ValueError as exc:
@@ -1931,7 +1934,9 @@ TOOLS: tuple[Tool, ...] = (
           "`repository` is which of the product's repositories the card's change is made in.",
           arguments({"number": NUMBER_OF_CARD, "why": WHY, "title": TEXT, "objective": TEXT,
                      "criteria": product.CARD["properties"]["criteria"], "out_of_scope": TEXTS,
-                     "context": product.CARD["properties"]["context"], "waits_for": TEXTS,
+                     "context": product.CARD["properties"]["context"],
+                     "how_to_build": product.CARD["properties"]["how_to_build"],
+                     "waits_for": TEXTS,
                      "repository": TEXT},
                     ["number", "why"]), correct_card, writes=True),
     _tool("merge", "Let a finished change in. Refused unless every check is green NOW, it can be "

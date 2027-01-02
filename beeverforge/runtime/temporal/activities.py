@@ -4293,9 +4293,17 @@ def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
 
     focus = str(child.get("title", "")).strip()
     head = f"**Focus:** {focus}\n\n" if focus else ""
-    crits = ("\n".join(f"- {c}" for c in (child.get("criteria") or []))
+    from beeverforge.contracts.criteria import is_a_build_step
+    from beeverforge.orchestrator.child_criteria import items
+
+    # A BUILD STEP THE SIZER WROTE AMONG THE CRITERIA IS HANDED TO THE BUILDER, not held as one.
+    # EITHER MAY COME AS A STRING: it is read as its lines, never as its characters (`items`)
+    written = items(child.get("criteria"))
+    build = [*items(child.get("how_to_build")), *(c for c in written if is_a_build_step(c))]
+    crits = ("\n".join(f"- {c}" for c in written if not is_a_build_step(c))
              or "- (define before running)")
-    ordering = (f"\n\n## Out of scope\n- Everything covered by the sibling sub-tickets of "
+    how = ("\n\n## How to build it\n" + "\n".join(f"- {x}" for x in build)) if build else ""
+    ordering = (f"{how}\n\n## Out of scope\n- Everything covered by the sibling sub-tickets of "
                 f"{parent_ref} (this is part {order}/{total}; run in order).")
     own = (f"{head}## Objective\n{child.get('objective', '')}\n\n"
            f"## Acceptance criteria\n{crits}{ordering}")

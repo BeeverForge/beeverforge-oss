@@ -78,6 +78,10 @@ _ALIASES: dict[str, tuple[str, ...]] = {
         "criterios de aceitacao", "criterio de aceitacao",
         "criterios de sucesso", "aceite", "quando esta pronto",
     ),
+    "how to build it": (
+        "how to build it", "how to build", "build steps", "how it is built",
+        "como construir", "como construir isso", "como construir o cartao",
+    ),
     "in scope": (
         "in scope", "scope",
         "escopo", "no escopo", "dentro do escopo",
@@ -204,11 +208,25 @@ def carried_sections(body: str) -> tuple[str, list[tuple[str, str]]]:
     BY MEANING, NOT BY SPELLING: `## Critérios de aceite` and `## AC` are the criteria and are left
     out; `## Escopo` is a scope and is carried. Everything else a person wrote — `## Context`,
     `## Housekeeping`, the factory template's `## What was asked` — is carried whether or not the
-    parser has a name for it, because the parent is closed and the child is all anybody reads."""
+    parser has a name for it, because the parent is closed and the child is all anybody reads.
+
+    A BUILD STEP WRITTEN AMONG THE CRITERIA IS CARRIED TOO, under `## How to build it`:
+    it is no criterion, so the sizer rewrites it for no child."""
+    from beeverforge.contracts.criteria import is_a_build_step
+
     _fm, md = _split_front_matter(body or "")
     preamble = _lines_before_the_first_heading(md)
     kept = [(written, text) for written, norm, text in _sections(md)
             if _CANONICAL.get(norm, norm) not in _REWRITTEN_BY_THE_SIZER]
+    lifted = "\n".join(f"- {line}" for line in _criteria_items(
+        _split_sections(md).get("acceptance criteria", "")) if is_a_build_step(line))
+    if lifted:
+        at = next((i for i, (written, _text) in enumerate(kept)
+                   if _CANONICAL.get(_normalise(written)) == "how to build it"), None)
+        if at is None:
+            kept.append(("How to build it", lifted))
+        else:
+            kept[at] = (kept[at][0], f"{kept[at][1].rstrip()}\n{lifted}".lstrip())
     return "\n".join(preamble).strip(), kept
 
 
@@ -692,7 +710,8 @@ def unnamed_text(body: str) -> list[tuple[str, str]]:
     template writes `## What was asked`, `## Related` and `## In the words of who asked`; none of
     them reached the job, and neither did a sentence under `## Scope` that is not a bullet. What
     is carried: every section the parser has no name for, a repeat of a section it does name (only
-    the first fills the field), and the lines of a scope section that no bullet holds. NOT carried:
+    the first fills the field), the lines of a scope section that no bullet holds, and a build
+    section that holds more than bullets, whole. NOT carried:
     what already reaches the brief — a named section's own text, the parent block of a split child
     (`Ticket.from_parent`) — so nothing is said twice."""
     _fm, md = _split_front_matter(body or "")
@@ -716,6 +735,10 @@ def unnamed_text(body: str) -> list[tuple[str, str]]:
             prose = "\n".join(_read_list(text)[1]).strip()
             if prose:
                 out.append((written, prose))
+        elif key == "how to build it" and any(x.strip() for x in _read_list(text)[1]):
+            # BUILD STEPS WRITTEN AS PROSE, NUMBERS OR CODE ARE CARRIED WHOLE, bullets included:
+            # their order and a code block's lines are what they say, and the field holds bullets
+            out.append((written, text))
         if key is not None:
             seen.add(key)
     return out
@@ -933,6 +956,42 @@ def _with_their_checks(items: list[str], fm: dict) -> list[AcceptanceCriterion]:
             for i, t in enumerate(items)]
 
 
+def _criteria_and_build_steps(items: list[str], fm: dict) -> tuple[list[AcceptanceCriterion],
+                                                                    list[str]]:
+    """`(the criteria, the build steps)` of a criteria section: a line that says HOW the
+    change is built is no criterion (`criteria.is_a_build_step`) and is handed to the builder.
+
+    THE NAMED PROOFS STAY WITH THEIR CRITERIA. `proves_with:` and `needs:` are one entry per
+    criterion, in order: written for the list as the writer wrote it (one entry per line) or, by
+    the start check, for the criteria the card carries (one per criterion left). Each is read as the
+    length says."""
+    from beeverforge.contracts.criteria import is_a_build_step
+
+    keep = [i for i, t in enumerate(items) if not is_a_build_step(t)]
+    lifted = [t for t in items if is_a_build_step(t)]
+    if not lifted:
+        return _with_their_checks(items, fm), []
+
+    def spread(entries: object, filler: object) -> list:
+        """`entries` one-per-kept-criterion, laid out one-per-item (as the writer's list is)."""
+        said = list(entries) if isinstance(entries, list) else []
+        if len(said) == len(keep) and len(said) != len(items):
+            out: list = [filler] * len(items)
+            for slot, entry in zip(keep, said, strict=True):
+                out[slot] = entry
+            return out
+        return said
+
+    aligned = {**fm, "proves_with": spread(fm.get("proves_with"), ""),
+               "needs": spread(fm.get("needs"), None)}
+    if not isinstance(fm.get("proves_with"), list):
+        aligned.pop("proves_with")
+    if not isinstance(fm.get("needs"), list):
+        aligned.pop("needs")
+    everyone = _with_their_checks(items, aligned)
+    return [everyone[i] for i in keep], lifted
+
+
 def _needs_of(fm: dict, count: int) -> list[list[str] | None]:
     """What each criterion relies on, as its writer declared it: `needs:` in the fence is one list
     per criterion, in order. A criterion the fence has no entry for, or one whose entry is not a
@@ -974,6 +1033,8 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
     areas, areas_source = record_in(fm)
     s = _split_sections(md)
     carried = _normalise(FROM_THE_PARENT)
+    criteria_read, lifted = _criteria_and_build_steps(_criteria_items(
+        s.get("acceptance criteria", "")), fm)
     return Ticket(
         id=id,
         title=title,
@@ -983,8 +1044,8 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
                           if norm.startswith(carried) and text), None),
         in_scope=_list_items(s.get("in scope", "")),
         out_of_scope=_list_items(s.get("out of scope", "")),
-        acceptance_criteria=_with_their_checks(
-            _criteria_items(s.get("acceptance criteria", "")), fm),
+        acceptance_criteria=criteria_read,
+        how_to_build=[*_list_items(s.get("how to build it", "")), *lifted],
         depends_on=_waits_for(fm, id),
         waits_unread=_waits_for_no_card(fm, md),
         waits_decided=_waits_decided(fm),

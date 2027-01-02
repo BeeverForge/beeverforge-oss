@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 
+from beeverforge.contracts.criteria import is_a_build_step, release_note_mark
+
 #: `(key in the child's dict, the label its criterion wears on the card)` — in the order they read.
 REQUIRED: tuple[tuple[str, str], ...] = (
     ("upgrade", "Upgrade over existing data"),
@@ -48,7 +50,7 @@ def _said(value: object) -> str:
     return " ".join(" ".join(parts).split())
 
 
-def _items(value: object) -> list[str]:
+def items(value: object) -> list[str]:
     """What the sizer wrote where a list of sentences was asked for. A list gives its entries; a
     string gives its lines, each without its bullet (never its characters); anything else is one
     entry, as text. Empty entries are left out."""
@@ -100,16 +102,28 @@ def carried(children: list[dict]) -> list[dict]:
     left: list[str] = []
     for i, child in enumerate(children):
         written = dict(child)
-        criteria = _items(child.get("criteria"))
+        criteria = items(child.get("criteria"))
         for key, label in REQUIRED:
             text = _said(child.get(key))
             if text:
-                criteria.append(f"{label}: {text}")
-        criteria += [f"Left over from part {i}: {text}" for text in left]
-        written["criteria"] = criteria
+                line = f"{label}: {text}"
+                if key == "release_note":
+                    # ALWAYS PLANNED AS A READING, of the file it names: a review that reads it met
+                    # counts it as proven, never as unverified
+                    line = f"{line} {release_note_mark(text)}"
+                criteria.append(line)
+        _left_over(written, criteria, left, f"part {i}")
         out.append(written)
-        left = _items(child.get("leftovers"))
+        left = items(child.get("leftovers"))
     if left and out:  # the last child has no next one: what it leaves stays on its own card
-        out[-1]["criteria"] = [*out[-1]["criteria"],
-                               *[f"Left over from the parent card: {text}" for text in left]]
+        _left_over(out[-1], out[-1]["criteria"], left, "the parent card")
     return out
+
+
+def _left_over(child: dict, criteria: list[str], left: list[str], of: str) -> None:
+    """Write `criteria` on `child` with what `of` left undone: each a criterion that says whose it
+    was, and a build step among them a step of this child, as it was written: it is no criterion."""
+    child["criteria"] = [*criteria, *[f"Left over from {of}: {text}" for text in left
+                                      if not is_a_build_step(text)]]
+    if steps := [text for text in left if is_a_build_step(text)]:
+        child["how_to_build"] = [*items(child.get("how_to_build")), *steps]

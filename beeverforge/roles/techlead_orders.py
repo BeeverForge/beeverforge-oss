@@ -134,7 +134,8 @@ class _Order:
                 "that requirement carries it. `repository` is which of the "
                 "product's repositories the card's change is made in.",
                 arguments({"card": TEXT, "title": TEXT, "objective": TEXT,
-                           **{k: card["properties"][k] for k in ("context", "criteria")},
+                           **{k: card["properties"][k]
+                              for k in ("context", "criteria", "how_to_build")},
                            "out_of_scope": {"type": "array", "items": TEXT},
                            "repository": TEXT}),
                 self._correct, writes=True))
@@ -192,7 +193,8 @@ class _Order:
 
     def _correct(self, desk: Desk, title: str = "", objective: str = "",
                  criteria: list | None = None, out_of_scope: list | None = None,
-                 card: str = "", context: str = "", repository: str = "") -> Done:
+                 card: str = "", context: str = "", repository: str = "",
+                 how_to_build: list | None = None) -> Done:
         from beeverforge.roles import outbox, techlead_tools
 
         if outbox.stopped(self.project, str(self.order["id"])):
@@ -210,12 +212,13 @@ class _Order:
         if taken is not None:
             raise Refused(f"{ref_label(ref)} was taken up by the factory since: {taken.detail} "
                           f"Write a new card for what changed. Nothing was changed.")
-        techlead_tools._no_section_in(title, objective, criteria, out_of_scope, context)
+        techlead_tools._no_section_in(title, objective, criteria, out_of_scope, context,
+                                      how_to_build)
         if criteria is not None:
             techlead_tools.promise_kept(desk, ref, card, criteria)
         reads, parts, new = techlead_tools._corrected(
             desk, card, title, objective, context, criteria, out_of_scope, self.order,
-            repository=repository)
+            repository=repository, how_to_build=how_to_build)
         # WHICH PARTS, NEVER "CORRECTED" ALONE: what was left still says what it said, and whoever
         # tells the person knows of the card only this
         said = f"{ref_label(ref)} {parts}"
