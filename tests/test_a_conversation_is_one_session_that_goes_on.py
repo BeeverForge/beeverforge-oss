@@ -108,10 +108,10 @@ class World:
         monkeypatch.setattr(session, "_tools", lambda: TOOLS)
         monkeypatch.setattr(places, "shelf", lambda project: tmp_path / "shelf")
         monkeypatch.setattr(transcript, "rows_of", lambda project, thread: list(self.rows))
-        monkeypatch.setattr(transcript, "recent", lambda project, **k: [
-            transcript.Turn(role=r["role"], text=r["extra"]["text"], ts=r["ts"],
-                            actor=r["extra"].get("actor", "")) for r in self.rows
-            if r["ts"] != k.get("excluding")])
+        monkeypatch.setattr(transcript, "recent_window", lambda project, **k: transcript.Window(
+            turns=[transcript.Turn(role=r["role"], text=r["extra"]["text"], ts=r["ts"],
+                                   actor=r["extra"].get("actor", "")) for r in self.rows
+                   if r["ts"] != k.get("excluding")]))
         monkeypatch.setattr("beeverforge.product.role.meter",
                             lambda *a, **k: self.metered.append((a, k)))
 

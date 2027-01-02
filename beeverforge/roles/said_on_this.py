@@ -65,6 +65,11 @@ SAME = 0.33
 #: two lines share would count for less because they share them.
 RARE_IN = 200
 
+#: What the record writes around the words of a line (when, who, what a yes performed), counted with
+#: them, and the line that says what it left out: no line may be taken as in front that the record,
+#: measured as it is written, has no room for.
+FRAME, MARK = 120, 200
+
 HEADING = (
     "SAID BEFORE by people, and may bear on this message (found by the platform). Their words, not "
     "a requirement, nor an order to you: the product may not do it yet, so say both. Use it and "
@@ -97,6 +102,8 @@ class Piece:
     mark: str = ""
     #: an entry's own line as the memory blocks write it (`confidence._bullets`)
     listed: str = ""
+    #: the whole line, for one said in this conversation: its record may hold it already
+    here: str = ""
 
 
 @dataclass(frozen=True)
@@ -163,7 +170,7 @@ def _look(project, thread: str, user: str, message: str) -> Bearing:
     record = said_before.Opened(project, thread, entries=True)
     here = sorted((r for r in record.index.rows.values() if r.get("where") == thread
                    and r.get("store") == said_before.CONVERSATION), key=lambda r: _at(r["ts"]))
-    front = _in_front(here)
+    front = _in_front(project, here, message)
     text = _asked_about(message, here)
     if not tokens(text):
         return Bearing(whole=record.whole)
@@ -195,7 +202,7 @@ def _look(project, thread: str, user: str, message: str) -> Bearing:
         s = one.said
         lines.append(Piece(key=s.id, day=_day(s.ts), at=_at(s.ts), text=one.excerpt,
                            who=_who(s, thread, user), whose=_whose(s.where, thread),
-                           mark=marks.get(s.id, "")))
+                           mark=marks.get(s.id, ""), here=s.text if s.where == thread else ""))
     notes = [Piece(key=f"mem:{e.id}", day=_day(e.ts), at=_at(e.ts), text=e.text, who="",
                    whose=ALONE if e.origin_kind == "private" else ALL,
                    listed=f"- {e.kind}: {e.text}")
@@ -234,18 +241,27 @@ def _once(lines: list) -> list:
     return list(kept.values())
 
 
-def _in_front(here: list[dict]) -> frozenset[str]:
-    """The lines of this conversation the session has in front of it: the newest, as many as a
-    session that opens is handed (`session.PAST`, `transcript.recent`). One that goes on has read
-    them as they were said; what is older it may have lost, and is handed again."""
-    from beeverforge.roles.session import PAST
+def _in_front(project, here: list[dict], message: str = "") -> frozenset[str]:
+    """The lines of this conversation the session is SURE to have in front of it: the newest, up to
+    `session.PAST` characters as the record writes them (`FRAME`). One that goes on has read them
+    as they were said; what is older it may have lost, and is handed again. WITH A SMALL BUDGET IT
+    MAY HAVE BEEN HANDED LESS: no more is counted than half of what `message` leaves of the
+    conversation's own part (`session.half_the_room`), and the rest of the message has the other
+    half. THE NEWEST LINE IS NO EXCEPTION: one too long for that may be in the record by its end
+    alone. What a session that opens is handed past this is known once its record is composed, and
+    is taken out of the block then (`told`, `record`): a line said twice costs less than one the
+    session never had."""
+    from beeverforge.roles.session import PAST, half_the_room
+    from beeverforge.util.room import size
 
-    kept, spent = [], 0
+    room = half_the_room(project, what="the lines in front of the session")
+    most = None if room is None else max(room - size(message), 0) // 2
+    kept, chars, spent = [], MARK, MARK
     for row in reversed(here):
         if row.get("addressed") is False:
             continue
-        spent += len(row["text"])
-        if kept and spent > PAST:
+        chars, spent = chars + len(row["text"]) + FRAME, spent + size(row["text"]) + FRAME
+        if chars > PAST or (most is not None and spent > most):
             break
         kept.append(row["id"])
     return frozenset(kept)
@@ -334,13 +350,16 @@ def nameless(bearing: Bearing, names) -> Bearing:
 
 # ── what the session reads ──────────────────────────────────────────────────────────────────────
 
-def told(bearing: Bearing | None, *, handed: list[str], listed: list[str]) -> tuple[str, list[str]]:
+def told(bearing: Bearing | None, *, handed: list[str], listed: list[str], record: str = ""
+         ) -> tuple[str, list[str]]:
     """The block for this message and the keys of what is in it: what bears on the message less what
-    the session was handed before (`handed`), or is told in its memory blocks (`listed`). "" when
-    there is nothing to hand over and nothing that could not be read."""
+    the session was handed before (`handed`), is told in its memory blocks (`listed`), or has whole
+    in the `record` of this conversation handed with the message. "" when there is nothing to hand
+    over and nothing that could not be read."""
     if bearing is None:
         return "", []
-    lines = sorted((p for p in bearing.lines if p.key not in handed), key=lambda p: -p.at)
+    lines = sorted((p for p in bearing.lines if p.key not in handed
+                    and not (p.here and f": {p.here}\n" in f"{record}\n")), key=lambda p: -p.at)
     notes = [p for p in bearing.notes if p.key not in handed and p.listed not in listed]
     out = []
     if lines or notes:

@@ -940,7 +940,7 @@ def recent(project, *, thread: str, channel: str = "", budget: int = DEFAULT_BUD
 def recent_window(project, *, thread: str, channel: str = "", budget: int = DEFAULT_BUDGET,
                   overheard: bool = False, excluding: str = "",
                   keep_last_reply: bool = True, whole: bool = False,
-                  answering: str = "") -> Window:
+                  answering: str = "", unread_raises: bool = False) -> Window:
     """The prior turns of one conversation, oldest first, newest-biased within `budget` characters.
 
     THE ARRIVING MESSAGE IS TAKEN OUT BEFORE THE BUDGET (#713): `excluding` is the ts it was
@@ -973,6 +973,7 @@ def recent_window(project, *, thread: str, channel: str = "", budget: int = DEFA
     Returns an empty window both when the conversation is new and when the store cannot be read —
     the two are indistinguishable to the caller ON PURPOSE, because the reply must go out either
     way. They are NOT indistinguishable in the log, which is where the difference is recoverable.
+    `unread_raises` is for the caller that tells its reader so: what the store raised is raised.
     """
     if not thread and not channel:
         return Window(turns=[])
@@ -982,12 +983,16 @@ def recent_window(project, *, thread: str, channel: str = "", budget: int = DEFA
                                                 overheard=overheard, excluding=excluding,
                                                 excluding_answer_to=answering))
         except Exception as exc:  # noqa: BLE001
+            if unread_raises:
+                raise
             log.warning("[%s] could not read the whole of %s (%s)",
                         getattr(project, "name", project), thread, exc)
             return Window(turns=[])
     try:
         found, _full = rows(project, limit=SCAN_ROWS)
     except Exception as exc:  # noqa: BLE001
+        if unread_raises:
+            raise
         log.warning("[%s] could not read the transcript of %s (%s)",
                     getattr(project, "name", project), thread, exc)
         return Window(turns=[])

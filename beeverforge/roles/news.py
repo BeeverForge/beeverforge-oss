@@ -304,6 +304,12 @@ def _gives_way(home, halt):
         watcher.join(timeout=2)
 
 
+_BEFORE = ("What was said in this conversation before, from the platform's record, oldest first. "
+           "You have not read it yet:")
+_MEANWHILE = ("Said in this conversation since your last answer, not by you. The steps of the "
+              "work are among it:")
+
+
 def _words(project, module, conversation: str, event_id: str, facts: Facts, opens: bool,
            kept: Kept, home, plan, again: bool = False) -> str:
     """What the session is told for this turn: what was said here it has not read, and the facts."""
@@ -311,27 +317,41 @@ def _words(project, module, conversation: str, event_id: str, facts: Facts, open
 
     ex = SimpleNamespace(project=project, module=module, thread=conversation, channel="",
                          message=SimpleNamespace(id=event_id), user="")
-    parts: list[str] = []
-    if opens:
-        parts.append(session._who_you_are(ex))
-        before = session._said_before(ex, "")
-        if before:
-            parts.append("What was said in this conversation before, from the platform's record, "
-                         f"oldest first. You have not read it yet:\n\n{before}")
-    else:
-        meanwhile = session._said_meanwhile(ex, kept, "", home)
-        if meanwhile:
-            parts.append("Said in this conversation since your last answer, not by you. The "
-                         f"steps of the work are among it:\n\n{meanwhile}")
+    # THE PROMPT BUDGET BOUNDS WHAT IS SAID HERE AS IT DOES A PERSON'S TURN: the record takes what
+    # the rest of the turn leaves, the person's other conversations half of what the budget leaves
     known = recollection.told(
         project, memory=plan.memory, thread=conversation, home=home, session=kept.session,
-        opens=opens, last_here=session._last_spoke_here(ex, "") if opens else None)
-    plan.told = known
-    if known.text:
-        parts.append(known.text)
+        opens=opens, last_here=session._last_spoke_here(ex, "") if opens else None,
+        room=session._room_of_the_others(ex))
+    head = [session._who_you_are(ex)] if opens else []
+    tail = []
     if again:
-        parts.append("You were asked to tell this before, and nothing records that what you wrote "
-                     "was sent. Take it as not read and write it again, whole: they never get it "
-                     "twice. If you had chosen to send nothing, choose it again.")
-    parts.append(said_to_it(facts, now=session._now(project)))
+        tail.append("You were asked to tell this before, and nothing records that what you wrote "
+                    "was sent. Take it as not read and write it again, whole: they never get it "
+                    "twice. If you had chosen to send nothing, choose it again.")
+    tail.append(said_to_it(facts, now=session._now(project)))
+    heading = _BEFORE if opens else _MEANWHILE
+    page = session.page_of(project).stat().st_size
+
+    def left(told: recollection.Told, besides: int = 0) -> int | None:
+        fixed = session.size("\n\n".join([*head, *([told.text] if told.text else []), *tail,
+                                          heading, ""]))
+        return session.room_left(fixed + page + besides, what="what was said in the conversation")
+
+    def record(room: int | None) -> str:
+        return (session._said_before(ex, "", room) if opens
+                else session._said_meanwhile(ex, kept, "", home, room))
+
+    # THIS CONVERSATION HAS ITS OLD CEILING BEFORE THE OTHERS GO PAST THEIRS, as in `said_to_it`
+    # of `session.py`, and then all that is left
+    said = record(left(known, -known.past))
+    least = session.size(said[-(session.PAST if opens else session.MEANWHILE):])
+    known = session.giving_way(known, lambda most: known.within(most),
+                               lambda told: left(told, least - told.past))
+    plan.told = known
+    room = left(known)
+    if room is not None and session.size(said) > room:
+        said = record(room)
+    lead = f"{heading}\n\n{said}"
+    parts = [*head, *([lead] if said else []), *([known.text] if known.text else []), *tail]
     return "\n\n".join(parts)

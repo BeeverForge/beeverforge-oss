@@ -28,16 +28,19 @@ private words of EVERYONE in it are kept out, the speaker's included (`of_a_room
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from beeverforge.product import confidence
 from beeverforge.roles import said_on_this
+from beeverforge.util.room import newest_within, size
 
 log = logging.getLogger("beeverforge.roles")
 
@@ -45,9 +48,12 @@ log = logging.getLogger("beeverforge.roles")
 HANDED = "handed.json"
 
 #: How many other conversations of the person are named, and how much of what was said in them is
-#: handed at once, in characters (the newest is kept).
+#: handed at once, in characters (the newest is kept) WHERE NO BUDGET BOUNDS THE PASS: with one, it
+#: is what the prompt's budget leaves (`told(room=)`).
 RECENT = 5
 ELSEWHERE = 4_000
+#: The line that says what was left out of what they said in their other conversations.
+LEFT_OUT = "(the earlier part is left out)"
 #: One line of another conversation, cut at this many characters.
 LINE = 240
 #: When the person has never spoken in this conversation, what was said in their others is read back
@@ -55,8 +61,9 @@ LINE = 240
 WINDOW = timedelta(days=3)
 #: How many transcript rows the person's conversations are read from (the page's own bound).
 SCAN = 5000
-#: How many of the lines a session was handed are remembered as handed: the newest.
-HANDED_LINES = 400
+#: How many of the lines a session was handed are remembered as handed, the newest: as many as can
+#: be handed at once.
+HANDED_LINES = SCAN
 
 _BLOCKS = (("person", confidence.PERSON_HEADING), ("product", confidence.PRODUCT_HEADING),
            ("held", confidence.HELD_HEADING))
@@ -179,14 +186,26 @@ class Told:
     handed: Handed
     #: what bears on this message, which is put beside it (`session.said_to_it`)
     bearing: str = ""
+    #: the same, less the lines a record of this conversation (its argument) already holds whole
+    beside: Callable[[str], str] = lambda record: ""
+    #: the bytes what they said in their other conversations takes here, and how many of them are
+    #: past what it was held to before it shared the prompt's budget (`_at_the_old`)
+    others: int = 0
+    past: int = 0
+    #: the same, told again with so many bytes for those conversations
+    within: Callable[[int], Told] | None = None
 
     def keep(self, home: Path) -> None:
         self.handed.write(home)
 
 
 def told(project, *, memory: confidence.Memory, thread: str, home: Path, session: str,
-         opens: bool, last_here: datetime | None, now: datetime | None = None) -> Told:
-    """What the session is told of what it remembers, at this message. NEVER RAISES."""
+         opens: bool, last_here: datetime | None, now: datetime | None = None,
+         room: int | None = None) -> Told:
+    """What the session is told of what it remembers, at this message. NEVER RAISES.
+
+    `room` is the bytes of the prompt's budget what the person said in their other conversations
+    may take (`util/room.py`); None keeps the `ELSEWHERE` characters of before."""
     from beeverforge.product.conversation import is_private
 
     now = now or datetime.now(UTC)
@@ -194,6 +213,7 @@ def told(project, *, memory: confidence.Memory, thread: str, home: Path, session
     fresh = opens or before.session != session
     old = Handed(session=session) if fresh else before
     parts: list[str] = []
+    others = ""
     mine = Handed(session=session, blocks=dict(old.blocks), recent=dict(old.recent),
                   until=old.until, unread=old.unread, said=list(old.said))
     if memory.unread:
@@ -204,13 +224,20 @@ def told(project, *, memory: confidence.Memory, thread: str, home: Path, session
         mine.unread = False
         parts += _of_the_blocks(memory, old, mine, fresh=fresh)
     if is_private(thread):
-        parts += _of_the_others(project, thread, old, mine, fresh=fresh, last_here=last_here,
-                                now=now)
+        more, others = _of_the_others(project, thread, old, mine, fresh=fresh,
+                                      last_here=last_here, now=now, room=room)
+        parts += more
     listed = [line for name in ("person", "product") for line in mine.blocks.get(name, ())]
-    bearing, handed = said_on_this.told(getattr(memory, "bearing", None), handed=mine.said,
-                                        listed=listed)
+    beside = functools.partial(said_on_this.told, getattr(memory, "bearing", None),
+                               handed=list(mine.said), listed=listed)
+    bearing, handed = beside()
     mine.said = list(dict.fromkeys([*mine.said, *handed]))[-HANDED_LINES:]
-    return Told(text="\n\n".join(p for p in parts if p), handed=mine, bearing=bearing)
+    return Told(text="\n\n".join(p for p in parts if p), handed=mine, bearing=bearing,
+                beside=lambda record: beside(record=record)[0],
+                others=size(others), past=max(size(others) - size(_at_the_old(others)), 0),
+                within=lambda most: told(
+                    project, memory=memory, thread=thread, home=home, session=session,
+                    opens=opens, last_here=last_here, now=now, room=most))
 
 
 def _of_the_blocks(memory: confidence.Memory, old: Handed, mine: Handed, *, fresh: bool
@@ -245,16 +272,18 @@ def _of_the_blocks(memory: confidence.Memory, old: Handed, mine: Handed, *, fres
 # ── the person's other conversations ────────────────────────────────────────────────────────────
 
 def _of_the_others(project, thread: str, old: Handed, mine: Handed, *, fresh: bool,
-                   last_here: datetime | None, now: datetime) -> list[str]:
+                   last_here: datetime | None, now: datetime, room: int | None = None
+                   ) -> tuple[list[str], str]:
     """Which other conversations of this person are the recent ones, when that changed, and what was
-    said in them since the person last spoke here (or since the session was last told). Only the
+    said in them since the person last spoke here (or since the session was last told), which is
+    also given by itself. Only the
     person's OWN private conversations: the owner rule of `recall` and of the list of sessions."""
     try:
         rows = _their_rows(project, thread)
     except Exception as exc:  # noqa: BLE001 — said, and the turn goes on without the others
         log.warning("BEEVERFORGE_ROLE_ELSEWHERE_UNREAD project=%s: %s",
                     getattr(project, "name", "?"), str(exc)[:200])
-        return [UNREAD_ELSEWHERE]
+        return [UNREAD_ELSEWHERE], ""
     parts: list[str] = []
     listed = _listed(project, thread, rows)
     recent = dict(list(listed.items())[:RECENT])
@@ -270,13 +299,13 @@ def _of_the_others(project, thread: str, old: Handed, mine: Handed, *, fresh: bo
                          "use anything said in them:\n" + "\n".join(f"- {line}" for line in gone))
     since = _since(old, fresh=fresh, last_here=last_here, now=now)
     mine.until = now.isoformat()
-    said, whole = _said_since(rows, since)
+    said, whole = _said_since(rows, since, room)
     mine.said += whole
     if said:
         parts.append("Said by this person to you in their OTHER conversations since "
                      f"{since:%Y-%m-%d %H:%M} UTC (it is theirs alone; do not tell anybody else):\n"
                      + said)
-    return parts
+    return parts, said
 
 
 def _their_rows(project, thread: str) -> list[dict]:
@@ -333,9 +362,12 @@ def _since(old: Handed, *, fresh: bool, last_here: datetime | None, now: datetim
     return last_here or now - WINDOW
 
 
-def _said_since(rows: list[dict], since: datetime) -> tuple[str, list[str]]:
+def _said_since(rows: list[dict], since: datetime, room: int | None = None
+                ) -> tuple[str, list[str]]:
     """The lines of the person's other conversations after `since`, oldest first and bounded (the
-    newest are kept), and the ids of the ones that are there whole."""
+    newest are kept), and the ids of the ones that are there whole. The bound is `room` bytes of
+    the prompt's budget, the line that says what was left out counted in it; with none, the
+    `ELSEWHERE` characters."""
     lines: list[str] = []
     ids: list[str] = []
     for row in sorted(rows, key=lambda r: str(r.get("ts", "") or "")):
@@ -349,10 +381,24 @@ def _said_since(rows: list[dict], since: datetime) -> tuple[str, list[str]]:
                      + (text if len(text) <= LINE else text[:LINE].rstrip() + "…"))
         ids.append(f"t:{row.get('ticket', '')}:{row.get('ts', '')}" if len(text) <= LINE else "")
     out = "\n".join(lines)
-    if len(out) > ELSEWHERE:
-        out = "(the earlier part is left out)\n" + out[-ELSEWHERE:]
+    if room is not None:
+        mark = size(LEFT_OUT) + 1
+        if size(out) > room:
+            kept = newest_within(lines, max(room - mark, 0))
+            whole, old = "\n".join([LEFT_OUT, *lines[len(lines) - kept:]]), _at_the_old(out)
+            # WHOLE LINES, BUT NEVER LESS THAN WAS HANDED BEFORE the budget bounded it, where the
+            # room has that much: the line that does not fit whole is then cut, as it was
+            out = old if size(whole) < size(old) <= room else whole
+    else:
+        out = _at_the_old(out)
     there = set(out.splitlines())
     return out, [key for key, line in zip(ids, lines, strict=True) if key and line in there]
+
+
+def _at_the_old(said: str) -> str:
+    """What was said in the person's other conversations at the `ELSEWHERE` characters it was held
+    to before it shared the prompt's budget: the end of it, under the line that says so."""
+    return said if len(said) <= ELSEWHERE else LEFT_OUT + "\n" + said[-ELSEWHERE:]
 
 
 def _moment(text: str) -> datetime | None:

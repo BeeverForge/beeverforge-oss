@@ -51,6 +51,35 @@ def past_bytes(text: str, ceiling: int) -> int:
     return size(text[ceiling:])
 
 
+def newest_within(lines: list[str], room: int) -> int:
+    """How many of the NEWEST `lines`, joined by a newline, fit in `room` bytes: all when they do,
+    none when not even the last one does. A line is kept whole or left out, never cut."""
+    spent, kept = 0, 0
+    for line in reversed(lines):
+        spent += size(line) + (1 if kept else 0)
+        if spent > room:
+            break
+        kept += 1
+    return kept
+
+
+#: What stands where the beginning of a line was cut.
+CUT = "… "
+
+
+def end_within(line: str, room: int, *, lead: str = "") -> str:
+    """The end of a `line` that does not fit in `room` bytes, marked as cut; "" where there is no
+    room for any of it. `lead` is what the line opens with (who said it, and when), and is kept
+    before the mark unless it would take more of the room than the words."""
+    left = room - size(CUT)
+    if left <= 0:
+        return ""
+    if size(lead) > left // 2:
+        lead = ""
+    words = line[len(lead):].encode("utf-8")[-(left - size(lead)):]
+    return lead + CUT + words.decode("utf-8", errors="ignore")
+
+
 def each_of(room: int, asked: list[int]) -> int:
     """The most one reader of `room` bytes may take when they ask for `asked`. WHAT A SHORT ONE
     DOES NOT USE GOES TO THE LONGER ONES, so nobody is cut while there is room, and where there is
