@@ -98,7 +98,8 @@ def brief_of(comments: list[ReviewComment],
     heads = [f"Comment {n}, by {c.author} {where(c)}"
              + (f", in thread {c.thread}" if c.thread else "") + ":\n"
              for n, c in enumerate(comments, start=1)]
-    room = _room(around, _HEAD_ROOM, bodies, what="the review comments of a pass")
+    room = _room(around, _HEAD_ROOM, [(f"{h}{_cut(b, _max_one)}\n", c.thread) for c, h, b in zip(
+        comments, heads, bodies, strict=True)], what="the review comments of a pass")
     one = _one_ceiling(bodies, room, sum(_argv_bytes(h + _CUT) + 2 for h in heads))
     blocks: list[str] = []
     used = 0
@@ -132,7 +133,11 @@ _HEAD_ROOM = ("9999 review comments that people left on this pull request and th
 _GIVEN = 80
 
 
-def _room(around: Callable[[], Around | None], beside: str, bodies: list[str], *,
+def _max_one(_body: str) -> int:
+    return MAX_ONE
+
+
+def _room(around: Callable[[], Around | None], beside: str, were: list[tuple[str, str]], *,
           what: str) -> int | None:
     """The bytes the comments may take of a prompt that holds `around` and `beside` too; None where
     the ceilings of before stand.
@@ -142,8 +147,9 @@ def _room(around: Callable[[], Around | None], beside: str, bodies: list[str], *
     variable, which Linux bounds alike (`MAX_ARG_STRLEN`). What the pull request is told was
     carried is said before any of that is known, so it must hold on all of them.
 
-    THE PROJECT'S DOCUMENTS GIVE WAY AS FAR AS THEY DID, and no further: to `MAX_CHARS` characters
-    of comments. What fixed parts leave bounds that too."""
+    THE PROJECT'S DOCUMENTS GIVE WAY AS FAR AS THEY DID, and no further: to what the ceilings of
+    before carry of `were`, each block as those cut it, its heading included, and its thread. What
+    fixed parts leave bounds that too."""
     from beeverforge.adapters.agent.base import ARGV_PROMPT_CEILING
 
     if room_left(0, what=what) is None or (stands := around()) is None:
@@ -154,7 +160,10 @@ def _room(around: Callable[[], Around | None], beside: str, bodies: list[str], *
         budget = room_left(fixed + spent, what=what) or 0
         return max(min(budget, ARGV_PROMPT_CEILING - fixed - spent), 0)
 
-    before = _argv_bytes("\n".join(bodies)[:MAX_CHARS])
+    before = count = chars = 0
+    for block, thread in were:
+        if count < MAX_COMMENTS and chars + len(block) <= MAX_CHARS:
+            count, chars, before = count + 1, chars + len(block), before + _takes(block, thread)
     return max(left(stands.rest), min(left(stands.fixed), before))
 
 
@@ -176,7 +185,7 @@ def _one_ceiling(bodies: list[str], room: int | None, heads: int) -> Callable[[s
     otherwise the comment's fair share of the room less what the `heads` take, never below
     `MAX_ONE`: a long one is cut only when the room is short, and pushes out no other."""
     if room is None:
-        return lambda body: MAX_ONE
+        return _max_one
     share = each_of(max(room - heads, 0), [_argv_bytes(b) for b in bodies])
 
     def ceiling(body: str) -> int:
@@ -312,7 +321,9 @@ def beside(words: str, forge_of: Callable[[], object], pr: str, *,
     written = "\n\n".join([words, OPEN_THREADS, _left_note(len(threads)), ""])
     said_in = [c for cs in threads.values() for c in cs]
     bodies = [c.body.strip() for c in said_in]
-    measured = _room(around, written, bodies, what="the open review threads")
+    measured = _room(around, written, [(_thread_block(t, cs, _max_one), t)
+                                       for t, cs in threads.items()],
+                     what="the open review threads")
     # each comment's author and mark, each line's indent, and each thread's own line
     one = _one_ceiling(bodies, measured, sum(
         [_argv_bytes(f"  {c.author}: {_CUT}\n") + 2 * c.body.count("\n") for c in said_in]
@@ -325,9 +336,7 @@ def beside(words: str, forge_of: Callable[[], object], pr: str, *,
         between = len("\n\n")
         room = min(room, whole - len(written.removesuffix("\n\n")))
     for thread, comments in threads.items():
-        said = [f"{c.author}: {_cut(c.body.strip(), one)}" for c in comments]
-        block = (f"Thread {thread}, {where(comments[0])}:\n"
-                 + "\n".join(f"  {line}" for one in said for line in one.splitlines()))
+        block = _thread_block(thread, comments, one)
         takes = len(block) + between if measured is None else _takes(block, thread)
         # a long one hides no other
         if (measured is not None or len(blocks) < MAX_COMMENTS) and takes <= room:
@@ -345,6 +354,12 @@ def beside(words: str, forge_of: Callable[[], object], pr: str, *,
         carried=tuple(c for thread in blocks for c in threads[thread]),
         left_out=left, given=tuple(t for t in given_of(found) if t.id in blocks),
         full=measured is not None)
+
+
+def _thread_block(thread: str, comments: list[ReviewComment], one: Callable[[str], int]) -> str:
+    said = [f"{c.author}: {_cut(c.body.strip(), one)}" for c in comments]
+    return (f"Thread {thread}, {where(comments[0])}:\n"
+            + "\n".join(f"  {line}" for each in said for line in each.splitlines()))
 
 
 def _left_note(left: int) -> str:
