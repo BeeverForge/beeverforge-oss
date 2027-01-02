@@ -41,10 +41,11 @@ _THE_NETWORK = re.compile(
     r"(?:read|connect(?:ion)?) timed? ?out|tls handshake|certificate verify failed|"
     r"\b50[234] (?:bad gateway|service unavailable|gateway)|unable to load the service index|"
     r"too many requests|rate limit", re.IGNORECASE)
-#: THE MACHINE: no room, no memory, no daemon.
+#: THE MACHINE: no room, no memory, no daemon, no way to gain a privilege.
 _THE_BOX = re.compile(
     r"no space left on device|cannot allocate memory|out of memory|read-only file system|"
-    r"cannot connect to the docker daemon|pull access denied|\bno such image\b", re.IGNORECASE)
+    r"cannot connect to the docker daemon|pull access denied|\bno such image\b|"
+    r'"no new privileges" flag is set', re.IGNORECASE)
 #: The exit codes of a process something killed: memory, or the machine going away.
 _KILLED = frozenset({137, 139, 143})
 

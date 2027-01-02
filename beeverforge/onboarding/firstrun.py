@@ -141,6 +141,7 @@ from dataclasses import dataclass, field
 from beeverforge import namespace
 from beeverforge.adapters.credential.package_feeds import handed_to
 from beeverforge.onboarding.readiness import LOCAL, WORKER
+from beeverforge.project_options import what_gives_the_privileges_back
 
 log = logging.getLogger("beeverforge.onboarding.firstrun")
 
@@ -1132,11 +1133,13 @@ class _Runner:
             if rc != 0:
                 self.finish(_fail(
                     "setup", f"`{command}` exited {rc}\n{_tail(out)}",
-                    "this is YOUR `setup:` running in YOUR image — a private feed needing a "
-                    "credential is the usual cause, and this round deliberately withholds every "
-                    "name in `box.env` (it carries only the harness's own route), so a setup that "
-                    "needs one will fail here and succeed in a real job. That difference is the "
-                    "finding",
+                    ". Otherwise, ".join(filter(None, (what_gives_the_privileges_back(
+                        out, privileges=getattr(self.box, "privileges", None)), (
+                        "this is YOUR `setup:` running in YOUR image — a private feed needing a "
+                        "credential is the usual cause, and this round deliberately withholds "
+                        "every name in `box.env` (it carries only the harness's own route), so a "
+                        "setup that needs one will fail here and succeed in a real job. That "
+                        "difference is the finding")))),
                     on=self.on), started)
                 return False
         self.finish(_ok("setup", f"{len(commands)} command(s)", on=self.on), started)
@@ -1743,7 +1746,7 @@ def probes_for(project, *, image: str | None = None, turn_cap: int = DEFAULT_TUR
         no credential, and without them the round could not reach what the job reaches."""
         knobs = {
             key: value
-            for key in ("network", "cache_volume", "cpus", "memory")
+            for key in ("network", "cache_volume", "cpus", "memory", "privileges")
             if (value := getattr(getattr(project, "box", None), key, None)) is not None
         }
         import os

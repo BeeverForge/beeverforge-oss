@@ -125,6 +125,14 @@ def test_the_box_options_besides_image_are_set_by_their_row(registered):
     assert (box.pull_credential, box.pull_username) == ("file:acme-registry", "ci-bot")
 
 
+def test_what_the_box_starts_with_is_set_and_cleared_by_the_row(registered):
+    assert _act("project_set_box_options", project="api", options={"privileges": "docker"}).ok
+    assert _project().box.privileges == "docker"
+
+    assert _act("project_set_box_options", project="api", options={"privileges": "null"}).ok
+    assert _project().box.privileges is None
+
+
 def test_setup_identity_env_asks_for_the_forge_identity_and_no_cache_volume(registered):
     before = registered.read_bytes()
 
@@ -157,6 +165,7 @@ def test_setup_identity_env_asks_for_the_forge_identity_and_no_cache_volume(regi
     ({"env": "ACME=x"}, "env"),
     ({"pull_credential": "a token value with spaces"}, "pull_credential"),
     ({"cpus": 4}, "cpus"),
+    ({"privileges": "root"}, "privileges"),
 ])
 def test_a_bad_box_option_is_refused_by_name_and_nothing_is_written(registered, asked, word):
     before = registered.read_bytes()

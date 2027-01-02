@@ -196,6 +196,18 @@ interesting surface is well-defined:
   container box without `box.env` naming it. So is that set growing while this table does not:
   the table is derived and compared against the code by
   `tests/test_the_environment_carries_the_products_name.py`, which fails when the two disagree.
+- **What the container box starts with.** Every Linux capability is dropped but `CHOWN`,
+  `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, `SETUID` and `NET_BIND_SERVICE`, and no process in it
+  can gain more (`no-new-privileges`). The short-lived containers that cut a box off from the
+  metadata endpoint and look for a token after `setup:` drop every capability and take back only
+  what that one job needs. The box still runs as the image's user, often root inside the box, and
+  it has no process limit: a container is not a wall against a kernel flaw or against code that
+  forks without end. An operator who sets `box.privileges: docker` on a project gives its box
+  Docker's own defaults back: the other default capabilities (`NET_RAW`, `MKNOD`, `SYS_CHROOT`
+  among them) and, for a user that is not root, `sudo` and other set-uid programs. The checks
+  `beeverforge box prove` makes of the image itself, which mount nothing of the project, start it
+  with Docker's defaults. Code in the box holding a capability or a privilege outside what is said
+  here is a vulnerability.
 - **The pipeline's control of version control.** The agent must not be able to push, open PRs,
   or merge on its own — those are the framework's acts, under policy. A path that lets generated
   code do them directly is a vulnerability.

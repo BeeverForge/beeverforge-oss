@@ -600,7 +600,7 @@ def box_knobs(project) -> dict:
 
     knobs = {
         key: value
-        for key in ("network", "cache_volume", "cpus", "memory")
+        for key in ("network", "cache_volume", "cpus", "memory", "privileges")
         if (value := getattr(declared, key, None)) is not None
     }
     # `box.env` — the NAMES of variables this project's box may receive (harness via Bedrock or

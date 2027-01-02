@@ -160,6 +160,7 @@ projects:
       feeds: {identity: workload, identity_client_id: "…"}   # who reads the private NuGet feeds: never the identity a forge merges with (docs/setup/azure-devops.md)
       cpus: "4"
       memory: "8g"
+      # privileges: docker                    # what the box starts with (unset: reduced, see below)
       setup_identity_env: ACME_FEED_TOKEN     # what `setup:` alone reads a minted token from (unset: nothing)
 ```
 
@@ -174,6 +175,17 @@ sets the tracker's; and `project add --option axis.key=value` takes the same key
 and new value of every changed option and write nothing; `null` clears an option, so a credential
 switches between a token and the workload identity without an edit. `beeverforge doctor <name>` names any key the model does
 not know and where each option in effect comes from.
+
+**`box.privileges` is what a container box starts with.** Unset or `reduced`, it drops every Linux
+capability but `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, `SETUID` and
+`NET_BIND_SERVICE` (enough to install packages, start a database as its own user and signal it), and
+no process in it can gain more (`no-new-privileges`). So for an image whose user is not root,
+`sudo` and every other set-uid program give it nothing. `docker` starts the box with Docker's own
+defaults: choose it for an image whose user is not root and whose `setup:` uses `sudo`, or for a
+`setup:` that needs a dropped capability. It is the operator's to set, never the repository's; any
+other value is refused. A box that runs no image of
+its own ignores it. A proof already taken does not expire when this changes, so run
+`beeverforge box prove <name>` after you change it or upgrade into it.
 
 **`box.setup_identity_env` hands `setup:`, and nothing else in the box, a token minted from the
 machine's identity**, for a private package source on a deployment that stores no token. It names the
