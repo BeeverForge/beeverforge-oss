@@ -78,6 +78,7 @@ async def test_a_merge_of_a_commit_nobody_read_names_the_three_and_the_card_even
     for commit in (PUSHED, READ, RAN):
         assert commit[:10] in result.note, result.note
     assert "not the one the review read" in result.note, result.note
+    assert "Nobody" not in result.note, "the person who merged may have read it"
     assert "Rui Costa" in result.note and "outside this job" in result.note
     assert [(t.merged_by, t.merged_by_hand) for t in hand.TOLD] == [("Rui Costa", True)]
     assert "outside this job" in hand.TOLD[0].note and PUSHED[:10] in hand.TOLD[0].note
@@ -303,3 +304,4 @@ async def test_the_event_of_a_hand_merge_is_written_once_however_often_the_activ
     rows = [r for r in loop._history(deployment, ref).rows if r.event == "merged"]
     assert len(rows) == 1, [r.event for r in loop._history(deployment, ref).rows]
     assert "Rui Costa" in str(rows[0]) and "outside this job" in str(rows[0])
+    assert rows[0].facts["merged_by_hand"] is True

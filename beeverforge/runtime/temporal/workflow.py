@@ -3438,6 +3438,13 @@ class JobWorkflow:
         return {"result": stands.what_the_policy_reads(), "read_at": stands.read_at,
                 "unread": self._unread, "after_a_pass": bool(self._after_a_pass)}
 
+    def _the_checks_ran(self, result: RunResult) -> None:
+        """Keep the commit `result`'s own checks ran on. One that ran none keeps what was known; a
+        pass that pushed and ran them on a commit it could not name leaves it not known, because
+        the commit before it is then the wrong answer."""
+        if result.validated_head or (result.code_changed is True and result.validations):
+            self._checks_ran_on = result.validated_head
+
     def _reviewed_again(self, result: RunResult) -> bool:
         """A repair pass came back with its own reading of what it pushed — publish it (#155).
 
@@ -3452,7 +3459,7 @@ class JobWorkflow:
         reviewer) falls back to the honest marker rather than to silence.
         """
         # …the gates it ran, whether or not it read anything: every pass comes back through here
-        self._checks_ran_on = result.validated_head or self._checks_ran_on
+        self._the_checks_ran(result)
         if getattr(result, "review", None) is None:
             return False
         self._latest_review = result.review
@@ -3857,7 +3864,7 @@ class JobWorkflow:
         THE PROJECTION IS `verdict.of_result` since #414: the worker that applies the pull request
         the box handed back tells its requester the review's word from the same result, and two
         hand-listed copies of it would come to disagree. Pure — no command, replay-safe."""
-        self._checks_ran_on = result.validated_head or self._checks_ran_on
+        self._the_checks_ran(result)
         projected = of_result(result)
         if projected is None:
             return  # nothing was measured — say nothing rather than an empty verdict

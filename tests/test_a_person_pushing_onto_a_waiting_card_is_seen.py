@@ -46,7 +46,13 @@ from beeverforge.adapters.forge.local import LocalForge
 from beeverforge.conformance.contract import (
     every_commit_of_a_change_is_listed_oldest_first_with_who_made_it,
 )
-from beeverforge.contracts import AcceptanceCriterion, Manifest, RunResult, Ticket
+from beeverforge.contracts import (
+    AcceptanceCriterion,
+    Manifest,
+    RunResult,
+    Ticket,
+    ValidationResult,
+)
 from beeverforge.contracts.bot import BotIdentity
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.run import PassAccount
@@ -736,6 +742,21 @@ async def test_a_history_recorded_before_the_step_replays_and_never_asks(env, mo
             await replayer.replay_workflow(before)
     assert "determinis" in str(caught.value).lower() or "TMPRL1100" in str(caught.value), (
         f"the ungated replay failed for another reason: {caught.value!r}")
+
+
+async def test_checks_a_pass_ran_on_a_commit_it_cannot_name_are_not_said_to_be_the_last_ones(env):
+    gate._CI[0] = gate.RED
+    after._REPAIRS_SAY.append({
+        "ci": GREEN, "code_changed": True, "validated_head": "",
+        "validations": [ValidationResult(name="test", command="true", exit_code=0, passed=True)]})
+    async with after._worker(env, MOCKS):
+        h = await after._start_with(env, review=False)
+        await after._the_clock_runs(env, lambda: head._REPAIRS)
+        await _rounds(env)
+        gate._MERGED.append(after.PR)
+        done = await head._merged(h)
+    assert done.merged_by_hand and f"checks ran on {READ_AT[:10]}" not in done.note, done.note
+    assert "not known" in done.note, done.note
 
 
 async def test_a_hand_merge_recorded_before_the_note_named_its_commits_replays(env, monkeypatch):
