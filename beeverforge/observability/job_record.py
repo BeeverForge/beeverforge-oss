@@ -21,6 +21,7 @@ building one and serialising the rows.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Iterable
 
 log = logging.getLogger("beeverforge.metrics")
@@ -178,10 +179,14 @@ def record_job(*, project: str, issue: str, ts: str, state: str = "", title: str
             from beeverforge.contracts.manifest import Manifest
 
             effort_budget_turns = int(Manifest().effort_budget_turns)
+        passes: Counter[str] = Counter()
         for run in runs:
+            role = run.get("role", "")
+            passes[role] += 1
             sink.record(MetricRecord(
                 project=project, ticket=issue, ts=ts, kind="agent_run",
-                role=run.get("role", ""), model=run.get("model", ""),
+                role=role, nth=passes[role] if passes[role] > 1 else None,
+                model=run.get("model", ""),
                 harness=run.get("harness", ""),
                 cost_usd=run.get("cost_usd"), num_turns=run.get("num_turns"),
                 input_tokens=run.get("input_tokens"), output_tokens=run.get("output_tokens"),
