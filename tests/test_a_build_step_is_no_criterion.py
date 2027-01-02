@@ -57,8 +57,12 @@ def test_a_split_childs_release_note_is_planned_as_a_reading_of_its_changes_file
     assert decided.proof.what == "changes/BOSS-9.fix.md"
 
 
-def test_a_release_note_with_no_file_named_is_still_a_reading():
-    card = _split_child_card(release_note="n/a because the change is internal")
+@pytest.mark.parametrize("said", [
+    "n/a because the change is internal",
+    # what the sizer is asked for: the child has no number when its card is written
+    "changes/<n>.fix.md says refunds of unknown orders are 404"])
+def test_a_release_note_with_no_file_named_is_still_a_reading(said):
+    card = _split_child_card(release_note=said)
     at = next(i for i, c in enumerate(card.acceptance_criteria) if c.text.startswith("Release note"))
     assert readiness.proofs_of(card)[at].proof.kind == READING
 
@@ -187,6 +191,12 @@ def test_the_card_writing_rule_is_in_the_text_of_every_role_that_writes_a_card()
     }
     for name, text in texts.items():
         assert rule in _said(text), name
+
+
+def test_the_sizer_never_guesses_the_number_of_a_child_that_has_none_yet():
+    asked = next(line for line in role_prompt("sizer", size_rule=True).splitlines()
+                 if '"release_note"' in line)
+    assert "changes/<n>.<type>.md" in asked and "no number yet" in asked
 
 
 def test_the_drafting_tools_tell_their_writer_where_a_build_step_goes():

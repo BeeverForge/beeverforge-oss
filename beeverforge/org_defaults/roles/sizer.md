@@ -177,7 +177,7 @@ path outside the repository — each stops the card. Never write a step you coul
      "upgrade": "<how this child upgrades over data the previous release left — or 'n/a because ...'>",
      "failure_paths": "<its failure, retry and cleanup paths, a step stopped halfway included — or 'n/a because ...'>",
      "real_conditions": "<the named test CI runs that proves it in real conditions, and the platform actions it relies on — or 'n/a because ...'>",
-     "release_note": "<its changes/<n>.<type>.md note, naming the file — or 'n/a because ...'>",
+     "release_note": "<what its changes/<n>.<type>.md note says, `<n>` left as written: the child has no number yet — or 'n/a because ...'>",
      "leftovers": ["<work of the parent this child cannot take — carried into the NEXT child's criteria>"]<!--/size-rule-->},
     ...
   ],

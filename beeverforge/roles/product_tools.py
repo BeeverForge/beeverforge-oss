@@ -916,10 +916,13 @@ def _each_with_its_proof(criteria: list | None) -> None:
     if criteria is not None and _in_the_card(given, 1)[1] is None:
         raise Refused("Each criterion needs `must` and `proof`, and a card needs at least one. "
                       "Nothing was changed.")
-    if steps := [f"`{one['must']}`" for one in criteria or [] if is_a_build_step(one["must"])]:
-        raise Refused(f"{', '.join(steps)}: how the change is built, which no check can show. "
-                      "Leave it out of `criteria`; a tool that takes `how_to_build` writes it "
-                      "there. Nothing was changed.")
+    if steps := [one["must"] for one in criteria or [] if is_a_build_step(one["must"])]:
+        raise Refused(f"{_no_criterion(steps)} Nothing was changed.")
+
+
+def _no_criterion(steps: list[str]) -> str:
+    return (", ".join(f"`{s}`" for s in steps) + ": how the change is built, which no check can "
+            "show. Leave it out of `criteria`; a tool that takes `how_to_build` writes it there.")
 
 
 def _what_stops_a_card(found) -> tuple[list[str], list[str]]:
@@ -1016,6 +1019,11 @@ def checked_cards(project, module, cards: list, requirement, *,
                 if x and str(x).strip()],
             cites=requirement.number or None, builds_on=card.get("builds_on") or [],
             depends_on=card.get("waits_for") or [], completes=str(card.get("completes") or ""))
+        if not draft.acceptance_criteria and draft.how_to_build:
+            # EVERY CRITERION GIVEN IS A BUILD STEP: said as that, not as a card that gave none
+            problems.append(f"card {position} has no criterion: "
+                            + _no_criterion([x["must"] for x in card["criteria"]]))
+            continue
         labels, strange = checks.spelled_labels(project, rows, card.get("labels"))
         draft = draft.model_copy(update={"labels": labels})
         # JUDGED AGAINST THE REPOSITORY ITS CHANGE IS MADE IN: its code, its manifest, its checks

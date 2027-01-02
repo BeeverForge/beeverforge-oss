@@ -120,6 +120,36 @@ def test_the_build_steps_of_a_stopped_card_are_corrected(floor):
     assert any("It said before:" in n and "- Failing tests first" in n for n in notes)
 
 
+def _written(floor: Floor, **card) -> tuple[str, bool]:
+    return floor.session.call(
+        floor.session.desk(turn="req", person="ana"), "write_cards",
+        cards=[{"title": "Seed: hold", "objective": "The product keeps what the seed says.",
+                **card}], requirement_number=1)
+
+
+def test_a_new_card_is_filed_with_its_build_steps_under_their_own_heading(floor):
+    """Given as such, or written among the criteria: both reach the builder, and neither is a
+    criterion."""
+    text, refused = _written(
+        floor, how_to_build=["Keep the seed's reader in its own module"],
+        criteria=[PROMISED, {"must": "Failing tests first, in their own commit", "proof": "test"}])
+    assert not refused, text
+    body = _body(floor, str(max(int(t.number) for t in floor.session.board())))
+    assert ("## How to build it\n\n- Keep the seed's reader in its own module\n"
+            "- Failing tests first, in their own commit\n") in body
+    criteria = body.split("## Acceptance criteria")[1].split("## ")[0]
+    assert "the seed holds" in criteria and "- [ ]" in criteria
+    assert "Failing tests" not in criteria and "own module" not in criteria
+
+
+def test_a_new_card_of_build_steps_alone_is_refused_by_name(floor):
+    before = len(floor.session.board())
+    text, refused = _written(floor, criteria=[
+        {"must": "Failing tests first, in their own commit", "proof": "test"}])
+    assert refused and "Failing tests first, in their own commit" in text, text
+    assert "`how_to_build`" in text and len(floor.session.board()) == before
+
+
 # ── a promised criterion written on the wrong card moves to the card that builds it ─────────────
 
 PAGE = {"must": "the page lists the pack", "proof": "test"}
