@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from beeverforge.adapters.agent.base import ticket_brief
 from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.tracker.parse import parse_ticket_body
 from beeverforge.contracts import Manifest
-from beeverforge.contracts.criteria import READING
+from beeverforge.contracts.criteria import READING, is_a_build_step
 from beeverforge.orchestrator import child_criteria
 from beeverforge.orchestrator.context import build_context
 from beeverforge.product import readiness
@@ -106,6 +108,31 @@ def test_a_behaviour_about_a_pull_request_is_still_a_criterion():
             "- The pull request opened for a held card carries the reason it is held\n")
     card = parse_ticket_body(id="#5", title="t", body=body, repo="r")
     assert len(card.acceptance_criteria) == 1 and card.how_to_build == []
+
+
+@pytest.mark.parametrize("line", [
+    BUILD_1, BUILD_2, "Failing tests first (own commit), then the fix.", "Tests first.", "TDD",
+    "Write the failing tests first, then the change", "The tests are written before the code",
+    "The refactor is in a separate commit", "One commit per step",
+    "The pull request describes the changes it makes",
+    "**Failing tests first**, in a separate commit; the fix in its own commit"])
+def test_a_line_that_is_all_build_step_is_one(line):
+    assert is_a_build_step(line)
+
+
+@pytest.mark.parametrize("line", [
+    "The nightly release writes the version and the notes in a single commit",
+    "The builder's brief asks for the failing tests first",
+    "Failing tests first; a refund of an unknown order answers 404",
+    "Tests first, and the old endpoint still answers",
+    "A card whose title says TDD is filed like any other",
+    "The export leaves one commit per project in the archive",
+    "The PR lists the changes of every card it closes, newest first",
+    "Pull request states are shown before the merge button",
+    "The fix", "The change", "Red and green are told apart without colour", "", None])
+def test_a_line_that_says_what_must_be_true_stays_a_criterion(line):
+    """A criterion taken for a build step is graded by nobody, and nobody is told."""
+    assert not is_a_build_step(line)
 
 
 def test_the_proofs_a_card_names_stay_with_their_criteria_when_a_build_step_is_lifted():

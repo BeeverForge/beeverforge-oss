@@ -944,25 +944,49 @@ def is_a_test_path(path: str) -> bool:
 #: HOW THE CHANGE IS BUILT, written where a criterion goes: the order tests and code are written in,
 #: how commits are laid out, what the pull request describes. No gate, new test, reading or
 #: person's verification shows one, so it is not a criterion: it is read as an instruction for the
-#: builder (`Ticket.how_to_build`) and no check grades it. Deliberately narrow — a criterion about
-#: what the PLATFORM does with a pull request ("the pull request opened for a held card carries the
-#: reason") is behaviour and stays one.
-_A_BUILD_STEP = re.compile(
-    r"\b(?:failing\s+tests?\s+first|tests?[\s-]+first|test[\s-]+first|tdd|red[\s/-]+green"
-    r"|tests?\s+(?:are\s+|is\s+)?(?:written\s+)?before\s+(?:the\s+)?(?:code|change|implementation)"
-    r"|(?:in|as)\s+(?:its|their|a|one|a\s+separate|a\s+single)\s+own\s+commits?"
-    r"|in\s+(?:a\s+)?(?:separate|single|one)\s+commits?"
-    r"|(?:one|a\s+single)\s+commit\s+per\b)"
-    r"|^\W*(?:the\s+|each\s+|every\s+)?(?:pr|pull\s+request)\s+(?:body\s+|description\s+)?"
-    r"(?:lists|describes|names|states|explains|mentions)\s+"
-    r"(?:the|its|each|every|all)\s+(?:platform\s+)?(?:actions?|reads?|changes?|failures?|tests?)\b",
+#: builder (`Ticket.how_to_build`) and no check grades it.
+#:
+#: A LINE IS ONE ONLY WHEN EVERY PART OF IT IS. A criterion taken for a build step is graded by
+#: nobody, and nobody is told; a build step taken for a criterion is at worst asked about. So a line
+#: that says a build step AND what must be true ("tests first; an unknown order answers 404"), or
+#: that says what the product does with commits and tests ("the release is written in a single
+#: commit", "the brief asks for the failing tests first"), stays a criterion.
+_TESTS = r"(?:(?:the|new|its|their)\s+)*(?:(?:failing|red|unit)\s+)*tests?"
+_WORK = (r"(?:(?:the|a|its|their|and)\s+)*"
+         r"(?:fix|code|change|changes|implementation|refactor(?:ing)?|work|build)")
+_COMMIT = (r"(?:in|as)\s+(?:(?:its|their|a|an|one|the|same|separate|single|first|own)\s+)+"
+           r"commits?")
+_BUILD_PART = re.compile(
+    r"(?:(?:then|and|with|write|commit)\s+)*(?:"
+    rf"{_TESTS}[\s-]+first|tdd|red[\s/-]+green(?:[\s/-]+refactor)?"
+    rf"|{_TESTS}\s+(?:(?:are|is)\s+)?(?:written\s+)?before\s+{_WORK}"
+    rf"|(?:(?:{_TESTS}|{_WORK})\s+(?:(?:are|is|go|goes)\s+)?)?{_COMMIT}"
+    rf"|(?:one|a\s+single)\s+commit\s+per\s+\w+|own\s+commits?|{_WORK}"
+    r")(?:\s+(?:first|after|afterwards|last))?", re.IGNORECASE)
+_BUILD_PARTS = re.compile(r"[,;:.()]+|\s+[\u2013\u2014-]\s+|\s+then\s+", re.IGNORECASE)
+#: What the pull request of this change says, the one line read whole: "the PR lists the actions it
+#: relies on". What the platform does with a pull request ("the pull request opened for a held card
+#: carries the reason") is behaviour.
+_THE_PR_SAYS = re.compile(
+    r"(?:the\s+|this\s+)?(?:pr|pull\s+request)(?:'s)?\s+(?:body\s+|description\s+)?"
+    r"(?:lists|describes|names|states|explains|mentions)\s+(?:the|its|each|every|all)\s+"
+    r"(?:(?:platform|core)\s+)?(?:actions?|reads?|changes?|failures?|tests?)"
+    r"(?:\s+(?:it|they|the\s+change)\s+(?:relies|rely|depends?|makes?|adds?)(?:\s+on)?)?",
     re.IGNORECASE)
 
 
 def is_a_build_step(text: str | None) -> bool:
-    """Whether `text`, written as an acceptance criterion, says HOW the change is built and not what
-    must be true of it (`_A_BUILD_STEP`)."""
-    return bool(_A_BUILD_STEP.search(" ".join(str(text or "").split())))
+    """Whether `text`, written as an acceptance criterion, says HOW the change is built and nothing
+    of what must be true of it: every part of the line is a build step (`_BUILD_PART`), or it is
+    what the change's own pull request says (`_THE_PR_SAYS`)."""
+    line = " ".join(str(text or "").split()).strip(" .*_`")
+    if _THE_PR_SAYS.fullmatch(line):
+        return True
+    parts = [part.strip(" *_`") for part in _BUILD_PARTS.split(line)]
+    parts = [part for part in parts if part]
+    # "the fix" alone is no step: one part at least says an order or a commit
+    return (bool(parts) and all(_BUILD_PART.fullmatch(part) for part in parts)
+            and bool(re.search(r"\b(?:first|before|commits?|tdd|red)\b", line, re.IGNORECASE)))
 
 
 #: A changes/ file, as a release note names it: `changes/42.fix.md`, `changes/ABC-12.fix.md`.
