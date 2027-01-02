@@ -84,15 +84,17 @@ def test_with_less_budget_it_is_handed_the_newest_up_to_it_and_the_line_that_say
     assert len(said.encode()) <= 60_000 - session.page_of(project).stat().st_size
 
 
+@pytest.mark.parametrize("budget", ["off", "a lot"])
 def test_with_no_budget_the_old_ceiling_stands_and_still_says_what_it_left_out(
-        project, monkeypatch):
-    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off")
+        project, monkeypatch, caplog, budget):
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, budget)
     _a_conversation(project, turns=100, each=1_000)
 
     said = _opens(project)
 
     assert "turn 099 " in said and "turn 000 " not in said
     assert said.count("w" * 1_000) < 30 and "earlier turn(s)" in said
+    assert ("BEEVERFORGE_ROOM_UNREAD" in caplog.text) is (budget == "a lot")
 
 
 @pytest.mark.parametrize("budget", ["160000", "off"])
@@ -562,15 +564,18 @@ def test_without_a_page_this_conversation_has_its_old_ceiling_before_the_others_
     assert plan.told.text in said and "other 399 " in said
 
 
-def test_with_no_budget_what_was_said_meanwhile_keeps_its_old_ceiling(project, monkeypatch):
-    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, "off")
+@pytest.mark.parametrize("budget", ["off", "a lot"])
+def test_with_no_budget_what_was_said_meanwhile_and_elsewhere_keep_their_old_ceilings(
+        project, monkeypatch, budget):
+    monkeypatch.setenv(ENV_VAR_PROMPT_BUDGET, budget)
     for n in range(40):
         _say(project, n, f"news {n:02d} " + "n" * 500, role="agent")
     ex, at = _ex(project)
     kept = Kept(session="s1", turn="prev", at=(START - timedelta(days=1)).isoformat())
 
-    said = session._said_meanwhile(ex, kept, at)
+    turn = session.said_to_it(ex, kept, opens=False, again=False, arrival_ts=at)
 
-    assert said.splitlines()[0] == session.LEFT_OUT_MEANWHILE
-    assert len(said) == len(session.LEFT_OUT_MEANWHILE) + 1 + session.MEANWHILE
-    assert "news 39 " in said and "news 00 " not in said
+    said = turn[turn.index(session.LEFT_OUT_MEANWHILE):turn.index("news 39 ")]
+    assert session.MEANWHILE - 520 < len(said) < session.MEANWHILE + 100
+    assert "news 00 " not in turn
+    assert session._room_of_the_others(ex) is None      # so the others keep `ELSEWHERE`
