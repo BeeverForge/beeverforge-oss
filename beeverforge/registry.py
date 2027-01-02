@@ -1270,6 +1270,20 @@ class ProjectRegistry:
             raw[name]["enabled"] = enabled
             self._save_raw(raw)
 
+    def set_knowledge_control(self, name: str, one_in: int) -> None:
+        """Leave one of the project's tickets in every `one_in` without the knowledge map, or none
+        with 0. Raises `KeyError` for a project not registered and `ValueError` for a number the
+        project's contract refuses."""
+        from beeverforge.contracts.project import Project
+
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            Project.some_tickets_have_the_map(one_in)
+            raw[name]["knowledge_control_one_in"] = one_in
+            self._save_raw(raw)
+
     def set_rounds(self, name: str, rounds: str) -> None:
         """Turn the project's scheduled rounds `on` or `off`, whatever its pickup is. Raises
         `KeyError` for a project not registered and `ValueError` for any other word."""

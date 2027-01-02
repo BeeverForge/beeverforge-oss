@@ -4384,9 +4384,22 @@ def cost_metrics(project: str | None = None, request: Request = None) -> dict:
     chosen = project
     if confined is not None and chosen is None:
         chosen = sorted(confined)[0] if confined else ""
-    answer = cost_dashboard(project=chosen, language_of=_project_language, only=confined)
+    answer = cost_dashboard(project=chosen, language_of=_project_language,
+                            control_of=_project_control, only=confined)
     answer.update(_confined_field(actor))
     return answer
+
+
+def _project_control(name: str) -> int | None:
+    """One ticket in how many of `name` runs without the knowledge map (0: none, so what the map
+    saves is not being measured), or `None` for a project this registry does not hold."""
+    from beeverforge.knowledge.experiment import control_one_in
+
+    try:
+        return control_one_in(ProjectRegistry().get(name))
+    except Exception:  # noqa: BLE001 — as `_project_language`: no answer is not a broken page
+        log.info("no registered project %r to ask for its control", name, exc_info=True)
+        return None
 
 
 def _project_language(name: str) -> str | None:

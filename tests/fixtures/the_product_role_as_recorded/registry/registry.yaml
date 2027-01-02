@@ -22,6 +22,7 @@ projects:
       repo: tidewater/tidewater
     harness: null
     hold_overlap: null
+    knowledge_control_one_in: 0
     knowledge_experiment: false
     lane: null
     language: en

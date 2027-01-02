@@ -10457,6 +10457,8 @@ class JobRunner:
             from beeverforge.knowledge.experiment import arm_from_env
 
             assigned = arm_from_env()
+            if assigned is None:
+                assigned = getattr(self, "assigned_arm", None)   # `factory.build_runner`'s
             # None = nobody is running an experiment, so behave exactly as before: the project's
             # `knowledge_map` alone decides, and this method is a no-op.
             self._arm_choice = True if assigned is None else assigned

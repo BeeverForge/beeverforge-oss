@@ -15133,6 +15133,31 @@ async def _project_set_language(*, project: str, language: str, by: Actor) -> Ou
                 language=chosen)
 
 
+async def _project_set_knowledge_control(*, project: str, one_in: int, by: Actor) -> Outcome:
+    """One of this project's tickets in every `one_in` runs without the knowledge map, so what the
+    map saves stays measured on the cost read; 0 leaves none out."""
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    said = str(one_in).strip()
+    if not re.fullmatch(r"-?\d{1,9}", said):
+        return refused(INVALID, f"{found.name}: nothing was changed — `one_in` is a whole number, "
+                                f"not {one_in!r}", project=found.name)
+    number = int(said)
+    try:
+        ProjectRegistry().set_knowledge_control(found.name, number)
+    except KeyError:
+        return _no_such_project(project)
+    except ValueError as exc:
+        return refused(INVALID, f"{found.name}: nothing was changed — {exc}", project=found.name)
+    said = (f"one ticket in every {number} runs without the knowledge map from its next run, and "
+            f"the cost read compares the two sides once each has enough tickets" if number else
+            "no ticket is left without the knowledge map, and what it saves is not being measured")
+    return done(f"{project}: {said}.", project=project, one_in=number)
+
+
 async def _project_set_box_image(*, project: str, by: Actor, image: str = "") -> Outcome:
     """Which image this project's box runs — `box.image`, written the way `project_set_preview`
     writes its field. An empty `image` clears it back to the deployment's default.
@@ -19455,6 +19480,18 @@ CATALOG: dict[str, ActionSpec] = {
             needs_code=False,
             params={"language": "a language tag, e.g. `en` or `pt-BR` — any tag the project's "
                                 "agents understand"},
+        ),
+        ActionSpec(
+            name="project_set_knowledge_control",
+            summary="leave one of a project's tickets in every so many without the knowledge "
+                    "map, so what the map saves stays measured on the cost read",
+            run=_project_set_knowledge_control,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "one_in"),
+            installation=True,
+            needs_code=False,
+            params={"one_in": "one ticket in how many runs without the map: 2 or more, or 0 for "
+                              "none (the default)"},
         ),
         ActionSpec(
             name="project_set_box_image",

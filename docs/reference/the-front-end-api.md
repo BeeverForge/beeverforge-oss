@@ -757,6 +757,16 @@ comparison:
   `key`. They are in `knowledge_ab.baseline`, never in `knowledge_ab.arms`, and are compared with
   nothing.
 
+`knowledge_ab.measuring` says whether any ticket of the project runs without the map by choice, and
+`control_one_in` one in how many (`0`: none, so the saving is not being measured; both are `null` for
+a project the deployment does not hold). `delta` has the number of `tasks` on each side, and while
+either has fewer than `enough` it is `too_few` and `measures` is empty: show the counts, never a
+percentage. A single measure that fewer tickets said is left out the same way. `saving` is `null`
+until then, and after it has, over the days `from` the first compared ticket `to` the last, and in
+`tokens` and `usd`: what the map `spared` the tickets that had it (the difference of the two medians,
+once for each), the `map_cost` of the `map_passes` that built or renewed it in those days, and the
+`net`. Each is `null` where nobody reported it.
+
 **Tokens and the prompt cache.** `GET /api/v1/metrics` carries four counts: `input_tokens` (input
 that was neither read from the cache nor written to it), `output_tokens`, `cache_read_tokens` and
 `cache_creation_tokens`. Each of `runs` has them, and a cache count is `null` when the harness did
@@ -917,6 +927,7 @@ saying so.
 | `project_set_forge_options` | `project`, `options`, [`dry_run`] | sets the forge options the project's forge row declares it reads — `identity`, `identity_client_id`, `token_env` — merged into what is held, a value of `null` removing that option so a credential can be switched without an edit, idempotent (`data.changed` is `false` when it already was so) and with `dry_run` showing `data.diff` and writing nothing; `options` is a mapping, a JSON object or `key=value` items. Anything with a credential's shape, an option the forge does not read, an empty value, an identity that is not `workload`, a `token_env` beside one, or what the forge refuses to be built from are a 400 that says `nothing was changed`; nothing is read from the network, and `beeverforge doctor <project>` reads the forge with them (`beeverforge project set-forge-options`) |
 | `project_set_box_options` | `project`, `options`, [`dry_run`] | sets the box options besides `image` — `env`, `cache_volume`, `network`, `cpus`, `memory`, `privileges` (`reduced`, the default, or `docker`), `pull_credential`, `pull_username`, `setup_identity_env` — merged into what is held, a value of `null` or an empty value clearing the option, idempotent and with `dry_run` showing `data.diff` and writing nothing; `env` is a list or comma-separated environment variable NAMES; an unknown key, a wrong type, a value with a credential's shape, a credential name that is no variable or stored reference, or `setup_identity_env` on a forge without `identity: workload` or beside `cache_volume` or `box.env` naming it are a 400 naming the key and saying `nothing was changed`, never repeating a credential (`beeverforge project set-box-options`) |
 | `project_set_model` | `project`, `model`, [`role`] | the model the coding agent runs, passed to the harness verbatim, for every role or one (`beeverforge project set-model`) |
+| `project_set_knowledge_control` | `project`, `one_in` | leaves one of the project's tickets in every `one_in` without the knowledge map, always the same ones, so what the map saves stays measured on the cost read: 2 or more, or 0 for none, the default. Anything else is `invalid` and nothing is written (`beeverforge project set-knowledge-control`) |
 | `project_set_language` | `project`, `language` | the language a project speaks first; a reply follows whoever asked (`beeverforge project set-language`) |
 | `project_set_box_image` | `project`, [`image`] | the image the project's box runs (`box.image`); an empty `image` clears it to the deployment's default; refused as `INVALID`, without repeating the value, when it does not parse, the sandbox cannot honour it or it is outside `BEEVERFORGE_BOX_IMAGE_NAMESPACES`; a changed image marks the box proof stale (`beeverforge project set-box-image`) |
 | `pickup_priority` | `project`, [`labels`] | the labels a project picks up first, in order (`pickup_priority` in its registry entry): `labels` is a list or labels separated by commas, trimmed, matched without regard to case, a repeat dropped; an empty list clears it back to board order, and without `labels` it reads it and changes nothing. The answer is `data.pickup_priority`, the list now in force, and `data.changed`; a label that is not text is `invalid` and nothing is written. It orders which card takes the next free slot: nothing running is interrupted (`beeverforge project pickup-priority`) |
