@@ -1003,9 +1003,11 @@ def checked_cards(project, module, cards: list, requirement, *,
             acceptance_criteria=[x["must"] for x in card["criteria"]],
             proves_with=[x["proof"] for x in card["criteria"]],
             out_of_scope=card.get("out_of_scope") or [], target_repo=card.get("repository") or "",
-            how_to_build=[str(x) for x in (card.get("how_to_build") if isinstance(
-                card.get("how_to_build"), list) else [card.get("how_to_build")])
-                if x and str(x).strip()],
+            # HEADINGS FLATTENED: a build step is a line, and can never open a section of its own
+            how_to_build=[" ".join(re.sub(r"^\s*#+\s*", "", ln) for ln in str(x).splitlines())
+                          for x in (card.get("how_to_build") if isinstance(
+                              card.get("how_to_build"), list) else [card.get("how_to_build")])
+                          if x and str(x).strip()],
             cites=requirement.number or None, builds_on=card.get("builds_on") or [],
             depends_on=card.get("waits_for") or [], completes=str(card.get("completes") or ""))
         labels, strange = checks.spelled_labels(project, rows, card.get("labels"))

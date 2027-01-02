@@ -993,18 +993,23 @@ _THE_PR_SAYS = re.compile(
     r"(?:lists|describes|names|states|explains|mentions|says)\s+(?:(?:the|its|each|every|all)\s+)+"
     + _nouns(r"(?:(?:the|its)\s+)?(?:(?:platform|core)\s+)?"
              r"(?:actions?|reads?|changes?|failures?|tests?)", "(?:and|or)")
-    + r"(?:\s+(?:that\s+)?(?:it|they|the\s+change)\s+(?:relies|rely|depends?|makes?|adds?)"
-      r"(?:\s+on)?)?"
+    # ONE OF THE TWO TAILS AT LEAST: "the pull request lists the failures" alone is what a product's
+    # own pull request does, which is behaviour and stays a criterion
+    + r"(?:(?:\s+(?:that\s+)?(?:it|they|the\s+change)\s+(?:relies|rely|depends?|makes?|adds?)"
+      r"(?:\s+on)?)"
       r"(?:\s*,?\s+and\s+how\s+(?:(?:each|every|the|their|its)\s+)?(?:one|failures?)"
-      r"(?:\s+of\s+(?:them|each))?\s+(?:is|are)\s+handled)?",
+      r"(?:\s+of\s+(?:them|each))?\s+(?:is|are)\s+handled)?"
+      r"|\s*,?\s+and\s+how\s+(?:(?:each|every|the|their|its)\s+)?(?:one|failures?)"
+      r"(?:\s+of\s+(?:them|each))?\s+(?:is|are)\s+handled)",
     re.IGNORECASE)
 _THE_PR_SAYS_PT = re.compile(
     r"(?:o\s+|este\s+)?(?:pr|pull\s+request)\s+"
     r"(?:lista|descreve|nomeia|diz|explica|menciona)\s+(?:(?:as?|os?|suas?|seus?|cada|tod[ao]s)\s+)+"
     + _nouns(r"(?:(?:as|os|suas|seus)\s+)?(?:a[cç](?:[aã]o|[oõ]es)|leituras?|mudan[cç]as?|falhas?|"
              r"testes?)(?:\s+da\s+plataforma)?", "(?:e|ou)")
-    + r"(?:\s+(?:de|em)\s+que\s+(?:(?:ele|ela|a\s+mudan[cç]a)\s+)?depende)?"
-      r"(?:\s*,?\s+e\s+como\s+(?:cada\s+)?(?:uma|falha)\s+[eé]\s+tratada)?",
+    + r"(?:(?:\s+(?:de|em)\s+que\s+(?:(?:ele|ela|a\s+mudan[cç]a)\s+)?depende)"
+      r"(?:\s*,?\s+e\s+como\s+(?:cada\s+)?(?:uma|falha)\s+[eé]\s+tratada)?"
+      r"|\s*,?\s+e\s+como\s+(?:cada\s+)?(?:uma|falha)\s+[eé]\s+tratada)",
     re.IGNORECASE)
 
 

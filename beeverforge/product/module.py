@@ -6991,7 +6991,10 @@ class ProductModule:
             return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused("context_heading", number=number,
                                                          language=lang))
-        parts = _the_parts(self, parts, home)
+        try:
+            parts = _the_parts(self, parts, home)
+        except ValueError as no:    # the criteria given are build steps alone
+            return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID, detail=str(no))
         bar = bar or [c["must"] for c in parts.get("criteria") or ()]
         # THE GATE THE ENGINE ANSWERED, FOR THIS CARD, OPEN — and a correction of the bar alone
         at_the_gate = bool(bar and not text and not title and gate is not None
@@ -8721,8 +8724,21 @@ def _the_parts(module, parts: dict | None, home) -> dict:
     `context` that would end its own part (`what_exists_refused`)."""
     for no in what_exists_refused((parts or {}).get("context")):
         raise ValueError(no)
+    from beeverforge.contracts.criteria import is_a_build_step
+
     given: dict = {}
-    for name, value in (parts or {}).items():
+    parts = dict(parts or {})
+    # A BUILD STEP AMONG THE CRITERIA IS FILED WHERE THE BUILDER READS IT, as every path that files
+    # a draft does: the card's text then says the same as the parser reads
+    steps = [c for c in (parts.get("criteria") or []) if is_a_build_step(str(c["must"]))]
+    if steps:
+        parts["criteria"] = [c for c in parts["criteria"] if c not in steps]
+        if not parts["criteria"]:
+            raise ValueError("Every criterion given is a build step: a criterion is what a test, "
+                             "a gate or reading the change can show. Nothing was changed.")
+        parts["how_to_build"] = [*(parts.get("how_to_build") or []),
+                                 *(str(c["must"]) for c in steps)]
+    for name, value in parts.items():
         if name == "criteria" and value:
             musts = _in_repository_terms(module, [" ".join(str(c["must"]).split())
                                                   for c in value], home)

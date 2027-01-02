@@ -89,7 +89,7 @@ def test_a_build_step_is_handed_to_the_builder_and_is_no_criterion(tmp_path):
     assert BUILD_1 in brief and BUILD_2 in brief and "How to build it" in brief
     assert len(readiness.proofs_of(card)) == 1
     # the pre-flight's own read holds the card for none of the two lines
-    held = " ".join(str(p) for p in readiness.readiness(card))
+    held = " ".join(str(p) for p in readiness.readiness(card, gates=["test"]))
     assert BUILD_1 not in held and BUILD_2 not in held
 
 
@@ -142,6 +142,7 @@ def test_a_line_that_is_all_build_step_is_one(line):
     "A card whose title says TDD is filed like any other",
     "The export leaves one commit per project in the archive",
     "The PR lists the changes of every card it closes, newest first",
+    "The pull request lists the failures", "O pull request lista as falhas",
     "Pull request states are shown before the merge button",
     "The fix", "The change", "Red and green are told apart without colour", "", None])
 def test_a_line_that_says_what_must_be_true_stays_a_criterion(line):
@@ -368,3 +369,38 @@ def test_aligning_a_card_replaces_its_build_steps_with_the_new_ones():
                                   requirement_path="r.md", docs_repo="o/r"),
                       ALIGNED_SECTIONS)
     assert "Old build step" not in gone
+
+
+# ── repair: refine takes the build steps out of what the model answers ───────────────────────────
+
+from tests.test_card_maintenance import ADMIN as _ADMIN  # noqa: E402
+from tests.test_card_maintenance import _isolate, world  # noqa: E402,F401 - pytest finds the fixtures by name
+
+
+def test_refining_a_card_files_the_models_build_steps_apart_from_its_criteria(world):  # noqa: F811
+    import json
+
+    mod, _ = world(json.dumps({"criteria": [REAL, BUILD_1], "questions": []}))
+    assert mod.refine(288, actor=_ADMIN).ok
+    [(_ref, body)] = world.tracker.bodies
+    card = parse_ticket_body(id="#288", title="t", body=body, repo="r")
+    assert [c.text for c in card.acceptance_criteria] == [REAL]
+    assert BUILD_1 in card.how_to_build
+
+
+def test_an_answer_made_only_of_build_steps_is_refused_as_one_with_no_criteria(world):  # noqa: F811
+    import json
+
+    mod, _ = world(json.dumps({"criteria": [BUILD_1, BUILD_2], "questions": []}))
+    result = mod.refine(288, actor=_ADMIN)
+    assert not result.ok and world.tracker.bodies == [] and world.tracker.comments == []
+
+
+def test_a_correction_files_a_build_step_among_its_criteria_under_how_to_build():
+    from beeverforge.product.module import _the_parts
+
+    got = _the_parts(None, {"criteria": [{"must": REAL, "proof": "test"},
+                                         {"must": BUILD_1, "proof": "test"}]}, "")
+    assert [c["must"] for c in got["criteria"]] == [REAL] and got["how_to_build"] == [BUILD_1]
+    with pytest.raises(ValueError):
+        _the_parts(None, {"criteria": [{"must": BUILD_1, "proof": "test"}]}, "")
