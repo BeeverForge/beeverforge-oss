@@ -1106,6 +1106,10 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             os.environ.pop("ANTHROPIC_API_KEY", None)
             os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = tok["token"]
 
+    def _paid_by(self, sandbox: SandboxAdapter) -> str | None:
+        """`who_pays` for the run that just ended, on the credential `_apply_token` gave it."""
+        return who_pays(sandbox, self._pool[self._ti] if self._pool else None)
+
     def _localised(self, prompt: str, phase: str) -> str:
         """The project's language, prepended when a PERSON reads the answer.
 
@@ -1191,6 +1195,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                                     prompt_path=prompt_path,
                                     **({"system": system, "system_path": system_path}
                                        if system else {}))
+            res.paid_by = self._paid_by(sandbox)
             if res.summary.startswith(foundry.TOKEN_WALL) and token_laps < _TOKEN_LAPS:
                 # THE PASS WAS CUT BY ITS TOKEN, NOT BY THE AGENT (#1236): its session goes on, on
                 # the token the box is handed next. Not an attempt of the credential pool — those
@@ -1384,6 +1389,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         for lap in range(laps):
             self._apply_token()
             res = self._converse_once(turn, sandbox, workspace)
+            res.paid_by = self._paid_by(sandbox)
             if res.pause_reason not in ("rate_limit", "auth") or lap == laps - 1:
                 break
             prev, self._ti = self._pool[self._ti]["id"], (self._ti + 1) % laps
@@ -1725,10 +1731,13 @@ def _after_the_cut(cut: AgentRunResult, res: AgentRunResult) -> AgentRunResult:
     unknown when either run did not report it, never the known run's alone (#1125)."""
     res.actions = [*cut.actions, *res.actions]
     for spent in ("cost_usd", "input_tokens", "output_tokens", "cache_read_tokens",
-                  "cache_creation_tokens"):
+                  "cache_creation_tokens", "cache_creation_1h_tokens"):
         before, after = getattr(cut, spent), getattr(res, spent)
         if before is not None or after is not None:
             setattr(res, spent, None if before is None or after is None else before + after)
+    for one in ("served_model", "paid_by"):
+        if getattr(res, one) != getattr(cut, one):
+            setattr(res, one, None)  # the pass had two: neither is the whole pass's
     if res.missed_results:
         res.missed_results += cut.missed_results
         res.summary += " (its session had been continued once, after ending the same way)"
@@ -1751,6 +1760,7 @@ def _parse_stream(
     results: list[dict] = []  # every result event: turns and tokens are summed over them (#644)
     actions: list[str] = []
     session_id = ""  # C2: the Claude session to `--resume` if this invocation pauses
+    answered: set[str] = set()  # the models that wrote the run's messages
     for line in out.splitlines():
         line = line.strip()
         if not line:
@@ -1767,6 +1777,7 @@ def _parse_stream(
             final = evt
             results.append(evt)
         elif evt.get("type") == "assistant":
+            answered |= _who_wrote(evt)
             content = evt.get("message", {}).get("content", [])
             if isinstance(content, list):
                 for b in content:
@@ -1807,6 +1818,7 @@ def _parse_stream(
             input_tokens=spent.get("input_tokens"), output_tokens=spent.get("output_tokens"),
             cache_read_tokens=spent.get("cache_read_input_tokens"),
             cache_creation_tokens=spent.get("cache_creation_input_tokens"),
+            cache_creation_1h_tokens=spent.get(_FOR_AN_HOUR), served_model=_the_one(answered),
         )
     # Pause detection ONLY on error envelopes. The result text of a SUCCESSFUL run is the
     # agent's own summary/plan — a ticket about rate limiting legitimately says "429" or
@@ -1852,9 +1864,78 @@ def _parse_stream(
             results, lambda e: (e.get("usage") or {}).get("cache_read_input_tokens")),
         cache_creation_tokens=_summed(
             results, lambda e: (e.get("usage") or {}).get("cache_creation_input_tokens")),
+        cache_creation_1h_tokens=_summed(results, lambda e: written_for_an_hour(e.get("usage"))),
+        served_model=_the_one(answered),
         raw_output=out,
         resume_handle=session_id,  # C2: raw session id; _invoke wraps it into the full handle
     )
+
+
+#: The count of a run's cache writes that were made to live an hour, as the CLI names it under its
+#: usage's `cache_creation`, beside the one of those that live five minutes.
+_FOR_AN_HOUR = "ephemeral_1h_input_tokens"
+
+
+def written_for_an_hour(usage: object) -> int | None:
+    """How much of what a run wrote to the cache was written to live an hour, or None when its
+    usage does not say how long the writes live."""
+    by_lifetime = usage.get("cache_creation") if isinstance(usage, dict) else None
+    return by_lifetime.get(_FOR_AN_HOUR) if isinstance(by_lifetime, dict) else None
+
+
+def _who_wrote(evt: dict) -> set[str]:
+    """The model one event's message came from, by the id it answers with. Not a subagent's: the
+    run's usage counts its own messages. Nor the CLI's own sentence, which no model wrote."""
+    message = evt.get("message")
+    model = message.get("model") if isinstance(message, dict) else None
+    if evt.get("type") != "assistant" or evt.get("parent_tool_use_id") \
+            or not isinstance(model, str) or model == "<synthetic>":
+        return set()
+    return {model}
+
+
+def _the_one(models: set[str]) -> str | None:
+    """The model that answered a run; None when none is known, or when several did."""
+    return next(iter(models)) if len(models) == 1 else None
+
+
+def served_model(out: str) -> str | None:
+    """The model that answered the run whose stream is `out` (`_the_one`)."""
+    answered: set[str] = set()
+    for line in (out or "").splitlines():
+        try:
+            evt = json.loads(line) if line.lstrip().startswith("{") else None
+        except ValueError:
+            continue
+        if isinstance(evt, dict):
+            answered |= _who_wrote(evt)
+    return _the_one(answered)
+
+
+#: The variables that send this harness to a cloud's own service, which bills every token.
+_A_CLOUDS_SWITCH = ("CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+
+
+def who_pays(sandbox: SandboxAdapter, chosen: Mapping[str, str] | None = None) -> str | None:
+    """`subscription` or `api`: what pays for a run in `sandbox`, whose credential is `chosen` of
+    the pool or, without one, what this process holds. None when neither can be said: a gateway,
+    a login of the box's own, or both credentials held at once.
+
+    WHAT THE PROJECT'S `box.env` NAMES DECIDES FIRST, since nothing else crosses into its box."""
+    from beeverforge.adapters.agent.routes import _truthy
+    from beeverforge.adapters.credential_store.registry import ENV, look, lookup
+
+    named = set(getattr(sandbox, "extra_env", None) or ())
+    if any(name in named and _truthy(os.environ.get(name)) for name in _A_CLOUDS_SWITCH):
+        return "api"
+    if "ANTHROPIC_BASE_URL" in named and lookup("ANTHROPIC_BASE_URL", quiet=True).value:
+        return None
+    if chosen:
+        return "api" if chosen.get("type") == "api" else "subscription"
+    held = {payer for name, payer in (("CLAUDE_CODE_OAUTH_TOKEN", "subscription"),
+                                      ("ANTHROPIC_API_KEY", "api"))
+            if look(f"{ENV}:{name}", quiet=True).value or lookup(name, quiet=True).value}
+    return held.pop() if len(held) == 1 else None
 
 
 def _usage_so_far(out: str) -> dict[str, int]:
@@ -1882,6 +1963,9 @@ def _usage_so_far(out: str) -> dict[str, int]:
             seen = usage.get(key)
             if isinstance(seen, int) and not isinstance(seen, bool):
                 total[key] = total.get(key, 0) + seen
+    by_lifetime = [written_for_an_hour(usage) for usage in last.values()]
+    if by_lifetime and None not in by_lifetime:
+        total[_FOR_AN_HOUR] = sum(n for n in by_lifetime if n is not None)
     return total
 
 

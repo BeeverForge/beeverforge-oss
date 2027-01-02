@@ -7,6 +7,7 @@ reads their exit codes. It does not believe the agent that claims it ran them.
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from pydantic import (
     BaseModel,
@@ -55,6 +56,12 @@ class AgentRunResult(BaseModel):
     # the input that was neither. None when the harness does not report it.
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
+    #: of what it wrote, how much was written to live an hour (the rest lives five minutes), the
+    #: model that answered, by the id it answers with, and whether a `subscription` or the `api`
+    #: paid; None where nobody can say (`observability/cache_saving.py` reads the three)
+    cache_creation_1h_tokens: int | None = None
+    served_model: str | None = None
+    paid_by: str | None = None
     # Which credential of the pool produced this result — AGNOSTIC telemetry any adapter with
     # a credential pool can fill ({index, total, id, rotated}). The core just surfaces it (panel
     # token visibility + proof that failover happens); it never reads the actual token. None for
@@ -100,6 +107,18 @@ class ConflictRecord(BaseModel):
     seconds: float = 0.0
 
 
+#: What one invocation says of the prompt cache, and what working out its saving needs. Carried
+#: together, from the harness's result to the stored row.
+CACHE_FACTS = ("cache_read_tokens", "cache_creation_tokens", "cache_creation_1h_tokens",
+               "served_model", "paid_by")
+
+
+def cache_facts(said: object) -> dict[str, Any]:
+    """`CACHE_FACTS` of a result, a review or a stored run; None for each it does not say."""
+    read = said.get if isinstance(said, dict) else lambda name: getattr(said, name, None)
+    return {name: read(name) for name in CACHE_FACTS}
+
+
 class AgentRunMetric(BaseModel):
     """The cost/effort of ONE agent invocation within a job — the per-model / per-harness detail
     the orchestrator collects so the telemetry sink can persist spend by dimension. Kept in the
@@ -112,9 +131,13 @@ class AgentRunMetric(BaseModel):
     num_turns: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
-    #: None is "the harness did not say", never zero; so is a pass recorded before these existed
+    #: None is "the harness did not say", never zero; so is a pass recorded before these existed.
+    #: They are `AgentRunResult`'s, by the same names (`CACHE_FACTS`)
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
+    cache_creation_1h_tokens: int | None = None
+    served_model: str | None = None
+    paid_by: str | None = None
 
     # -- what the pass DID, not only what it cost (observability.trajectory) ---------------------
     # Cost and turns say how much was spent; these say on what. They are the instruments for the

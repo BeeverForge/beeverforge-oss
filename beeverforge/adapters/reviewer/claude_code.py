@@ -29,6 +29,9 @@ from beeverforge.adapters.agent.claude_code import (
     _detect_pause,
     _ground_of,
     _pause_from,
+    served_model,
+    who_pays,
+    written_for_an_hour,
 )
 from beeverforge.adapters.reviewer.base import (
     ACCEPTANCE_SHAPE,
@@ -151,7 +154,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             # failed run. Measured on openfactory-core: an approving `result` on an error envelope
             # answered approved / 88. Checked before the text is parsed, so it never is.
             if envelope.get("is_error") is True or rc != 0:
-                return self._did_not_complete(rc, envelope, allowed)
+                return self._did_not_complete(rc, envelope, allowed, out, sandbox)
             review = ReviewResult(**json.loads(_extract_json(str(envelope.get("result", "")))))
             # WHAT IT COST. The CLI reports it in the object this already parses — the stream's
             # result event carries the same keys as the `--output-format json` envelope
@@ -160,16 +163,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             # assistant messages' own `usage`. `usage` is the CLI's own shape; absent keys stay
             # None, because unknown must not become zero (a free-looking harness wins every
             # comparison).
-            usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else {}
-            return review.model_copy(update={
-                "cost_usd": envelope.get("total_cost_usd"),
-                "num_turns": envelope.get("num_turns"),
-                "input_tokens": usage.get("input_tokens"),
-                "output_tokens": usage.get("output_tokens"),
-                "cache_read_tokens": usage.get("cache_read_input_tokens"),
-                "cache_creation_tokens": usage.get("cache_creation_input_tokens"),
-                "model": self.model, "harness": "claude_code",
-            })
+            return review.model_copy(update=self._spent(envelope, out, sandbox))
         except (json.JSONDecodeError, ValueError, TypeError):
             # A STREAM THAT DIED ON A LIMIT, with no result event: what the CLI itself said, read
             # by the executor's `_pause_from` — only on a run that failed, as `_parse_stream` does.
@@ -203,9 +197,10 @@ class ClaudeCodeReviewer(ReviewerAdapter):
                           str(answer.get("result") or prose_only(out))[-UNREADABLE_MAX_CHARS:])
             return ReviewResult(decision="rejected", score=0, summary=summary,
                                 did_not_complete=rc != 0, unreadable=unreadable,
-                                **self._spent(answer))
+                                **self._spent(answer, out, sandbox))
 
-    def _did_not_complete(self, rc: int, event: dict, allowed: int) -> ReviewResult:
+    def _did_not_complete(self, rc: int, event: dict, allowed: int, out: str,
+                          sandbox: SandboxAdapter) -> ReviewResult:
         """A failed run's answer: a pause when the executor's `_detect_pause` reads one in the
         result event (the same text `_parse_stream` reads), otherwise a rejection saying the
         review did not complete. Either way still charged what the run reported."""
@@ -219,16 +214,19 @@ class ClaudeCodeReviewer(ReviewerAdapter):
                          f"the review did not complete: the reviewer's run ended in error "
                          f"(rc={rc}), so this diff has NOT been reviewed. Nothing here is a "
                          "judgement about the code."))
-        return review.model_copy(update=self._spent(event))
+        return review.model_copy(update=self._spent(event, out, sandbox))
 
-    def _spent(self, event: dict) -> dict:
-        """What a run whose answer is no verdict cost, as its result event says it."""
+    def _spent(self, event: dict, out: str, sandbox: SandboxAdapter) -> dict:
+        """What a run cost, as its result event says it, with the model its stream `out` says
+        answered and what paid for it."""
         spent = event.get("usage") if isinstance(event.get("usage"), dict) else {}
         return {
             "cost_usd": event.get("total_cost_usd"), "num_turns": event.get("num_turns"),
             "input_tokens": spent.get("input_tokens"), "output_tokens": spent.get("output_tokens"),
             "cache_read_tokens": spent.get("cache_read_input_tokens"),
             "cache_creation_tokens": spent.get("cache_creation_input_tokens"),
+            "cache_creation_1h_tokens": written_for_an_hour(spent),
+            "served_model": served_model(out), "paid_by": who_pays(sandbox),
             "model": self.model, "harness": self.name,
         }
 

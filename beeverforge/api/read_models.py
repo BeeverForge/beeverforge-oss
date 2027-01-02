@@ -784,6 +784,8 @@ class MetricsTotals(ReadModel):
     #: `cache_read / (input + cache_read + cache_creation)` over the runs that said all three
     cache_share: Number | None = None
     cache_unmeasured_runs: int | None = None
+    #: what the cache saved, in tokens and at the API's list price
+    cache_saving: dict[str, Any] | None = None
     #: the four counts added; null unless every run said what the cache did
     all_tokens: int | None = None
     tasks: int | None = None
@@ -809,6 +811,9 @@ class MetricsRead(ReadModel):
     cache_by_model: dict[str, dict[str, Any]] | None = None
     cache_by_harness: dict[str, dict[str, Any]] | None = None
     cache_by_role: dict[str, dict[str, Any]] | None = None
+    #: what the cache saved on each project and on the whole deployment (null to a caller confined
+    #: to some projects), and what its money is priced at
+    cache_saving: dict[str, Any] | None = None
     tasks: list[dict[str, Any]] | None = None
     totals: MetricsTotals | None = None
     autonomy: dict[str, Any] | None = None

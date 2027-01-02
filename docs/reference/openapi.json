@@ -9564,6 +9564,18 @@
             ],
             "title": "Cache By Role"
           },
+          "cache_saving": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Saving"
+          },
           "tasks": {
             "anyOf": [
               {
@@ -9728,6 +9740,18 @@
               }
             ],
             "title": "Cache Unmeasured Runs"
+          },
+          "cache_saving": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Saving"
           },
           "all_tokens": {
             "anyOf": [

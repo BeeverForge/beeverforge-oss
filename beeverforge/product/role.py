@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.reviewer.harness import extract_json
 from beeverforge.contracts.refs import REF_AS_WRITTEN, canonical_ref
+from beeverforge.contracts.run import cache_facts
 from beeverforge.product.corpus import Corpus
 
 if TYPE_CHECKING:
@@ -1495,8 +1496,7 @@ def meter(project_name: str, harness: str, res, phase: str, *,
             input_tokens=getattr(res, "input_tokens", None),
             output_tokens=getattr(res, "output_tokens", None),
             # WHAT THE PROMPT CACHE SERVED AND WROTE (lot 6): `input_tokens` is neither
-            cache_read_tokens=getattr(res, "cache_read_tokens", None),
-            cache_creation_tokens=getattr(res, "cache_creation_tokens", None),
+            **cache_facts(res),
             prompt_chars=prompt_chars or None))
     except Exception as exc:  # noqa: BLE001
         log.warning("could not meter the %s run (%s)", phase, exc)
