@@ -6334,6 +6334,8 @@ class JobWorkflow:
                     if merged_ok and (not workflow.patched("a-self-merge-is-read-back")
                                       or await self._pr_status(params, pr_url) == "merged"):
                         result.state = JobState.MERGED
+                        if self._asked_as_it_stands:    # …the merge somebody asked for, landed here
+                            await self._a_merge_asked_as_it_stands(params, result)
                         return result
                     if merged_ok and not self._landing_itself:
                         # ONCE A HEAD: this runs at every look that finds the pull request clean,

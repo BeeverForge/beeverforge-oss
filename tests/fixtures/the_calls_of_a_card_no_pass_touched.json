@@ -1705,6 +1705,21 @@
    ]
   ],
   [
+   "marker",
+   [
+    "{\"id\":\"the-merge-names-its-commits\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_commit_it_is_at",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
    "notify_coordinator_say",
    [
     {
@@ -2083,6 +2098,21 @@
   ],
   [
    "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-merge-names-its-commits\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_commit_it_is_at",
    [
     {
      "pr_url": "https://x/pr/1",
@@ -3489,6 +3519,21 @@
    ]
   ],
   [
+   "marker",
+   [
+    "{\"id\":\"the-merge-names-its-commits\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_commit_it_is_at",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
    "notify_coordinator_say",
    [
     {
@@ -3893,6 +3938,21 @@
   ],
   [
    "check_pr_status",
+   [
+    {
+     "pr_url": "https://x/pr/1",
+     "project": "p"
+    }
+   ]
+  ],
+  [
+   "marker",
+   [
+    "{\"id\":\"the-merge-names-its-commits\",\"deprecated\":false}"
+   ]
+  ],
+  [
+   "the_commit_it_is_at",
    [
     {
      "pr_url": "https://x/pr/1",

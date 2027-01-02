@@ -265,9 +265,23 @@ async def lands_it(inp: MergeCheckInput) -> str:
     return ""
 
 
+@activity.defn(name="pr_mergeable_state")
+async def clean(inp: MergeCheckInput) -> str:
+    return "clean" if "asked_at" in WENT else "blocked"
+
+
+@activity.defn(name="force_merge_pr")
+async def the_watch_lands_it(inp: MergeCheckInput) -> bool:
+    WENT["by_the_watch"], hand.FORGE["status"] = True, "merged"
+    return True
+
+
 async def _merge_at_the_gate(env, language: str = "") -> RunResult:
-    """A person presses Merge at the job's own gate, and the forge lands it a moment later."""
-    hand.QUIET.extend([lands_it, SEAL_CHECK])
+    """A person presses Merge at the job's own gate, and it lands a moment later: the forge lands
+    it, or the watch does when the forge calls it clean and leaves it there."""
+    hand.QUIET.extend([lands_it, SEAL_CHECK, the_watch_lands_it])
+    if hand.FORGE["watch"] == "completes":
+        hand.QUIET[hand.QUIET.index(hand.blocked)] = clean
     async with Worker(env.client, task_queue=hand.TQ, workflows=[JobWorkflow],
                       activities=hand.QUIET):
         h = await env.client.start_workflow(
@@ -275,13 +289,16 @@ async def _merge_at_the_gate(env, language: str = "") -> RunResult:
             id=tv.job_id("p", "10"), task_queue=hand.TQ)
         await env.sleep(timedelta(minutes=5))
         await answer_merge_gate(h, "merge", by="ana")
-        await env.sleep(timedelta(minutes=5))
-        assert WENT.get("asked_at") == ""       # nothing held the merge to a commit
-        hand.FORGE["status"] = "merged"
-        return await h.result()
+        if hand.FORGE["watch"] != "completes":
+            await env.sleep(timedelta(minutes=5))
+            hand.FORGE["status"] = "merged"
+        done = await h.result()
+    assert WENT["asked_at"] == ""       # nothing held the merge to a commit
+    assert bool(WENT.get("by_the_watch")) is (hand.FORGE["watch"] == "completes")
+    return done
 
 
-@pytest.mark.parametrize("watch", ["", "merged"])
+@pytest.mark.parametrize("watch", ["", "merged", "completes"])
 @pytest.mark.parametrize(("at", "says"), [
     (PUSHED, {"en": "not the one the review read", "pt-BR": "não é o que a revisão leu"}),
     (RAN, {"en": "is the one the review read", "pt-BR": "é o que a revisão leu"})])
@@ -300,7 +317,7 @@ async def test_a_persons_merge_at_the_gate_of_a_project_people_merge_names_the_c
 
 
 async def test_a_merge_at_the_gate_whose_commit_cannot_be_read_back_keeps_its_wording(env):
-    hand.FORGE.update(by="the factory", mine=True)
+    hand.FORGE.update(by="the factory", mine=True, watch="")
     WENT.update(at="", read=None, ran=RAN)
 
     result = await _merge_at_the_gate(env)
