@@ -800,8 +800,9 @@ not report it. Each of `tasks`, `totals`, `product`, each entry of `product.by_k
 entry of `cache_by_day` has `low`: true for a day 15 points or more under it
 (`BEEVERFORGE_CACHE_SHARE_DROP`), which is where to look for a change that broke the cache. Both read
 only runs that began within an hour of the one before on the same card or of the same kind, since a
-cache that expired on a quiet day is not a broken one, so a day's `low` is not worked out from the
-`cache_share` beside it. `null` and never `low` with fewer than ten such runs in a day, or fewer than
+cache that expired on a quiet day is not a broken one, and the passes of a job that made more than one
+call, whose calls follow each other. So a day's `low` is not worked out from the `cache_share` beside
+it. `null` and never `low` with fewer than ten such runs in a day, or fewer than
 three such days.
 
 The price list is `beeverforge/observability/model_prices.yaml`: one row a model, with the page each

@@ -129,10 +129,9 @@ def _a_deployment(was: float, now: float, *, before=12, after=12, role="product_
 
 
 def test_a_role_the_cache_serves_less_of_since_the_update_is_named():
-    version, falls = cache_share.falls_after_an_update(*_a_deployment(0.9, 0.4))
+    falls = cache_share.falls_after_an_update(*_a_deployment(0.9, 0.4), "1.1.0")
 
     # the first run of all has nothing before it, so twelve are compared on each side
-    assert version == "1.1.0"
     assert falls == [cache_share.Fall("product_answer", 0.9, 0.4, 12, 12)]
 
 
@@ -144,14 +143,20 @@ def test_a_role_the_cache_serves_less_of_since_the_update_is_named():
 ])
 def test_nothing_is_said_of_a_small_change_or_of_too_few_runs(was, now, before, after):
     assert cache_share.falls_after_an_update(
-        *_a_deployment(was, now, before=before, after=after))[1] == []
+        *_a_deployment(was, now, before=before, after=after), "1.1.0") == []
 
 
 def test_a_project_only_one_version_ran_has_nothing_to_compare():
     runs, jobs = _a_deployment(0.9, 0.1)
 
-    assert cache_share.falls_after_an_update(runs, jobs[1:]) == ("", [])
-    assert cache_share.falls_after_an_update(runs, []) == ("", [])
+    assert cache_share.falls_after_an_update(runs, jobs[1:], "1.1.0") == []
+    assert cache_share.falls_after_an_update(runs, [], "1.1.0") == []
+
+
+def test_until_a_job_ends_under_the_new_version_no_fall_is_put_down_to_the_one_before():
+    runs, jobs = _a_deployment(0.9, 0.4)
+
+    assert cache_share.falls_after_an_update(runs, jobs, "1.2.0") == []
 
 
 def test_a_cache_that_expired_is_not_a_broken_one():
@@ -159,7 +164,7 @@ def test_a_cache_that_expired_is_not_a_broken_one():
     # since the update somebody writes every two hours, and each is read whole again
     runs += [_run(300 + 120 * n, 0.0) for n in range(20)]
 
-    assert cache_share.falls_after_an_update(runs, jobs)[1] == []
+    assert cache_share.falls_after_an_update(runs, jobs, "1.1.0") == []
 
 
 def test_a_long_run_that_began_within_the_hour_is_compared():
@@ -169,11 +174,33 @@ def test_a_long_run_that_began_within_the_hour_is_compared():
     assert [run["cache_read_tokens"] for run in kept] == [500]
 
 
+def test_a_pass_of_a_job_is_compared_by_its_own_calls(tmp_path, monkeypatch):
+    """A job's passes are written together, with one time and no duration (`record_job`)."""
+    from beeverforge.contracts.run import AgentRunMetric
+    from beeverforge.observability.job_record import record_job
+    from beeverforge.observability.query import records_of_kind
+
+    _store([], tmp_path, monkeypatch)
+    said = {"input_tokens": 0, "output_tokens": 5, "cache_read_tokens": 900,
+            "cache_creation_tokens": 100}
+    record_job(project="acme", issue="7", ts=START.isoformat(), agent_runs=[
+        AgentRunMetric(role="executor", num_turns=40, **said),
+        AgentRunMetric(role="review", num_turns=6, **said),
+        AgentRunMetric(role="asked_once", num_turns=1, **said)])
+    record_job(project="acme", issue="7", ts=(START + timedelta(minutes=5)).isoformat(),
+               agent_runs=[AgentRunMetric(role="asked_once", num_turns=1, **said)])
+
+    kept = cache_share.could_be_served(records_of_kind("acme", "agent_run"))
+
+    # when a one-call run began is not known, and its whole share hangs on it
+    assert sorted(run["role"] for run in kept) == ["executor", "review"]
+
+
 def test_a_run_that_did_not_say_its_cache_is_on_neither_side():
     runs, jobs = _a_deployment(0.9, 0.4)
     unsaid = [_run(125 + 10 * n, None) for n in range(12)]
 
-    assert cache_share.falls_after_an_update(runs + unsaid, jobs)[1][0].runs_now == 12
+    assert cache_share.falls_after_an_update(runs + unsaid, jobs, "1.1.0")[0].runs_now == 12
 
 
 @pytest.mark.parametrize("said, named", [("0.6", False), ("0.4", True), ("0", False),
@@ -181,7 +208,9 @@ def test_a_run_that_did_not_say_its_cache_is_on_neither_side():
 def test_a_deployment_sets_how_far_it_must_fall(said, named, monkeypatch):
     monkeypatch.setenv(cache_share.ENV_DROP, said)
 
-    assert bool(cache_share.falls_after_an_update(*_a_deployment(0.9, 0.4))[1]) is named
+    fell = cache_share.falls_after_an_update(*_a_deployment(0.9, 0.4), "1.1.0")
+
+    assert bool(fell) is named
 
 
 # ── where a person meets it ─────────────────────────────────────────────────────────────────────
@@ -196,6 +225,11 @@ def _store(records, tmp_path, monkeypatch):
         assert sink.record(MetricRecord(**row))
 
 
+@pytest.fixture
+def runs_1_1_0(monkeypatch):
+    monkeypatch.setattr("beeverforge.__version__", "1.1.0")
+
+
 def _findings(project="acme"):
     from pinned_probes import a_fully_pinned_probe_set
 
@@ -203,7 +237,7 @@ def _findings(project="acme"):
     return [f for f in report.findings if f.check == "prompt_cache"]
 
 
-def test_the_doctor_says_which_role_fell_and_holds_no_ticket(tmp_path, monkeypatch):
+def test_the_doctor_says_which_role_fell_and_holds_no_ticket(tmp_path, monkeypatch, runs_1_1_0):
     runs, jobs = _a_deployment(0.9, 0.4)
     _store(runs + jobs, tmp_path, monkeypatch)
 
@@ -215,14 +249,14 @@ def test_the_doctor_says_which_role_fell_and_holds_no_ticket(tmp_path, monkeypat
     assert cache_share.ENV_DROP in line.note
 
 
-def test_the_doctor_is_silent_with_too_few_runs_to_say(tmp_path, monkeypatch):
+def test_the_doctor_is_silent_with_too_few_runs_to_say(tmp_path, monkeypatch, runs_1_1_0):
     runs, jobs = _a_deployment(0.9, 0.1, after=5)
     _store(runs + jobs, tmp_path, monkeypatch)
 
     assert _findings() == []
 
 
-def test_the_doctor_of_a_real_project_asks_it_of_that_projects_own_runs(tmp_path, monkeypatch):
+def test_the_doctor_of_a_real_project_asks_it_of_that_projects_own_runs(tmp_path, monkeypatch, runs_1_1_0):
     from beeverforge.contracts.project import Project
 
     runs, jobs = _a_deployment(0.9, 0.4)

@@ -84,47 +84,57 @@ def could_be_served(runs: list[dict]) -> list[dict]:
     """The measured runs of one project that began within a cache's life of another run of the same
     card, oldest first. A run of the product role has no card on its row: it is held to the last run
     of the same kind (`role.meter`), whoever it spoke with. A row is written when its run ends
-    (`ts`), so it began `wall_s` before."""
+    (`ts`), so it began `wall_s` before.
+
+    A PASS OF A JOB SAYS NO DURATION, and every pass of a job has the job's one time, so when it
+    began is not known. It is taken when it made more than one call: those follow each other, and
+    they are most of what it sent, whatever it found in the cache when it began."""
     ended: dict[str, datetime] = {}
     out = []
     timed = [(at, run) for run in runs if (at := _when(run)) is not None]
     for at, run in sorted(timed, key=lambda one: one[0]):
         ticket = str(run.get("ticket") or "")
         before, ended[ticket] = ended.get(ticket), at
-        if before is None or _counts(run) is None:
+        if _counts(run) is None:
             continue
-        if (at - before).total_seconds() - float(run.get("wall_s") or 0) < LIFETIME_S:
+        if run.get("wall_s") is None:
+            served = (run.get("num_turns") or 0) > 1
+        else:
+            served = (before is not None
+                      and (at - before).total_seconds() - float(run["wall_s"]) < LIFETIME_S)
+        if served:
             out.append(run)
     return out
 
 
-def _last_update(jobs: list[dict]) -> tuple[str, datetime, datetime] | None:
-    """(the version now running, when the last job of the one before it ended, when its own first
-    one did), from the version every ended job is stamped with. None when only one ever ran."""
+def _last_update(jobs: list[dict], running: str) -> tuple[datetime, datetime] | None:
+    """(when the last job of the version before `running` ended, when the first of `running` did),
+    from the version every ended job is stamped with. None when only one ever ran, and until a job
+    has ended under `running`: what was said since would be put down to the version before it."""
     stamped = sorted(
         (at, version) for job in jobs if (at := _when(job)) is not None
         and (version := str(((job.get("extra") or {}).get("platform") or {}).get("version") or "")))
-    if not stamped:
+    if not stamped or stamped[-1][1] != running:
         return None
-    version, first = stamped[-1][1], stamped[-1][0]
+    first = stamped[-1][0]
     for at, ran in reversed(stamped):
-        if ran != version:
-            return version, at, first
+        if ran != running:
+            return at, first
         first = at
     return None
 
 
-def falls_after_an_update(runs: list[dict], jobs: list[dict]) -> tuple[str, list[Fall]]:
-    """The version now running and the roles of one project the cache serves less of since it came:
-    by `drop()` points or more, over `ENOUGH` runs on each side. ("", []) when nothing can be said.
+def falls_after_an_update(runs: list[dict], jobs: list[dict], running: str) -> list[Fall]:
+    """The roles of one project the cache serves less of since the version `running` came: by
+    `drop()` points or more, over `ENOUGH` runs on each side. [] when nothing can be said.
 
     EACH ROLE IS HELD TO ITS OWN PAST: a project that had more of one role and less of another
     would otherwise fall with no role having changed. The runs between the two versions' jobs are
     on neither side, for nothing says which of them wrote those."""
-    threshold, update = drop(), _last_update(jobs)
+    threshold, update = drop(), _last_update(jobs, running)
     if not threshold or update is None:
-        return "", []
-    version, old_until, new_since = update
+        return []
+    old_until, new_since = update
     by_role: dict[str, tuple[list[dict], list[dict]]] = defaultdict(lambda: ([], []))
     for run in could_be_served(runs):
         at = _when(run)
@@ -140,7 +150,7 @@ def falls_after_an_update(runs: list[dict], jobs: list[dict]) -> tuple[str, list
         was, now = _share(before), _share(after)
         if was - now >= threshold:
             falls.append(Fall(role, was, now, len(before), len(after)))
-    return version, falls
+    return falls
 
 
 def low_days(runs: list[dict]) -> tuple[float | None, set[str]]:
@@ -161,12 +171,14 @@ def low_days(runs: list[dict]) -> tuple[float | None, set[str]]:
 def doctor_line(project: str) -> tuple[str, str]:
     """(what the doctor says, what to do): both "" when no role's share fell, when there are too
     few runs to say, and when the store does not answer, which other lines say."""
+    from beeverforge.observability.job_record import platform_stamp
     from beeverforge.observability.query import StoreUnreadable, records_of_kind
 
+    running = platform_stamp()["version"]
     try:
-        version, falls = falls_after_an_update(
+        falls = falls_after_an_update(
             records_of_kind(project, "agent_run", limit=2000),
-            records_of_kind(project, "job", limit=500))
+            records_of_kind(project, "job", limit=500), running)
     except StoreUnreadable as exc:
         log.info("the share of %s the cache serves was not read (%s)", project, str(exc)[:160])
         return "", ""
@@ -174,7 +186,7 @@ def doctor_line(project: str) -> tuple[str, str]:
         return "", ""
     said = "; ".join(f"{f.role} {f.was:.0%} → {f.now:.0%} ({f.runs_before} and {f.runs_now} runs)"
                      for f in falls)
-    return (f"since {version} the prompt cache serves less of what is sent: {said}",
+    return (f"since {running} the prompt cache serves less of what is sent: {said}",
             "what is sent first changes from one run to the next, or the harness that came with "
             "the update sends it differently, so it is paid for again each time: compare the two "
             "versions' release notes, and see `cache_by_role` in the cost read "
