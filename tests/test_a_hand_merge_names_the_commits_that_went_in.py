@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 import test_a_merge_made_by_hand_at_the_gate_names_who as hand
+import test_the_requesters_loop_walks_through_the_door as loop
 import test_walking_skeleton as spine
 from temporalio import activity
 
@@ -26,6 +27,7 @@ pytestmark = pytest.mark.owns_its_engine
 # The fixtures of the neighbouring test, shared by name.
 _fresh = hand._fresh
 env = hand.env
+deployment = loop.deployment
 
 READ, RAN, PUSHED = "a" * 40, "b" * 40, "c" * 40
 WENT: dict = {}
@@ -112,3 +114,34 @@ def test_the_pull_request_says_which_commit_its_checks_ran_on():
     body = JobRunner._pr_body(holder, spine._sizing_ticket_id("#9"), result)
 
     assert body.split("## Validations")[1].lstrip().startswith(f"Checks ran on commit `{RAN[:10]}`")
+
+
+async def test_the_event_of_a_hand_merge_is_written_once_however_often_the_activity_replays(
+        deployment):
+    """The card's door keys the `merged` row by the pull request: the activity run twice (a retry,
+    a replay) leaves one row, carrying who merged and that it was by hand."""
+    from temporalio.testing import ActivityEnvironment
+
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.lifecycle import CardEvent, transition
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.activities import _tracker_for
+    from beeverforge.runtime.temporal.io import MergedInput
+
+    ref = loop._filed(deployment)
+    build_board(deployment).set_column(issue=ref, issue_url="", name="TO-DO")
+    build_tracker(deployment).set_state(ref, JobState.IMPLEMENTING)
+    transition(deployment, ref, CardEvent.PR_OPENED, by="the workflow", tracker=_tracker_for(deployment),
+               facts={"pr_url": hand.PR, "review": "", "needs_person": True, "note": "",
+                      "preview_url": ""})
+    said = "https://github.com/acme/app/pull/31 was merged by hand, outside this job"
+    merged = MergedInput(project=deployment.name, issue=ref, pr_url=hand.PR, merged_by="Rui Costa",
+                         merged_by_hand=True, note=said)
+
+    for _ in range(2):
+        await ActivityEnvironment().run(acts.tell_the_requester_it_merged, merged)
+
+    rows = [r for r in loop._history(deployment, ref).rows if r.event == "merged"]
+    assert len(rows) == 1, [r.event for r in loop._history(deployment, ref).rows]
+    assert "Rui Costa" in str(rows[0]) and "outside this job" in str(rows[0])

@@ -654,7 +654,7 @@ async def test_a_merge_a_person_makes_on_the_forge_is_not_compared(env):
         await head._at_the_gate(h)
         gate._MERGED.append(after.PR)
         await head._merged(h)
-    assert len(_LOOKED) <= 1 and _notices() == []
+    assert len(_LOOKED) == 1 and _notices() == []
 
 
 # ── replay ──────────────────────────────────────────────────────────────────────────────────────
