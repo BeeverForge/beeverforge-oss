@@ -86,6 +86,8 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
     ref = f"#{num}"
     situation = _situation(project, issue=issue, state=state, note=note, tracker=tracker,
                            ci_log=ci_log, stop=stop, asks=asks, findings=findings)
+    undecided = _said_without_a_verdict(findings, declared_checks)
+    reported = [n for n in declared_checks if n not in undecided]
     tmp, cloned = _checkout(project, ref, branch=branch)
     # WHICH CODE IT READS, by the checkout's own word: the card's branch, or — when that could not
     # be cloned — the base that stood in, by its name, never a "main" assumed for it
@@ -107,9 +109,9 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
         "verify what actually happened before concluding.\n\n" if cloned else
         "(The repo could not be checked out — reason from the failure + ticket.)\n\n"
     ) + (declared_findings_brief(
-        declared_checks, given=_FENCE_OPENS in findings,
+        reported, given=_FENCE_OPENS in findings,
         then="Recommend how they get acted on: they already say what to change.")
-         if declared_checks else "") + "Produce your HandOff json."
+         if reported else "") + _run_again_brief(undecided) + "Produce your HandOff json."
     try:
         res = build_techlead(project).diagnose(
             sandbox=judging_worktree(project, root=tmp),
@@ -118,7 +120,7 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
             situation=situation)
         # `issue=num`: any suggested command must target THIS ticket, or it is dropped — an
         # operator is never instructed, in the factory's voice, to act on a hallucinated ref.
-        ho = never_skip_findings(parse_handoff(_final_text(res), issue=num), declared_checks)
+        ho = never_skip_findings(parse_handoff(_final_text(res), issue=num), reported, undecided)
         return _answers_the_question(ho, asks, getattr(project, "language", None))
     except Exception as exc:  # noqa: BLE001 — an unreadable handoff is no handoff
         log.warning("the tech-lead's diagnosis of %s could not be read (%s)", ref, str(exc)[:120])
@@ -153,6 +155,30 @@ def declared_findings_brief(names: Sequence[str], *, then: str, given: bool = Fa
                "use them, say what they ask for, and send nobody to the comment to find out. "
                "Only for a check said above as not read, say where its findings are.\n\n"
                if given else "Say where the findings are.\n\n"))
+
+
+def _no_verdict(name: str) -> str:
+    return (f"The check '{name}' ended without a verdict, so it has no findings: whatever its "
+            "comment says, it asked for no change. What it needs is to be run again.\n\n")
+
+
+def _said_without_a_verdict(findings: str, names: Sequence[str]) -> list[str]:
+    """The checks of `names` that the findings sections say reached no verdict (`_no_verdict`). What
+    a reviewer wrote is taken out first: a comment that quotes the sentence says nothing here."""
+    ours = re.sub(r"<<<findings (\w+)>>>\n.*?\n<<<end findings \1>>>", "", findings, flags=re.S)
+    return [n for n in names if _no_verdict(n) in ours]
+
+
+def _run_again_brief(names: Sequence[str]) -> str:
+    """What the tech lead is told of the review checks that reached no verdict, beside or in place
+    of `declared_findings_brief`: nothing was found to act on, and the change is still not
+    reviewed. "" for none."""
+    if not names:
+        return ""
+    named = ", ".join(f"'{n}'" for n in names)
+    return (f"THE CHECK(S) {named} REACHED NO VERDICT: there are no findings of theirs to act on "
+            "or to look for. Recommend that they are run again, and never recommend `skip` because "
+            "of them: the change has not had that review yet.\n\n")
 
 
 def _a_fence_the_text_cannot_close(text: str, *, name: str) -> str:
@@ -223,9 +249,7 @@ def declared_findings_section(forge, pr: str, names: Sequence[str]) -> str:
     undecided = _ended_without_a_verdict(forge, pr) if asked else set()
     for name in asked:
         if name in undecided:
-            out.append(f"The check '{name}' ended without a verdict, so it has no findings: "
-                       "whatever its comment says, it asked for no change. What it needs is to be "
-                       "run again.\n\n")
+            out.append(_no_verdict(name))
             continue
         try:
             reader = getattr(forge, "check_findings_why", None)
@@ -255,20 +279,23 @@ def declared_findings_section(forge, pr: str, names: Sequence[str]) -> str:
     return "".join(out)
 
 
-def never_skip_findings(ho, names: Sequence[str]):
+def never_skip_findings(ho, names: Sequence[str], undecided: Sequence[str] = ()):
     """THE RULE IN CODE, NOT ONLY IN THE BRIEF (#1206): a `skip` the diagnosis suggests for a park
     about declared review checks is dropped, and its recommendation says why first. A model's
     reading of a brief is not a gate, and `suggested_command` is rendered as a one-word way out.
-    Every other answer — `None`, another command, a park about no declared check — is returned as
-    it came."""
+    `undecided` are the checks that reached no verdict: the `skip` is dropped for them too, and the
+    reason says what is true of them. Every other answer — `None`, another command, a park about no
+    declared check — is returned as it came."""
     from beeverforge.contracts.commands import parse_command
 
-    said = parse_command(ho.suggested_command) if ho is not None and names else None
+    said = parse_command(ho.suggested_command) if ho is not None and (names or undecided) else None
     if said is None or said[0] != "skip":
         return ho
-    named = ", ".join(f"'{n}'" for n in names)
+    named = ", ".join(f"'{n}'" for n in names or undecided)
     why = (f"`skip` would drop work: the findings of {named} are in the comment the project "
-           "declared for it, and they say what to change.")
+           "declared for it, and they say what to change." if names else
+           f"`skip` would leave the change without a review: {named} reached no verdict and is to "
+           "be run again.")
     return ho.model_copy(update={
         "suggested_command": "", "recommendation": f"{why} {ho.recommendation}".strip()[:800]})
 

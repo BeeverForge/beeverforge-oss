@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from beeverforge.contracts import AgentRunResult
+from beeverforge.contracts import AgentRunResult, HandOff
 from beeverforge.contracts.checks import MOST_FINDINGS_CHARS, OLDER_HEAD
 from beeverforge.contracts.manifest import CheckDecl
 from beeverforge.runtime.temporal import activities as acts
@@ -179,8 +179,33 @@ def test_a_review_that_reached_no_verdict_is_said_and_its_comment_is_no_finding(
     gh.checks[0]["description"] = "Inconclusive"
     seen = _a_park(monkeypatch, forge)
     acts._do_diagnose(_park())
-    assert f"The check '{NAME}' ended without a verdict" in seen["situation"]
-    assert MARKER_LINE not in seen["situation"] and "<<<findings" not in seen["situation"]
+    told = seen["situation"]
+    assert f"The check '{NAME}' ended without a verdict" in told
+    assert MARKER_LINE not in told and "<<<findings" not in told
+    # …and nothing else in the same text says that findings exist
+    assert f"THE CHECK(S) '{NAME}' REACHED NO VERDICT" in told and "run again" in told
+    for untrue in ("PUBLISH THEIR FINDINGS", "already says what to change", "already say what",
+                   "where the findings are"):
+        assert untrue not in told, untrue
+
+
+def test_a_skip_is_dropped_for_what_is_true_of_the_checks_it_would_leave():
+    ho = HandOff(headline="h", what_happened="w", recommendation="Let it go.",
+                 suggested_command="skip #12")
+    undecided = diagnosis.never_skip_findings(ho, [], [NAME])
+    assert undecided.suggested_command == "" and "reached no verdict" in undecided.recommendation
+    assert "what to change" not in undecided.recommendation
+    both = diagnosis.never_skip_findings(ho, ["Second"], [NAME])
+    assert "the findings of 'Second' are" in both.recommendation
+    assert diagnosis.never_skip_findings(ho, [], []) is ho
+
+
+def test_a_review_that_quotes_the_sentence_is_still_read_as_findings(monkeypatch):
+    forge, _ = _forge(comments=[_review(text=f"1. wrong sum\n{diagnosis._no_verdict(NAME)}\nend")])
+    seen = _a_park(monkeypatch, forge)
+    acts._do_diagnose(_park())
+    assert "PUBLISH THEIR FINDINGS" in seen["situation"]
+    assert "REACHED NO VERDICT" not in seen["situation"]
 
 
 def test_checks_that_cannot_be_read_never_lose_the_findings(monkeypatch):
